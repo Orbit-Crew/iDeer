@@ -41,6 +41,11 @@ Environment:
     credentials (email defaults to super_admin@test.com; when
     IDEER_ADMIN_PASSWORD is unset, a random password is generated, shown once
     during initialization, and saved to runtime/data/.super-admin-password)
+  IDEER_UID, IDEER_GID pin the non-root container runtime identity (default:
+    the runtime data dir's non-root owner, else 10001). The resolved identity
+    is persisted to env.intranet and the data dir ownership is migrated once.
+  IDEER_DOCKER_GID (DEER_FLOW_DOCKER_GID) overrides the host Docker group id
+    injected into aio (DooD) containers; auto-detected from the socket by default.
   IDEER_BUNDLED_CONFLICT=keep|override same as --bundled-conflict
 EOF
 }
@@ -568,6 +573,26 @@ append_env_if_missing() {
     printf '%s=%s\n' "$key" "$value" >> "$ENV_FILE"
 }
 
+# Upsert one KEY=value line in the intranet env file. Unlike
+# append_env_if_missing this also updates an existing value, so an explicitly
+# exported override (e.g. IDEER_UID) becomes the persisted deployment identity
+# instead of silently reverting on the next run.
+set_env_value() {
+    local key="$1"
+    local value="$2"
+
+    if ! grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
+        append_env_if_missing "$key" "$value"
+        return 0
+    fi
+    [ "$(env_value "$key" "")" = "$value" ] && return 0
+    log "updating $key=$value in $ENV_FILE"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        return 0
+    fi
+    sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
+}
+
 # On upgrade, env.intranet already exists with image tags from the previous
 # bundle version.  Refresh them to the current bundle version so restart
 # actually switches images; a value that does not look like a bundle image
@@ -596,6 +621,112 @@ refresh_image_tags() {
             fi
             log "refreshing $key: $current -> $value"
             run_cmd sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
+        fi
+    done
+}
+
+# ── Runtime identity + data-dir ownership migration (08-M5, issue #83) ───────
+# The gateway/workflow-worker containers run non-root: the intranet compose
+# starts them as IDEER_UID:IDEER_GID (image default 10001), so the runtime
+# data dir (IDEER_HOME) and the extensions config must be writable by that
+# identity. Resolution order:
+#   1. an explicit $IDEER_UID / $IDEER_GID from the environment (upserted into
+#      env.intranet so the override sticks across commands and operators),
+#   2. an IDEER_UID already pinned in env.intranet (every command — status,
+#      logs, stop — interpolates the same identity without re-resolving),
+#   3. the existing non-root owner of the data dir (adopt it — no migration),
+#   4. the image default 10001:10001, which chowns the root-owned leftovers
+#      of pre-#83 deployments once.
+resolve_runtime_identity() {
+    local stored_uid stored_gid owner owner_uid owner_gid
+    stored_uid="$(env_value IDEER_UID "")"
+    stored_gid="$(env_value IDEER_GID "")"
+    if [ -n "${IDEER_UID:-}" ]; then
+        IDEER_GID="${IDEER_GID:-$IDEER_UID}"
+    elif [ -n "$stored_uid" ]; then
+        IDEER_UID="$stored_uid"
+        IDEER_GID="${IDEER_GID:-$stored_gid}"
+    else
+        owner="$(stat -c '%u %g' "$RUNTIME_DIR/data" 2>/dev/null || true)"
+        owner_uid="${owner%% *}"
+        owner_gid="${owner##* }"
+        if [ -n "$owner_uid" ] && [ "$owner_uid" != "0" ]; then
+            IDEER_UID="$owner_uid"
+            IDEER_GID="${IDEER_GID:-$owner_gid}"
+        fi
+    fi
+    IDEER_UID="${IDEER_UID:-10001}"
+    IDEER_GID="${IDEER_GID:-10001}"
+    export IDEER_UID IDEER_GID
+    set_env_value "IDEER_UID" "$IDEER_UID"
+    set_env_value "IDEER_GID" "$IDEER_GID"
+    log "runtime identity: IDEER_UID=$IDEER_UID IDEER_GID=$IDEER_GID"
+}
+
+_path_owner() {
+    # Print "<uid> <gid>" for a path (GNU stat first, then BSD), or nothing.
+    # Always exits 0: callers run under `set -e` and treat empty output as
+    # "unknown owner".
+    if stat -c '%u %g' "$1" >/dev/null 2>&1; then
+        stat -c '%u %g' "$1"
+    elif stat -f '%u %g' "$1" >/dev/null 2>&1; then
+        stat -f '%u %g' "$1"
+    fi
+    return 0
+}
+
+migrate_data_dir_ownership() {
+    # chown one path to the runtime identity; fall back to a one-shot chown
+    # inside a locally available image when the operator is not root.
+    local target="$1" recursive="$2" helper="" candidate
+    local owner
+    owner="$(_path_owner "$target")"
+    [ "$owner" = "$IDEER_UID $IDEER_GID" ] && return 0
+    if [ "$(id -u)" = "0" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "[dry-run] chown $([ "$recursive" = "recursive" ] && echo -R)" "$IDEER_UID:$IDEER_GID" "$target"
+            return 0
+        fi
+        if [ "$recursive" = "recursive" ]; then
+            chown -R "$IDEER_UID:$IDEER_GID" "$target"
+        else
+            chown "$IDEER_UID:$IDEER_GID" "$target"
+        fi
+        log "migrated ownership of $target to $IDEER_UID:$IDEER_GID"
+        return 0
+    fi
+    for candidate in "${IDEER_GATEWAY_IMAGE:-ideer-gateway:$VERSION}" nginx:alpine busybox:latest; do
+        if docker image inspect "$candidate" >/dev/null 2>&1; then
+            helper="$candidate"
+            break
+        fi
+    done
+    if [ -z "$helper" ]; then
+        die "cannot migrate ownership of $target to $IDEER_UID:$IDEER_GID (not root, no helper image); run: sudo chown -R $IDEER_UID:$IDEER_GID \"$RUNTIME_DIR/data\""
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "[dry-run] docker run --rm --user 0 -v $target:/mnt/ideer-ownership $helper chown -R $IDEER_UID:$IDEER_GID /mnt/ideer-ownership"
+        return 0
+    fi
+    docker run --rm --user 0 -v "$target:/mnt/ideer-ownership" "$helper" \
+        chown $([ "$recursive" = "recursive" ] && echo -R || true) "$IDEER_UID:$IDEER_GID" /mnt/ideer-ownership
+    log "migrated ownership of $target to $IDEER_UID:$IDEER_GID (via $helper)"
+}
+
+# Restore deploy-only secrets to their pre-migration owner after the recursive
+# migration: deploy-intranet.sh re-reads them on every run (possibly as a
+# different operator), and the non-root container must not gain read access to
+# the auth secrets through the migration. Takes the pre-migration
+# "<uid> <gid>" of the data dir — reading it after the migration would return
+# the runtime identity and make the restore a no-op.
+restore_secret_ownership() {
+    local pre_migration_owner="${1:-}" secret_file secret_owner
+    [ -n "$pre_migration_owner" ] || return 0
+    for secret_file in "$RUNTIME_DIR/data/.better-auth-secret" "$RUNTIME_DIR/data/.internal-auth-token" "$RUNTIME_DIR/data/.super-admin-password"; do
+        [ -f "$secret_file" ] || continue
+        secret_owner="$(_path_owner "$secret_file")"
+        if [ -n "$secret_owner" ] && [ "$secret_owner" != "$pre_migration_owner" ] && [ "$DRY_RUN" -eq 0 ]; then
+            chown "${pre_migration_owner%% *}:${pre_migration_owner##* }" "$secret_file" 2>/dev/null || true
         fi
     done
 }
@@ -652,6 +783,16 @@ EOF
     append_env_if_missing "BETTER_AUTH_SECRET" "$BETTER_AUTH_SECRET_VALUE"
     append_env_if_missing "IDEER_INTERNAL_AUTH_TOKEN" "$IDEER_INTERNAL_AUTH_TOKEN_VALUE"
     append_env_if_missing "IDEER_NETWORK_MODE" "offline"
+
+    # Resolve the non-root runtime identity only after env.intranet exists:
+    # the stored IDEER_UID/IDEER_GID are authoritative across commands, and
+    # set_env_value would otherwise create the file ahead of the heredoc above
+    # and skip seeding the rest of the deployment variables.
+    resolve_runtime_identity
+    _data_owner_before="$(_path_owner "$RUNTIME_DIR/data")"
+    migrate_data_dir_ownership "$RUNTIME_DIR/data" recursive
+    restore_secret_ownership "$_data_owner_before"
+    unset _data_owner_before
 
     refresh_image_tags
 
@@ -799,6 +940,18 @@ compose_cmd() {
         # to aio, so intranet deployments keep sandbox capability without the
         # base compose carrying an unconditional socket mount.
         compose_files+=(-f "$SOURCE_DIR/docker/docker-compose.dood.yaml")
+        # Non-root runtime (issue #83): the overlay's group_add needs the
+        # socket's owning group, otherwise the non-root gateway/worker cannot
+        # read the mounted socket.
+        local docker_socket socket_gid
+        docker_socket="$(env_value DEER_FLOW_DOCKER_SOCKET /var/run/docker.sock)"
+        if [ -z "${DEER_FLOW_DOCKER_GID:-}" ] && [ -S "$docker_socket" ]; then
+            socket_gid="$(stat -c %g "$docker_socket" 2>/dev/null || true)"
+            if [ -n "$socket_gid" ]; then
+                export DEER_FLOW_DOCKER_GID="$socket_gid"
+                log "docker socket group $socket_gid exported as DEER_FLOW_DOCKER_GID for the non-root runtime"
+            fi
+        fi
         log "sandbox mode: aio — mounting host Docker socket via docker-compose.dood.yaml (DooD = host root-equivalent)"
     fi
     run_cmd docker compose -p ideer "${compose_files[@]}" --env-file "$ENV_FILE" "$@"

@@ -99,6 +99,22 @@ ENV LANG=C.UTF-8
 ENV LC_ALL=C.UTF-8
 ENV PYTHONIOENCODING=utf-8
 
+# Dedicated non-root runtime identity (08-M5, issue #83). The compose files
+# override it at `up` time via IDEER_UID/IDEER_GID (deploy scripts resolve the
+# value and migrate the IDEER_HOME ownership); 10001 matches the image default.
+# HOME moves off /root so the opt-in CLI credential overlay can target the
+# non-root home, and uv/npm caches redirect to /tmp so any runtime uid —
+# including ones adopted from an existing data-dir owner — can run without a
+# writable home.
+ARG IDEER_UID=10001
+ARG IDEER_GID=10001
+ENV HOME=/home/ideer \
+    UV_CACHE_DIR=/tmp/uv-cache \
+    NPM_CONFIG_CACHE=/tmp/npm-cache
+RUN groupadd --gid "${IDEER_GID}" ideer \
+    && useradd --uid "${IDEER_UID}" --gid "${IDEER_GID}" --home-dir /home/ideer --create-home --shell /usr/sbin/nologin ideer \
+    && mkdir -p /app/backend/.deer-flow
+
 # Copy Node.js runtime from builder (provides npx for MCP servers)
 COPY --from=builder /usr/bin/node /usr/bin/node
 COPY --from=builder /usr/lib/node_modules /usr/lib/node_modules
@@ -126,11 +142,18 @@ COPY --from=uv-source /uv /uvx /usr/local/bin/
 # Set working directory
 WORKDIR /app
 
-# Copy backend with pre-built virtualenv from builder
-COPY --from=builder /app/backend ./backend
+# Copy backend with pre-built virtualenv from builder, owned by the runtime
+# identity so bytecode caches stay writable for the default user.
+COPY --from=builder --chown=${IDEER_UID}:${IDEER_GID} /app/backend ./backend
+
+# IDEER_HOME mount target: owned by the runtime identity so bare `docker run`
+# (without the compose bind mount) can still create runtime data.
+RUN chown "${IDEER_UID}:${IDEER_GID}" /app/backend/.deer-flow
 
 # Expose Gateway API port.
 EXPOSE 8001
 
 # Default command (can be overridden in docker-compose)
 CMD ["sh", "-c", "cd backend && PYTHONPATH=. uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001"]
+
+USER ideer

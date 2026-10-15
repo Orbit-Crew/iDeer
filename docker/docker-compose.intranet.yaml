@@ -52,6 +52,10 @@ services:
     image: ${IDEER_GATEWAY_IMAGE:-ideer-gateway:latest}
     pull_policy: never
     container_name: ideer-gateway
+    # Non-root runtime identity (08-M5, issue #83): deploy-intranet.sh resolves
+    # IDEER_UID/IDEER_GID, pins them into env.intranet, and migrates the
+    # runtime data-dir ownership; unset falls back to the image default 10001.
+    user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
     # Runs and stream buffers are process-local while stream_bridge.type=memory.
     # Keep offline Docker single-worker by default so stream reconnect/join
     # requests hit the same worker that owns the active run.
@@ -106,6 +110,8 @@ services:
     image: ${IDEER_GATEWAY_IMAGE:-ideer-gateway:latest}
     pull_policy: never
     container_name: ideer-workflow-worker
+    # Same non-root runtime identity as the gateway (see the note above).
+    user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
     command: sh -c "cd backend && PYTHONPATH=. uv run --no-sync python -m app.workflow_worker"
     volumes:
       - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
