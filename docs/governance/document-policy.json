@@ -3348,7 +3348,7 @@
     }
   ],
   "supplements": {
-    "count": 78,
+    "count": 93,
     "purpose": "tracked Markdown outside the 360-path seed, registered as supplements so coverage is explicit and the seed count stays stable at 360; additions remain outside the frozen inventory until the next baseline capture",
     "files": [
       {
@@ -4130,6 +4130,156 @@
         "protected": false,
         "role": "Issue 123 Server implementation and staged cross-repository acceptance evidence",
         "referenced_by": "GitHub issue 123"
+      },
+      {
+        "path": "docs/acceptance/issue-112/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "40cf0ed378eae3f80bad875882376231cfd9c9257cb68dab78d87c97b1634b03",
+        "lines": 88,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-113/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "769fdaf2857bd9e3af0385279862db4728f56442a3fbd0be9da162eb69db65c8",
+        "lines": 80,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-114/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "8635d1b9e5f0e915f00f226ae93cff6b9410a58bd34526a8b07ab3bcd8885aa4",
+        "lines": 116,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-115/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "679b2a5be01f7429ce8da64ffa4107ba5e69d0caf24682454fba2726be5da33f",
+        "lines": 79,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-116/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "a45901d13b9aa8a91b544258796b0e297ce127d8b0b03783cfb6492415fa5a73",
+        "lines": 96,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-117/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d074d4390edfbbd5364fb032662ad3a5ee869388efe26eaf9802d1c9256dc001",
+        "lines": 101,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-118/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "53615b39b9658a18cdcf823acbf509e1c2893ac0789e76b8bfbeba189e930b68",
+        "lines": 68,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-119/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "9681195d037b18909d8a77bc18a309ff8d24b8b173086cfc7c110385f414260e",
+        "lines": 117,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-120/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "27abe3385140fd50608c912b2baf9793f94aec753ca48b6f655525553f196ff8",
+        "lines": 94,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-121/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d70ec390e9361beaf1d0953fbd42c67ede449ae94033e0d42c22f702d79cfaef",
+        "lines": 134,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-122/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "acdd215aac3cddb890206ba81930ef378a4f3f1e8e52ecbd405daa945d0e1e8b",
+        "lines": 136,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-123/correction-171.md",
+        "registration": "post-baseline-addition",
+        "sha256": "dcaa7e91c1a82bce2b278f8d3527f080e669901c98015f5a6afbdd2a7679ed7b",
+        "lines": 81,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-171/recheck.md",
+        "registration": "post-baseline-addition",
+        "sha256": "c77eb31e7ad2af1dba7bfb7683aa841118241acd21b583f6a02cb4132635a71e",
+        "lines": 166,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-171/report.md",
+        "registration": "post-baseline-addition",
+        "sha256": "6326120f7bfd8d5afdfbd2f1b50c87e16e4cab6e1064e5248257a1c129e01d99",
+        "lines": 120,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/acceptance/issue-171/sources.md",
+        "registration": "post-baseline-addition",
+        "sha256": "aaf15308396ae766da012a02eb45020fd179ac753fa3a5c4c1912db550466eb1",
+        "lines": 330,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
+        "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
       }
     ]
   },
