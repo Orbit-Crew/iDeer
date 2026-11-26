@@ -19,10 +19,12 @@ ARG LARK_CLI_NPM_VERSION=1.0.65
 # Usage: docker build --build-arg UV_EXTRAS=postgres,discord ...
 ARG UV_EXTRAS
 
-# Optionally override apt mirror for restricted networks (e.g. APT_MIRROR=mirrors.aliyun.com)
+# Optionally override apt mirror for restricted networks (e.g. APT_MIRROR=mirrors.aliyun.com).
+# Several mirrors (and deb.debian.org itself behind some proxies) serve apt only
+# over https, so setting APT_MIRROR also upgrades the scheme.
 RUN if [ -n "${APT_MIRROR}" ]; then \
-      sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
-      sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null || true; \
+      sed -i -e "s|deb.debian.org|${APT_MIRROR}|g" -e "s|http://${APT_MIRROR}|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+      sed -i -e "s|deb.debian.org|${APT_MIRROR}|g" -e "s|http://${APT_MIRROR}|https://${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null || true; \
     fi
 
 # Install build tools + Node.js (build-essential needed for native Python extensions)
