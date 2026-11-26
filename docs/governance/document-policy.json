@@ -36,11 +36,11 @@
     "delta_rule": "verify hashes at the baseline commit, or recompute at a new candidate and record the delta here before relying on the inventory; never overwrite rows silently"
   },
   "inventory": {
-    "count": 368,
+    "count": 369,
     "classification_counts": {
-      "engineering-body-review": 252,
       "agent-guidance": 57,
-      "fixture-or-manual-inventory-only": 38,
+      "engineering-body-review": 252,
+      "fixture-or-manual-inventory-only": 39,
       "protected-baseline": 21
     },
     "protected_within_inventory": 61,
@@ -1625,6 +1625,13 @@
         "protected": false,
         "sha256": "7806ada6f0ce943873e377fee2e72eba8fc04125e62bc229c1a25e7de2626d6b",
         "lines": 1548
+      },
+      {
+        "path": "docs/manual/dify-app-model-enablement.md",
+        "classification": "fixture-or-manual-inventory-only",
+        "protected": false,
+        "sha256": "aafbc7b860e776ee0a2041170122177e3b91da1d3a51374c1e09d1c622757b9d",
+        "lines": 189
       },
       {
         "path": "docs/manual/screenshot-issues.md",
