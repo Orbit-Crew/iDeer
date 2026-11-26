@@ -21,10 +21,14 @@ ARG UV_EXTRAS
 
 # Optionally override apt mirror for restricted networks (e.g. APT_MIRROR=mirrors.aliyun.com).
 # Several mirrors (and deb.debian.org itself behind some proxies) serve apt only
-# over https, so setting APT_MIRROR also upgrades the scheme.
+# over https, so setting APT_MIRROR also upgrades the scheme. Flaky proxy egress
+# makes long index/pool transfers drop mid-flight, so apt and curl retries are
+# raised alongside the mirror swap.
 RUN if [ -n "${APT_MIRROR}" ]; then \
       sed -i -e "s|deb.debian.org|${APT_MIRROR}|g" -e "s|http://${APT_MIRROR}|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
       sed -i -e "s|deb.debian.org|${APT_MIRROR}|g" -e "s|http://${APT_MIRROR}|https://${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null || true; \
+      printf 'Acquire::Retries "8";\n' > /etc/apt/apt.conf.d/99mirror-retries; \
+      printf 'retry = 8\nretry-all-errors = 8\n' > /root/.curlrc; \
     fi
 
 # Install build tools + Node.js (build-essential needed for native Python extensions)
