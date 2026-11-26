@@ -114,7 +114,14 @@ COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 # Static-analysis scanners for the code toolgroup (analyze_code_evidence).
 # Pinned to the Debian bookworm stable versions so scanner_status versions
 # are reproducible; rebuild the image to pick them up.
-RUN apt-get update \
+# Earlier layers clean the apt lists, so this layer re-resolves the mirror:
+# some hosts (e.g. mirrors.ustc.edu.cn) serve apt only over https, so when
+# APT_MIRROR is set the protocol is upgraded along with the host swap.
+RUN if [ -n "${APT_MIRROR}" ]; then \
+      sed -i -e "s|deb.debian.org|${APT_MIRROR}|g" -e "s|http://${APT_MIRROR}|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+      sed -i -e "s|deb.debian.org|${APT_MIRROR}|g" -e "s|http://${APT_MIRROR}|https://${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null || true; \
+    fi; \
+    apt-get update \
     && apt-get install -y --no-install-recommends \
         clang-tidy=1:14.0-55.7~deb12u1 \
         cppcheck=2.10-2 \
