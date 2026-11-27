@@ -7,10 +7,15 @@
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.1
 FROM ${UV_IMAGE} AS uv-source
 
+# Node.js source image (override for restricted networks that cannot reach
+# docker.io or the NodeSource apt repo). Only the glibc bookworm variant is
+# compatible; binaries are copied into the builder at the NodeSource layout.
+ARG NODE_IMAGE=node:22-bookworm-slim
+FROM ${NODE_IMAGE} AS node-source
+
 # ── Stage 1: Builder ──────────────────────────────────────────────────────────
 FROM python:3.12-slim-bookworm AS builder
 
-ARG NODE_MAJOR=22
 ARG APT_MIRROR
 ARG UV_INDEX_URL
 ARG NPM_REGISTRY
@@ -31,19 +36,26 @@ RUN if [ -n "${APT_MIRROR}" ]; then \
       printf 'retry = 8\nretry-all-errors = 8\n' > /root/.curlrc; \
     fi
 
-# Install build tools + Node.js (build-essential needed for native Python extensions)
+# Install build tools (build-essential needed for native Python extensions)
 RUN apt-get update && apt-get install -y \
     curl \
     git \
     build-essential \
     gnupg \
     ca-certificates \
-    && mkdir -p /etc/apt/keyrings \
-    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
-    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
-    && apt-get update \
-    && apt-get install -y nodejs \
     && rm -rf /var/lib/apt/lists/*
+
+# Install Node.js from the node-source image so restricted networks can point
+# NODE_IMAGE at any registry mirror instead of the NodeSource apt repo (which
+# adds a hard curl+apt dependency on deb.nodesource.com). Binaries land at the
+# NodeSource layout (/usr/bin/node, /usr/lib/node_modules) because the runtime
+# stage copies those paths; npm/npx symlinks mirror that relative layout.
+COPY --from=node-source /usr/local/bin/node /usr/bin/node
+COPY --from=node-source /usr/local/lib/node_modules /usr/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/bin/npx \
+    && node --version \
+    && npm --version
 
 # Install the official Lark/Feishu CLI used by the managed Lark integration.
 RUN if [ -n "${NPM_REGISTRY}" ]; then npm config set registry "${NPM_REGISTRY}"; fi \
