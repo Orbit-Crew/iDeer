@@ -5,12 +5,14 @@
 
 # UV source image (override for restricted networks that cannot reach ghcr.io)
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.1
-FROM ${UV_IMAGE} AS uv-source
 
 # Node.js source image (override for restricted networks that cannot reach
 # docker.io or the NodeSource apt repo). Only the glibc bookworm variant is
 # compatible; binaries are copied into the builder at the NodeSource layout.
+# Global ARG scope: FROM-referenced args must precede the first FROM.
 ARG NODE_IMAGE=node:22-bookworm-slim
+
+FROM ${UV_IMAGE} AS uv-source
 FROM ${NODE_IMAGE} AS node-source
 
 # ── Stage 1: Builder ──────────────────────────────────────────────────────────
