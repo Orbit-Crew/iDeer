@@ -35,6 +35,7 @@ RUN if [ -n "${APT_MIRROR}" ]; then \
       sed -i -e "s|deb.debian.org|${APT_MIRROR}|g" -e "s|http://${APT_MIRROR}|https://${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
       sed -i -e "s|deb.debian.org|${APT_MIRROR}|g" -e "s|http://${APT_MIRROR}|https://${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null || true; \
       printf 'Acquire::Retries "8";\n' > /etc/apt/apt.conf.d/99mirror-retries; \
+      printf 'Acquire::ForceIPv4 "true";\n' >> /etc/apt/apt.conf.d/99mirror-retries; \
       printf 'retry = 8\nretry-all-errors = 8\n' > /root/.curlrc; \
     fi
 
