@@ -57,6 +57,12 @@ vi.mock("next/link", () => {
   };
 });
 
+vi.mock("sonner", () => ({
+  Toaster: (props: { position?: string }) => (
+    <div data-testid="auth-toaster" data-position={props?.position} />
+  ),
+}));
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -103,6 +109,18 @@ describe("AuthLayout", () => {
     render(await AuthLayout({ children: <div>login form</div> }));
     expect(screen.getByText("login form")).toBeInTheDocument();
     expect(screen.getByTestId("auth-provider")).toBeInTheDocument();
+  });
+
+  test("renders a Toaster so auth-route toast feedback is visible", async () => {
+    mockGetServerSideUser.mockResolvedValue({ tag: "unauthenticated" });
+    render(await AuthLayout({ children: <div>login form</div> }));
+    // Regression: the login/setup pages report failures through sonner
+    // toasts, but only the workspace tree mounted a <Toaster>. Without one
+    // in this layout every auth-route toast (wrong password, network
+    // error, cross-site denial) silently no-ops and reads as a dead button.
+    const toaster = screen.getByTestId("auth-toaster");
+    expect(toaster).toBeInTheDocument();
+    expect(toaster.getAttribute("data-position")).toBe("top-center");
   });
 
   test("passes null as initialUser for unauthenticated", async () => {

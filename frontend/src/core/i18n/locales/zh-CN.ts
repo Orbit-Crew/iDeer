@@ -1722,6 +1722,8 @@ export const zhCN: Translations = {
     errorTooManyAttempts: "登录尝试次数过多，请稍后重试",
     errorInvalidCredentials: "邮箱或密码错误",
     errorNetwork: "网络错误，请稍后重试",
+    errorLoginBlocked: "登录请求被服务端安全策略拦截，请刷新页面后重试。",
+    errorRegistrationDisabled: "此部署已关闭自助注册，请联系管理员开通账户。",
     orContinueWith: "或使用以下方式登录",
     continueWith: (provider: string) => `使用 ${provider} 登录`,
     authFailed: "身份验证失败。",

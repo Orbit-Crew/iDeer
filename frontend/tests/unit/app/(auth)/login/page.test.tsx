@@ -5,6 +5,7 @@ import {
   fireEvent,
   waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const { mockAssign, mockPush, mockGetParam, mockUseAuth, mockFetch } =
@@ -69,6 +70,9 @@ vi.mock("sonner", () => ({
   },
 }));
 
+// toast is imported above (mocked) so call args, e.g. toast options, stay
+// assertable in tests.
+
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
     t: {
@@ -87,6 +91,8 @@ vi.mock("@/core/i18n/hooks", () => ({
         errorAccountDisabled: "Account disabled",
         errorTooManyAttempts: "Too many attempts",
         errorNetwork: "Network error. Please try again.",
+        errorLoginBlocked: "Sign-in blocked by the server security policy.",
+        errorRegistrationDisabled: "Self-registration is disabled.",
         orContinueWith: "Or continue with",
         continueWith: (provider: string) => `Continue with ${provider}`,
         authFailed: "Authentication failed.",
@@ -647,6 +653,94 @@ describe("LoginPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Invalid credentials")).toBeInTheDocument();
     });
+  });
+
+  test("maps a sign-in 403 to the security-policy message, not account-disabled", async () => {
+    // Backend contract: the sign-in endpoint's only 403 is the CSRF
+    // cross-site denial (backend/app/gateway/csrf_middleware.py); disabled
+    // accounts never produce a sign-in 403, so the historic
+    // "Account disabled" mapping always mislabelled this failure.
+    mockFetch.mockImplementation((url: string) => {
+      if (url === "/api/v1/auth/setup-status") {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ needs_setup: false }),
+        });
+      }
+      return Promise.resolve({
+        ok: false,
+        status: 403,
+        json: () =>
+          Promise.resolve({ detail: "Cross-site auth request denied." }),
+      });
+    });
+
+    render(<LoginPage />);
+
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "user@test.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "password123" },
+    });
+
+    const form = screen.getByLabelText("Email").closest("form")!;
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Sign-in blocked by the server security policy."),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Account disabled")).not.toBeInTheDocument();
+    // Long enough to actually be read; these toasts used to be invisible.
+    expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
+      "Sign-in blocked by the server security policy.",
+      expect.objectContaining({ duration: 8000 }),
+    );
+  });
+
+  test("maps a registration 403 to the registration-disabled message", async () => {
+    // /register's 403 means allow_registration=false (REGISTRATION_DISABLED).
+    mockFetch.mockImplementation((url: string) => {
+      if (url === "/api/v1/auth/setup-status") {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ needs_setup: false }),
+        });
+      }
+      return Promise.resolve({
+        ok: false,
+        status: 403,
+        json: () =>
+          Promise.resolve({
+            detail: {
+              code: "registration_disabled",
+              message: "Self-registration is disabled on this deployment",
+            },
+          }),
+      });
+    });
+
+    render(<LoginPage />);
+
+    fireEvent.click(screen.getByText("Don't have an account? Sign up"));
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "user@test.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "password123" },
+    });
+
+    const form = screen.getByLabelText("Email").closest("form")!;
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Self-registration is disabled."),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Account disabled")).not.toBeInTheDocument();
   });
 
   test("login shows network error on fetch failure", async () => {

@@ -1841,6 +1841,10 @@ export const enUS = {
     errorTooManyAttempts: "Too many login attempts. Please try again later.",
     errorInvalidCredentials: "Invalid email or password",
     errorNetwork: "Network error. Please try again.",
+    errorLoginBlocked:
+      "This sign-in was blocked by the server's security policy. Refresh the page and try again.",
+    errorRegistrationDisabled:
+      "Self-registration is disabled on this deployment. Please contact an administrator.",
     orContinueWith: "Or continue with",
     continueWith: (provider: string) => `Continue with ${provider}`,
     authFailed: "Authentication failed.",

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { type ReactNode } from "react";
+import { Toaster } from "sonner";
 
 import { GatewayOfflineFallback } from "@/components/workspace/gateway-offline-fallback";
 import { AuthProvider } from "@/core/auth/AuthProvider";
@@ -53,5 +54,14 @@ export default async function AuthLayout({
       assertNever(result);
   }
 
-  return <I18nProvider initialLocale={locale}>{content}</I18nProvider>;
+  // Auth pages report failures through sonner toasts (login errors, SSO
+  // errors, network timeouts). Only the workspace tree mounted a <Toaster>,
+  // so on these routes every toast silently no-opped and a failed sign-in
+  // looked like a dead button. Mount one here to match the workspace.
+  return (
+    <I18nProvider initialLocale={locale}>
+      {content}
+      <Toaster position="top-center" />
+    </I18nProvider>
+  );
 }

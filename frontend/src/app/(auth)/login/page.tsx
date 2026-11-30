@@ -139,13 +139,20 @@ export default function LoginPage() {
       clearTimeout(timeout);
 
       if (!res.ok) {
+        // Sign-in and registration have distinct 403 semantics on the
+        // gateway: sign-in 403 is only the CSRF cross-site denial
+        // (disabled accounts never reject a sign-in with 403), while
+        // registration 403 means self-registration is disabled.
         const message =
           res.status === 403
-            ? t.auth.errorAccountDisabled
+            ? isLogin
+              ? t.auth.errorLoginBlocked
+              : t.auth.errorRegistrationDisabled
             : res.status === 429
               ? t.auth.errorTooManyAttempts
               : t.auth.errorInvalidCredentials;
-        toast.error(message);
+        // Outlive the sonner default (4s) so the failure is actually read.
+        toast.error(message, { duration: 8000 });
         return;
       }
 
@@ -155,6 +162,7 @@ export default function LoginPage() {
         err instanceof DOMException && err.name === "AbortError"
           ? "Connection timed out. Please try again."
           : t.auth.errorNetwork,
+        { duration: 8000 },
       );
     } finally {
       setLoading(false);
