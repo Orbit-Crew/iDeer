@@ -331,8 +331,10 @@ def test_docker_context_keeps_every_managed_extension_artifact() -> None:
 def test_docker_builder_can_resolve_locked_git_extensions() -> None:
     dockerfile = (BACKEND_ROOT / "Dockerfile").read_text(encoding="utf-8")
 
+    # Anchor on the builder apt block's cleanup line. The old keyrings anchor
+    # belonged to the NodeSource setup that the NODE_IMAGE migration removed.
     builder_packages = re.search(
-        r"apt-get install -y \\\n(?P<packages>.*?)    && mkdir -p /etc/apt/keyrings",
+        r"apt-get install -y \\\n(?P<packages>.*?)    && rm -rf /var/lib/apt/lists/\*",
         dockerfile,
         re.DOTALL,
     )
