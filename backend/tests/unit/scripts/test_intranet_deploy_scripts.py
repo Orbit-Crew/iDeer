@@ -518,6 +518,76 @@ def test_up_uses_explicit_admin_password_without_persisting_or_displaying(tmp_pa
     assert "operator-supplied-strong-pass" not in proc.stdout
 
 
+def test_up_uses_admin_password_from_env_intranet_without_persisting_or_displaying(tmp_path: Path):
+    """An IDEER_ADMIN_PASSWORD line written into env.intranet (deployment-site
+    configuration, e.g. prepared on a fresh machine before the first `up`)
+    counts as an operator-supplied password: it initializes the super admin,
+    is never re-persisted elsewhere, and never appears in the output."""
+    bundle_root = _make_bundle(tmp_path)
+    env = _env_with_fake_docker(tmp_path)
+    prepare = _run_deploy(bundle_root, "--no-load", "prepare", env=env)
+    assert prepare.returncode == 0, prepare.stderr
+
+    env_file = bundle_root / "env.intranet"
+    with env_file.open("a", encoding="utf-8") as handle:
+        handle.write("IDEER_ADMIN_PASSWORD=file-provided-strong-pass\n")
+    log_path = _install_fake_curl(env, tmp_path, status_code="201")
+
+    proc = _run_deploy(bundle_root, "--no-load", "up", env=env)
+
+    assert "super admin account created" in proc.stdout
+    posted = _posted_initialize_bodies(log_path)
+    assert len(posted) == 1
+    assert posted[0]["password"] == "file-provided-strong-pass"
+    assert not (bundle_root / "runtime" / "data" / ".super-admin-password").exists()
+    assert "file-provided-strong-pass" not in proc.stdout
+
+
+def test_up_shell_environment_password_overrides_env_intranet_file(tmp_path: Path):
+    """The shell environment keeps precedence over the env.intranet value."""
+    bundle_root = _make_bundle(tmp_path)
+    env = _env_with_fake_docker(tmp_path)
+    prepare = _run_deploy(bundle_root, "--no-load", "prepare", env=env)
+    assert prepare.returncode == 0, prepare.stderr
+
+    env_file = bundle_root / "env.intranet"
+    with env_file.open("a", encoding="utf-8") as handle:
+        handle.write("IDEER_ADMIN_PASSWORD=file-provided-strong-pass\n")
+    env["IDEER_ADMIN_PASSWORD"] = "shell-environment-wins"
+    log_path = _install_fake_curl(env, tmp_path, status_code="201")
+
+    _run_deploy(bundle_root, "--no-load", "up", env=env)
+
+    posted = _posted_initialize_bodies(log_path)
+    assert len(posted) == 1
+    assert posted[0]["password"] == "shell-environment-wins"
+    assert "file-provided-strong-pass" not in log_path.read_text(encoding="utf-8")
+
+
+def test_up_empty_env_intranet_password_falls_back_to_random(tmp_path: Path):
+    """An empty IDEER_ADMIN_PASSWORD= line means "no override": the random
+    generation path (one-time display + chmod-600 runtime file) still applies."""
+    bundle_root = _make_bundle(tmp_path)
+    env = _env_with_fake_docker(tmp_path)
+    prepare = _run_deploy(bundle_root, "--no-load", "prepare", env=env)
+    assert prepare.returncode == 0, prepare.stderr
+
+    env_file = bundle_root / "env.intranet"
+    with env_file.open("a", encoding="utf-8") as handle:
+        handle.write("IDEER_ADMIN_PASSWORD=\n")
+    log_path = _install_fake_curl(env, tmp_path, status_code="201")
+
+    _run_deploy(bundle_root, "--no-load", "up", env=env)
+
+    posted = _posted_initialize_bodies(log_path)
+    assert len(posted) == 1
+    password = posted[0]["password"]
+    assert re.fullmatch(r"[0-9a-f]{64}", password), password
+    password_file = bundle_root / "runtime" / "data" / ".super-admin-password"
+    assert password_file.is_file()
+    assert password_file.read_text(encoding="utf-8").strip() == password
+
+
 def test_up_initialize_body_survives_quotes_and_backslashes_in_password(tmp_path: Path):
     """08-M11: the initialize payload must stay valid JSON for any password.
 

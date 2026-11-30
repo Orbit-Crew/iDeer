@@ -38,9 +38,12 @@ Options:
 Environment:
   IDEER_BUNDLE_ROOT, IDEER_VERSION, IDEER_NO_LOAD
   IDEER_ADMIN_EMAIL, IDEER_ADMIN_PASSWORD override the auto-created super admin
-    credentials (email defaults to super_admin@test.com; when
-    IDEER_ADMIN_PASSWORD is unset, a random password is generated, shown once
-    during initialization, and saved to runtime/data/.super-admin-password)
+    credentials (email defaults to super_admin@test.com; the password is taken
+    from the IDEER_ADMIN_PASSWORD environment variable, then from an
+    IDEER_ADMIN_PASSWORD line in env.intranet — run `prepare`, edit the file,
+    then `up` to deploy with a password you chose; when both are unset, a
+    random password is generated, shown once during initialization, and saved
+    to runtime/data/.super-admin-password)
   IDEER_BUNDLED_CONFLICT=keep|override same as --bundled-conflict
 EOF
 }
@@ -877,6 +880,16 @@ initialize_super_admin() {
     local password="${IDEER_ADMIN_PASSWORD:-}"
     local password_file="$RUNTIME_DIR/data/.super-admin-password"
     local generated=0
+
+    if [ -z "$password" ]; then
+        # env.intranet is operator-editable deployment configuration: an
+        # IDEER_ADMIN_PASSWORD line there counts as an explicit password with
+        # the same contract as the shell variable — used as-is, never
+        # persisted elsewhere, never displayed — so an operator who prepared
+        # the file on a fresh machine does not depend on the one-time
+        # console display to know the credential.
+        password="$(env_value IDEER_ADMIN_PASSWORD)"
+    fi
 
     if [ -z "$password" ]; then
         if [ -f "$password_file" ]; then
