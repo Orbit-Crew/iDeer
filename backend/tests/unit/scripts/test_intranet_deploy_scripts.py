@@ -110,6 +110,13 @@ fi
 if [ "$1" = "load" ]; then
   exit 0
 fi
+if [ "$1" = "run" ]; then
+  # Ownership-migration helper (issue #83): deploy-intranet.sh chowns the
+  # runtime data dir through a throwaway container when the operator is not
+  # root. Log and succeed; the migration contract test asserts the call.
+  printf '%s\n' "run $*" >> "${FAKE_DOCKER_LOG:-/dev/null}"
+  exit 0
+fi
 echo "unexpected docker invocation: $*" >&2
 exit 99
 """,
@@ -330,6 +337,41 @@ def test_prepare_seeds_valid_runtime_config_and_stable_auth_files(tmp_path: Path
     assert f"IDEER_FRONTEND_ENV_FILE={runtime_dir}/frontend.env" in env_text
     assert "BETTER_AUTH_SECRET=" in env_text
     assert "IDEER_INTERNAL_AUTH_TOKEN=" in env_text
+
+
+def test_prepare_pins_non_root_runtime_identity_into_env(tmp_path: Path):
+    """Issue #83: prepare resolves the runtime identity and pins it into env.intranet.
+
+    The compose `user:` interpolates IDEER_UID/IDEER_GID on every command
+    (including status/logs/stop, which never re-resolve), so the identity must
+    be persisted at seed time — defaulting to the image identity 10001 — and
+    an explicitly exported IDEER_UID must override and stick.
+    """
+
+    def _identity(bundle: Path) -> tuple[str, str]:
+        text = (bundle / "env.intranet").read_text(encoding="utf-8")
+        uid = [line for line in text.splitlines() if line.startswith("IDEER_UID=")][0]
+        gid = [line for line in text.splitlines() if line.startswith("IDEER_GID=")][0]
+        return uid, gid
+
+    bundle_root = _make_bundle(tmp_path / "default")
+    proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path / "default"))
+    assert proc.returncode == 0, proc.stderr
+    operator_uid = os.getuid()
+    expected_default = ("IDEER_UID=10001", "IDEER_GID=10001") if operator_uid == 0 else (f"IDEER_UID={operator_uid}", f"IDEER_GID={os.getgid()}")
+    assert _identity(bundle_root) == expected_default, "prepare must pin the resolved runtime identity into env.intranet: the invoking user's identity is adopted for a fresh non-root data dir, 10001 otherwise (root owner)"
+
+    env = _env_with_fake_docker(tmp_path / "override")
+    env["IDEER_UID"] = "1234"
+    docker_log = tmp_path / "override" / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+    bundle_root = _make_bundle(tmp_path / "override")
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert _identity(bundle_root) == ("IDEER_UID=1234", "IDEER_GID=1234"), "an explicitly exported IDEER_UID must override the default and pin IDEER_GID to match"
+    # The pinned identity differs from the data-dir owner (the test operator),
+    # so prepare must migrate the ownership through the helper container.
+    assert "chown -R 1234:1234" in docker_log.read_text(encoding="utf-8"), "prepare must migrate the runtime data dir to the pinned runtime identity"
 
 
 def test_prepare_no_longer_installs_bundled_agents(tmp_path: Path):

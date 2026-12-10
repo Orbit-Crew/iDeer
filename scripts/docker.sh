@@ -350,6 +350,17 @@ start() {
             fi
         fi
         echo -e "${YELLOW}Mounting host Docker socket into gateway and workflow-worker (DooD = host root-equivalent). See SECURITY.md.${NC}"
+        # Non-root runtime (issue #83): the DooD overlay's group_add needs the
+        # socket's owning group, otherwise the non-root gateway/worker cannot
+        # read the mounted socket.
+        if [ -z "${DEER_FLOW_DOCKER_GID:-}" ] && [ -S "$docker_socket" ]; then
+            local socket_gid
+            socket_gid="$(stat -c %g "$docker_socket" 2>/dev/null || true)"
+            if [ -n "$socket_gid" ]; then
+                export DEER_FLOW_DOCKER_GID="$socket_gid"
+                echo -e "${BLUE}Docker socket group $socket_gid exported as DEER_FLOW_DOCKER_GID for the non-root runtime.${NC}"
+            fi
+        fi
         COMPOSE_CMD=("${COMPOSE_CMD[@]}" -f docker-compose.dood.yaml)
     fi
 

@@ -25,10 +25,23 @@
 # and docker-compose.intranet.yaml (intranet): all three define `gateway` and
 # `workflow-worker` services, and Compose merges these volume entries onto
 # them. DEER_FLOW_DOCKER_SOCKET defaults to /var/run/docker.sock.
+#
+# NON-ROOT NOTE (issue #83): gateway/workflow-worker no longer run as root, so
+# reading the mounted socket needs the host docker group. DEER_FLOW_DOCKER_GID
+# must carry the host docker GID (the socket file's owning group, e.g.
+# `stat -c %g /var/run/docker.sock`); scripts/deploy.sh, scripts/docker.sh and
+# scripts/deploy-intranet.sh resolve it automatically when they append this
+# overlay. The `:-0` default keeps root-run containers working unchanged — on a
+# host where the socket is group-accessible it grants nothing, and where it is
+# undetectable (Docker Desktop) the operator must set the GID explicitly.
 services:
   gateway:
     volumes:
       - ${DEER_FLOW_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    group_add:
+      - "${DEER_FLOW_DOCKER_GID:-0}"
   workflow-worker:
     volumes:
       - ${DEER_FLOW_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    group_add:
+      - "${DEER_FLOW_DOCKER_GID:-0}"

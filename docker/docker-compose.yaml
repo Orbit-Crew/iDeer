@@ -18,6 +18,11 @@
 #                                  by scripts/deploy.sh; the opt-in DooD overlay
 #                                  (docker-compose.dood.yaml) interpolates
 #                                  DEER_FLOW_DOCKER_SOCKET (default /var/run/docker.sock)
+#   IDEER_UID / IDEER_GID        — non-root runtime identity for gateway and
+#                                  workflow-worker (issue #83). Resolved by
+#                                  scripts/deploy.sh (explicit env → existing
+#                                  non-root IDEER_HOME owner → 10001); unset
+#                                  falls back to the image default 10001.
 #   IDEER_REPO_ROOT              — repo root (used for skills host path in DooD)
 #   BETTER_AUTH_SECRET               — required for frontend auth/session security
 #   IDEER_INTERNAL_AUTH_TOKEN    — shared internal Gateway auth token for multi-worker IM channels
@@ -84,6 +89,11 @@ services:
         UV_INDEX_URL: ${UV_INDEX_URL:-https://pypi.org/simple}
         UV_EXTRAS: ${UV_EXTRAS:-}
     container_name: ideer-gateway
+    # Non-root runtime identity (08-M5, issue #83): deploy.sh resolves
+    # IDEER_UID/IDEER_GID (explicit env → existing non-root IDEER_HOME owner →
+    # the image default 10001) and migrates the mounted data-dir ownership;
+    # bare `docker compose up` falls back to the image default.
+    user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
     # Runs and stream buffers are process-local while stream_bridge.type=memory.
     # Keep Docker single-worker by default so stream reconnect/join requests hit
     # the same worker that owns the active run.
@@ -104,19 +114,13 @@ services:
       # for aio (pure-DooD) sandbox mode via the opt-in docker-compose.dood.yaml
       # overlay (appended by scripts/deploy.sh); local and provisioner modes
       # never receive it. Mounting the socket = host root-equivalent control.
-      # CLI auth directories for auto-auth (Claude Code + Codex CLI)
-      - type: bind
-        source: ${HOME:?HOME must be set}/.claude
-        target: /root/.claude
-        read_only: true
-        bind:
-          create_host_path: true
-      - type: bind
-        source: ${HOME:?HOME must be set}/.codex
-        target: /root/.codex
-        read_only: true
-        bind:
-          create_host_path: true
+      # CLI auth directories (Claude Code + Codex CLI) are NOT mounted by
+      # default: they expose the entire host ~/.claude / ~/.codex (history,
+      # global config, long-lived credentials) into the container. Mount them
+      # only when a model provider or ACP agent needs the CLI subscription
+      # login, via the opt-in docker-compose.cli-auth.yaml overlay (retargeted
+      # at the non-root home for issue #83). Prefer an env token instead — see
+      # .env.example and SECURITY.md.
     working_dir: /app
     environment:
       - CI=true
@@ -151,6 +155,8 @@ services:
         UV_INDEX_URL: ${UV_INDEX_URL:-https://pypi.org/simple}
         UV_EXTRAS: ${UV_EXTRAS:-}
     container_name: ideer-workflow-worker
+    # Same non-root runtime identity as the gateway (see the note above).
+    user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
     command: sh -c "cd backend && PYTHONPATH=. uv run python -m app.workflow_worker"
     volumes:
       - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro

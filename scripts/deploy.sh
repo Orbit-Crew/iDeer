@@ -109,6 +109,95 @@ else
     echo -e "${GREEN}✓ extensions_config.json: $IDEER_EXTENSIONS_CONFIG_PATH${NC}"
 fi
 
+# ── Runtime identity + data-dir ownership migration (08-M5, issue #83) ───────
+# gateway/workflow-worker no longer run as root: compose starts them as
+# IDEER_UID:IDEER_GID (image default 10001), so the mounted IDEER_HOME and the
+# extensions config must be writable by that identity. Resolution order:
+#   1. explicit $IDEER_UID / $IDEER_GID from the environment,
+#   2. the existing non-root owner of $IDEER_HOME (adopt it — already writable,
+#      the common fresh non-root deploy needs no migration at all),
+#   3. the image default 10001:10001 — one-time chown of the root-owned
+#      leftovers that previous root-based deployments created (08-H2 smoke).
+# When the chown cannot run (non-root operator without a usable helper image)
+# the deploy fails closed with the manual fix instead of starting a runtime
+# that cannot write its own database.
+
+_path_owner() {
+    # Print "<uid> <gid>" for a path (GNU stat first, then BSD), or nothing.
+    # Always exits 0: callers run under `set -e` and treat empty output as
+    # "unknown owner".
+    if stat -c '%u %g' "$1" >/dev/null 2>&1; then
+        stat -c '%u %g' "$1"
+    elif stat -f '%u %g' "$1" >/dev/null 2>&1; then
+        stat -f '%u %g' "$1"
+    fi
+    return 0
+}
+
+_migrate_ownership() {
+    # chown one path to the runtime identity; fall back to a one-shot chown
+    # inside a locally available image when the operator is not root.
+    local target="$1" recursive="$2" helper="" candidate
+    local owner
+    owner="$(_path_owner "$target")"
+    [ "$owner" = "$IDEER_UID $IDEER_GID" ] && return 0
+    if [ "$(id -u)" = "0" ]; then
+        if [ "$recursive" = "recursive" ]; then
+            chown -R "$IDEER_UID:$IDEER_GID" "$target"
+        else
+            chown "$IDEER_UID:$IDEER_GID" "$target"
+        fi
+        echo -e "${GREEN}✓ Migrated ownership of $target to $IDEER_UID:$IDEER_GID${NC}"
+        return 0
+    fi
+    for candidate in "${IDEER_GATEWAY_IMAGE:-ideer-gateway:latest}" nginx:alpine busybox:latest; do
+        if docker image inspect "$candidate" >/dev/null 2>&1; then
+            helper="$candidate"
+            break
+        fi
+    done
+    if [ -z "$helper" ]; then
+        echo -e "${RED}✗ Cannot migrate ownership of $target to $IDEER_UID:$IDEER_GID (not root, no helper image).${NC}" >&2
+        echo "  Fix manually, then re-run:" >&2
+        echo "    sudo chown $([ "$recursive" = "recursive" ] && echo -R || true) $IDEER_UID:$IDEER_GID \"$target\"" >&2
+        echo "  Or pin the current owner as the runtime identity:" >&2
+        _current_owner="$(_path_owner "$IDEER_HOME")"
+        echo "    IDEER_UID=${_current_owner%% *} IDEER_GID=${_current_owner##* } $0" >&2
+        exit 1
+    fi
+    docker run --rm --user 0 -v "$target:/mnt/ideer-ownership" "$helper" \
+        chown $([ "$recursive" = "recursive" ] && echo -R || true) "$IDEER_UID:$IDEER_GID" /mnt/ideer-ownership
+    echo -e "${GREEN}✓ Migrated ownership of $target to $IDEER_UID:$IDEER_GID (via $helper)${NC}"
+}
+
+if [ "$CMD" != "down" ]; then
+    _home_owner="$(_path_owner "$IDEER_HOME")"
+    _owner_uid="${_home_owner%% *}"
+    _owner_gid="${_home_owner##* }"
+    if [ -n "$IDEER_UID" ]; then
+        export IDEER_GID="${IDEER_GID:-$IDEER_UID}"
+    elif [ -n "$_owner_uid" ] && [ "$_owner_uid" != "0" ]; then
+        export IDEER_UID="$_owner_uid"
+        export IDEER_GID="${IDEER_GID:-$_owner_gid}"
+    fi
+    export IDEER_UID="${IDEER_UID:-10001}"
+    export IDEER_GID="${IDEER_GID:-10001}"
+    echo -e "${BLUE}Runtime identity: IDEER_UID=$IDEER_UID IDEER_GID=$IDEER_GID${NC}"
+    _migrate_ownership "$IDEER_HOME" recursive
+    _migrate_ownership "$IDEER_EXTENSIONS_CONFIG_PATH" file
+    # Keep deploy-only secrets out of the runtime identity: deploy.sh re-reads
+    # them on every run (possibly as a different user), and the container must
+    # not gain read access to the frontend auth secret through the migration.
+    for _secret_file in "$IDEER_HOME/.better-auth-secret" "$IDEER_HOME/.internal-auth-token"; do
+        [ -f "$_secret_file" ] || continue
+        _secret_owner="$(_path_owner "$_secret_file")"
+        if [ -n "$_secret_owner" ] && [ "$_secret_owner" != "$_home_owner" ]; then
+            chown "${_home_owner%% *}:${_home_owner##* }" "$_secret_file" 2>/dev/null || true
+        fi
+    done
+    unset _home_owner _owner_uid _owner_gid _secret_file _secret_owner
+fi
+
 # Compose interpolates UV_EXTRAS from the environment when building the
 # gateway image. Resolve it from the same config detector used by local and
 # development entrypoints so production builds include optional integrations.
@@ -374,6 +463,17 @@ if [ "$sandbox_mode" != "local" ]; then
             unset DEER_FLOW_DOCKER_SOCKET
         fi
         echo -e "${GREEN}✓ Docker socket: $docker_socket${NC}"
+        # Non-root runtime (issue #83): the DooD overlay's group_add needs the
+        # socket's owning group, otherwise the non-root gateway/worker cannot
+        # read the mounted socket.
+        if [ -z "$DEER_FLOW_DOCKER_GID" ] && [ -S "$docker_socket" ]; then
+            _socket_gid="$(stat -c %g "$docker_socket" 2>/dev/null || true)"
+            if [ -n "$_socket_gid" ]; then
+                export DEER_FLOW_DOCKER_GID="$_socket_gid"
+                echo -e "${BLUE}  Docker socket group $_socket_gid exported as DEER_FLOW_DOCKER_GID for the non-root runtime${NC}"
+            fi
+            unset _socket_gid
+        fi
         echo -e "${YELLOW}  Mounting host Docker socket into gateway and workflow-worker (DooD = host root-equivalent). See SECURITY.md.${NC}"
         COMPOSE_CMD+=(-f "$DOCKER_DIR/docker-compose.dood.yaml")
     else
