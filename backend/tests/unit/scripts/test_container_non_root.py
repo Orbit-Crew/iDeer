@@ -211,11 +211,40 @@ _PROD_ENV = {
 }
 
 
-def _merged_config(*compose_files: str, extra_env: dict[str, str] | None = None) -> dict:
+def _stage_compose_project(tmp_path: Path) -> Path:
+    """Copy the compose set into a temp checkout with the local env files it requires.
+
+    ``docker-compose.yaml`` declares ``env_file: ../.env`` and ``../frontend/.env``;
+    those files are untracked local configuration, so a clean checkout (CI included)
+    has neither and ``docker compose config`` refuses to run. Staging a throwaway
+    project keeps the merged-config assertions executable without writing into the
+    repository root.
+    """
+    root = tmp_path / "compose-project"
+    (root / "docker").mkdir(parents=True)
+    (root / "frontend").mkdir()
+    for name in (
+        "docker-compose.yaml",
+        "docker-compose.intranet.yaml",
+        "docker-compose.dood.yaml",
+        "docker-compose.cli-auth.yaml",
+    ):
+        shutil.copy2(_DOCKER_DIR / name, root / "docker" / name)
+    (root / ".env").write_text("# contract placeholder\n", encoding="utf-8")
+    (root / "frontend" / ".env").write_text("# contract placeholder\n", encoding="utf-8")
+    return root
+
+
+def _merged_config(
+    *compose_files: str,
+    extra_env: dict[str, str] | None = None,
+    project_root: Path | None = None,
+) -> dict:
     env = {**os.environ, **_PROD_ENV, **(extra_env or {})}
+    docker_dir = project_root / "docker" if project_root is not None else _DOCKER_DIR
     command = [_COMPOSE_BIN, "compose", "-p", "ideer-contract"]
     for name in compose_files:
-        command += ["-f", str(_DOCKER_DIR / name)]
+        command += ["-f", str(docker_dir / name)]
     result = subprocess.run(
         [*command, "config"],
         capture_output=True,
@@ -229,9 +258,9 @@ def _merged_config(*compose_files: str, extra_env: dict[str, str] | None = None)
 
 
 @_compose_config_skipif
-def test_compose_config_merged_prod_runs_gateway_and_worker_non_root() -> None:
+def test_compose_config_merged_prod_runs_gateway_and_worker_non_root(tmp_path: Path) -> None:
     """Merged prod compose (no overlays) starts both services as 10001:10001 with no credential mounts."""
-    doc = _merged_config("docker-compose.yaml")
+    doc = _merged_config("docker-compose.yaml", project_root=_stage_compose_project(tmp_path))
     for service in ("gateway", "workflow-worker"):
         assert doc["services"][service]["user"] == "10001:10001", f"merged prod config must run {service} as the image-default non-root identity"
         for volume in doc["services"][service]["volumes"]:
@@ -240,9 +269,14 @@ def test_compose_config_merged_prod_runs_gateway_and_worker_non_root() -> None:
 
 
 @_compose_config_skipif
-def test_compose_config_merged_dood_overlay_carries_the_socket_group() -> None:
+def test_compose_config_merged_dood_overlay_carries_the_socket_group(tmp_path: Path) -> None:
     """With the DooD overlay, gateway/workflow-worker gain the socket group and keep the non-root user."""
-    doc = _merged_config("docker-compose.yaml", "docker-compose.dood.yaml", extra_env={"DEER_FLOW_DOCKER_GID": "998"})
+    doc = _merged_config(
+        "docker-compose.yaml",
+        "docker-compose.dood.yaml",
+        extra_env={"DEER_FLOW_DOCKER_GID": "998"},
+        project_root=_stage_compose_project(tmp_path),
+    )
     for service in ("gateway", "workflow-worker"):
         service_config = doc["services"][service]
         assert service_config["user"] == "10001:10001"
@@ -250,15 +284,18 @@ def test_compose_config_merged_dood_overlay_carries_the_socket_group() -> None:
 
 
 @_compose_config_skipif
-def test_compose_config_merged_cli_auth_overlay_targets_the_non_root_home() -> None:
+def test_compose_config_merged_cli_auth_overlay_targets_the_non_root_home(tmp_path: Path) -> None:
     """With the cli-auth overlay, credentials land under /home/ideer (read-only), never /root."""
-    doc = _merged_config("docker-compose.yaml", "docker-compose.cli-auth.yaml")
+    doc = _merged_config(
+        "docker-compose.yaml",
+        "docker-compose.cli-auth.yaml",
+        project_root=_stage_compose_project(tmp_path),
+    )
     mounts = [volume for volume in doc["services"]["gateway"]["volumes"] if isinstance(volume, dict)]
     cred_targets = [volume["target"] for volume in mounts if volume["target"].endswith(("/.claude", "/.codex"))]
     assert sorted(cred_targets) == ["/home/ideer/.claude", "/home/ideer/.codex"], f"merged cli-auth config must mount credentials at the non-root home, got {cred_targets}"
 
 
-@_compose_config_skipif
 @_compose_config_skipif
 def test_compose_config_merged_intranet_resolves_the_runtime_identity(tmp_path: Path) -> None:
     """The intranet compose interpolates user from the env-file environment like deploy-intranet.sh runs it."""
