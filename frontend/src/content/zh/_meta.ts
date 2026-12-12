@@ -11,7 +11,7 @@ const meta: MetaRecord = {
     title: "DeerFlow Harness",
   },
   application: {
-    title: "DeerFlow 应用",
+    title: "iDeer 应用",
   },
   tutorials: {
     title: "教程",

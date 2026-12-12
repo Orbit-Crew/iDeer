@@ -2637,8 +2637,8 @@
     ]
   },
   "exclusions": {
-    "total_tracked_markdown": 704,
-    "excluded_count": 341,
+    "total_tracked_markdown": 705,
+    "excluded_count": 342,
     "categories": [
       {
         "id": "agent-skills-and-resources",
@@ -2757,6 +2757,14 @@
           "plans/subagent-card-runtime-metadata.md",
           "scripts/README-intranet.md",
           "workflows/README.md"
+        ]
+      },
+      {
+        "id": "deployment-runtime-seed-templates",
+        "count": 1,
+        "reason": "Runtime seed templates copied into a deployment bundle. docker/soul/SOUL.intranet.md becomes runtime/data/SOUL.md, which operators edit on site; the repository copy is deployment configuration, not engineering documentation.",
+        "path_prefixes": [
+          "docker/soul/"
         ]
       }
     ]
@@ -2953,7 +2961,7 @@
       },
       {
         "path": "docs/ARCHITECTURE.md",
-        "sha256": "ce3cdd255ef292bee6642ac055f8b678ff6b3cf82289b3285982a015dc27125f"
+        "sha256": "f2f07e46c8cc2fdb605f1e705d6f9272663b28795e45d974815d3ea1a715c03c"
       },
       {
         "path": "docs/upgrades/deerflow-main-0f7d8709/AUTHORIZATION_ACCEPTANCE_REPORT.md",

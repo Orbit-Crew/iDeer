@@ -1,14 +1,16 @@
-# DeerFlow Architecture
+# iDeer Architecture
 
-This document is the **top-level architecture overview** for DeerFlow. It explains the
-"big picture" — how the services, layers, and cross-cutting subsystems fit together — and
-points to the module-level guides that own the depth:
+This document is the **top-level architecture overview** for iDeer and the DeerFlow
+harness it vendors. It explains the "big picture" — how the services, layers, and
+cross-cutting subsystems fit together — and points to the module-level guides that own
+the depth:
 
 - Backend depth → [`backend/AGENTS.md`](../backend/AGENTS.md) and [`backend/docs/ARCHITECTURE.md`](../backend/docs/ARCHITECTURE.md)
 - Frontend depth → [`frontend/AGENTS.md`](../frontend/AGENTS.md)
 
-DeerFlow 2.0 is a ground-up rewrite of the original Deep Research framework (see
-[`README.md`](../README.md)); it shares no code with v1.
+The DeerFlow 2.0 harness is a ground-up rewrite of the original Deep Research framework
+(see [`README.md`](../README.md)); it shares no code with v1. Its package names, module
+paths, and `DEER_FLOW_*` environment variables keep the upstream spelling.
 
 ---
 

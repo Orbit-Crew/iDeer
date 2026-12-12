@@ -411,8 +411,27 @@ class TestPromptApplyPromptTemplate:
         monkeypatch.setattr(prompt_mod, "_build_acp_section", lambda **kw: "")
 
         result = prompt_mod.apply_prompt_template(app_config=config)
-        assert "DeerFlow 2.0" in result
+        assert "You are iDeer, an AI agent platform assistant." in result
+        assert "DeerFlow 2.0" not in result, "the default agent still renders the upstream product identity"
         assert "<role>" in result
+
+    def test_product_identity_is_overridable(self, monkeypatch):
+        config = SimpleNamespace(
+            sandbox=SimpleNamespace(mounts=[]),
+            skills=SimpleNamespace(container_path="/mnt/skills"),
+            skill_evolution=SimpleNamespace(enabled=False),
+            tool_search=SimpleNamespace(enabled=False),
+            memory=SimpleNamespace(enabled=False, injection_enabled=True, max_injection_tokens=2000),
+            acp_agents={},
+        )
+        monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
+        monkeypatch.setattr(prompt_mod, "get_or_new_skill_storage", lambda **kw: SimpleNamespace(load_skills=lambda enabled_only=True: []))
+        monkeypatch.setattr(prompt_mod, "get_deferred_tools_prompt_section", lambda **kw: "")
+        monkeypatch.setattr(prompt_mod, "_build_acp_section", lambda **kw: "")
+
+        result = prompt_mod.apply_prompt_template(product_identity="Acme Agent", app_config=config)
+
+        assert "You are Acme Agent, an AI agent platform assistant." in result
 
     def test_custom_agent_name(self, monkeypatch):
         config = SimpleNamespace(
@@ -429,7 +448,7 @@ class TestPromptApplyPromptTemplate:
         monkeypatch.setattr(prompt_mod, "_build_acp_section", lambda **kw: "")
 
         result = prompt_mod.apply_prompt_template(agent_name="custom-agent", soul_override="Custom soul", app_config=config)
-        assert "custom-agent" in result
+        assert "You are custom-agent, an AI agent platform assistant." in result
         assert "Custom soul" in result
 
     def test_subagent_enabled(self, monkeypatch):

@@ -667,7 +667,7 @@ def test_system_prompt_template_preserves_placeholders():
     """
     template = prompt_module.SYSTEM_PROMPT_TEMPLATE
     for ph in (
-        "{agent_name}",
+        "{role_identity}",
         "{soul}",
         "{self_update_section}",
         "{subagent_thinking}",
