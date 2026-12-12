@@ -999,6 +999,7 @@ docker load -i ideer-images-<new-version>.tar
 - Compose 文件由 `deploy-intranet.sh prepare` 从源码包解出（`source/docker/docker-compose.intranet.yaml`），需要 `env.intranet` 提供镜像名与配置路径；不要手工创建 Compose 文件或直接运行 `docker compose`。
 - 启动的常驻服务为 `nginx`、`frontend`、`gateway`、`workflow-worker`，沙箱容器按需拉起。
 - 运行配置与数据在 `runtime/` 目录，升级与重启不会覆盖。
+- 默认 agent 的身份与能力说明在 `runtime/data/SOUL.md`：首次部署从包内模板 `docker/soul/SOUL.intranet.md` 写入，已有文件不覆盖，升级保留现场修改。它决定助手如何自述身份、能力范围与内网边界，改完重启 `gateway` 生效。
 
 ### 7.4 环境变量
 
@@ -1015,6 +1016,8 @@ docker load -i ideer-images-<new-version>.tar
 | `GATEWAY_PORT` | 网关端口 | `8001` |
 | `GATEWAY_ENABLE_DOCS` | 启用 API 文档 | `false` |
 | `GATEWAY_CORS_ORIGINS` | CORS 允许源 | `*` |
+| `PORT` | nginx 统一入口在宿主机上的发布端口 | `2026` |
+| `BIND_HOST` | nginx 入口在宿主机上的绑定地址。默认只发布到回环，内网其他机器访问必须设为服务器内网 IP 或 `0.0.0.0`；缺失时部署脚本会打印提示 | `127.0.0.1`（新装内网包写入 `0.0.0.0`） |
 
 ### 7.5 配置管理
 

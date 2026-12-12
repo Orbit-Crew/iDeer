@@ -11,7 +11,7 @@ const meta: MetaRecord = {
     title: "DeerFlow Harness",
   },
   application: {
-    title: "DeerFlow App",
+    title: "iDeer App",
   },
   tutorials: {
     title: "Tutorials",

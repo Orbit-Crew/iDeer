@@ -538,9 +538,16 @@ The `task` tool waits for the subagent and returns its result directly; no polli
 </subagent_system>"""
 
 
+# Identity rendered into the <role> line when no custom agent is selected.
+# The product deploys as iDeer on an offline intranet, so the upstream
+# "DeerFlow 2.0" default and its open-source framing would make the assistant
+# misdescribe itself. Custom agents still render their own name.
+DEFAULT_PRODUCT_IDENTITY = "iDeer"
+
+
 SYSTEM_PROMPT_TEMPLATE = """
 <role>
-You are {agent_name}, an open-source super agent.
+You are {role_identity}, an AI agent platform assistant.
 </role>
 
 User input is wrapped in `--- BEGIN USER INPUT ---` / `--- END USER INPUT ---`
@@ -1081,6 +1088,7 @@ def apply_prompt_template(
     max_total_subagents: int | None = None,
     *,
     agent_name: str | None = None,
+    product_identity: str = DEFAULT_PRODUCT_IDENTITY,
     available_skills: set[str] | None = None,
     app_config: AppConfig | None = None,
     deferred_names: frozenset[str] = frozenset(),
@@ -1192,7 +1200,7 @@ def apply_prompt_template(
     # as a <system-reminder> in the first HumanMessage, keeping this prompt
     # identical across users and sessions for maximum prefix-cache reuse.
     return SYSTEM_PROMPT_TEMPLATE.format(
-        agent_name=agent_name or "DeerFlow 2.0",
+        role_identity=agent_name or product_identity,
         soul=soul_override if soul_override is not None else get_agent_soul(agent_name, user_id=user_id),
         self_update_section=_build_self_update_section(agent_name),
         skills_section=skills_section,

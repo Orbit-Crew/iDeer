@@ -145,6 +145,8 @@ def _write_source_tree(root: Path, *, include_frontend_env: bool = True) -> None
     (root / "frontend" / "placeholder.txt").write_text("frontend\n", encoding="utf-8")
     (root / "docker" / "nginx" / "nginx.conf").write_text("events {}\n", encoding="utf-8")
     (root / "docker" / "docker-compose.intranet.yaml").write_text("services: {}\n", encoding="utf-8")
+    (root / "docker" / "soul").mkdir(parents=True)
+    (root / "docker" / "soul" / "SOUL.intranet.md").write_text("# iDeer intranet soul\n", encoding="utf-8")
     (root / "config.example.yaml").write_text(
         """config_version: 10
 log_level: info
@@ -337,6 +339,86 @@ def test_prepare_seeds_valid_runtime_config_and_stable_auth_files(tmp_path: Path
     assert f"IDEER_FRONTEND_ENV_FILE={runtime_dir}/frontend.env" in env_text
     assert "BETTER_AUTH_SECRET=" in env_text
     assert "IDEER_INTERNAL_AUTH_TOKEN=" in env_text
+
+
+def test_prepare_seeds_bind_host_so_the_intranet_entry_reaches_other_hosts(tmp_path: Path):
+    """An intranet bundle exists to serve other hosts.
+
+    The intranet compose publishes nginx as `${BIND_HOST:-127.0.0.1}` — the
+    loopback default is deliberate, so a deployment that never sets BIND_HOST
+    answers on 127.0.0.1 only and the page opens on the server but nowhere
+    else on the intranet. A fresh seed therefore has to carry the value.
+    """
+
+    bundle_root = _make_bundle(tmp_path)
+
+    proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
+
+    assert proc.returncode == 0, proc.stderr
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "BIND_HOST=0.0.0.0" in env_text
+
+
+def test_prepare_warns_without_backfilling_bind_host_into_an_existing_env_file(tmp_path: Path):
+    """Upgrades must not silently widen the published entry.
+
+    Backfilling BIND_HOST=0.0.0.0 would move an existing loopback-only
+    deployment onto every host interface during an upgrade, so an operator's
+    env.intranet is only reported, never edited.
+    """
+
+    bundle_root = _make_bundle(tmp_path)
+    env_file = bundle_root / "env.intranet"
+    env_file.write_text("PORT=2026\n", encoding="utf-8")
+
+    proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
+
+    assert proc.returncode == 0, proc.stderr
+    assert "has no BIND_HOST" in proc.stderr
+    assert "BIND_HOST=" not in env_file.read_text(encoding="utf-8"), "prepare backfilled BIND_HOST and widened the published entry on upgrade"
+
+
+def test_prepare_keeps_and_does_not_warn_about_an_operator_bind_host(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    env_file = bundle_root / "env.intranet"
+    env_file.write_text("PORT=2026\nBIND_HOST=192.168.10.20\n", encoding="utf-8")
+
+    proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
+
+    assert proc.returncode == 0, proc.stderr
+    assert "has no BIND_HOST" not in proc.stderr
+    assert "BIND_HOST=192.168.10.20" in env_file.read_text(encoding="utf-8")
+
+
+def test_prepare_seeds_the_intranet_identity_soul_and_keeps_site_edits(tmp_path: Path):
+    """The lead agent reads ``{DEER_FLOW_HOME}/SOUL.md``, which in an intranet
+    deployment is ``runtime/data/SOUL.md``. Nothing seeded it, so the <soul>
+    slot stayed empty and the assistant had no brief on being iDeer offline.
+    """
+
+    bundle_root = _make_bundle(tmp_path)
+    soul = bundle_root / "runtime" / "data" / "SOUL.md"
+    env = _env_with_fake_docker(tmp_path)
+
+    first = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert first.returncode == 0, first.stderr
+    assert "iDeer" in soul.read_text(encoding="utf-8")
+
+    soul.write_text("site-edited soul\n", encoding="utf-8")
+    second = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert second.returncode == 0, second.stderr
+    assert soul.read_text(encoding="utf-8") == "site-edited soul\n", "prepare overwrote a site-edited SOUL.md"
+
+
+def test_intranet_soul_template_describes_the_product_and_its_offline_bounds():
+    soul = (REPO_ROOT / "docker" / "soul" / "SOUL.intranet.md").read_text(encoding="utf-8")
+
+    assert "iDeer" in soul
+    assert "DeerFlow" in soul, "the brief must name the upstream harness it derives from instead of claiming it as its identity"
+    assert "内网" in soul
+    assert "<available_skills>" in soul, "capability claims must defer to the run's skill list so they cannot drift"
 
 
 def test_prepare_pins_non_root_runtime_identity_into_env(tmp_path: Path):

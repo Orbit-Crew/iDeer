@@ -742,6 +742,10 @@ seed_runtime() {
     patch_officecli_mount
     seed_file "$RUNTIME_DIR/.env" "$SOURCE_DIR/.env.example"
     seed_file "$RUNTIME_DIR/frontend.env" "$SOURCE_DIR/frontend/.env.example"
+    # Default-agent identity and capability brief for this deployment. The
+    # lead agent reads {DEER_FLOW_HOME}/SOUL.md; copy-only seeding keeps a
+    # site's own edits across upgrades instead of reverting them.
+    seed_file "$RUNTIME_DIR/data/SOUL.md" "$SOURCE_DIR/docker/soul/SOUL.intranet.md"
     if [ ! -f "$RUNTIME_DIR/extensions_config.json" ]; then
         if [ -f "$SOURCE_DIR/extensions_config.example.json" ]; then
             run_cmd cp "$SOURCE_DIR/extensions_config.example.json" "$RUNTIME_DIR/extensions_config.json"
@@ -763,6 +767,11 @@ seed_runtime() {
         else
             cat > "$ENV_FILE" <<EOF
 PORT=2026
+# Published nginx entry (the deployment's entire external surface). An
+# intranet bundle exists to serve other hosts, so it must not inherit the
+# compose loopback default. Pin a concrete LAN address instead of 0.0.0.0
+# when the host also carries an interface that must stay unreachable.
+BIND_HOST=0.0.0.0
 IDEER_REPO_ROOT=$SOURCE_DIR
 IDEER_HOME=$RUNTIME_DIR/data
 IDEER_CONFIG_PATH=$RUNTIME_DIR/config.yaml
@@ -781,6 +790,13 @@ NGINX_IMAGE=nginx:alpine
 IDEER_NETWORK_MODE=offline
 EOF
         fi
+    fi
+
+    # Existing deployments keep their operator-edited env file: an upgrade must
+    # not widen the published entry from loopback to every interface behind the
+    # operator's back, so a missing BIND_HOST is reported, never backfilled.
+    if [ -f "$ENV_FILE" ] && ! grep -q '^BIND_HOST=' "$ENV_FILE"; then
+        warn "$ENV_FILE has no BIND_HOST: nginx publishes on 127.0.0.1 only, so other hosts cannot reach the entry. Append BIND_HOST=<lan-ip> (or BIND_HOST=0.0.0.0) and rerun this command to serve the intranet."
     fi
 
     append_env_if_missing "BETTER_AUTH_SECRET" "$BETTER_AUTH_SECRET_VALUE"

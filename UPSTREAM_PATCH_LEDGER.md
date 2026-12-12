@@ -758,6 +758,34 @@
 - **移除条件**: 上游（langchain 社区或 DeerFlow）提供 Dify 应用级 chat model
   适配器时，迁移 config `use:` 指向并删除此补丁。
 
+### PATCH-046: lead agent 产品身份行（iDeer）
+
+- **文件**: `backend/packages/harness/deerflow/agents/lead_agent/prompt.py`
+- **修改**: `<role>` 行的产品身份与 `agent_name` 解耦：模板占位符 `{agent_name}`
+  改为 `{role_identity}`，句式 `an open-source super agent` 改为
+  `an AI agent platform assistant`；新增仅作用于该行的关键字参数
+  `product_identity`（默认 `DEFAULT_PRODUCT_IDENTITY = "iDeer"`），渲染时取
+  `agent_name or product_identity`。`agent_name` 仍驱动 SOUL 查找、
+  `_build_self_update_section` 与 memory 作用域，自定义 agent 继续渲染自己的名字。
+- **原因**: 默认工作台对话不携带 `agent_name`，系统提示词因此把助手固定介绍为
+  "DeerFlow 2.0, an open-source super agent"。本产品以 iDeer 名称离线部署在内网，
+  该身份与部署事实不符，且"open-source"措辞会诱导模型描述并不存在的公网检索、
+  社区与在线服务能力。
+- **上游替代方案**: 上游没有产品身份配置项。只用 SOUL.md 补充身份无法覆盖
+  `<role>` 行（两处冲突时角色行更权威，模型表现不稳定）；把默认对话改为绑定
+  同名自定义 agent 会改变产品入口与 run 语义。故保留最小补丁：只新增一个带
+  默认值的参数，不改 `agent_name` 的任何既有语义。
+- **测试**: `cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest
+  tests/unit/gateway/test_lead_agent_edge_cases.py tests/unit/gateway/test_lead_agent_prompt.py
+  tests/unit/gateway/test_lead_agent_prompt_additional_edge_cases.py -q`（100 passed，含
+  新加的身份行断言与 `product_identity` 覆盖用例）；
+  `make test`（backend-standard）2026-12-12 跑 27248 passed / 237 skipped，仅有的两条
+  环境性 flake（feishu 事件循环时序、lark-broker 本机代理对回环连接返回 502）与补丁
+  文件无关——两者都不在本补丁修改的 `prompt.py` 上。
+- **Owner**: agents 域维护者
+- **移除条件**: 上游为系统提示词提供产品身份配置项，或把 `<role>` 默认值改为
+  可配置身份时，迁移到该配置并删除此补丁。
+
 ## Enforcement
 
 每次收敛提交前重跑对照命令并更新本台账；存在未登记差异即门禁失败。
@@ -808,13 +836,13 @@ workflow explicitly installs ripgrep and does not declare Nginx.
 {
   "schema_version": 1,
   "upstream_baseline": "345f08be00c8a9495079b732a39b46aa9af1584e",
-  "file_budget": 84,
+  "file_budget": 85,
   "budget_basis": {
-    "code_files": 50,
+    "code_files": 51,
     "document_files": 34,
     "previous_code_files": 49,
     "previous_document_files": 34,
-    "amendment": "Issue #91 registers PATCH-042 (13 harness AGENTS.md guidance files whose test-path references were repointed to the layered layout by the #85 reference sweep, 222925341; the mirrored CLAUDE.md files stay on PATCH-035) and PATCH-043 (skills/slash.py and subagents/acceptance_checks.py comment/docstring path repoints from the same sweep, no executable semantic change): 46+2 code files = 48, 21+13 documents = 34, total 67->82. The sweep missed both registrations and the document-policy fingerprint refresh, which kept every develop PR red (#88/#90 failure set); see the 2026-10-16 inspection row for issue 91. Re-anchor (2026-10-17, PR #86): the branch merged develop at 16a84139d, so previous_code_files/previous_document_files re-anchor to that base's allocation 48/34 — no reallocation against the re-anchored base; the #91 amendment above remains the originating record for the 67->82 growth. Issue #176 registers PATCH-044 for persistence/scheduled_tasks/sql.py: the existing owner-scoped lookup now includes historical execution threads. Against develop 00105be2e the allocation grows from 48/34 to 49/34, total 82 to 83; previous allocation remains 48/34. This candidate registers PATCH-045 for models/dify_app_provider.py (new Dify-style app service API chat model adapter, mounted via the factory `use:` reflection seam with no core runtime change). Against develop b3366ee3c the allocation grows from 49/34 to 50/34, total 83 to 84; previous allocation remains 49/34."
+    "amendment": "Issue #91 registers PATCH-042 (13 harness AGENTS.md guidance files whose test-path references were repointed to the layered layout by the #85 reference sweep, 222925341; the mirrored CLAUDE.md files stay on PATCH-035) and PATCH-043 (skills/slash.py and subagents/acceptance_checks.py comment/docstring path repoints from the same sweep, no executable semantic change): 46+2 code files = 48, 21+13 documents = 34, total 67->82. The sweep missed both registrations and the document-policy fingerprint refresh, which kept every develop PR red (#88/#90 failure set); see the 2026-10-16 inspection row for issue 91. Re-anchor (2026-10-17, PR #86): the branch merged develop at 16a84139d, so previous_code_files/previous_document_files re-anchor to that base's allocation 48/34 — no reallocation against the re-anchored base; the #91 amendment above remains the originating record for the 67->82 growth. Issue #176 registers PATCH-044 for persistence/scheduled_tasks/sql.py: the existing owner-scoped lookup now includes historical execution threads. Against develop 00105be2e the allocation grows from 48/34 to 49/34, total 82 to 83; previous allocation remains 48/34. This candidate registers PATCH-045 for models/dify_app_provider.py (new Dify-style app service API chat model adapter, mounted via the factory `use:` reflection seam with no core runtime change). Against develop b3366ee3c the allocation grows from 49/34 to 50/34, total 83 to 84; previous allocation remains 49/34. This candidate registers PATCH-046 for agents/lead_agent/prompt.py: the <role> line's product identity becomes a keyword parameter defaulting to iDeer while agent_name keeps its SOUL/self-update/memory semantics. The allocation grows from 50/34 to 51/34, total 84 to 85; previous allocation remains 49/34."
   },
   "patches": [
     {
@@ -1278,6 +1306,18 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run pytest tests/unit/models/test_dify_app_provider.py -q && bash scripts/run-test-lane.sh backend-standard",
         "result": "18 provider tests pass; backend-standard lane green: 27226 passed, 237 skipped (TEST_LANE_DURATION 1271s, status=0, 2026-11-25); ruff check and format pass"
+      }
+    },
+    {
+      "id": "PATCH-046",
+      "paths": [
+        "backend/packages/harness/deerflow/agents/lead_agent/prompt.py"
+      ],
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/gateway/test_lead_agent_edge_cases.py tests/unit/gateway/test_lead_agent_prompt.py tests/unit/gateway/test_lead_agent_prompt_additional_edge_cases.py -q && make test",
+        "result": "100 lead-agent prompt tests pass (identity role line, product_identity override, placeholder preservation). backend-standard lane 2026-12-12: 27248 passed, 237 skipped; the two environment-dependent flakes (feishu event-loop timing; lark-broker proxy returning 502 on the loopback connection) touch no file this patch modifies."
       }
     }
   ]
