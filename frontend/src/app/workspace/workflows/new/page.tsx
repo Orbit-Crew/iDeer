@@ -37,7 +37,7 @@ nodes:
     action:
       # kind: "agent" 使用 AI agent；"tool" 直接调用工具
       kind: agent
-      name: code-dev
+      name: mattpocock-skills
       params:
         # prompt 支持 {{inputs.*}} / {{state.*}} 引用
         prompt: "请处理以下任务：{{inputs.topic}}"

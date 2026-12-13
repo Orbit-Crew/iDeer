@@ -2,7 +2,8 @@
 export const RESOURCE_SUMMARIES: Record<string, string> = {
   // Agents
   abaqus: "从建模、材料、网格到结果导出，协助完成可追溯的 Abaqus 仿真任务。",
-  "code-dev": "把需求拆成可执行的开发任务，协助编码、调试、评审、测试和交付。",
+  "mattpocock-skills":
+    "调用 Matt Pocock 软件研发技能集，覆盖方案质询、规格规划、编码实现、代码评审与会话复盘。",
   "creative-play":
     "当你还没有明确方案时，通过发散、质询和压缩表达帮你找到可行方向。",
   "data-analysis":
@@ -105,6 +106,8 @@ export const RESOURCE_SUMMARIES: Record<string, string> = {
   "humanizer-zh": "降低中文文本的机器腔，保留原意、事实和结构，使表达更自然。",
   "image-generation": "根据文字或参考图生成、修改和变体化图片素材。",
   implement: "把已经确认的方案拆成改动、测试和验收步骤并实际落地。",
+  "implement-spec":
+    "一次性实现整份规格：按任务图并行完成各票据，汇入集成分支并以代码评审收尾。",
   "improve-codebase-architecture":
     "发现代码库中可加深的模块边界，提出更易测试和导航的架构改进。",
   "newsletter-generation":
@@ -113,11 +116,12 @@ export const RESOURCE_SUMMARIES: Record<string, string> = {
   "podcast-generation":
     "把主题和资料转成播客脚本、角色分工、音频提示和生成流程。",
   "ppt-generation": "根据目标和素材生成演示文稿结构、页面内容和视觉建议。",
+  pr: "撰写 PR 描述：最小可视化摘要、前后运行证据和合并风险判定。",
   "proactive-agent": "帮助设计会主动提醒、记录上下文并持续推进任务的 AI 伙伴。",
   prototype: "快速制作一次性原型，用来验证状态模型、交互逻辑或界面方向。",
   research: "针对问题查阅高可信一手资料，形成带来源的研究结论并记录到仓库。",
-  "resolving-merge-conflicts":
-    "分析并解决正在进行的 Git merge 或 rebase 冲突，保留双方有效改动。",
+  retro:
+    "复盘编码会话，针对导航、自动检查、编码标准和工具等环境要素提出改进建议。",
   "setup-matt-pocock-skills":
     "检查并接入预装的 Matt Pocock 技能集合，不重复安装或修改主机环境。",
   "skill-creator":

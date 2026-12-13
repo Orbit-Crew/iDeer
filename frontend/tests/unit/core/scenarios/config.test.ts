@@ -96,7 +96,7 @@ describe("SCENARIOS config", () => {
       );
       const declaredSkills = new Set(agentSkills(pill.agentSlug));
 
-      if (pill.agentSlug === "code-dev") {
+      if (pill.agentSlug === "mattpocock-skills") {
         expect(declaredSkills).toEqual(
           new Set([
             "ask-matt",
@@ -109,10 +109,12 @@ describe("SCENARIOS config", () => {
             "grilling",
             "handoff",
             "implement",
+            "implement-spec",
             "improve-codebase-architecture",
+            "pr",
             "prototype",
             "research",
-            "resolving-merge-conflicts",
+            "retro",
             "setup-matt-pocock-skills",
             "tdd",
             "teach",
@@ -124,7 +126,6 @@ describe("SCENARIOS config", () => {
             "wayfinder",
             "wizard",
             "writing-for-agents",
-            "srs-writing",
           ]),
         );
         expect(
@@ -172,7 +173,9 @@ describe("getChipsByPill", () => {
 
   it("exposes the approved code-development task labels", () => {
     expect(
-      getChipsByPill("professional", "code-dev").map((chip) => chip.label),
+      getChipsByPill("professional", "mattpocock-skills").map(
+        (chip) => chip.label,
+      ),
     ).toEqual([
       "方案质询",
       "需求规格化",

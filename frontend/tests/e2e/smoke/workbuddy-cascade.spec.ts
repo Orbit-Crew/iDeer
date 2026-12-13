@@ -614,7 +614,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     mockLangGraphAPI(page, {
       agents: [
         {
-          name: "code-dev",
+          name: "mattpocock-skills",
           description: "Professional coding agent",
           skills: ["implement"],
         },
@@ -629,7 +629,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
         },
       ],
     });
-    await page.goto("/workspace/chats/new?agent=code-dev");
+    await page.goto("/workspace/chats/new?agent=mattpocock-skills");
     await expect(page.getByTestId("task-chip-bar")).toBeVisible();
     await page.getByRole("tab", { name: /按规格实现/ }).click();
 
@@ -640,7 +640,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
       .poll(() => submittedContext)
       .toMatchObject({
         scenario_id: "professional",
-        agent_name: "code-dev",
+        agent_name: "mattpocock-skills",
         skill_name: "implement",
         task_id: "spec-implementation",
       });

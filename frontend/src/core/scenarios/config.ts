@@ -263,7 +263,7 @@ export const SCENARIOS: ScenarioTab[] = [
     icon: "ShieldCheck",
     agentPills: [
       {
-        agentSlug: "code-dev",
+        agentSlug: "mattpocock-skills",
         label: "代码开发",
         chips: [
           {

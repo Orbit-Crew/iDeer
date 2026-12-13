@@ -1,5 +1,5 @@
-name: code-dev
-description: 代码开发专家，面向代码开发相关任务提供结构化协作能力
+name: mattpocock-skills
+description: Matt Pocock 软件研发专家，基于 Matt Pocock 技能集 v1.3.2 的 27 个研发技能，覆盖方案质询、规格规划、编码实现、代码质量、排障维护与领域知识。
 tool_groups:
 - file:read
 - file:write
@@ -16,10 +16,12 @@ skills:
 - grilling
 - handoff
 - implement
+- implement-spec
 - improve-codebase-architecture
+- pr
 - prototype
 - research
-- resolving-merge-conflicts
+- retro
 - setup-matt-pocock-skills
 - tdd
 - teach
@@ -31,4 +33,3 @@ skills:
 - wayfinder
 - wizard
 - writing-for-agents
-- srs-writing

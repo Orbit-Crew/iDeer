@@ -394,14 +394,6 @@
       "source": "resources/skills/research"
     },
     {
-      "id": "7449709e-2aba-5f63-aba0-82c4481185aa",
-      "type": "skill",
-      "slug": "resolving-merge-conflicts",
-      "display_name": "解决合并冲突",
-      "visibility": "public",
-      "source": "resources/skills/resolving-merge-conflicts"
-    },
-    {
       "id": "9d4f97f0-9279-53c8-b77e-e00988d7b92c",
       "type": "skill",
       "slug": "setup-matt-pocock-skills",
@@ -562,12 +554,12 @@
       "source": "resources/agents/skill-workshop"
     },
     {
-      "id": "4f6814a6-cd6c-58e4-a3f4-b8a6753981a5",
+      "id": "5aa56425-01b6-49aa-abb3-0d057c52157e",
       "type": "agent",
-      "slug": "code-dev",
-      "display_name": "代码开发专家",
+      "slug": "mattpocock-skills",
+      "display_name": "Matt软件研发专家",
       "visibility": "public",
-      "source": "resources/agents/code-dev"
+      "source": "resources/agents/mattpocock-skills"
     },
     {
       "id": "24534a1b-e77f-5c6f-909c-e1ec7139598a",
@@ -600,6 +592,30 @@
       "display_name": "AI 代码评审（委托模式）",
       "visibility": "public",
       "source": "resources/skills/open-code-review-delegate"
+    },
+    {
+      "id": "f35fc38e-4b9d-4483-9426-e0da28772d63",
+      "type": "skill",
+      "slug": "implement-spec",
+      "display_name": "规格整体实现",
+      "visibility": "public",
+      "source": "resources/skills/implement-spec"
+    },
+    {
+      "id": "f7ec33d2-220f-4b40-a19d-d4163b0daff7",
+      "type": "skill",
+      "slug": "pr",
+      "display_name": "PR 描述撰写",
+      "visibility": "public",
+      "source": "resources/skills/pr"
+    },
+    {
+      "id": "a31a21ca-d2a2-43d1-b454-94de9fa25836",
+      "type": "skill",
+      "slug": "retro",
+      "display_name": "会话复盘改进",
+      "visibility": "public",
+      "source": "resources/skills/retro"
     },
     {
       "id": "fc50c28d-a9d9-5672-8117-b4f5d684ec66",

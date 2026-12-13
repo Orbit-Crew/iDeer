@@ -649,11 +649,11 @@ describe("ChatPage", () => {
       </QueryClientProvider>,
     );
     act(() => {
-      mockLastScenarioCascadeProps.current.onTogglePill("code-dev");
+      mockLastScenarioCascadeProps.current.onTogglePill("mattpocock-skills");
     });
 
     expect(mockLastInputBoxProps.current.selectedTags).toEqual([
-      { id: "agent:code-dev", label: "代码开发" },
+      { id: "agent:mattpocock-skills", label: "代码开发" },
     ]);
   });
 

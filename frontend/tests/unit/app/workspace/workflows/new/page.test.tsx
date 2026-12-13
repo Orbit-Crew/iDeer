@@ -210,7 +210,9 @@ describe("NewWorkflowPage", () => {
     render(<NewWorkflowPage />);
     const editor = screen.getByTestId("code-editor");
     expect((editor as HTMLInputElement).value).toContain("name: my-workflow");
-    expect((editor as HTMLInputElement).value).toContain("name: code-dev");
+    expect((editor as HTMLInputElement).value).toContain(
+      "name: mattpocock-skills",
+    );
     expect((editor as HTMLInputElement).value).toContain("nodes:");
   });
 

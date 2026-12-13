@@ -44,9 +44,11 @@ grill-with-docs              # 方案质询
 grilling                     # 方案质询流程
 handoff                      # 会话交接
 implement                    # 按规格实现
+implement-spec               # 整份规格一次实现（mattpocock，纯 LLM）
+pr                           # PR 描述撰写（mattpocock，纯 LLM）
 prototype                    # 原型验证
 research                     # 技术研究
-resolving-merge-conflicts   # 解决合并冲突
+retro                        # 会话复盘改进（mattpocock，纯 LLM）
 setup-matt-pocock-skills    # Matt Skills 配置说明
 teach                        # 技术教学
 to-questionnaire             # 生成决策问卷
