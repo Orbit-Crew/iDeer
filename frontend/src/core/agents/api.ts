@@ -29,6 +29,9 @@ type Resource = {
   system_owned?: boolean;
   can_modify?: boolean;
   is_favorited?: boolean;
+  model?: string | null;
+  tool_groups?: string[] | null;
+  skills?: string[] | null;
 };
 function fromResource(resource: Resource, content?: unknown): Agent {
   const payload =
@@ -49,9 +52,14 @@ function fromResource(resource: Resource, content?: unknown): Agent {
       resource.description ??
       resource.display_name,
     display_name: resource.display_name,
-    model: (config.model as string) ?? null,
-    tool_groups: (config.tool_groups as string[]) ?? null,
-    skills: (config.skills as string[]) ?? null,
+    model:
+      (config.model as string | null | undefined) ?? resource.model ?? null,
+    tool_groups:
+      (config.tool_groups as string[] | null | undefined) ??
+      resource.tool_groups ??
+      null,
+    skills:
+      (config.skills as string[] | null | undefined) ?? resource.skills ?? null,
     allowed_subagents: (config.allowed_subagents as string[]) ?? null,
     model_settings: (config.model_settings as Agent["model_settings"]) ?? null,
     thinking_enabled: (config.thinking_enabled as boolean) ?? null,

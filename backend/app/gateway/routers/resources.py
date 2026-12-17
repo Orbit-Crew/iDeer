@@ -552,6 +552,35 @@ def _required_canonical_resume_roles(
     return {role for node in definition.get("nodes", []) if isinstance(node, dict) and node.get("id") == interrupt_node for role in node.get("roles", []) if isinstance(role, str)}
 
 
+def _agent_summary(resource: Resource, storage: ResourceStorage) -> dict[str, Any]:
+    """Small published-config summary for agent list rows.
+
+    The list payload intentionally carries no full config or soul, so cards need
+    these fields to render badges without fetching each agent's published detail.
+    Missing or malformed published configs degrade to null values.
+    """
+    summary: dict[str, Any] = {"model": None, "tool_groups": None, "skills": None}
+    if resource.type != "agent" or not resource.latest_version:
+        return summary
+    source = storage.resources_root / f"agents/{resource.id}/versions/{resource.latest_version}/config.yaml"
+    if not source.is_file():
+        return summary
+    try:
+        config = yaml.safe_load(source.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return summary
+    if not isinstance(config, dict):
+        return summary
+    model = config.get("model")
+    if isinstance(model, str):
+        summary["model"] = model
+    for key in ("tool_groups", "skills"):
+        value = config.get(key)
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            summary[key] = value
+    return summary
+
+
 @router.get("")
 @translate_resource_errors
 async def list_resources(
@@ -570,6 +599,7 @@ async def list_resources(
         favorites = await _favorite_ids(session, str(current_user.id), [item.id for item in page.items])
         storage = ResourceStorage(get_paths().base_dir)
         descriptions = await asyncio.to_thread(lambda: {item.id: _skill_description(item, storage) for item in page.items})
+        agent_summaries = await asyncio.to_thread(lambda: {item.id: _agent_summary(item, storage) for item in page.items if item.type == "agent"})
         knowledge_ids = [item.id for item in page.items if item.type == "knowledge_base"]
         knowledge_status: dict[str, dict[str, Any]] = {}
         if knowledge_ids:
@@ -600,6 +630,7 @@ async def list_resources(
                         is_favorited=item.id in favorites,
                     ),
                     "description": descriptions.get(item.id),
+                    **agent_summaries.get(item.id, {}),
                     **knowledge_status.get(item.id, {}),
                 }
                 for item in page.items

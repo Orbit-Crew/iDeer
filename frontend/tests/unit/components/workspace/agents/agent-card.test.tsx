@@ -28,13 +28,13 @@ vi.mock("sonner", () => ({
 const mockMutateAsync = vi.fn();
 const mockToggleMutateAsync = vi.fn();
 let mockDeletePending = false;
-let mockPublishedAgent: Agent | null = null;
+const mockUseAgent = vi.fn((_name?: string | null) => ({
+  agent: null,
+  isLoading: false,
+  error: null,
+}));
 vi.mock("@/core/agents", () => ({
-  useAgent: () => ({
-    agent: mockPublishedAgent,
-    isLoading: false,
-    error: null,
-  }),
+  useAgent: (name: string | null | undefined) => mockUseAgent(name),
   useDeleteAgent: () => ({
     mutateAsync: mockMutateAsync,
     get isPending() {
@@ -128,7 +128,6 @@ let AgentCard: (props: { agent: Agent }) => React.JSX.Element;
 beforeEach(async () => {
   vi.clearAllMocks();
   mockDeletePending = false;
-  mockPublishedAgent = null;
   mockSkillsCatalog = [
     { resource_id: "skill-summarize", slug: "summarize", name: "summarize" },
     { resource_id: "skill-translate", slug: "translate", name: "translate" },
@@ -267,20 +266,12 @@ describe("AgentCard", () => {
     expect(screen.getByText("translate")).toBeInTheDocument();
   });
 
-  test("hydrates badges from published detail while retaining list metadata", () => {
-    mockPublishedAgent = makeAgent({
-      name: "published-name",
-      resource_id: "11111111-1111-1111-1111-111111111111",
-      display_name: "Listed name",
-      read_only: true,
-      tool_groups: ["web"],
-      skills: ["data-analysis"],
-    });
+  test("renders badges from list summary without fetching published detail", () => {
     const listAgent = makeAgent({
       resource_id: "11111111-1111-1111-1111-111111111111",
       display_name: "Listed name",
-      tool_groups: null,
-      skills: null,
+      tool_groups: ["web"],
+      skills: ["data-analysis"],
       read_only: true,
     });
 
@@ -293,36 +284,29 @@ describe("AgentCard", () => {
       "/workspace/agents/11111111-1111-1111-1111-111111111111",
     );
     expect(screen.getByText("Template")).toBeInTheDocument();
-    expect(screen.queryByText("published-name")).not.toBeInTheDocument();
+    expect(mockUseAgent).not.toHaveBeenCalled();
   });
 
   test("resolves bundled skill UUIDs to skill names and hides unknown references", () => {
-    mockPublishedAgent = makeAgent({
-      name: "fault-zeroing",
-      resource_id: "56e2423d-37c3-52cb-a05f-d32677e6abcb",
-      tool_groups: [
-        "file:read",
-        "file:write",
-        "document",
-        "web",
-        "fault-zeroing",
-        "code",
-        "telemetry",
-        "unregistered-group",
-      ],
-      skills: [
-        "f258c030-0aa2-5ca4-9072-c28fa9fdadbd",
-        "missing-skill-resource-id",
-      ],
-    });
-
     render(
       <AgentCard
         agent={makeAgent({
           name: "fault-zeroing",
           resource_id: "56e2423d-37c3-52cb-a05f-d32677e6abcb",
-          tool_groups: null,
-          skills: null,
+          tool_groups: [
+            "file:read",
+            "file:write",
+            "document",
+            "web",
+            "fault-zeroing",
+            "code",
+            "telemetry",
+            "unregistered-group",
+          ],
+          skills: [
+            "f258c030-0aa2-5ca4-9072-c28fa9fdadbd",
+            "missing-skill-resource-id",
+          ],
           read_only: true,
         })}
       />,

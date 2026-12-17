@@ -31,11 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  useAgent,
-  useDeleteAgent,
-  useToggleAgentFavorite,
-} from "@/core/agents";
+import { useDeleteAgent, useToggleAgentFavorite } from "@/core/agents";
 import type { Agent } from "@/core/agents";
 import { exportAgent } from "@/core/agents/api";
 import { resolveAgentBadges } from "@/core/agents/badges";
@@ -58,13 +54,9 @@ export function AgentCard({ agent }: AgentCardProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const resourceIdentity = agent.resource_id ?? agent.name;
   const chatIdentity = agent.slug ?? agent.name;
-  const { agent: publishedAgent } = useAgent(
-    agent.resource_id ?? agent.slug ?? agent.name,
-  );
   const { skills: skillCatalog } = useSkills();
-  const badgeAgent = publishedAgent ?? agent;
   const badges = resolveAgentBadges(
-    badgeAgent,
+    agent,
     skillCatalog,
     t.agents.toolGroupLabels,
   );

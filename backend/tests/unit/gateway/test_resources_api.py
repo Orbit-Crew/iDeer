@@ -134,6 +134,92 @@ def test_agent_description_uses_config_then_soul(tmp_path: Path) -> None:
     assert resources._skill_description(agent, storage) == "Config summary"
 
 
+@pytest.mark.asyncio
+async def test_list_resources_includes_agent_summary_and_degrades_corrupt_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'list-summary.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    base_dir = tmp_path / "runtime"
+    storage = ResourceStorage(base_dir)
+    ok_source = storage.resources_root / "agents/agent-summary-ok/versions/1"
+    ok_source.mkdir(parents=True)
+    (ok_source / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "name": "mainline-dev",
+                "description": "Mainline expert",
+                "model": "gpt-4",
+                "tool_groups": ["file:read", "bash"],
+                "skills": ["grill-with-docs", "tdd"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_source = storage.resources_root / "agents/agent-summary-bad/versions/1"
+    bad_source.mkdir(parents=True)
+    (bad_source / "config.yaml").write_text("not: yaml: [", encoding="utf-8")
+
+    async with factory() as session:
+        session.add(
+            UserModel(
+                id="owner",
+                username="owner@test.com",
+                role=UserRole.USER,
+                disabled=False,
+            )
+        )
+        for agent_id, slug in (
+            ("agent-summary-ok", "mainline-dev"),
+            ("agent-summary-bad", "broken-dev"),
+        ):
+            session.add(
+                Resource(
+                    id=agent_id,
+                    type="agent",
+                    slug=slug,
+                    display_name=slug,
+                    owner_id="owner",
+                    visibility="private",
+                    lifecycle_status="active",
+                    latest_version=1,
+                    draft_revision=0,
+                    storage_kind="filesystem",
+                    storage_key=f"agents/{agent_id}",
+                    system_owned=False,
+                    authz_revision=1,
+                )
+            )
+        await session.commit()
+
+    monkeypatch.setattr(resources, "_factory", lambda: factory)
+    monkeypatch.setattr(resources, "get_paths", lambda: SimpleNamespace(base_dir=base_dir))
+
+    payload = await resources.list_resources(
+        resource_type="agent",
+        offset=0,
+        limit=50,
+        current_user=UserModel(
+            id="owner",
+            username="owner@test.com",
+            role=UserRole.USER,
+            disabled=False,
+        ),
+    )
+
+    by_slug = {item["slug"]: item for item in payload["items"]}
+    assert by_slug["mainline-dev"]["model"] == "gpt-4"
+    assert by_slug["mainline-dev"]["tool_groups"] == ["file:read", "bash"]
+    assert by_slug["mainline-dev"]["skills"] == ["grill-with-docs", "tdd"]
+    assert by_slug["broken-dev"]["model"] is None
+    assert by_slug["broken-dev"]["tool_groups"] is None
+    assert by_slug["broken-dev"]["skills"] is None
+    await engine.dispose()
+
+
 def test_actor_mapping_separates_read_use_write_and_admin_governance() -> None:
     viewer = resources._resource_actor(_user(UserRole.VIEWER))
     user = resources._resource_actor(_user(UserRole.USER))

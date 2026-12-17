@@ -87,6 +87,43 @@ describe("listAgents", () => {
     ]);
   });
 
+  test("maps published agent summary fields from the resource list response", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          items: [
+            {
+              id: "11111111-1111-1111-1111-111111111111",
+              type: "agent",
+              slug: "mainline-dev",
+              display_name: "Mainline Dev",
+              owner_id: "owner",
+              visibility: "public",
+              scope_department_id: null,
+              latest_version: 1,
+              draft_revision: 0,
+              can_modify: false,
+              model: "gpt-4",
+              tool_groups: ["file:read", "bash"],
+              skills: ["grill-with-docs", "tdd"],
+            },
+          ],
+          total: 1,
+        }),
+    });
+
+    const result = await listAgents();
+
+    expect(result[0]).toEqual(
+      expect.objectContaining({
+        model: "gpt-4",
+        tool_groups: ["file:read", "bash"],
+        skills: ["grill-with-docs", "tdd"],
+      }),
+    );
+  });
+
   test("loads every canonical Agent page", async () => {
     const first = {
       id: "11111111-1111-1111-1111-111111111111",
