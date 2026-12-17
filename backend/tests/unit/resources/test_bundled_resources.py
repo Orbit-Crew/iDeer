@@ -87,7 +87,7 @@ def test_repository_bundled_manifest_has_unique_stable_ids_and_existing_sources(
     manifest = load_bundled_manifest(REPO_ROOT / "bundled-resources.json")
 
     assert manifest.schema_version == 1
-    assert len(manifest.resources) == 78
+    assert len(manifest.resources) == 79
     assert len({item.id for item in manifest.resources}) == len(manifest.resources)
     assert len({(item.type, item.slug) for item in manifest.resources}) == len(manifest.resources)
     assert {(item.type, item.slug): item.id for item in manifest.resources}[("workflow", "fault-zeroing")] == "018ce2c1-4d43-5db4-b4e3-d8d40624260d"
@@ -109,6 +109,29 @@ def test_repository_bundled_skills_have_chinese_summaries() -> None:
             missing.append(item.slug)
 
     assert missing == []
+
+
+def test_repository_agents_declare_only_seeded_skills() -> None:
+    """An agent's declared skill closure must be installable from the bundle.
+
+    A skill named in an agent config but never seeded as a bundled Skill leaves the
+    deployed agent silently missing that step of its declared flow.
+    """
+
+    manifest = load_bundled_manifest(REPO_ROOT / "bundled-resources.json")
+    seeded_skills = {item.slug for item in manifest.resources if item.type == "skill"}
+
+    violations = []
+    for item in manifest.resources:
+        if item.type != "agent":
+            continue
+        config_path = REPO_ROOT / item.source / "config.yaml"
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        missing = sorted(skill for skill in (config.get("skills") or []) if skill not in seeded_skills)
+        if missing:
+            violations.append(f"{item.slug}: {missing}")
+
+    assert violations == []
 
 
 @pytest.mark.asyncio

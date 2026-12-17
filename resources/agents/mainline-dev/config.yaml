@@ -1,0 +1,18 @@
+name: mainline-dev
+description: 研发主线专家，固定走 Matt Pocock 主工作流：仓库配置 → 方案质询 → 需求规格 → 任务拆分 → TDD 实现 → 双轴代码评审。闭包仅含主链及其被调用的最小依赖，不含技能选型、排障、架构改进与缺陷审计。
+tool_groups:
+- file:read
+- file:write
+- document
+- bash
+skills:
+- setup-matt-pocock-skills
+- grill-with-docs
+- grilling
+- domain-modeling
+- to-spec
+- to-tickets
+- implement
+- tdd
+- codebase-design
+- code-review

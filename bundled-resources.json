@@ -562,6 +562,14 @@
       "source": "resources/agents/mattpocock-skills"
     },
     {
+      "id": "304b14b5-5423-4b96-a86d-eece610b3d9e",
+      "type": "agent",
+      "slug": "mainline-dev",
+      "display_name": "研发主线专家",
+      "visibility": "public",
+      "source": "resources/agents/mainline-dev"
+    },
+    {
       "id": "24534a1b-e77f-5c6f-909c-e1ec7139598a",
       "type": "agent",
       "slug": "abaqus",

@@ -4,6 +4,8 @@ export const RESOURCE_SUMMARIES: Record<string, string> = {
   abaqus: "从建模、材料、网格到结果导出，协助完成可追溯的 Abaqus 仿真任务。",
   "mattpocock-skills":
     "调用 Matt Pocock 软件研发技能集，覆盖方案质询、规格规划、编码实现、代码评审与会话复盘。",
+  "mainline-dev":
+    "固定走方案质询、需求规格、任务拆分、TDD 实现到双轴评审的一条研发主线。",
   "creative-play":
     "当你还没有明确方案时，通过发散、质询和压缩表达帮你找到可行方向。",
   "data-analysis":
