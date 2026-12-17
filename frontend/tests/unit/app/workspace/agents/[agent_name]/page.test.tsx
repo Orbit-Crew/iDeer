@@ -51,6 +51,19 @@ vi.mock("@/core/i18n/hooks", () => ({
         model: "Model",
         defaultModel: "Default model",
         toolGroups: "Tool groups",
+        toolGroupLabels: {
+          "file:read": "File reading",
+          "file:write": "File writing",
+          bash: "Shell",
+          web: "Web",
+          browser: "Browser",
+          knowledge: "Knowledge base",
+          document: "Documents",
+          code: "Code evidence",
+          telemetry: "Telemetry",
+          "fault-zeroing": "Fault analysis",
+          enterprise: "Enterprise",
+        },
         skills: "Skills",
         source: "Source definition",
         notSpecified: "Not specified",
@@ -138,5 +151,52 @@ describe("AgentDetailPage unified resource detail", () => {
     render(<AgentDetailPage />);
     await userEvent.click(screen.getByRole("button", { name: "Export" }));
     expect(mocks.exportAgent).toHaveBeenCalledWith("agent-1");
+  });
+
+  test("renders tool groups with localized labels and hides unresolved references", () => {
+    mocks.useAgent.mockReturnValue({
+      agent: {
+        ...agent,
+        tool_groups: [
+          "file:read",
+          "fault-zeroing",
+          "unregistered-group",
+          "file:read",
+        ],
+        skills: ["code-review", "missing-skill-resource-id"],
+      },
+      isLoading: false,
+      error: null,
+    });
+    render(<AgentDetailPage />);
+    expect(
+      screen.getByText("File reading, Fault analysis"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("file:read")).not.toBeInTheDocument();
+    expect(screen.queryByText("unregistered-group")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("missing-skill-resource-id"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("代码变更评审")).toBeInTheDocument();
+  });
+
+  test("falls back to not specified when no tool group or skill resolves", () => {
+    mocks.useAgent.mockReturnValue({
+      agent: {
+        ...agent,
+        tool_groups: ["unregistered-group"],
+        skills: ["missing-skill-resource-id"],
+      },
+      isLoading: false,
+      error: null,
+    });
+    render(<AgentDetailPage />);
+    expect(screen.queryByText("unregistered-group")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("missing-skill-resource-id"),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByText("Not specified").length).toBeGreaterThanOrEqual(
+      2,
+    );
   });
 });

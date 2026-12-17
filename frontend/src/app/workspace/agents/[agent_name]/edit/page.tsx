@@ -44,6 +44,7 @@ import {
 import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb";
 import { useAgent, useUpdateAgent } from "@/core/agents";
 import type { ReasoningEffort, UpdateAgentRequest } from "@/core/agents";
+import { TOOL_GROUP_IDS } from "@/core/agents/badges";
 import { useI18n } from "@/core/i18n/hooks";
 import { useModels } from "@/core/models/hooks";
 import {
@@ -52,14 +53,6 @@ import {
 } from "@/core/resources/api";
 import { useSkills } from "@/core/skills/hooks";
 import { useSubagents } from "@/core/subagents";
-
-const TOOL_GROUPS = [
-  { id: "file:read", label: "File Read" },
-  { id: "file:write", label: "File Write" },
-  { id: "bash", label: "Bash" },
-  { id: "web", label: "Web" },
-  { id: "enterprise", label: "Enterprise" },
-];
 
 const REASONING_EFFORTS: ReasoningEffort[] = ["low", "medium", "high"];
 
@@ -644,18 +637,20 @@ export default function AgentEditPage() {
           <div className="space-y-2">
             <Label>Tool Groups</Label>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {TOOL_GROUPS.map((group) => (
+              {TOOL_GROUP_IDS.map((groupId) => (
                 <label
-                  key={group.id}
+                  key={groupId}
                   className="hover:bg-accent flex cursor-pointer items-center gap-2 rounded-md border p-3 transition-colors"
                 >
                   <input
                     type="checkbox"
-                    checked={formData.tool_groups?.includes(group.id) ?? false}
-                    onChange={() => toggleToolGroup(group.id)}
+                    checked={formData.tool_groups?.includes(groupId) ?? false}
+                    onChange={() => toggleToolGroup(groupId)}
                     className="h-4 w-4 rounded border-gray-300"
                   />
-                  <span className="type-body">{group.label}</span>
+                  <span className="type-body">
+                    {t.agents.toolGroupLabels[groupId] ?? groupId}
+                  </span>
                 </label>
               ))}
             </div>

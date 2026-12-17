@@ -38,6 +38,7 @@ import { VisibilityImpactPanel } from "@/components/workspace/resources/visibili
 import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb";
 import { useAgent } from "@/core/agents";
 import { exportAgent } from "@/core/agents/api";
+import { resolveAgentBadges } from "@/core/agents/badges";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSkills } from "@/core/skills";
 import { pathOfThread } from "@/core/threads/utils";
@@ -79,6 +80,7 @@ export default function AgentDetailPage() {
 
   const resourceId = agent.resource_id ?? agentName;
   const chatIdentity = agent.slug ?? agent.name;
+  const badges = resolveAgentBadges(agent, skills, t.agents.toolGroupLabels);
   const visibility =
     agent.visibility === "public"
       ? t.agents.visibilityPublic
@@ -187,25 +189,11 @@ export default function AgentDetailPage() {
             />
             <ResourceDetailRow
               label={t.agents.toolGroups}
-              value={agent.tool_groups?.join(", ") ?? t.agents.notSpecified}
+              value={badges.toolGroups.join(", ") || t.agents.notSpecified}
             />
             <ResourceDetailRow
               label={t.agents.skills}
-              value={
-                agent.skills?.length
-                  ? agent.skills
-                      .map(
-                        (skillRef) =>
-                          skills.find(
-                            (skill) =>
-                              skill.slug === skillRef ||
-                              skill.resource_id === skillRef,
-                          )?.name,
-                      )
-                      .filter((name): name is string => Boolean(name))
-                      .join(", ") || t.agents.notSpecified
-                  : t.agents.notSpecified
-              }
+              value={badges.skills.join(", ") || t.agents.notSpecified}
             />
             <ResourceDetailRow label={t.agents.visibility} value={visibility} />
           </dl>

@@ -38,7 +38,9 @@ import {
 } from "@/core/agents";
 import type { Agent } from "@/core/agents";
 import { exportAgent } from "@/core/agents/api";
+import { resolveAgentBadges } from "@/core/agents/badges";
 import { useI18n } from "@/core/i18n/hooks";
+import { useSkills } from "@/core/skills/hooks";
 import { pathOfThread } from "@/core/threads/utils";
 
 interface AgentCardProps {
@@ -59,7 +61,13 @@ export function AgentCard({ agent }: AgentCardProps) {
   const { agent: publishedAgent } = useAgent(
     agent.resource_id ?? agent.slug ?? agent.name,
   );
+  const { skills: skillCatalog } = useSkills();
   const badgeAgent = publishedAgent ?? agent;
+  const badges = resolveAgentBadges(
+    badgeAgent,
+    skillCatalog,
+    t.agents.toolGroupLabels,
+  );
 
   function handleChat() {
     router.push(pathOfThread("new", { agent_name: chatIdentity }));
@@ -165,11 +173,10 @@ export function AgentCard({ agent }: AgentCardProps) {
           )}
         </CardHeader>
 
-        {((badgeAgent.tool_groups?.length ?? 0) > 0 ||
-          (badgeAgent.skills?.length ?? 0) > 0) && (
+        {(badges.toolGroups.length > 0 || badges.skills.length > 0) && (
           <CardContent className="pt-0 pb-3">
             <div className="flex flex-wrap gap-1">
-              {badgeAgent.tool_groups?.map((group) => (
+              {badges.toolGroups.map((group) => (
                 <Badge
                   key={`tg:${group}`}
                   variant="outline"
@@ -178,7 +185,7 @@ export function AgentCard({ agent }: AgentCardProps) {
                   {group}
                 </Badge>
               ))}
-              {badgeAgent.skills?.map((skill) => (
+              {badges.skills.map((skill) => (
                 <Badge
                   key={`sk:${skill}`}
                   variant="secondary"

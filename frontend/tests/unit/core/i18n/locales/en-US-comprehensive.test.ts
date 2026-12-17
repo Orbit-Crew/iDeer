@@ -365,13 +365,30 @@ describe("enUS locale comprehensive", () => {
       });
     }
 
+    it("maps tool group identifiers to localized labels", () => {
+      expect(enUS.agents.toolGroupLabels).toMatchObject({
+        "file:read": "File reading",
+        "file:write": "File writing",
+        bash: "Shell",
+        web: "Web",
+        browser: "Browser",
+        knowledge: "Knowledge base",
+        document: "Documents",
+        code: "Code evidence",
+        telemetry: "Telemetry",
+        "fault-zeroing": "Fault analysis",
+        enterprise: "Enterprise",
+      });
+    });
+
     it("has the correct number of keys", () => {
       // 72 enterprise keys restored + 21 upstream agent-settings keys, minus
       // 3 keys orphaned when the /workspace/agents surface was merged into
       // the capability center (featureDisabledTitle/Description,
       // nameStepApiDisabledError) = 90, plus skilledAt for the agent-chat
-      // welcome skills line = 94
-      expect(Object.keys(enUS.agents)).toHaveLength(94);
+      // welcome skills line = 94, plus toolGroupLabels for user-safe agent
+      // card badges = 95
+      expect(Object.keys(enUS.agents)).toHaveLength(95);
     });
 
     it("nameStepBootstrapMessage contains {name} placeholder", () => {

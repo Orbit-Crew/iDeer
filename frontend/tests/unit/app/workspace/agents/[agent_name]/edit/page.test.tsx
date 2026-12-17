@@ -35,6 +35,19 @@ vi.mock("@/core/i18n/hooks", () => ({
     t: {
       agents: {
         backToGallery: "Back to Gallery",
+        toolGroupLabels: {
+          "file:read": "File reading",
+          "file:write": "File writing",
+          bash: "Shell",
+          web: "Web",
+          browser: "Browser",
+          knowledge: "Knowledge base",
+          document: "Documents",
+          code: "Code evidence",
+          telemetry: "Telemetry",
+          "fault-zeroing": "Fault analysis",
+          enterprise: "Enterprise",
+        },
         settingsTemperature: "Temperature",
         settingsTemperatureHint:
           "0 = deterministic, higher = more varied (0-2).",
@@ -783,18 +796,50 @@ describe("AgentEditPage", () => {
       expect(screen.getByText("Tool Groups")).toBeInTheDocument();
     });
 
-    test("renders all five tool groups", () => {
+    test("renders all supported tool groups", () => {
       render(<AgentEditPage />);
-      expect(screen.getByText("File Read")).toBeInTheDocument();
-      expect(screen.getByText("File Write")).toBeInTheDocument();
-      expect(screen.getByText("Bash")).toBeInTheDocument();
+      expect(screen.getByText("File reading")).toBeInTheDocument();
+      expect(screen.getByText("File writing")).toBeInTheDocument();
+      expect(screen.getByText("Shell")).toBeInTheDocument();
       expect(screen.getByText("Web")).toBeInTheDocument();
+      expect(screen.getByText("Browser")).toBeInTheDocument();
+      expect(screen.getByText("Knowledge base")).toBeInTheDocument();
+      expect(screen.getByText("Documents")).toBeInTheDocument();
+      expect(screen.getByText("Code evidence")).toBeInTheDocument();
+      expect(screen.getByText("Telemetry")).toBeInTheDocument();
+      expect(screen.getByText("Fault analysis")).toBeInTheDocument();
       expect(screen.getByText("Enterprise")).toBeInTheDocument();
+    });
+
+    test("shows and toggles non-legacy tool groups from agent data", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        tool_groups: ["document", "fault-zeroing"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      const documentCheckbox = getCheckboxByLabel("Documents");
+      const faultCheckbox = getCheckboxByLabel("Fault analysis");
+      expect(documentCheckbox.checked).toBe(true);
+      expect(faultCheckbox.checked).toBe(true);
+
+      await user.click(documentCheckbox);
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              tool_groups: ["fault-zeroing"],
+            }),
+          }),
+        );
+      });
     });
 
     test("pre-checks tool groups from agent data", () => {
       render(<AgentEditPage />);
-      const bashCheckbox = getCheckboxByLabel("Bash");
+      const bashCheckbox = getCheckboxByLabel("Shell");
       const webCheckbox = getCheckboxByLabel("Web");
       expect(bashCheckbox.checked).toBe(true);
       expect(webCheckbox.checked).toBe(true);
@@ -802,8 +847,8 @@ describe("AgentEditPage", () => {
 
     test("unchecks tool groups not in agent data", () => {
       render(<AgentEditPage />);
-      const fileReadCheckbox = getCheckboxByLabel("File Read");
-      const fileWriteCheckbox = getCheckboxByLabel("File Write");
+      const fileReadCheckbox = getCheckboxByLabel("File reading");
+      const fileWriteCheckbox = getCheckboxByLabel("File writing");
       const enterpriseCheckbox = getCheckboxByLabel("Enterprise");
       expect(fileReadCheckbox.checked).toBe(false);
       expect(fileWriteCheckbox.checked).toBe(false);
@@ -814,7 +859,7 @@ describe("AgentEditPage", () => {
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      const fileReadCheckbox = getCheckboxByLabel("File Read");
+      const fileReadCheckbox = getCheckboxByLabel("File reading");
       expect(fileReadCheckbox.checked).toBe(false);
       await user.click(fileReadCheckbox);
       expect(fileReadCheckbox.checked).toBe(true);
@@ -824,7 +869,7 @@ describe("AgentEditPage", () => {
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      const bashCheckbox = getCheckboxByLabel("Bash");
+      const bashCheckbox = getCheckboxByLabel("Shell");
       expect(bashCheckbox.checked).toBe(true);
       await user.click(bashCheckbox);
       expect(bashCheckbox.checked).toBe(false);
@@ -834,9 +879,9 @@ describe("AgentEditPage", () => {
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      const bashCheckbox = getCheckboxByLabel("Bash");
+      const bashCheckbox = getCheckboxByLabel("Shell");
       const webCheckbox = getCheckboxByLabel("Web");
-      const fileReadCheckbox = getCheckboxByLabel("File Read");
+      const fileReadCheckbox = getCheckboxByLabel("File reading");
 
       // Add file:read
       await user.click(fileReadCheckbox);
@@ -1182,7 +1227,7 @@ describe("AgentEditPage", () => {
       agentState.agent = { ...DEFAULT_AGENT, tool_groups: null };
 
       render(<AgentEditPage />);
-      const bashCheckbox = getCheckboxByLabel("Bash");
+      const bashCheckbox = getCheckboxByLabel("Shell");
       expect(bashCheckbox.checked).toBe(false);
     });
 
@@ -1205,7 +1250,7 @@ describe("AgentEditPage", () => {
       agentState.agent = { ...DEFAULT_AGENT, tool_groups: [] };
 
       render(<AgentEditPage />);
-      const bashCheckbox = getCheckboxByLabel("Bash");
+      const bashCheckbox = getCheckboxByLabel("Shell");
       expect(bashCheckbox.checked).toBe(false);
     });
 
@@ -1224,9 +1269,9 @@ describe("AgentEditPage", () => {
       };
 
       render(<AgentEditPage />);
-      expect(getCheckboxByLabel("File Read").checked).toBe(true);
-      expect(getCheckboxByLabel("File Write").checked).toBe(true);
-      expect(getCheckboxByLabel("Bash").checked).toBe(true);
+      expect(getCheckboxByLabel("File reading").checked).toBe(true);
+      expect(getCheckboxByLabel("File writing").checked).toBe(true);
+      expect(getCheckboxByLabel("Shell").checked).toBe(true);
       expect(getCheckboxByLabel("Web").checked).toBe(true);
       expect(getCheckboxByLabel("Enterprise").checked).toBe(true);
     });
@@ -1302,8 +1347,8 @@ describe("AgentEditPage", () => {
       render(<AgentEditPage />);
 
       // Uncheck bash, check file:read
-      await user.click(getCheckboxByLabel("Bash"));
-      await user.click(getCheckboxByLabel("File Read"));
+      await user.click(getCheckboxByLabel("Shell"));
+      await user.click(getCheckboxByLabel("File reading"));
 
       await user.click(screen.getByText("Save Changes"));
       await waitFor(() => {

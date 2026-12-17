@@ -51,6 +51,21 @@ vi.mock("@/core/agents/api", () => ({
   exportAgent: (...args: unknown[]) => mockExportAgent(...args),
 }));
 
+type MockSkillOption = {
+  resource_id?: string;
+  slug?: string;
+  name: string;
+};
+let mockSkillsCatalog: MockSkillOption[] = [];
+vi.mock("@/core/skills/hooks", () => ({
+  useSkills: () => ({
+    skills: mockSkillsCatalog,
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+}));
+
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
     locale: "en-US",
@@ -67,6 +82,16 @@ vi.mock("@/core/i18n/hooks", () => ({
         visibilityPublic: "Public",
         visibilityDepartment: "Department",
         visibilityPrivate: "Private",
+        toolGroupLabels: {
+          web: "Web",
+          code: "Code evidence",
+          bash: "Shell",
+          document: "Documents",
+          "file:read": "File reading",
+          "file:write": "File writing",
+          telemetry: "Telemetry",
+          "fault-zeroing": "Fault analysis",
+        },
       },
       common: {
         cancel: "Cancel",
@@ -104,6 +129,23 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mockDeletePending = false;
   mockPublishedAgent = null;
+  mockSkillsCatalog = [
+    { resource_id: "skill-summarize", slug: "summarize", name: "summarize" },
+    { resource_id: "skill-translate", slug: "translate", name: "translate" },
+    {
+      resource_id: "skill-data-analysis",
+      slug: "data-analysis",
+      name: "data-analysis",
+    },
+    { resource_id: "skill-1", slug: "skill1", name: "skill1" },
+    { resource_id: "skill-2", slug: "skill2", name: "skill2" },
+    { resource_id: "skill-3", slug: "skill3", name: "skill3" },
+    {
+      resource_id: "f258c030-0aa2-5ca4-9072-c28fa9fdadbd",
+      slug: "fault-zeroing",
+      name: "故障归零",
+    },
+  ];
   const mod = await import("@/components/workspace/agents/agent-card");
   AgentCard = mod.AgentCard;
 });
@@ -194,14 +236,16 @@ describe("AgentCard", () => {
 
   // ── Tool groups & skills badges ──────────────────────────────────────────
 
-  test("renders tool_group badges", () => {
+  test("renders localized tool_group badges without raw identifiers", () => {
     render(
       <AgentCard
         agent={makeAgent({ tool_groups: ["web", "code"], skills: null })}
       />,
     );
-    expect(screen.getByText("web")).toBeInTheDocument();
-    expect(screen.getByText("code")).toBeInTheDocument();
+    expect(screen.getByText("Web")).toBeInTheDocument();
+    expect(screen.getByText("Code evidence")).toBeInTheDocument();
+    expect(screen.queryByText("web")).not.toBeInTheDocument();
+    expect(screen.queryByText("code")).not.toBeInTheDocument();
   });
 
   test("renders skill badges", () => {
@@ -219,7 +263,7 @@ describe("AgentCard", () => {
         agent={makeAgent({ tool_groups: ["web"], skills: ["translate"] })}
       />,
     );
-    expect(screen.getByText("web")).toBeInTheDocument();
+    expect(screen.getByText("Web")).toBeInTheDocument();
     expect(screen.getByText("translate")).toBeInTheDocument();
   });
 
@@ -243,7 +287,7 @@ describe("AgentCard", () => {
     render(<AgentCard agent={listAgent} />);
 
     expect(screen.getByText("data-analysis")).toBeInTheDocument();
-    expect(screen.getByText("web")).toBeInTheDocument();
+    expect(screen.getByText("Web")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Listed name" })).toHaveAttribute(
       "href",
       "/workspace/agents/11111111-1111-1111-1111-111111111111",
@@ -252,17 +296,74 @@ describe("AgentCard", () => {
     expect(screen.queryByText("published-name")).not.toBeInTheDocument();
   });
 
+  test("resolves bundled skill UUIDs to skill names and hides unknown references", () => {
+    mockPublishedAgent = makeAgent({
+      name: "fault-zeroing",
+      resource_id: "56e2423d-37c3-52cb-a05f-d32677e6abcb",
+      tool_groups: [
+        "file:read",
+        "file:write",
+        "document",
+        "web",
+        "fault-zeroing",
+        "code",
+        "telemetry",
+        "unregistered-group",
+      ],
+      skills: [
+        "f258c030-0aa2-5ca4-9072-c28fa9fdadbd",
+        "missing-skill-resource-id",
+      ],
+    });
+
+    render(
+      <AgentCard
+        agent={makeAgent({
+          name: "fault-zeroing",
+          resource_id: "56e2423d-37c3-52cb-a05f-d32677e6abcb",
+          tool_groups: null,
+          skills: null,
+          read_only: true,
+        })}
+      />,
+    );
+
+    expect(screen.getByText("故障归零")).toBeInTheDocument();
+    expect(screen.getByText("File reading")).toBeInTheDocument();
+    expect(screen.getByText("Fault analysis")).toBeInTheDocument();
+    expect(
+      screen.queryByText("f258c030-0aa2-5ca4-9072-c28fa9fdadbd"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("missing-skill-resource-id"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("file:read")).not.toBeInTheDocument();
+    expect(screen.queryByText("unregistered-group")).not.toBeInTheDocument();
+  });
+
+  test("hides the badge block when every reference is unresolved", () => {
+    const { container } = render(
+      <AgentCard
+        agent={makeAgent({
+          tool_groups: ["unregistered-group"],
+          skills: ["missing-skill-resource-id"],
+        })}
+      />,
+    );
+    expect(container.querySelector('[data-slot="card-content"]')).toBeNull();
+  });
+
   test("does not render badges section when both tool_groups and skills are null", () => {
     render(
       <AgentCard agent={makeAgent({ tool_groups: null, skills: null })} />,
     );
-    expect(screen.queryByText("web")).not.toBeInTheDocument();
+    expect(screen.queryByText("Web")).not.toBeInTheDocument();
     expect(screen.queryByText("summarize")).not.toBeInTheDocument();
   });
 
   test("does not render badges section when both tool_groups and skills are empty arrays", () => {
     render(<AgentCard agent={makeAgent({ tool_groups: [], skills: [] })} />);
-    expect(screen.queryByText("web")).not.toBeInTheDocument();
+    expect(screen.queryByText("Web")).not.toBeInTheDocument();
     expect(screen.queryByText("summarize")).not.toBeInTheDocument();
   });
 
@@ -606,12 +707,12 @@ describe("AgentCard", () => {
 
   test("renders with many tool groups and skills", () => {
     const agent = makeAgent({
-      tool_groups: ["group1", "group2", "group3", "group4"],
+      tool_groups: ["bash", "web", "code", "document", "telemetry"],
       skills: ["skill1", "skill2", "skill3"],
     });
     render(<AgentCard agent={agent} />);
-    expect(screen.getByText("group1")).toBeInTheDocument();
-    expect(screen.getByText("group4")).toBeInTheDocument();
+    expect(screen.getByText("Shell")).toBeInTheDocument();
+    expect(screen.getByText("Telemetry")).toBeInTheDocument();
     expect(screen.getByText("skill1")).toBeInTheDocument();
     expect(screen.getByText("skill3")).toBeInTheDocument();
   });
