@@ -52,6 +52,15 @@ def test_code_interpreter_tool_is_invocable():
     assert hasattr(code_interpreter_tool, "invoke")
 
 
+def test_openai_tool_schema_excludes_injected_runtime():
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    oai = convert_to_openai_tool(code_interpreter_tool)
+    params = oai["function"]["parameters"]["properties"]
+    assert set(params) == {"code", "language", "timeout"}
+    assert "runtime" not in params
+
+
 # ── Python execution ────────────────────────────────────────────────
 
 

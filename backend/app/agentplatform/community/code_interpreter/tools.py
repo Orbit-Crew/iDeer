@@ -8,8 +8,10 @@ numpy) are pre-installed in the sandbox environment.
 
 import json
 import logging
+from typing import Annotated
 
 from langchain.tools import tool
+from langchain_core.tools import InjectedToolArg
 
 from deerflow.sandbox.tools import ensure_sandbox_initialized
 from deerflow.tools.types import Runtime
@@ -45,7 +47,12 @@ def _truncate_output(output: str, max_chars: int = _MAX_OUTPUT_CHARS) -> str:
 
 
 @tool("code_interpreter", parse_docstring=True)
-def code_interpreter_tool(code: str, runtime: Runtime | None = None, language: str = "python", timeout: int = 60) -> str:
+def code_interpreter_tool(
+    code: str,
+    runtime: Annotated[Runtime | None, InjectedToolArg] = None,
+    language: str = "python",
+    timeout: int = 60,
+) -> str:
     """Execute code in a secure sandbox and return the output.
 
     Use this for data processing, calculations, generating charts, or any task
