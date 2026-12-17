@@ -87,7 +87,11 @@ def test_repository_bundled_manifest_has_unique_stable_ids_and_existing_sources(
     manifest = load_bundled_manifest(REPO_ROOT / "bundled-resources.json")
 
     assert manifest.schema_version == 1
-    assert len(manifest.resources) == 76
+    # Pin the catalog contract, not its size: every bundled resource addition used
+    # to force an edit of the exact count (27 -> 34 -> 17 -> 23 -> 72 -> 73 -> 76).
+    # Identity stability, uniqueness and source existence asserted below are the
+    # invariants worth locking; the manifest must keep every resource type present.
+    assert {item.type for item in manifest.resources} == {"skill", "agent", "workflow"}
     assert len({item.id for item in manifest.resources}) == len(manifest.resources)
     assert len({(item.type, item.slug) for item in manifest.resources}) == len(manifest.resources)
     assert {(item.type, item.slug): item.id for item in manifest.resources}[("workflow", "fault-zeroing")] == "018ce2c1-4d43-5db4-b4e3-d8d40624260d"
