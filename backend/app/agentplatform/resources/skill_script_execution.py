@@ -27,26 +27,40 @@ runs, the gate re-derives every fact from the frozen bytes:
 
 The receipt binds the skill version, the package digest, the script digest,
 and the authorization basis that approved it (AC3).
+
+:class:`SkillScriptGate` owns the whole ordered sequence — frozen-version
+resolution, storage-key validation, declaration parsing, script digest
+binding, grant evaluation, **lazy** sandbox acquisition, environment probe,
+and script execution — for both the authorization and execution entry points.
+The sandbox factory is only ever invoked after :func:`evaluate_grant` approves
+the exact content/scope binding, so refusals never acquire or touch the
+sandbox by module structure rather than caller ordering.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 import shlex
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from app.agentplatform.resources import skill_environment
+from app.agentplatform.resources.service import ResourceActor, ResourceNotFound, ResourceService
 from app.agentplatform.resources.skill_environment import (
     APPROVAL_REQUIRED,
     AUTHORIZATION_REVOKED,
+    GRANTED,
     REAUTHORIZATION_REQUIRED,
     evaluate_grant,
     script_sha256,
 )
+from app.agentplatform.resources.storage import ResourceStorage, StorageValidationError
 
 MAX_STDOUT_CHARS = 20_000
 DEFAULT_TIMEOUT_SECONDS = 120.0
@@ -208,92 +222,285 @@ def verify_declared_environment(declaration: dict, probe: dict[str, Any]) -> Non
         raise SkillScriptRefusal(ENVIRONMENT_UNAVAILABLE)
 
 
-def execute_server_skill_script(
-    storage,
-    sandbox,
-    grant,
-    *,
-    version_dir: Path,
-    script_path: str,
-    skill_resource_id: str,
-    slug: str,
-    skill_version: int,
-    expected_content_hash: str,
-    execution_target: str = "server",
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
-) -> dict[str, Any]:
-    """Gate and run one frozen Skill script; returns the bound receipt.
+class SkillScriptGrantRepository(Protocol):
+    """The owner-scoped grant operations the gate needs."""
 
-    ``grant`` is the caller's stored authorization row (or ``None``);
-    ``sandbox`` exposes the platform's ``execute_command``. Every refusal
-    raises :class:`SkillScriptRefusal` with a fixed category before any
-    effect.
+    async def active(
+        self,
+        user_id: str,
+        skill_resource_id: str,
+        *,
+        execution_target: str,
+        device_id: str,
+        script_path: str,
+    ) -> dict[str, Any] | None: ...
+
+    async def grant(
+        self,
+        user_id: str,
+        skill_resource_id: str,
+        *,
+        execution_target: str,
+        device_id: str,
+        slug: str,
+        skill_version: int,
+        skill_content_hash: str,
+        script_path: str,
+        script_digest: str,
+        requirements_hash: str,
+    ) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class _FrozenVersion:
+    resource_id: str
+    slug: str
+    version: int
+    content_hash: str
+    version_dir: Path
+
+
+@dataclass(frozen=True)
+class _ResolvedScript:
+    frozen: _FrozenVersion
+    declaration: dict[str, Any]
+    requirements_hash: str
+    script_path: str
+    script_file: Path
+    script_digest: str
+    package_hash: str
+
+
+class _FrozenScriptError(Exception):
+    """Shared derivation failure; each entry point maps it to its own surface."""
+
+    def __init__(self, reason: str, *, detail: str | None = None, cause: Exception | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.detail = detail
+        self.cause = cause
+
+
+class SkillScriptGate:
+    """The one deep boundary for Server-leg Skill script authorization and execution.
+
+    Both entry points share the frozen-version, storage-key, declaration,
+    script-path, and digest derivation. Only :meth:`execute` evaluates the
+    caller's grant, and it acquires the platform sandbox solely through the
+    injected ``sandbox_factory`` after that evaluation approves — a refusal
+    path cannot obtain or touch a sandbox.
     """
-    try:
-        inspected = storage.inspect_directory("skill", version_dir)
-    except (OSError, ValueError) as exc:
-        raise SkillScriptRefusal(PACKAGE_CORRUPTED) from exc
-    if inspected.content_hash != expected_content_hash:
-        raise SkillScriptRefusal(PACKAGE_CORRUPTED)
 
-    try:
-        declaration = skill_environment.declaration_from_directory(version_dir)
-    except skill_environment.SkillEnvironmentError as exc:
-        raise SkillScriptRefusal(ENVIRONMENT_UNDECLARED) from exc
-    if declaration is None:
-        raise SkillScriptRefusal(ENVIRONMENT_UNDECLARED)
-    if declaration["target"] != execution_target:
-        raise SkillScriptRefusal(ENVIRONMENT_MISMATCH)
-    requirements_hash = skill_environment.requirements_fingerprint(declaration)
+    def __init__(
+        self,
+        storage: ResourceStorage,
+        repository: SkillScriptGrantRepository,
+        *,
+        session_factory: Callable[[], Any],
+        actor: ResourceActor,
+        sandbox_factory: Callable[[str], Any],
+        execution_target: str = "server",
+        device_id: str = "",
+    ) -> None:
+        self._storage = storage
+        self._repository = repository
+        self._session_factory = session_factory
+        self._actor = actor
+        self._sandbox_factory = sandbox_factory
+        self._execution_target = execution_target
+        self._device_id = device_id
 
-    try:
-        relative = skill_environment.normalize_script_path(script_path)
-    except skill_environment.SkillEnvironmentError as exc:
-        raise SkillScriptRefusal(SCRIPT_NOT_FOUND) from exc
-    script_file = version_dir / relative
-    try:
-        if not script_file.is_file() or script_file.is_symlink():
-            raise SkillScriptRefusal(SCRIPT_NOT_FOUND)
-        data = script_file.read_bytes()
-    except OSError as exc:
-        raise SkillScriptRefusal(SCRIPT_NOT_FOUND) from exc
-    digest = script_sha256(data)
+    async def _resolve_frozen_version(self, resource_id: str, version: int) -> _FrozenVersion:
+        async with self._session_factory() as session:
+            service = ResourceService(session, self._actor)
+            resource = await service.get_visible(resource_id)
+            if resource.type != "skill":
+                raise ResourceNotFound(f"Resource {resource_id} is not a Skill")
+            published = await service.get_published_content(resource_id, version=version)
+            expected_key = f"skills/{resource.id}/versions/{published.version}"
+            if published.storage_key != expected_key:
+                raise StorageValidationError("Published resource has an invalid storage key")
+            return _FrozenVersion(
+                resource_id=str(resource.id),
+                slug=resource.slug,
+                version=int(published.version),
+                content_hash=str(published.content_hash),
+                version_dir=self._storage.resources_root / expected_key,
+            )
 
-    decision = evaluate_grant(grant, script_digest=digest, requirements_hash=requirements_hash)
-    if decision == APPROVAL_REQUIRED:
-        raise SkillScriptRefusal(APPROVAL_REQUIRED)
-    if decision == REAUTHORIZATION_REQUIRED:
-        raise SkillScriptRefusal(REAUTHORIZATION_REQUIRED)
-    if decision == AUTHORIZATION_REVOKED:
-        raise SkillScriptRefusal(AUTHORIZATION_REVOKED)
-    basis = f"skill_script_authorization:{grant['authorization_id']}"
+    def _derive_script(self, frozen: _FrozenVersion, script_path: str, *, inspect_package: bool) -> _ResolvedScript:
+        package_hash = frozen.content_hash
+        if inspect_package:
+            try:
+                inspected = self._storage.inspect_directory("skill", frozen.version_dir)
+            except (OSError, ValueError) as exc:
+                raise _FrozenScriptError("package_corrupted", cause=exc) from exc
+            if inspected.content_hash != frozen.content_hash:
+                raise _FrozenScriptError("package_corrupted")
+            package_hash = inspected.content_hash
+        try:
+            declaration = skill_environment.declaration_from_directory(frozen.version_dir)
+        except skill_environment.SkillEnvironmentError as exc:
+            raise _FrozenScriptError("environment_undeclared", detail=str(exc), cause=exc) from exc
+        if declaration is None:
+            raise _FrozenScriptError("environment_undeclared")
+        if declaration["target"] != self._execution_target:
+            raise _FrozenScriptError("environment_mismatch")
+        requirements_hash = skill_environment.requirements_fingerprint(declaration)
+        try:
+            relative = skill_environment.normalize_script_path(script_path)
+        except skill_environment.SkillEnvironmentError as exc:
+            raise _FrozenScriptError("script_path_invalid", cause=exc) from exc
+        script_file = frozen.version_dir / relative
+        try:
+            if not script_file.is_file() or script_file.is_symlink():
+                raise _FrozenScriptError("script_not_found")
+            data = script_file.read_bytes()
+        except OSError as exc:
+            raise _FrozenScriptError("script_not_found", cause=exc) from exc
+        return _ResolvedScript(
+            frozen=frozen,
+            declaration=declaration,
+            requirements_hash=requirements_hash,
+            script_path=relative,
+            script_file=script_file,
+            script_digest=script_sha256(data),
+            package_hash=package_hash,
+        )
 
-    # The environment probe only ever runs for an authorized caller, after
-    # the exact content/scope binding matched (#170): a refusal here leaves
-    # the script execution count at zero.
-    if any(declaration.get(field) for field in skill_environment.DECLARATION_FIELDS):
-        verify_declared_environment(declaration, _probe_environment(sandbox, declaration, timeout))
+    @staticmethod
+    def _authorize_failure(failure: _FrozenScriptError) -> Exception:
+        if failure.reason == "environment_undeclared":
+            if failure.detail is not None:
+                return StorageValidationError(f"Skill environment rejected: {failure.detail}")
+            return StorageValidationError("Skill declares no execution environment")
+        if failure.reason == "environment_mismatch":
+            return StorageValidationError("Skill scripts are declared for the user device; authorize them there")
+        if failure.reason == "script_path_invalid" and failure.cause is not None:
+            return failure.cause
+        if failure.reason == "package_corrupted":
+            return StorageValidationError("Skill package is corrupted")
+        return StorageValidationError("Script not found in the frozen Skill version")
 
-    command = f"python3 {shlex.quote(str(script_file))}"
-    try:
-        output = sandbox.execute_command(command, timeout=timeout)
-    except Exception as exc:  # noqa: BLE001 - the sandbox failure category is fixed
-        raise SkillScriptRefusal("SKILL_SCRIPT_EXECUTION_FAILED") from exc
+    @staticmethod
+    def _execute_failure(failure: _FrozenScriptError) -> SkillScriptRefusal:
+        category = {
+            "package_corrupted": PACKAGE_CORRUPTED,
+            "environment_undeclared": ENVIRONMENT_UNDECLARED,
+            "environment_mismatch": ENVIRONMENT_MISMATCH,
+            "script_path_invalid": SCRIPT_NOT_FOUND,
+            "script_not_found": SCRIPT_NOT_FOUND,
+        }.get(failure.reason, EXECUTION_FAILED)
+        return SkillScriptRefusal(category)
 
-    executed_at = datetime.now(UTC).isoformat()
-    return {
-        "skill_resource_id": skill_resource_id,
-        "slug": slug,
-        "skill_version": int(skill_version),
-        "package_hash": inspected.content_hash,
-        "script_path": relative,
-        "script_sha256": digest,
-        "requirements_hash": requirements_hash,
-        "execution_target": execution_target,
-        "authorization_basis": basis,
-        "status": "completed",
-        "command": command,
-        "stdout": _truncate(str(output)),
-        "stdout_sha256": hashlib.sha256(str(output).encode()).hexdigest(),
-        "executed_at": executed_at,
-    }
+    async def authorize(
+        self,
+        user_id: str,
+        resource_id: str,
+        *,
+        version: int,
+        script_path: str,
+        expected_script_sha256: str,
+    ) -> dict[str, Any]:
+        """Validate the exact frozen script bytes and remember the caller's grant."""
+        frozen = await self._resolve_frozen_version(resource_id, version)
+        try:
+            script = await asyncio.to_thread(self._derive_script, frozen, script_path, inspect_package=False)
+        except _FrozenScriptError as failure:
+            raise self._authorize_failure(failure) from None
+        if script.script_digest != expected_script_sha256:
+            raise StorageValidationError("Script does not match the confirmed content digest")
+        return await self._repository.grant(
+            user_id,
+            script.frozen.resource_id,
+            execution_target=self._execution_target,
+            device_id=self._device_id,
+            slug=script.frozen.slug,
+            skill_version=script.frozen.version,
+            skill_content_hash=script.frozen.content_hash,
+            script_path=script.script_path,
+            script_digest=script.script_digest,
+            requirements_hash=script.requirements_hash,
+        )
+
+    async def execute(
+        self,
+        user_id: str,
+        resource_id: str,
+        *,
+        version: int,
+        script_path: str,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        """Gate one frozen script execution; refusals acquire no sandbox."""
+        frozen = await self._resolve_frozen_version(resource_id, version)
+        try:
+            script = await asyncio.to_thread(self._derive_script, frozen, script_path, inspect_package=True)
+        except _FrozenScriptError as failure:
+            raise self._execute_failure(failure) from None
+        grant = await self._repository.active(
+            user_id,
+            script.frozen.resource_id,
+            execution_target=self._execution_target,
+            device_id=self._device_id,
+            script_path=script.script_path,
+        )
+        return await asyncio.to_thread(
+            self._execute_authorized,
+            script,
+            grant,
+            user_id=user_id,
+            timeout=timeout,
+        )
+
+    def _execute_authorized(
+        self,
+        script: _ResolvedScript,
+        grant: dict[str, Any] | None,
+        *,
+        user_id: str,
+        timeout: float,
+    ) -> dict[str, Any]:
+        decision = evaluate_grant(grant, script_digest=script.script_digest, requirements_hash=script.requirements_hash)
+        if decision == APPROVAL_REQUIRED:
+            raise SkillScriptRefusal(APPROVAL_REQUIRED)
+        if decision == REAUTHORIZATION_REQUIRED:
+            raise SkillScriptRefusal(REAUTHORIZATION_REQUIRED)
+        if decision == AUTHORIZATION_REVOKED:
+            raise SkillScriptRefusal(AUTHORIZATION_REVOKED)
+        if decision != GRANTED:
+            raise SkillScriptRefusal(EXECUTION_FAILED)
+        # Lazy acquisition: the sandbox is only obtained after the grant approved
+        # this exact content/scope binding (#122 AC2/AC3, #170).
+        sandbox = self._sandbox_factory(user_id)
+        basis = f"skill_script_authorization:{grant['authorization_id']}"
+
+        # The environment probe only ever runs for an authorized caller, after
+        # the exact content/scope binding matched (#170): a refusal here leaves
+        # the script execution count at zero.
+        if any(script.declaration.get(field) for field in skill_environment.DECLARATION_FIELDS):
+            verify_declared_environment(script.declaration, _probe_environment(sandbox, script.declaration, timeout))
+
+        command = f"python3 {shlex.quote(str(script.script_file))}"
+        try:
+            output = sandbox.execute_command(command, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - the sandbox failure category is fixed
+            raise SkillScriptRefusal(EXECUTION_FAILED) from exc
+
+        executed_at = datetime.now(UTC).isoformat()
+        return {
+            "skill_resource_id": script.frozen.resource_id,
+            "slug": script.frozen.slug,
+            "skill_version": int(script.frozen.version),
+            "package_hash": script.package_hash,
+            "script_path": script.script_path,
+            "script_sha256": script.script_digest,
+            "requirements_hash": script.requirements_hash,
+            "execution_target": self._execution_target,
+            "authorization_basis": basis,
+            "status": "completed",
+            "command": command,
+            "stdout": _truncate(str(output)),
+            "stdout_sha256": hashlib.sha256(str(output).encode()).hexdigest(),
+            "executed_at": executed_at,
+        }
