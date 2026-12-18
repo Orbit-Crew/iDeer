@@ -60,7 +60,7 @@ from app.agentplatform.resources.skill_environment import (
     evaluate_grant,
     script_sha256,
 )
-from app.agentplatform.resources.storage import ResourceStorage, StorageValidationError
+from app.agentplatform.resources.storage import ResourceStorage, StorageError, StorageValidationError
 
 MAX_STDOUT_CHARS = 20_000
 DEFAULT_TIMEOUT_SECONDS = 120.0
@@ -329,11 +329,13 @@ class SkillScriptGate:
             )
 
     def _derive_script(self, frozen: _FrozenVersion, script_path: str, *, inspect_package: bool) -> _ResolvedScript:
+        # Package integrity is re-derived at execution time only; authorize
+        # binds the caller-confirmed script digest and declaration scope.
         package_hash = frozen.content_hash
         if inspect_package:
             try:
                 inspected = self._storage.inspect_directory("skill", frozen.version_dir)
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, StorageError) as exc:
                 raise _FrozenScriptError("package_corrupted", cause=exc) from exc
             if inspected.content_hash != frozen.content_hash:
                 raise _FrozenScriptError("package_corrupted")
@@ -378,8 +380,6 @@ class SkillScriptGate:
             return StorageValidationError("Skill scripts are declared for the user device; authorize them there")
         if failure.reason == "script_path_invalid" and failure.cause is not None:
             return failure.cause
-        if failure.reason == "package_corrupted":
-            return StorageValidationError("Skill package is corrupted")
         return StorageValidationError("Script not found in the frozen Skill version")
 
     @staticmethod
@@ -402,7 +402,12 @@ class SkillScriptGate:
         script_path: str,
         expected_script_sha256: str,
     ) -> dict[str, Any]:
-        """Validate the exact frozen script bytes and remember the caller's grant."""
+        """Validate the exact frozen script bytes and remember the caller's grant.
+
+        Package integrity is enforced at execution time only (matching the
+        existing authorize contract); this binds the confirmed script digest
+        and declared requirements scope.
+        """
         frozen = await self._resolve_frozen_version(resource_id, version)
         try:
             script = await asyncio.to_thread(self._derive_script, frozen, script_path, inspect_package=False)
@@ -432,26 +437,46 @@ class SkillScriptGate:
         script_path: str,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
-        """Gate one frozen script execution; refusals acquire no sandbox."""
+        """Gate one frozen script execution; refusals acquire no sandbox.
+
+        Malformed ``script_path`` values fail path normalization before package
+        or declaration derivation (preserving the route's existing 400
+        request-validation contract). The active grant is fetched before the
+        single synchronous derive → evaluate → probe → execute block so no
+        await separates the verified digest from the executed bytes.
+        """
         frozen = await self._resolve_frozen_version(resource_id, version)
-        try:
-            script = await asyncio.to_thread(self._derive_script, frozen, script_path, inspect_package=True)
-        except _FrozenScriptError as failure:
-            raise self._execute_failure(failure) from None
+        relative = skill_environment.normalize_script_path(script_path)
         grant = await self._repository.active(
             user_id,
-            script.frozen.resource_id,
+            frozen.resource_id,
             execution_target=self._execution_target,
             device_id=self._device_id,
-            script_path=script.script_path,
+            script_path=relative,
         )
         return await asyncio.to_thread(
-            self._execute_authorized,
-            script,
+            self._execute_gated,
+            frozen,
+            relative,
             grant,
             user_id=user_id,
             timeout=timeout,
         )
+
+    def _execute_gated(
+        self,
+        frozen: _FrozenVersion,
+        script_path: str,
+        grant: dict[str, Any] | None,
+        *,
+        user_id: str,
+        timeout: float,
+    ) -> dict[str, Any]:
+        try:
+            script = self._derive_script(frozen, script_path, inspect_package=True)
+        except _FrozenScriptError as failure:
+            raise self._execute_failure(failure) from None
+        return self._execute_authorized(script, grant, user_id=user_id, timeout=timeout)
 
     def _execute_authorized(
         self,

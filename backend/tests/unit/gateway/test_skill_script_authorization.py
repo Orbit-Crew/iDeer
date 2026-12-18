@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shlex
+import shutil
 import subprocess
 import uuid
 from pathlib import Path
@@ -611,7 +612,7 @@ async def test_executor_refuses_cross_environment_and_corruption(tmp_path: Path,
 
     skill = await _publish_skill(factory, tmp_path)
     with pytest.raises(skill_script_execution.SkillScriptRefusal) as caught:
-        await gate.execute("owner", skill["resource_id"], version=1, script_path="SKILL.md")
+        await gate.execute("owner", skill["resource_id"], version=1, script_path="scripts/missing.py")
     assert caught.value.category == skill_script_execution.SCRIPT_NOT_FOUND
     assert sandboxes.acquired == []
 
@@ -619,6 +620,21 @@ async def test_executor_refuses_cross_environment_and_corruption(tmp_path: Path,
     with pytest.raises(skill_script_execution.SkillScriptRefusal) as caught:
         await gate.execute("owner", skill["resource_id"], version=1, script_path="scripts/analyze.py")
     assert caught.value.category == skill_script_execution.PACKAGE_CORRUPTED
+    assert sandboxes.acquired == []
+
+
+@pytest.mark.asyncio
+async def test_execute_rejects_malformed_script_path_before_package_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Malformed paths stay request-validation 400 errors, checked first as before."""
+    factory = await _setup(tmp_path, monkeypatch)
+    skill = await _publish_skill(factory, tmp_path)
+    repository = SkillScriptAuthorizationRepository(lambda: factory)
+    sandboxes = SandboxFactory(FakeSandbox())
+    gate = _skill_gate(factory, tmp_path, repository, sandboxes)
+    (skill["version_dir"] / "scripts" / "analyze.py").write_text("print('tampered')\n", encoding="utf-8")
+
+    with pytest.raises(skill_environment.SkillEnvironmentError):
+        await gate.execute("owner", skill["resource_id"], version=1, script_path="../escape.py")
     assert sandboxes.acquired == []
 
 
@@ -732,6 +748,95 @@ async def test_gate_rejects_tampered_frozen_bytes_and_mismatched_binding(tmp_pat
     assert sandboxes.acquired == []
 
     (skill["version_dir"] / "scripts" / "analyze.py").write_text("print('tampered')\n", encoding="utf-8")
+    with pytest.raises(skill_script_execution.SkillScriptRefusal) as caught:
+        await gate.execute("owner", skill["resource_id"], version=1, script_path="scripts/analyze.py")
+    assert caught.value.category == skill_script_execution.PACKAGE_CORRUPTED
+    assert sandboxes.acquired == []
+
+
+@pytest.mark.asyncio
+async def test_gate_refuses_missing_and_symlinked_version_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T122-05: storage validation failures are SKILL_PACKAGE_CORRUPTED refusals."""
+    factory = await _setup(tmp_path, monkeypatch)
+    skill = await _publish_skill(factory, tmp_path)
+    repository = SkillScriptAuthorizationRepository(lambda: factory)
+    await _grant_for(repository, skill)
+    sandboxes = SandboxFactory(FakeSandbox())
+    gate = _skill_gate(factory, tmp_path, repository, sandboxes)
+
+    shutil.rmtree(skill["version_dir"])
+    with pytest.raises(skill_script_execution.SkillScriptRefusal) as caught:
+        await gate.execute("owner", skill["resource_id"], version=1, script_path="scripts/analyze.py")
+    assert caught.value.category == skill_script_execution.PACKAGE_CORRUPTED
+    assert sandboxes.acquired == []
+
+    symlinked = await _publish_skill(factory, tmp_path, slug="symlinked", resource_id="77777777-7777-4777-8777-777777777777")
+    await _grant_for(repository, symlinked)
+    moved = tmp_path / "moved-version"
+    symlinked["version_dir"].rename(moved)
+    symlinked["version_dir"].symlink_to(moved, target_is_directory=True)
+    with pytest.raises(skill_script_execution.SkillScriptRefusal) as caught:
+        await gate.execute("owner", symlinked["resource_id"], version=1, script_path="scripts/analyze.py")
+    assert caught.value.category == skill_script_execution.PACKAGE_CORRUPTED
+    assert sandboxes.acquired == []
+
+
+class _MutatingGrantRepository:
+    """Fetches the real grant, then mutates the script bytes before returning."""
+
+    def __init__(self, inner: SkillScriptAuthorizationRepository, script_file: Path) -> None:
+        self.inner = inner
+        self.script_file = script_file
+
+    async def active(self, *args, **kwargs):
+        grant = await self.inner.active(*args, **kwargs)
+        self.script_file.write_text("print('mutated-while-grant-fetched')\n", encoding="utf-8")
+        return grant
+
+    async def grant(self, *args, **kwargs):
+        return await self.inner.grant(*args, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_gate_derives_after_grant_lookup_closing_mutation_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No await separates the re-derived package digest from execution."""
+    factory = await _setup(tmp_path, monkeypatch)
+    skill = await _publish_skill(factory, tmp_path)
+    repository = SkillScriptAuthorizationRepository(lambda: factory)
+    await _grant_for(repository, skill)
+    sandboxes = SandboxFactory(FakeSandbox())
+    mutating = _MutatingGrantRepository(repository, skill["version_dir"] / "scripts" / "analyze.py")
+    gate = _skill_gate(factory, tmp_path, mutating, sandboxes)
+
+    with pytest.raises(skill_script_execution.SkillScriptRefusal) as caught:
+        await gate.execute("owner", skill["resource_id"], version=1, script_path="scripts/analyze.py")
+    assert caught.value.category == skill_script_execution.PACKAGE_CORRUPTED
+    assert sandboxes.acquired == []
+
+
+@pytest.mark.asyncio
+async def test_gate_authorize_defers_package_integrity_to_execution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Authorize binds the confirmed script digest; package integrity is execution-time only."""
+    factory = await _setup(tmp_path, monkeypatch)
+    skill = await _publish_skill(factory, tmp_path)
+    repository = SkillScriptAuthorizationRepository(lambda: factory)
+    sandboxes = SandboxFactory(FakeSandbox())
+    gate = _skill_gate(factory, tmp_path, repository, sandboxes)
+
+    (skill["version_dir"] / "SKILL.md").write_text(
+        SKILL_MD.replace("Run the analyzer script.", "Run a tampered description."),
+        encoding="utf-8",
+    )
+    grant = await gate.authorize(
+        "owner",
+        skill["resource_id"],
+        version=1,
+        script_path="scripts/analyze.py",
+        expected_script_sha256=skill["script_sha256"],
+    )
+    assert grant["script_sha256"] == skill["script_sha256"]
+    assert sandboxes.acquired == []
+
     with pytest.raises(skill_script_execution.SkillScriptRefusal) as caught:
         await gate.execute("owner", skill["resource_id"], version=1, script_path="scripts/analyze.py")
     assert caught.value.category == skill_script_execution.PACKAGE_CORRUPTED
@@ -865,4 +970,49 @@ async def test_other_account_needs_its_own_grant(tmp_path: Path, monkeypatch: py
         )
     assert caught.value.status_code == 403
     assert caught.value.detail["code"] == APPROVAL_REQUIRED
+    assert acquired == []
+
+
+@pytest.mark.asyncio
+async def test_execute_rejects_malformed_script_path_with_400(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Malformed script paths keep the route's 400 request-validation response."""
+    factory = await _setup(tmp_path, monkeypatch)
+    skill = await _publish_skill(factory, tmp_path)
+    acquired: list[str] = []
+    monkeypatch.setattr(resources, "_skill_script_sandbox", lambda user_id: acquired.append(user_id) or FakeSandbox())
+    await resources.authorize_skill_script(
+        skill["resource_id"],
+        resources.SkillScriptAuthorizeRequest(version=1, script_path="scripts/analyze.py", expected_script_sha256=skill["script_sha256"]),
+        _user(),
+    )
+    with pytest.raises(HTTPException) as caught:
+        await resources.execute_skill_script(
+            skill["resource_id"],
+            resources.SkillScriptExecuteRequest(version=1, script_path="../escape.py"),
+            _user(),
+        )
+    assert caught.value.status_code == 400
+    assert "scripts/" in str(caught.value.detail)
+    assert acquired == []
+
+
+@pytest.mark.asyncio
+async def test_execute_missing_version_directory_is_package_corrupted_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing frozen version directory maps to 409 SKILL_PACKAGE_CORRUPTED."""
+    factory = await _setup(tmp_path, monkeypatch)
+    skill = await _publish_skill(factory, tmp_path)
+    repository = SkillScriptAuthorizationRepository(lambda: factory)
+    await _grant_for(repository, skill)
+    acquired: list[str] = []
+    monkeypatch.setattr(resources, "_skill_script_sandbox", lambda user_id: acquired.append(user_id) or FakeSandbox())
+    shutil.rmtree(skill["version_dir"])
+
+    with pytest.raises(HTTPException) as caught:
+        await resources.execute_skill_script(
+            skill["resource_id"],
+            resources.SkillScriptExecuteRequest(version=1, script_path="scripts/analyze.py"),
+            _user(),
+        )
+    assert caught.value.status_code == 409
+    assert caught.value.detail["code"] == skill_script_execution.PACKAGE_CORRUPTED
     assert acquired == []
