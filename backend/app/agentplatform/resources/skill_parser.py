@@ -9,6 +9,7 @@ fields canonical resource loading must attach, so it is not a drop-in.
 
 import logging
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -16,6 +17,48 @@ import yaml
 from app.agentplatform.resources.skill_types import SKILL_MD_FILE, Skill, SkillCategory
 
 logger = logging.getLogger(__name__)
+
+# The fence contract shared by published-read projections (router summaries,
+# skill environment/package readers). Deliberately without a trailing-newline
+# requirement so a fence that ends the file still matches.
+_FRONTMATTER_FENCE = re.compile(r"\A---\s*\n(.*?)\n---", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class FrontmatterBlock:
+    """The leading ``---`` YAML fence of one document, if any.
+
+    ``body`` is the content after the fence (the full content when no fence
+    matched); ``yaml_error`` marks a fence whose metadata failed to parse;
+    ``mapping`` is the parsed metadata when it is a YAML mapping, else None.
+    """
+
+    matched: bool
+    yaml_error: bool
+    metadata: object
+    body: str
+
+    @property
+    def mapping(self) -> dict | None:
+        return self.metadata if isinstance(self.metadata, dict) else None
+
+
+def split_frontmatter(content: str) -> FrontmatterBlock:
+    """Split the leading frontmatter fence without skill-specific semantics.
+
+    One regex owns the fence contract for published reads: summary projections
+    and the execution-environment/package readers share it so a fence that
+    parses for one reader cannot silently differ for another.
+    """
+    match = _FRONTMATTER_FENCE.match(content)
+    if match is None:
+        return FrontmatterBlock(matched=False, yaml_error=False, metadata=None, body=content)
+    body = content[match.end() :]
+    try:
+        metadata = yaml.safe_load(match.group(1))
+    except yaml.YAMLError:
+        return FrontmatterBlock(matched=True, yaml_error=True, metadata=None, body=body)
+    return FrontmatterBlock(matched=True, yaml_error=False, metadata=metadata, body=body)
 
 
 def parse_allowed_tools(raw: object, skill_file: Path) -> list[str] | None:
@@ -58,7 +101,22 @@ def parse_skill_file(skill_file: Path, category: SkillCategory, relative_path: P
 
     try:
         content = skill_file.read_text(encoding="utf-8")
+        return parse_skill_text(content, skill_file=skill_file, category=category, relative_path=relative_path)
+    except Exception:
+        logger.exception("Unexpected error parsing skill file %s", skill_file)
+        return None
 
+
+def parse_skill_text(content: str, *, skill_file: Path, category: SkillCategory, relative_path: Path | None = None) -> Skill | None:
+    """Parse already-read SKILL.md content into a Skill.
+
+    ``skill_file`` names the source for diagnostics and the parsed skill's
+    file pointers; the content is parsed exactly as :func:`parse_skill_file`
+    would parse the file's bytes. Returns None when the content does not
+    satisfy the SKILL.md contract (missing fence, invalid YAML or mapping,
+    missing name/description, malformed allowed-tools).
+    """
+    try:
         # Extract YAML front-matter block between leading ``---`` fences.
         front_matter_match = re.match(r"^---\s*\n(.*?)\n---\s*\n", content, re.DOTALL)
         if not front_matter_match:

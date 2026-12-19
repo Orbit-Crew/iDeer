@@ -15,13 +15,11 @@ served to Server-orchestrated Runs.
 from __future__ import annotations
 
 import hashlib
-import re
 import zipfile
 from pathlib import Path, PurePosixPath
 
-import yaml
-
 from app.agentplatform.resources import skill_environment
+from app.agentplatform.resources.skill_parser import split_frontmatter
 from app.agentplatform.resources.skill_types import SKILL_MD_FILE
 from app.agentplatform.resources.skill_validation import _validate_skill_frontmatter
 from app.agentplatform.resources.storage import ResourceStorage, StorageValidationError
@@ -88,15 +86,7 @@ def _extract_archive(archive_path: Path, destination: Path, storage: ResourceSto
 
 
 def _frontmatter(skill_md: Path) -> dict:
-    content = skill_md.read_text(encoding="utf-8")
-    match = re.match(r"\A---\s*\n(.*?)\n---", content, re.DOTALL)
-    if match is None:
-        return {}
-    try:
-        parsed = yaml.safe_load(match.group(1))
-    except yaml.YAMLError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
+    return split_frontmatter(skill_md.read_text(encoding="utf-8")).mapping or {}
 
 
 def build_preview(source: Path, *, origin: str, storage: ResourceStorage) -> dict:

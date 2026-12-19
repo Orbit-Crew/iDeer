@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import shutil
 import uuid
 import zipfile
@@ -34,6 +33,7 @@ from app.agentplatform.knowledge.facade import KnowledgeFacade
 from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.resource_models import Resource, ResourceFavorite, ResourceNotification, ResourceVersion, RunResourceSnapshot
 from app.agentplatform.resource_runtime import (
+    PublishedResourceReader,
     ResourcePublisher,
     ResourceStorage,
     StorageValidationError,
@@ -74,95 +74,10 @@ from deerflow.uploads.manager import claim_unique_filename, normalize_filename, 
 
 router = APIRouter(prefix="/api/resources", tags=["resources"])
 
-_skill_description_cache: dict[str, str | None] = {}
 
-
-def _skill_description(
-    resource: Resource,
-    storage: ResourceStorage,
-) -> str | None:
-    """Stable display summary from published Expert or Skill source.
-
-    Prefers the ``description_zh`` metadata field (kept in the source file
-    alongside the English ``description`` used by agents) and falls back to
-    ``description``. Cached per published version.
-    """
-    if resource.type not in {"skill", "agent"} or resource.latest_version is None:
-        return None
-    key = f"{resource.id}:{resource.latest_version}"
-    if key in _skill_description_cache:
-        return _skill_description_cache[key]
-    directory = "skills" if resource.type == "skill" else "agents"
-    filename = "SKILL.md" if resource.type == "skill" else "config.yaml"
-    source = storage.resources_root / f"{directory}/{resource.id}/versions/{resource.latest_version}/{filename}"
-    if not source.is_file():
-        _skill_description_cache[key] = None
-        return None
-    source_text = source.read_text(encoding="utf-8")
-    if resource.type == "agent":
-        try:
-            config = yaml.safe_load(source_text)
-        except yaml.YAMLError:
-            config = None
-        description = config.get("description") if isinstance(config, dict) else None
-        if not isinstance(description, str) or not description.strip():
-            soul_path = source.with_name("SOUL.md")
-            description = (
-                next(
-                    (line.strip() for line in soul_path.read_text(encoding="utf-8").splitlines() if line.strip()),
-                    None,
-                )
-                if soul_path.is_file()
-                else None
-            )
-        _skill_description_cache[key] = description.strip() if isinstance(description, str) and description.strip() else None
-        return _skill_description_cache[key]
-    front_matter_match = re.match(r"\A---\s*\n(.*?)\n---", source_text, re.DOTALL)
-    metadata: object = None
-    if front_matter_match is not None:
-        try:
-            metadata = yaml.safe_load(front_matter_match.group(1))
-        except yaml.YAMLError:
-            _skill_description_cache[key] = None
-            return None
-    description = None
-    if isinstance(metadata, dict):
-        description_zh = metadata.get("description_zh")
-        if isinstance(description_zh, str) and description_zh.strip():
-            description = description_zh.strip()
-        else:
-            fallback = metadata.get("description")
-            if isinstance(fallback, str) and fallback.strip():
-                description = fallback.strip()
-    if description is None:
-        body = source_text[front_matter_match.end() :] if front_matter_match else source_text
-        description = next(
-            (line.strip() for line in body.splitlines() if line.strip() and not line.lstrip().startswith("#")),
-            None,
-        )
-    _skill_description_cache[key] = description
-    return description
-
-
-def _skill_description_zh(
-    resource: Resource,
-    storage: ResourceStorage,
-) -> str | None:
-    """Return only the authored Chinese Skill summary, without fallbacks."""
-    if resource.type != "skill" or resource.latest_version is None:
-        return None
-    source = storage.resources_root / (f"skills/{resource.id}/versions/{resource.latest_version}/SKILL.md")
-    if not source.is_file():
-        return None
-    match = re.match(r"\A---\s*\n(.*?)\n---", source.read_text(encoding="utf-8"), re.DOTALL)
-    if match is None:
-        return None
-    try:
-        metadata = yaml.safe_load(match.group(1))
-    except yaml.YAMLError:
-        return None
-    description = metadata.get("description_zh") if isinstance(metadata, dict) else None
-    return description.strip() if isinstance(description, str) and description.strip() else None
+def _published_reader() -> PublishedResourceReader:
+    """The gateway's published-read seam instance (process-wide summary cache)."""
+    return PublishedResourceReader(ResourceStorage(get_paths().base_dir))
 
 
 class ResourceCreateRequest(BaseModel):
@@ -556,35 +471,6 @@ def _required_canonical_resume_roles(
     return {role for node in definition.get("nodes", []) if isinstance(node, dict) and node.get("id") == interrupt_node for role in node.get("roles", []) if isinstance(role, str)}
 
 
-def _agent_summary(resource: Resource, storage: ResourceStorage) -> dict[str, Any]:
-    """Small published-config summary for agent list rows.
-
-    The list payload intentionally carries no full config or soul, so cards need
-    these fields to render badges without fetching each agent's published detail.
-    Missing or malformed published configs degrade to null values.
-    """
-    summary: dict[str, Any] = {"model": None, "tool_groups": None, "skills": None}
-    if resource.type != "agent" or not resource.latest_version:
-        return summary
-    source = storage.resources_root / f"agents/{resource.id}/versions/{resource.latest_version}/config.yaml"
-    if not source.is_file():
-        return summary
-    try:
-        config = yaml.safe_load(source.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return summary
-    if not isinstance(config, dict):
-        return summary
-    model = config.get("model")
-    if isinstance(model, str):
-        summary["model"] = model
-    for key in ("tool_groups", "skills"):
-        value = config.get(key)
-        if isinstance(value, list) and all(isinstance(item, str) for item in value):
-            summary[key] = value
-    return summary
-
-
 @router.get("")
 @translate_resource_errors
 async def list_resources(
@@ -601,9 +487,8 @@ async def list_resources(
             limit=limit,
         )
         favorites = await _favorite_ids(session, str(current_user.id), [item.id for item in page.items])
-        storage = ResourceStorage(get_paths().base_dir)
-        descriptions = await asyncio.to_thread(lambda: {item.id: _skill_description(item, storage) for item in page.items})
-        agent_summaries = await asyncio.to_thread(lambda: {item.id: _agent_summary(item, storage) for item in page.items if item.type == "agent"})
+        reader = _published_reader()
+        summaries = await asyncio.to_thread(lambda: {item.id: reader.summarize(item) for item in page.items})
         knowledge_ids = [item.id for item in page.items if item.type == "knowledge_base"]
         knowledge_status: dict[str, dict[str, Any]] = {}
         if knowledge_ids:
@@ -633,8 +518,8 @@ async def list_resources(
                         current_user=current_user,
                         is_favorited=item.id in favorites,
                     ),
-                    "description": descriptions.get(item.id),
-                    **agent_summaries.get(item.id, {}),
+                    "description": (summary := summaries[item.id]).description,
+                    **(summary.agent.as_payload_fields() if summary.agent is not None else {}),
                     **knowledge_status.get(item.id, {}),
                 }
                 for item in page.items
@@ -2028,11 +1913,12 @@ async def get_resource(
                 current_user=current_user,
                 is_favorited=resource.id in favorites,
             ),
-            "description": await asyncio.to_thread(
-                _skill_description,
-                resource,
-                ResourceStorage(get_paths().base_dir),
-            ),
+            "description": (
+                await asyncio.to_thread(
+                    _published_reader().summarize,
+                    resource,
+                )
+            ).description,
             "dependencies": [
                 {
                     "resource_id": target.id,
@@ -2139,51 +2025,33 @@ async def get_published_resource(
         if resource.type in {"workflow", "knowledge_base"}:
             payload["yaml_content"] = yaml.safe_dump(published.content, sort_keys=False, allow_unicode=True)
             return payload
-        expected_key = f"{'skills' if resource.type == 'skill' else 'agents'}/{resource.id}/versions/{published.version}"
-        if published.storage_key != expected_key:
-            raise StorageValidationError("Published resource has an invalid storage key")
-        storage = ResourceStorage(get_paths().base_dir)
-        source = storage.resources_root / expected_key
-        inspected = await asyncio.to_thread(storage.inspect_directory, resource.type, source)
-        if inspected.content_hash != published.content_hash:
-            raise StorageValidationError("Published resource content hash mismatch")
+        reader = _published_reader()
+        source = reader.published_path(resource.type, resource.id, published.version, storage_key=published.storage_key)
+        inspected = await asyncio.to_thread(reader.inspect_published, resource.type, source)
+        reader.require_content_hash(inspected, published.content_hash)
         if resource.type == "agent":
             config, soul = await asyncio.to_thread(
-                load_validated_agent_definition,
+                reader.read_agent_definition,
                 source,
                 fallback_name=resource.slug,
             )
             payload["content"] = {"config": config.model_dump(mode="json"), "soul": soul}
         else:
             # Enterprise parser: the canonical Skill carries requires_internet
-            # and the governance fields the payload below exposes.
-            from app.agentplatform.resources.skill_parser import parse_skill_file
-            from app.agentplatform.resources.skill_types import SkillCategory
-
-            skill = await asyncio.to_thread(
-                parse_skill_file,
-                source / "SKILL.md",
-                category=SkillCategory.CUSTOM,
-                relative_path=Path(resource.id),
-            )
-            if skill is None:
+            # and the governance fields the payload below exposes. One read of
+            # SKILL.md yields the skill and the read projections.
+            definition = await asyncio.to_thread(reader.read_skill_definition, resource.id, source)
+            if definition is None:
                 raise StorageValidationError("Published Skill definition is invalid")
             payload["content"] = {
-                "name": skill.name,
-                "description": skill.description,
-                "description_zh": await asyncio.to_thread(
-                    _skill_description_zh,
-                    resource,
-                    storage,
-                ),
-                "license": skill.license,
-                "allowed_tools": skill.allowed_tools,
-                "requires_internet": skill.requires_internet,
+                "name": definition.skill.name,
+                "description": definition.skill.description,
+                "description_zh": definition.description_zh,
+                "license": definition.skill.license,
+                "allowed_tools": definition.skill.allowed_tools,
+                "requires_internet": definition.skill.requires_internet,
             }
-            payload["skill_md"] = await asyncio.to_thread(
-                (source / "SKILL.md").read_text,
-                encoding="utf-8",
-            )
+            payload["skill_md"] = definition.skill_md
         return payload
 
 
@@ -2205,10 +2073,7 @@ async def export_resource(
                 media_type="application/yaml",
                 headers={"Content-Disposition": f'attachment; filename="{resource.slug}-v{published.version}.yaml"'},
             )
-        expected_key = f"{'skills' if resource.type == 'skill' else 'agents'}/{resource.id}/versions/{published.version}"
-        if published.storage_key != expected_key:
-            raise StorageValidationError("Published resource has an invalid storage key")
-        source = ResourceStorage(get_paths().base_dir).resources_root / expected_key
+        source = _published_reader().published_path(resource.type, resource.id, published.version, storage_key=published.storage_key)
         temporary = NamedTemporaryFile(suffix=".zip", delete=False)
         temporary_path = Path(temporary.name)
         temporary.close()
@@ -2340,7 +2205,7 @@ async def save_skill_draft(
                 raise ValueError("Only filesystem-backed Skill resources accept Skill drafts")
             published = await service.get_published_content(resource.id)
             storage = ResourceStorage(get_paths().base_dir)
-            published_dir = storage.resources_root / published.storage_key
+            published_dir = PublishedResourceReader(storage).published_path("skill", resource.id, published.version, storage_key=published.storage_key)
             await asyncio.to_thread(
                 shutil.copytree,
                 published_dir,
