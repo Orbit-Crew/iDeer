@@ -148,7 +148,7 @@ Agent 和 Workflow 依赖保存 UUID，不固定版本。新 Run 在任何副作
 
 存量数据迁移由部署侧完成：升级前在旧版本执行 `audit → migrate → verify`，确认 exit 0 后再升级；本版本不再携带迁移命令。回滚通过 `git revert` 本分支完成（legacy 源未删时可在旧版本重跑迁移）。
 
-bundled Agent 发布时 `config.skills` 中的 slug 引用会被改写为依赖资源的稳定 UUID（`bundled._prepare_agent`）；运行时依赖闭包解析同时按 UUID 与 slug 匹配（`runtime.load_agent_skill_definitions`），缺失引用 fail-closed。
+bundled Agent 发布时 `config.skills` 中的 slug 引用会被改写为依赖资源的稳定 UUID（`importer._prepare_agent`，原 `bundled._prepare_agent`，随 seed 流水线迁入 `resources/importer.py`）；运行时依赖闭包解析同时按 UUID 与 slug 匹配（`runtime.load_agent_skill_definitions`），缺失引用 fail-closed。
 
 ### 预装资源升级与冲突
 

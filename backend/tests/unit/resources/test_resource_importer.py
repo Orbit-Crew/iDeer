@@ -1,4 +1,4 @@
-"""ResourceImporter contracts: one-transaction import publication (T1 agent, T2 skill, T3 draft).
+"""ResourceImporter contracts: one-transaction import publication (T1 agent, T2 skill, T3 draft, T4 seed).
 
 Real SQLite + temporary ``ResourceStorage``. The importer owns bounded
 intake, extraction, validation, dependency rewriting, and the single commit;
@@ -8,7 +8,11 @@ JSON hash digest that the shared ``content_hash`` helper must preserve. T2
 adds the skill publish path and the shared safe-extraction wording contract
 across every extraction entry point. T3 adds the read-only Skill package
 preview and the skill draft-mode import (the #120 confirm leg), including
-the revision-agnostic stored-draft cleanup on rejected transactions.
+the revision-agnostic stored-draft cleanup on rejected transactions. T4
+adds the bundled seed manifest leg: single-transaction catalog writes,
+deterministic-failure cleanup of the version directories this run published
+(reused existing directories survive for retry recovery), and the uncertain
+commit keeps directories for reconciliation.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ import app.agentplatform.audit_model  # noqa: F401 - register audit_logs
 import app.agentplatform.rbac_models  # noqa: F401 - register users_ext
 import app.agentplatform.resource_models  # noqa: F401 - register resource tables
 import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
-from app.agentplatform.resource_models import Resource, ResourceDependency, ResourceDraft, ResourceVersion
+from app.agentplatform.resource_models import Resource, ResourceDependency, ResourceDraft, ResourceProvenance, ResourceVersion
 from app.agentplatform.resources import bundled
 from app.agentplatform.resources.content_hash import canonical_json_hash
 from app.agentplatform.resources.importer import ImportReceipt, ResourceImporter, _extract_import_archive
@@ -40,7 +44,7 @@ from app.agentplatform.resources.publisher import ResourcePublisher
 from app.agentplatform.resources.runtime import _json_hash
 from app.agentplatform.resources.service import ResourceAction, ResourceActor, ResourceConflict, ResourceService
 from app.agentplatform.resources.skill_package import _extract_archive as _extract_skill_package_archive
-from app.agentplatform.resources.storage import ResourceStorage, StorageLimits, StorageValidationError
+from app.agentplatform.resources.storage import ResourceStorage, StorageConflict, StorageLimits, StorageValidationError
 from deerflow.persistence.base import Base
 
 
@@ -1056,3 +1060,294 @@ async def test_skill_draft_import_requires_origin_and_expected_hash(
             origin="zip",
             expected_package_hash=None,
         )
+
+
+# --- T4: seed_manifest (bundled seeding folded into the importer seam) ------
+
+
+SEED_SKILL_ID = "11111111-1111-5111-8111-111111111111"
+SEED_AGENT_ID = "22222222-2222-5222-8222-222222222222"
+SEED_SQUATTER_ID = "99999999-9999-5999-8999-999999999999"
+
+
+def _write_seed_source_root(tmp_path: Path) -> Path:
+    source_root = tmp_path / "bundle-source"
+    skill_dir = source_root / "skills" / "review"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: review\ndescription: Review\n---\nReview carefully.\n",
+        encoding="utf-8",
+    )
+    agent_dir = source_root / "agents" / "reviewer"
+    agent_dir.mkdir(parents=True)
+    (agent_dir / "config.yaml").write_text(
+        "name: reviewer\ndescription: Reviewer\nskills:\n  - review\n",
+        encoding="utf-8",
+    )
+    (agent_dir / "SOUL.md").write_text("Review carefully.\n", encoding="utf-8")
+    return source_root
+
+
+def _write_seed_manifest(source_root: Path, *, skill_visibility: str = "public", agent_visibility: str = "public", with_agent: bool = True) -> Path:
+    resources: list[dict] = [
+        {
+            "id": SEED_SKILL_ID,
+            "type": "skill",
+            "slug": "review",
+            "display_name": "评审",
+            "visibility": skill_visibility,
+            "source": "skills/review",
+        }
+    ]
+    if with_agent:
+        resources.append(
+            {
+                "id": SEED_AGENT_ID,
+                "type": "agent",
+                "slug": "reviewer",
+                "display_name": "评审智能体",
+                "visibility": agent_visibility,
+                "source": "agents/reviewer",
+            }
+        )
+    manifest_path = source_root / "bundled-resources.json"
+    manifest_path.write_text(
+        json.dumps({"schema_version": 1, "resources": resources}),
+        encoding="utf-8",
+    )
+    return manifest_path
+
+
+async def _add_seed_squatter(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """A foreign resource already occupies the manifest agent's (type, owner, slug)."""
+    async with session_factory() as session:
+        session.add(
+            Resource(
+                id=SEED_SQUATTER_ID,
+                type="agent",
+                slug="reviewer",
+                display_name="Squatter",
+                owner_id="system-owner",
+                visibility="public",
+                lifecycle_status="active",
+                latest_version=0,
+                draft_revision=0,
+                storage_kind="filesystem",
+                storage_key=f"agents/{SEED_SQUATTER_ID}",
+                provenance=ResourceProvenance.USER.value,
+                system_owned=False,
+                authz_revision=1,
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_seed_manifest_publishes_one_transaction_and_wrapper_matches(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """seed_manifest keeps batched single-commit semantics and the bundled wrapper reports identically."""
+    source_root = _write_seed_source_root(tmp_path)
+    manifest_path = _write_seed_manifest(source_root)
+    storage = ResourceStorage(tmp_path / "seed-runtime")
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    first = await importer.seed_manifest(
+        manifest_path=manifest_path,
+        source_root=source_root,
+        owner_id="system-owner",
+    )
+    assert (first.created, first.updated, first.unchanged, first.skipped) == (2, 0, 0, 0)
+
+    second = await importer.seed_manifest(
+        manifest_path=manifest_path,
+        source_root=source_root,
+        owner_id="system-owner",
+    )
+    assert (second.created, second.updated, second.unchanged, second.skipped) == (0, 0, 2, 0)
+
+    async with session_factory() as session:
+        resources = {resource.id: resource for resource in (await session.execute(select(Resource))).scalars()}
+        assert set(resources) == {SEED_SKILL_ID, SEED_AGENT_ID}
+        assert all(resource.provenance == ResourceProvenance.BUNDLED.value for resource in resources.values())
+        assert all(resource.latest_version == 1 for resource in resources.values())
+        dependencies = {(item.source_resource_id, item.target_resource_id) for item in (await session.execute(select(ResourceDependency))).scalars()}
+        assert dependencies == {(SEED_AGENT_ID, SEED_SKILL_ID)}
+        agent_version = await session.scalar(select(ResourceVersion).where(ResourceVersion.resource_id == SEED_AGENT_ID))
+        assert agent_version is not None
+        assert agent_version.scan_result == {"status": "trusted_bundled_manifest", "manifest_schema": 1}
+        agent_config = yaml.safe_load((storage.resources_root / agent_version.storage_key / "config.yaml").read_text(encoding="utf-8"))
+        assert agent_config["skills"] == [SEED_SKILL_ID]
+
+    # The compatibility wrapper delegates to the same pipeline: a re-seed
+    # through it reports unchanged and touches neither rows nor directories.
+    wrapper_report = await bundled.seed_bundled_resources(
+        session_factory,
+        storage,
+        manifest_path=manifest_path,
+        source_root=source_root,
+        owner_id="system-owner",
+    )
+    assert (wrapper_report.created, wrapper_report.updated, wrapper_report.unchanged, wrapper_report.skipped) == (0, 0, 2, 0)
+
+
+@pytest.mark.asyncio
+async def test_seed_manifest_deterministic_failure_discards_new_version_directories(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """A rejected seed transaction rolls back and discards the version directories this run published."""
+    source_root = _write_seed_source_root(tmp_path)
+    manifest_path = _write_seed_manifest(source_root)
+    await _add_seed_squatter(session_factory)
+    storage = ResourceStorage(tmp_path / "seed-runtime")
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    with pytest.raises(StorageConflict, match="Bundled identity agent/reviewer conflicts with"):
+        await importer.seed_manifest(
+            manifest_path=manifest_path,
+            source_root=source_root,
+            owner_id="system-owner",
+        )
+
+    # The skill entry published its first version directory before the agent
+    # identity collision; the rollback leaves it unreferenced, so the run
+    # must discard it (a retry re-creates the same path cleanly).
+    assert not (storage.resources_root / "skills" / SEED_SKILL_ID / "versions" / "1").exists()
+    _assert_no_import_residue(storage, "skill")
+    _assert_no_import_residue(storage, "agent")
+    async with session_factory() as session:
+        rows = list((await session.execute(select(Resource))).scalars())
+        assert [resource.id for resource in rows] == [SEED_SQUATTER_ID]
+
+
+@pytest.mark.asyncio
+async def test_seed_manifest_failure_keeps_existing_matching_version_directories(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """Retry recovery: an existing directory whose hash matches is reused, never discarded on a later failure."""
+    source_root = _write_seed_source_root(tmp_path)
+    storage = ResourceStorage(tmp_path / "seed-runtime")
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    skill_only = _write_seed_manifest(source_root, with_agent=False)
+    first = await importer.seed_manifest(
+        manifest_path=skill_only,
+        source_root=source_root,
+        owner_id="system-owner",
+    )
+    assert first.created == 1
+    skill_version_dir = storage.resources_root / "skills" / SEED_SKILL_ID / "versions" / "1"
+    assert skill_version_dir.is_dir()
+
+    # Now widen the manifest and plant the identity collision: the rerun
+    # reuses the untouched skill directory and fails on the agent entry.
+    manifest_path = _write_seed_manifest(source_root)
+    await _add_seed_squatter(session_factory)
+
+    with pytest.raises(StorageConflict, match="Bundled identity agent/reviewer conflicts with"):
+        await importer.seed_manifest(
+            manifest_path=manifest_path,
+            source_root=source_root,
+            owner_id="system-owner",
+        )
+
+    assert skill_version_dir.is_dir()
+    assert (skill_version_dir / "SKILL.md").is_file()
+    async with session_factory() as session:
+        rows = {resource.id for resource in (await session.execute(select(Resource))).scalars()}
+        assert rows == {SEED_SKILL_ID, SEED_SQUATTER_ID}
+
+
+@pytest.mark.asyncio
+async def test_seed_manifest_commit_failure_keeps_published_directories(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An uncertain commit keeps the published directories for reconciliation (#167 semantics)."""
+    source_root = _write_seed_source_root(tmp_path)
+    manifest_path = _write_seed_manifest(source_root, agent_visibility="public")
+    storage = ResourceStorage(tmp_path / "seed-runtime")
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    async def _broken_commit(self, *args, **kwargs):
+        raise RuntimeError("commit exploded")
+
+    monkeypatch.setattr(AsyncSession, "commit", _broken_commit)
+
+    with pytest.raises(RuntimeError, match="commit exploded"):
+        await importer.seed_manifest(
+            manifest_path=manifest_path,
+            source_root=source_root,
+            owner_id="system-owner",
+        )
+
+    monkeypatch.undo()
+    skill_version_dir = storage.resources_root / "skills" / SEED_SKILL_ID / "versions" / "1"
+    agent_version_dir = storage.resources_root / "agents" / SEED_AGENT_ID / "versions" / "1"
+    assert skill_version_dir.is_dir() and agent_version_dir.is_dir()
+    assert await _resource_rows(session_factory, "skill") == []
+    assert await _resource_rows(session_factory, "agent") == []
+
+
+@pytest.mark.asyncio
+async def test_seed_manifest_rejects_invalid_conflict_policy(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    source_root = _write_seed_source_root(tmp_path)
+    manifest_path = _write_seed_manifest(source_root)
+    importer = ResourceImporter(ResourceStorage(tmp_path / "seed-runtime"), session_factory=session_factory)
+
+    with pytest.raises(ValueError, match="conflict policy"):
+        await importer.seed_manifest(
+            manifest_path=manifest_path,
+            source_root=source_root,
+            owner_id="system-owner",
+            conflict_policy="force",
+        )
+
+
+@pytest.mark.asyncio
+async def test_seed_manifest_rejects_invalid_manifest_schema(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    source_root = _write_seed_source_root(tmp_path)
+    manifest_path = source_root / "bundled-resources.json"
+    manifest_path.write_text(json.dumps({"schema_version": 2, "resources": []}), encoding="utf-8")
+    importer = ResourceImporter(ResourceStorage(tmp_path / "seed-runtime"), session_factory=session_factory)
+
+    with pytest.raises(ValueError, match="schema_version 1"):
+        await importer.seed_manifest(
+            manifest_path=manifest_path,
+            source_root=source_root,
+            owner_id="system-owner",
+        )
+
+
+@pytest.mark.asyncio
+async def test_seed_manifest_rejects_visibility_closure(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """A public agent may not depend on a private bundled skill (closure rule)."""
+    source_root = _write_seed_source_root(tmp_path)
+    manifest_path = _write_seed_manifest(source_root, skill_visibility="private", agent_visibility="public")
+    storage = ResourceStorage(tmp_path / "seed-runtime")
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    with pytest.raises(ValueError, match="visibility closure rejects"):
+        await importer.seed_manifest(
+            manifest_path=manifest_path,
+            source_root=source_root,
+            owner_id="system-owner",
+        )
+
+    assert await _resource_rows(session_factory, "skill") == []
+    assert await _resource_rows(session_factory, "agent") == []
+    _assert_no_import_residue(storage, "skill")
+    _assert_no_import_residue(storage, "agent")
