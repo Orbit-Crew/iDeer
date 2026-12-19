@@ -11,10 +11,11 @@ Per-Run scoping travels through a ``ContextVar`` binding installed by
 :func:`bind_lead_tool_assembly` (canonical lead) or :func:`bind_workflow_tool_scope`
 (workflow nodes); the ``ToolScopeAdapter`` implementation
 :meth:`ToolAssembler.apply_tool_scopes` reads the binding at the end of the
-stock ``get_available_tools`` assembly. Provider registration
-(``install_tool_scopes``) and the runtime call-site migration land in
-follow-up tickets, so this module currently ships the seam without wiring it
-into any production path.
+stock ``get_available_tools`` assembly. :func:`install_tool_scopes` publishes
+the module singleton :data:`TOOL_ASSEMBLER` as the process-default provider
+(the gateway bootstrap and the workflow executor bridge both call it); the
+remaining runtime call-site migration (canonical factory lock/patch removal,
+workflow adapter routing) lands in follow-up tickets.
 
 The legacy :func:`get_available_tools` pass-through below remains the
 ``/api/tools`` router entry point; runtime assembly does not depend on it.
@@ -339,3 +340,31 @@ class ToolAssembler:
                 ),
             ]
         return scoped
+
+
+# --- Process-default provider registration (candidate #5, spec §3) -------------
+
+
+#: The single ``ToolScopeAdapter`` provider instance this module publishes.
+#: Module-level so every composition call (``agent_bootstrap.install()`` and
+#: ``executor_bridge._install_workflow_seams()``) re-registers the identical
+#: object: the harness seam's single-provider registration is same-object
+#: idempotent, refuses a foreign provider, and re-arms itself when the process
+#: default was cleared after an earlier composition installed it
+#: (``reset_default_extension_seams`` test hygiene; a one-shot ``_installed``
+#: flag would leave such a process silently on the stock assembly).
+TOOL_ASSEMBLER = ToolAssembler()
+
+
+def install_tool_scopes() -> None:
+    """Publish :data:`TOOL_ASSEMBLER` as the process-default tool-scope provider.
+
+    Idempotent and re-armable: registers this module's single instance through
+    the harness extension seam (``deerflow.extensions.set_default_tool_scopes``)
+    so the gateway composition and the workflow executor bridge can call it in
+    any order. Registering the identical object is a no-op; a different provider
+    already holding the seam is refused (single-provider registration).
+    """
+    from deerflow.extensions import set_default_tool_scopes
+
+    set_default_tool_scopes(TOOL_ASSEMBLER, owner="agentplatform:tool_assembler")

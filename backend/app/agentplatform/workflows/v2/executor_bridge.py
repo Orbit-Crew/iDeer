@@ -19,10 +19,10 @@ contracts that workflow agent nodes depend on have no upstream equivalent:
 
 No deerflow module is rewritten on import (ticket #64, 02-M6, contract
 batches 1-2): both contracts are published as single-provider seam
-registrations — ``WorkflowKnowledgeToolScopes`` resolved at the end of
-``get_available_tools`` (batch 1) and ``WorkflowMiddlewareSource`` consulted
-at subagent agent assembly (batch 2) — still keyed off the same request-scoped
-ContextVars, so every non-workflow caller is a passthrough.
+registrations — the ``ToolAssembler`` tool-scope provider (candidate #5,
+ticket T2) resolved at the end of ``get_available_tools`` and
+``WorkflowMiddlewareSource`` consulted at subagent agent assembly — keyed off
+request-scoped ContextVars, so every non-workflow caller is a passthrough.
 """
 
 from __future__ import annotations
@@ -33,11 +33,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, override
 
-from agentplatform_extension.knowledge.runtime_adapter import adapt_knowledge_tools
 from agentplatform_extension.knowledge.scope import KnowledgeScope
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
 
+from app.agentplatform.tool_adapter import bind_workflow_tool_scope, install_tool_scopes
 from app.agentplatform.workflows.v2.filesystem_scope import FilesystemScopeMiddleware
 from deerflow.subagents.config import SubagentConfig
 from deerflow.subagents.executor import SubagentExecutor, SubagentStatus
@@ -45,28 +45,6 @@ from deerflow.subagents.executor import SubagentExecutor, SubagentStatus
 __all__ = ["SubagentStatus", "WorkflowSubagentConfig", "WorkflowSubagentExecutor"]
 
 _PENDING_FILE_SCOPE: ContextVar[list[Any] | None] = ContextVar("workflow_file_scope_middlewares", default=None)
-_PENDING_KNOWLEDGE_SCOPE: ContextVar[KnowledgeScope | None] = ContextVar("workflow_knowledge_scope", default=None)
-
-
-class WorkflowKnowledgeToolScopes:
-    """Tool-scope adapter bridging the workflow knowledge ContextVar.
-
-    Provider for the seam deerflow consults at the end of
-    ``get_available_tools`` (behavior identical to the module wrapper this
-    class replaced): native task-tool delegation has no canonical child
-    dependency declaration, so the child stays fail-closed with an empty
-    KnowledgeScope instead of inheriting the parent's KB allowlist; canonical
-    Workflow Agent nodes are assembled through the adapters and receive their
-    own narrowed scope.
-    """
-
-    def apply_tool_scopes(self, tools: list[Any], *, subagent_enabled: bool) -> list[Any]:
-        scope = _PENDING_KNOWLEDGE_SCOPE.get()
-        if scope is None:
-            return tools
-        if subagent_enabled is False:
-            scope = KnowledgeScope()
-        return adapt_knowledge_tools(list(tools), scope)
 
 
 class WorkflowMiddlewareSource:
@@ -88,14 +66,14 @@ def _install_workflow_seams() -> None:
 
     Both contracts are single-provider seam registrations resolved by their
     upstream consumption sites (contract batches 1-2, ticket #64):
-    ``WorkflowKnowledgeToolScopes`` at the end of ``get_available_tools`` and
-    ``WorkflowMiddlewareSource`` at subagent agent assembly. Upstream modules
-    stay untouched; the ContextVars keep every non-workflow caller a
-    passthrough.
+    the ``ToolAssembler`` process default at the end of ``get_available_tools``
+    (candidate #5, ticket T2) and ``WorkflowMiddlewareSource`` at subagent
+    agent assembly. Upstream modules stay untouched; the ContextVars keep
+    every non-workflow caller a passthrough.
     """
-    from deerflow.extensions import set_default_subagent_middlewares, set_default_tool_scopes
+    from deerflow.extensions import set_default_subagent_middlewares
 
-    set_default_tool_scopes(WorkflowKnowledgeToolScopes(), owner="workflows.v2:executor_bridge")
+    install_tool_scopes()
     set_default_subagent_middlewares(WorkflowMiddlewareSource(), owner="workflows.v2:executor_bridge")
 
 
@@ -221,16 +199,15 @@ class WorkflowSubagentExecutor(SubagentExecutor):
             if not pending_middlewares:
                 pending_middlewares = None
         token = _PENDING_FILE_SCOPE.set(pending_middlewares)
-        knowledge_token = _PENDING_KNOWLEDGE_SCOPE.set(knowledge_scope)
         from deerflow.agents.middlewares.tool_error_handling_middleware import reset_workflow_subagent_runtime, workflow_subagent_runtime
 
         runtime_token = workflow_subagent_runtime()
         try:
-            if progress_callback is None:
-                return await super()._aexecute(task, result_holder)
-            return await self._aexecute_with_progress(task, result_holder, progress_callback)
+            with bind_workflow_tool_scope(knowledge_scope):
+                if progress_callback is None:
+                    return await super()._aexecute(task, result_holder)
+                return await self._aexecute_with_progress(task, result_holder, progress_callback)
         finally:
-            _PENDING_KNOWLEDGE_SCOPE.reset(knowledge_token)
             _PENDING_FILE_SCOPE.reset(token)
             reset_workflow_subagent_runtime(runtime_token)
             if scoped:
