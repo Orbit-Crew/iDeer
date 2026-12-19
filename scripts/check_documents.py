@@ -26,6 +26,8 @@ Rule IDs (stable):
   stale-package-path            old ideer package paths in current documents
   blockquote-metadata-residue   legacy bold blockquote metadata beside frontmatter
   protected-fingerprint-mismatch  protected file content fingerprints
+  baseline-delta-mismatch       recorded baseline_delta head hashes/lines match candidate
+  guidance-bytes-mismatch       registered AGENTS.md guidance byte sizes match candidate
   gitnexus-exemption-missing    AGENTS.md GitNexus block keeps the doc-only exemption line
 
 Required ``task_domains`` names the task domains; ``task_routes`` contains one
@@ -75,17 +77,15 @@ RULE_EVIDENCE_MISSING = "evidence-missing"
 RULE_STALE_PACKAGE_PATH = "stale-package-path"
 RULE_BLOCKQUOTE_METADATA_RESIDUE = "blockquote-metadata-residue"
 RULE_PROTECTED_FINGERPRINT = "protected-fingerprint-mismatch"
+RULE_BASELINE_DELTA = "baseline-delta-mismatch"
+RULE_GUIDANCE_BYTES = "guidance-bytes-mismatch"
 RULE_GITNEXUS_EXEMPTION = "gitnexus-exemption-missing"
 
 FRONTMATTER_REQUIRED_KEYS = ("id", "kind", "status", "owner", "scope")
 VALID_STATUS = frozenset({"current", "draft", "superseded", "archived"})
-VALID_KIND = frozenset(
-    {"index", "reference", "policy", "decision", "plan", "snapshot", "evidence"}
-)
+VALID_KIND = frozenset({"index", "reference", "policy", "decision", "plan", "snapshot", "evidence"})
 FRONTMATTER_EXEMPT_BASENAMES = frozenset({"AGENTS.md", "CLAUDE.md"})
-FRONTMATTER_REQUIRED_CLASSIFICATIONS = frozenset(
-    {"engineering-body-review", "agent-guidance"}
-)
+FRONTMATTER_REQUIRED_CLASSIFICATIONS = frozenset({"engineering-body-review", "agent-guidance"})
 
 
 class OperationalError(RuntimeError):
@@ -141,9 +141,7 @@ class WorktreeSource:
 
     def __init__(self, root: Path) -> None:
         self._root = root
-        self._tracked = _git_paths(
-            root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"
-        )
+        self._tracked = _git_paths(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 
     def tracked_paths(self) -> set[PurePosixPath]:
         return set(self._tracked)
@@ -172,13 +170,9 @@ class RevisionSource:
     def __init__(self, root: Path, revision: str) -> None:
         self._root = root
         self._revision = revision
-        resolved = _git(
-            root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"
-        )
+        resolved = _git(root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}")
         self.commit = resolved.decode("ascii").strip()
-        self._tracked = _git_paths(
-            root, "ls-tree", "-r", "--name-only", "-z", self.commit
-        )
+        self._tracked = _git_paths(root, "ls-tree", "-r", "--name-only", "-z", self.commit)
         self._proc: subprocess.Popen[bytes] | None = None
 
     def tracked_paths(self) -> set[PurePosixPath]:
@@ -193,7 +187,7 @@ class RevisionSource:
                 stdout=subprocess.PIPE,
             )
         assert self._proc.stdin is not None and self._proc.stdout is not None
-        request = f"{self._revision}:{path.as_posix()}\n".encode("utf-8")
+        request = f"{self._revision}:{path.as_posix()}\n".encode()
         self._proc.stdin.write(request)
         self._proc.stdin.flush()
         header = self._proc.stdout.readline()
@@ -202,9 +196,7 @@ class RevisionSource:
         try:
             size = int(header.rsplit(b" ", 1)[1].strip())
         except (IndexError, ValueError) as exc:
-            raise OperationalError(
-                f"unexpected git cat-file header for {path}: {header!r}"
-            ) from exc
+            raise OperationalError(f"unexpected git cat-file header for {path}: {header!r}") from exc
         data = self._proc.stdout.read(size)
         if len(data) != size:
             raise OperationalError(f"short read from git cat-file for {path}")
@@ -230,9 +222,7 @@ def _load_policy(source: DocumentSource) -> dict:
     try:
         raw = source.read(PurePosixPath(POLICY_RELATIVE))
     except KeyError as exc:
-        raise OperationalError(
-            f"policy file missing from candidate: {POLICY_RELATIVE}"
-        ) from exc
+        raise OperationalError(f"policy file missing from candidate: {POLICY_RELATIVE}") from exc
     try:
         policy = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -258,9 +248,7 @@ def _exclusion_roots(policy: dict) -> tuple[set[PurePosixPath], list[str]]:
     for category in categories:
         for path in category.get("paths", []) or []:
             exact.add(PurePosixPath(str(path)))
-        prefixes.extend(
-            str(prefix) for prefix in category.get("path_prefixes", []) or []
-        )
+        prefixes.extend(str(prefix) for prefix in category.get("path_prefixes", []) or [])
     return exact, prefixes
 
 
@@ -269,9 +257,7 @@ def _supplement_paths(policy: dict) -> set[PurePosixPath]:
     supplements = policy.get("supplements")
     if supplements is None:
         return set()
-    if not isinstance(supplements, dict) or not isinstance(
-        supplements.get("files"), list
-    ):
+    if not isinstance(supplements, dict) or not isinstance(supplements.get("files"), list):
         raise OperationalError("policy supplements.files must be a list")
     return {PurePosixPath(str(row["path"])) for row in supplements["files"]}
 
@@ -337,10 +323,7 @@ def check_inventory_coverage(policy: dict, source: DocumentSource) -> list[Findi
         classification = str(row.get("classification", ""))
         computed[classification] = computed.get(classification, 0) + 1
     declared_counts = policy["inventory"].get("classification_counts")
-    if (
-        isinstance(declared_counts, dict)
-        and {k: int(v) for k, v in declared_counts.items()} != computed
-    ):
+    if isinstance(declared_counts, dict) and {k: int(v) for k, v in declared_counts.items()} != computed:
         findings.append(
             Finding(
                 RULE_INVENTORY_COVERAGE,
@@ -393,7 +376,92 @@ def check_protected_fingerprints(policy: dict, source: DocumentSource) -> list[F
                     "error",
                     path.as_posix(),
                     "",
-                    f"protected fingerprint mismatch: expected {entry.get('sha256')}, got {actual}",
+                    f"protected fingerprint mismatch: expected {entry.get('sha256')}, got {actual}; refresh per docs/governance/document-governance.md",
+                )
+            )
+    return findings
+
+
+def check_baseline_delta(policy: dict, source: DocumentSource) -> list[Finding]:
+    """Verify recorded baseline_delta head hashes and line counts."""
+    findings: list[Finding] = []
+    baseline = policy.get("baseline", {})
+    delta = baseline.get("baseline_delta", []) if isinstance(baseline, dict) else []
+    if not isinstance(delta, list):
+        raise OperationalError("policy baseline.baseline_delta must be a list")
+    for entry in delta:
+        path = PurePosixPath(str(entry["path"]))
+        try:
+            data = source.read(path)
+        except KeyError:
+            findings.append(
+                Finding(
+                    RULE_BASELINE_DELTA,
+                    "error",
+                    path.as_posix(),
+                    "",
+                    "baseline_delta path missing from candidate",
+                )
+            )
+            continue
+        mismatches: list[str] = []
+        actual_sha = _sha256_hex(data)
+        expected_sha = str(entry.get("head_sha256", ""))
+        if actual_sha != expected_sha:
+            mismatches.append(f"head_sha256 expected {expected_sha}, got {actual_sha}")
+        actual_lines = len(data.decode("utf-8", errors="replace").splitlines())
+        expected_lines = entry.get("head_lines")
+        if actual_lines != expected_lines:
+            mismatches.append(f"head_lines expected {expected_lines}, got {actual_lines}")
+        if mismatches:
+            findings.append(
+                Finding(
+                    RULE_BASELINE_DELTA,
+                    "error",
+                    path.as_posix(),
+                    "",
+                    f"baseline_delta head mismatch: {'; '.join(mismatches)}",
+                )
+            )
+    return findings
+
+
+def check_guidance_bytes(policy: dict, source: DocumentSource) -> list[Finding]:
+    """Verify recorded AGENTS.md guidance byte sizes."""
+    findings: list[Finding] = []
+    guidance = policy.get("guidance")
+    if not isinstance(guidance, dict):
+        return findings
+    rows = guidance.get("bytes")
+    if rows is None:
+        return findings
+    if not isinstance(rows, list):
+        raise OperationalError("policy guidance.bytes must be a list")
+    for entry in rows:
+        path = PurePosixPath(str(entry["path"]))
+        try:
+            data = source.read(path)
+        except KeyError:
+            findings.append(
+                Finding(
+                    RULE_GUIDANCE_BYTES,
+                    "error",
+                    path.as_posix(),
+                    "",
+                    "guidance file missing from candidate",
+                )
+            )
+            continue
+        actual = len(data)
+        expected = entry.get("bytes")
+        if actual != expected:
+            findings.append(
+                Finding(
+                    RULE_GUIDANCE_BYTES,
+                    "error",
+                    path.as_posix(),
+                    "",
+                    f"guidance bytes mismatch: expected {expected}, got {actual}",
                 )
             )
     return findings
@@ -443,9 +511,7 @@ def _frontmatter_line_count(text: str) -> int:
     return 0
 
 
-def _document_texts(
-    policy: dict, source: DocumentSource, tracked: set[PurePosixPath]
-) -> dict[PurePosixPath, str]:
+def _document_texts(policy: dict, source: DocumentSource, tracked: set[PurePosixPath]) -> dict[PurePosixPath, str]:
     texts: dict[PurePosixPath, str] = {}
     for path in _inventory_paths(policy):
         if path not in tracked:
@@ -462,10 +528,7 @@ def check_metadata(policy: dict, texts: dict[PurePosixPath, str]) -> list[Findin
     findings: list[Finding] = []
     for row in policy["inventory"]["files"]:
         path = PurePosixPath(str(row["path"]))
-        if (
-            str(row.get("classification", ""))
-            not in FRONTMATTER_REQUIRED_CLASSIFICATIONS
-        ):
+        if str(row.get("classification", "")) not in FRONTMATTER_REQUIRED_CLASSIFICATIONS:
             continue
         if path.name in FRONTMATTER_EXEMPT_BASENAMES:
             continue
@@ -561,9 +624,7 @@ def check_authority_uniqueness(policy: dict) -> list[Finding]:
         scope = str(topic.get("scope", ""))
         authorities = topic.get("authorities")
         if not isinstance(authorities, list):
-            raise OperationalError(
-                f"policy authority topic {name!r} is missing an authorities list"
-            )
+            raise OperationalError(f"policy authority topic {name!r} is missing an authorities list")
         pair = (name, scope)
         if pair in seen_pairs:
             findings.append(
@@ -572,8 +633,7 @@ def check_authority_uniqueness(policy: dict) -> list[Finding]:
                     "error",
                     POLICY_RELATIVE,
                     "",
-                    f"authority topic {name!r} with scope {scope!r} is declared twice "
-                    f"(first declared with authorities {seen_pairs[pair]!r})",
+                    f"authority topic {name!r} with scope {scope!r} is declared twice (first declared with authorities {seen_pairs[pair]!r})",
                 )
             )
         else:
@@ -600,8 +660,7 @@ def check_authority_uniqueness(policy: dict) -> list[Finding]:
                         "error",
                         POLICY_RELATIVE,
                         "",
-                        f"{path} is declared an authority for scope {scope!r} by both "
-                        f"topic {scope_paths[scope_key]!r} and topic {name!r}",
+                        f"{path} is declared an authority for scope {scope!r} by both topic {scope_paths[scope_key]!r} and topic {name!r}",
                     )
                 )
             else:
@@ -609,14 +668,10 @@ def check_authority_uniqueness(policy: dict) -> list[Finding]:
     return findings
 
 
-_INLINE_LINK_RE = re.compile(
-    r"!?\[(?P<text>[^\]\n]*)\]\(\s*(?:<(?P<angle>[^>]*)>|(?P<target>[^)\s]+))(?:\s+\"[^\"]*\")?\s*\)"
-)
+_INLINE_LINK_RE = re.compile(r"!?\[(?P<text>[^\]\n]*)\]\(\s*(?:<(?P<angle>[^>]*)>|(?P<target>[^)\s]+))(?:\s+\"[^\"]*\")?\s*\)")
 _REFERENCE_USE_RE = re.compile(r"!?\[(?P<text>[^\]\n]+)\]\[(?P<label>[^\]\n]*)\]")
 _REFERENCE_DEF_RE = re.compile(r"^\s*\[([^\]\n]+)\]:\s+(\S+)\s*$")
-_EXTERNAL_SCHEME_RE = re.compile(
-    r"^(?P<scheme>https?|mailto):(?P<rest>.*)$", re.IGNORECASE
-)
+_EXTERNAL_SCHEME_RE = re.compile(r"^(?P<scheme>https?|mailto):(?P<rest>.*)$", re.IGNORECASE)
 
 
 def _iter_outside_fences(text: str) -> list[tuple[int, str]]:
@@ -642,10 +697,7 @@ def _iter_outside_fences(text: str) -> list[tuple[int, str]]:
 
 def _visible_lines(text: str) -> list[tuple[int, str]]:
     """Return (line_number, line) outside fenced code blocks, inline code spans removed."""
-    return [
-        (number, re.sub(r"`[^`]*`", "", line))
-        for number, line in _iter_outside_fences(text)
-    ]
+    return [(number, re.sub(r"`[^`]*`", "", line)) for number, line in _iter_outside_fences(text)]
 
 
 def _heading_anchors(text: str) -> set[str]:
@@ -687,18 +739,11 @@ def _link_targets(text: str) -> list[tuple[int, str]]:
         if _REFERENCE_DEF_RE.match(line):
             continue
         for match in _INLINE_LINK_RE.finditer(line):
-            target = (
-                match.group("angle")
-                if match.group("angle") is not None
-                else match.group("target")
-            )
+            target = match.group("angle") if match.group("angle") is not None else match.group("target")
             if target is not None:
                 targets.append((number, target))
         for match in _REFERENCE_USE_RE.finditer(line):
-            label = (
-                match.group("label").strip().casefold()
-                or match.group("text").strip().casefold()
-            )
+            label = match.group("label").strip().casefold() or match.group("text").strip().casefold()
             if label in definitions:
                 targets.append((number, definitions[label]))
     return targets
@@ -740,9 +785,7 @@ def _resolve_repo_path(value: str) -> PurePosixPath | None:
     return PurePosixPath(posix)
 
 
-def check_links(
-    policy: dict, texts: dict[PurePosixPath, str], tracked: set[PurePosixPath]
-) -> list[Finding]:
+def check_links(policy: dict, texts: dict[PurePosixPath, str], tracked: set[PurePosixPath]) -> list[Finding]:
     findings: list[Finding] = []
     anchor_cache: dict[PurePosixPath, set[str]] = {}
     for row in policy["inventory"]["files"]:
@@ -786,13 +829,7 @@ def check_links(
                 resolved in tracked
                 # Trailing-slash targets reference directories; they exist when
                 # any tracked file lives underneath them.
-                or (
-                    resolved.as_posix() != ""
-                    and any(
-                        path.as_posix().startswith(f"{resolved.as_posix()}/")
-                        for path in tracked
-                    )
-                )
+                or (resolved.as_posix() != "" and any(path.as_posix().startswith(f"{resolved.as_posix()}/") for path in tracked))
             )
             if not exists:
                 findings.append(
@@ -809,9 +846,7 @@ def check_links(
                 target_text = texts.get(resolved)
                 if target_text is None:
                     continue
-                anchors = anchor_cache.setdefault(
-                    resolved, _heading_anchors(target_text)
-                )
+                anchors = anchor_cache.setdefault(resolved, _heading_anchors(target_text))
                 if fragment not in anchors:
                     findings.append(
                         Finding(
@@ -841,11 +876,7 @@ def check_task_routes(policy: dict, tracked: set[PurePosixPath]) -> list[Finding
             )
         )
     domains = policy.get("task_domains", [])
-    if (
-        not isinstance(domains, list)
-        or not domains
-        or any(not isinstance(domain, str) or not domain.strip() for domain in domains)
-    ):
+    if not isinstance(domains, list) or not domains or any(not isinstance(domain, str) or not domain.strip() for domain in domains):
         findings.append(
             Finding(
                 RULE_ROUTE_INCOMPLETE,
@@ -880,11 +911,7 @@ def check_task_routes(policy: dict, tracked: set[PurePosixPath]) -> list[Finding
             )
             continue
         domain = entry.get("domain")
-        if (
-            not isinstance(domain, str)
-            or domain not in domains
-            or domain in seen_domains
-        ):
+        if not isinstance(domain, str) or domain not in domains or domain in seen_domains:
             findings.append(
                 Finding(
                     RULE_ROUTE_INCOMPLETE,
@@ -897,13 +924,7 @@ def check_task_routes(policy: dict, tracked: set[PurePosixPath]) -> list[Finding
         else:
             seen_domains.add(domain)
         targets = entry.get("targets")
-        if (
-            not isinstance(targets, list)
-            or not targets
-            or any(
-                not isinstance(target, str) or not target.strip() for target in targets
-            )
-        ):
+        if not isinstance(targets, list) or not targets or any(not isinstance(target, str) or not target.strip() for target in targets):
             findings.append(
                 Finding(
                     RULE_ROUTE_INCOMPLETE,
@@ -914,10 +935,7 @@ def check_task_routes(policy: dict, tracked: set[PurePosixPath]) -> list[Finding
                 )
             )
             targets = []
-        if (
-            not isinstance(entry.get("validation"), str)
-            or not entry["validation"].strip()
-        ):
+        if not isinstance(entry.get("validation"), str) or not entry["validation"].strip():
             findings.append(
                 Finding(
                     RULE_ROUTE_INCOMPLETE,
@@ -976,15 +994,11 @@ def check_task_routes(policy: dict, tracked: set[PurePosixPath]) -> list[Finding
     return findings
 
 
-def _frontmatter_by_path(
-    policy: dict, texts: dict[PurePosixPath, str]
-) -> dict[PurePosixPath, dict[str, object]]:
+def _frontmatter_by_path(policy: dict, texts: dict[PurePosixPath, str]) -> dict[PurePosixPath, dict[str, object]]:
     return {path: _parse_frontmatter(text) for path, text in texts.items()}
 
 
-def check_supersession(
-    policy: dict, texts: dict[PurePosixPath, str], tracked: set[PurePosixPath]
-) -> list[Finding]:
+def check_supersession(policy: dict, texts: dict[PurePosixPath, str], tracked: set[PurePosixPath]) -> list[Finding]:
     findings: list[Finding] = []
     frontmatter = _frontmatter_by_path(policy, texts)
     replacements: dict[PurePosixPath, PurePosixPath] = {}
@@ -1030,13 +1044,7 @@ def check_supersession(
         target_fields = frontmatter.get(resolved)
         if target_fields:
             back = target_fields.get("supersedes")
-            back_list = (
-                back
-                if isinstance(back, list)
-                else [back]
-                if isinstance(back, str)
-                else []
-            )
+            back_list = back if isinstance(back, list) else [back] if isinstance(back, str) else []
             if path.as_posix() not in back_list and path.name not in back_list:
                 findings.append(
                     Finding(
@@ -1084,11 +1092,7 @@ def check_evidence(policy: dict, texts: dict[PurePosixPath, str]) -> list[Findin
         if not fields:
             continue
         last_verified = fields.get("last-verified")
-        if (
-            isinstance(last_verified, str)
-            and last_verified
-            and not _DATE_RE.match(last_verified)
-        ):
+        if isinstance(last_verified, str) and last_verified and not _DATE_RE.match(last_verified):
             findings.append(
                 Finding(
                     RULE_EVIDENCE_MISSING,
@@ -1135,9 +1139,7 @@ _STALE_PACKAGE_RE = re.compile(
 )
 
 
-def check_stale_package_paths(
-    policy: dict, texts: dict[PurePosixPath, str]
-) -> list[Finding]:
+def check_stale_package_paths(policy: dict, texts: dict[PurePosixPath, str]) -> list[Finding]:
     """Report old ``ideer`` package paths in documents whose status is current.
 
     Historical and frozen documents (any other status, or no frontmatter) are
@@ -1185,15 +1187,11 @@ _BLOCKQUOTE_RESIDUE_KEYS = (
     "创建日期",
     "生成日期",
 )
-_BLOCKQUOTE_RESIDUE_RE = re.compile(
-    r"^[ \t]*>[ \t]*\*\*(" + "|".join(_BLOCKQUOTE_RESIDUE_KEYS) + r")\*\*[ \t]*[:：]"
-)
+_BLOCKQUOTE_RESIDUE_RE = re.compile(r"^[ \t]*>[ \t]*\*\*(" + "|".join(_BLOCKQUOTE_RESIDUE_KEYS) + r")\*\*[ \t]*[:：]")
 _BLOCKQUOTE_RESIDUE_WINDOW = 15  # body lines considered "start of the body"
 
 
-def check_blockquote_metadata_residue(
-    policy: dict, texts: dict[PurePosixPath, str]
-) -> list[Finding]:
+def check_blockquote_metadata_residue(policy: dict, texts: dict[PurePosixPath, str]) -> list[Finding]:
     """Report legacy bold blockquote metadata lines at the start of the body.
 
     When a document carries YAML frontmatter, the frontmatter is the
@@ -1210,9 +1208,7 @@ def check_blockquote_metadata_residue(
         if frontmatter_lines == 0:
             continue
         lines = text.splitlines()
-        window_end = min(
-            frontmatter_lines + 1 + _BLOCKQUOTE_RESIDUE_WINDOW, len(lines) + 1
-        )
+        window_end = min(frontmatter_lines + 1 + _BLOCKQUOTE_RESIDUE_WINDOW, len(lines) + 1)
         for number in range(frontmatter_lines + 1, window_end):
             match = _BLOCKQUOTE_RESIDUE_RE.match(lines[number - 1])
             if match:
@@ -1222,8 +1218,7 @@ def check_blockquote_metadata_residue(
                         "error",
                         path.as_posix(),
                         str(number),
-                        f"legacy blockquote metadata {match.group(1)!r} at body start; "
-                        "frontmatter is already authoritative",
+                        f"legacy blockquote metadata {match.group(1)!r} at body start; frontmatter is already authoritative",
                     )
                 )
     return findings
@@ -1243,9 +1238,7 @@ _GITNEXUS_EXEMPTION_LEAD = "**Doc-only commits are exempt from re-indexing.**"
 _AGENTS_GUIDANCE_PATH = PurePosixPath("AGENTS.md")
 
 
-def check_gitnexus_exemption(
-    policy: dict, texts: dict[PurePosixPath, str]
-) -> list[Finding]:
+def check_gitnexus_exemption(policy: dict, texts: dict[PurePosixPath, str]) -> list[Finding]:
     """Report a missing doc-only exemption line in the AGENTS.md GitNexus block.
 
     The line is hand-added inside the tool-managed block (``gitnexus:start``
@@ -1264,26 +1257,16 @@ def check_gitnexus_exemption(
             continue
         lines = text.splitlines()
         start = next(
-            (
-                index
-                for index, line in enumerate(lines)
-                if _GITNEXUS_START_MARKER in line
-            ),
+            (index for index, line in enumerate(lines) if _GITNEXUS_START_MARKER in line),
             None,
         )
         if start is None:
             continue
         end = next(
-            (
-                index
-                for index in range(start + 1, len(lines))
-                if _GITNEXUS_END_MARKER in lines[index]
-            ),
+            (index for index in range(start + 1, len(lines)) if _GITNEXUS_END_MARKER in lines[index]),
             len(lines),
         )
-        if any(
-            _GITNEXUS_EXEMPTION_LEAD in lines[index] for index in range(start + 1, end)
-        ):
+        if any(_GITNEXUS_EXEMPTION_LEAD in lines[index] for index in range(start + 1, end)):
             continue
         findings.append(
             Finding(
@@ -1291,8 +1274,7 @@ def check_gitnexus_exemption(
                 "error",
                 path.as_posix(),
                 str(start + 1),
-                "GitNexus block is missing the doc-only detect-changes exemption "
-                "line; restore it after regenerating the managed block",
+                "GitNexus block is missing the doc-only detect-changes exemption line; restore it after regenerating the managed block",
             )
         )
     return findings
@@ -1302,6 +1284,8 @@ def _collect_findings(policy: dict, source: DocumentSource) -> list[Finding]:
     findings: list[Finding] = []
     findings.extend(check_inventory_coverage(policy, source))
     findings.extend(check_protected_fingerprints(policy, source))
+    findings.extend(check_baseline_delta(policy, source))
+    findings.extend(check_guidance_bytes(policy, source))
     # Baseline registration stays immutable; all registered bodies share the
     # same validation rules, including documents added after the baseline.
     # Supplements may overlap the inventory; the merge is deduplicated by path
@@ -1337,9 +1321,7 @@ def _collect_findings(policy: dict, source: DocumentSource) -> list[Finding]:
     return findings
 
 
-def _serialize_json(
-    candidate: Candidate, findings: list[Finding], error: str | None
-) -> str:
+def _serialize_json(candidate: Candidate, findings: list[Finding], error: str | None) -> str:
     by_rule: dict[str, int] = {}
     errors = 0
     warnings = 0
@@ -1381,9 +1363,7 @@ def _serialize_json(
 def _print_text(candidate: Candidate, findings: list[Finding]) -> None:
     for finding in findings:
         location = finding.location or "-"
-        print(
-            f"{finding.rule} {finding.severity} {finding.file}:{location} {finding.reason}"
-        )
+        print(f"{finding.rule} {finding.severity} {finding.file}:{location} {finding.reason}")
     by_rule: dict[str, int] = {}
     for finding in findings:
         by_rule[finding.rule] = by_rule.get(finding.rule, 0) + 1
@@ -1397,15 +1377,9 @@ def _print_text(candidate: Candidate, findings: list[Finding]) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--repo-root", type=Path, default=Path("."), help="repository root to check"
-    )
-    parser.add_argument(
-        "--revision", help="check files from this Git revision instead of the worktree"
-    )
-    parser.add_argument(
-        "--json", action="store_true", help="emit a JSON report instead of text"
-    )
+    parser.add_argument("--repo-root", type=Path, default=Path("."), help="repository root to check")
+    parser.add_argument("--revision", help="check files from this Git revision instead of the worktree")
+    parser.add_argument("--json", action="store_true", help="emit a JSON report instead of text")
     return parser
 
 
@@ -1433,11 +1407,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             candidate = Candidate("revision", args.revision, source.commit)
         else:
             source = WorktreeSource(root)
-            head = (
-                _git(root, "rev-parse", "HEAD").decode("ascii").strip()
-                if _git_success(root, "rev-parse", "HEAD")
-                else None
-            )
+            head = _git(root, "rev-parse", "HEAD").decode("ascii").strip() if _git_success(root, "rev-parse", "HEAD") else None
             candidate = Candidate("worktree", None, head or None)
         try:
             policy = _load_policy(source)

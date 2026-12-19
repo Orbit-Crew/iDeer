@@ -31,6 +31,62 @@
         "head_sha256": "57d4e9db055e3349e7f14a151c3080a710030751c7ee130a57f34d30b269586f",
         "head_lines": 127,
         "reason": "the protected upgrade ledger was legitimately extended by test-system batch commit a4d564ae5 (test(frontend): remove duplicate message merge cases), appending the section 7 post-merge test-deduplication addendum for ticket T6; fingerprint re-registered at merge 5d10796ab"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
+        "baseline_sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
+        "baseline_lines": 126,
+        "head_sha256": "ffa8247daf48163169f68c476241ec0f5e179d520a5ce5ad0a83f15e16e3f3c9",
+        "head_lines": 126,
+        "reason": "documented TokenUsageMiddleware's llm_response_timing metadata for the model output-speed display; protected fingerprint re-registered in the same change"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/agents/middlewares/CLAUDE.md",
+        "baseline_sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
+        "baseline_lines": 126,
+        "head_sha256": "ffa8247daf48163169f68c476241ec0f5e179d520a5ce5ad0a83f15e16e3f3c9",
+        "head_lines": 126,
+        "reason": "CLAUDE.md mirror of the TokenUsageMiddleware llm_response_timing guidance update; protected fingerprint re-registered in the same change"
+      },
+      {
+        "path": "frontend/src/AGENTS.md",
+        "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
+        "baseline_lines": 177,
+        "head_sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
+        "head_lines": 175,
+        "reason": "documented the frontend tok/s display contract derived from llm_response_timing and refreshed the baseline delta"
+      },
+      {
+        "path": "frontend/src/CLAUDE.md",
+        "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
+        "baseline_lines": 177,
+        "head_sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
+        "head_lines": 175,
+        "reason": "CLAUDE.md mirror of the frontend tok/s display contract update; refreshed the baseline delta"
+      },
+      {
+        "path": "AGENTS.md",
+        "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
+        "baseline_lines": 63,
+        "head_sha256": "1ce3973642767d81fcb702e2354f555779caea27009658a4974a21b759ff5238",
+        "head_lines": 63,
+        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta"
+      },
+      {
+        "path": "CLAUDE.md",
+        "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
+        "baseline_lines": 63,
+        "head_sha256": "1ce3973642767d81fcb702e2354f555779caea27009658a4974a21b759ff5238",
+        "head_lines": 63,
+        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta"
+      },
+      {
+        "path": "docs/testing-guidelines.md",
+        "baseline_sha256": "54e1cd39547d0515f1e64ca264b2db9969fae4533884f23863178ef7c6707f78",
+        "baseline_lines": 248,
+        "head_sha256": "c2f659218e48a53dfcf52da89f535ca1cc5bc09f5c5135fcf8ba1bebb9829be8",
+        "head_lines": 268,
+        "reason": "clarified frontend mock boundaries, typed i18n test helper, and new/modified-test scope; refreshed the baseline delta"
       }
     ],
     "delta_rule": "verify hashes at the baseline commit, or recompute at a new candidate and record the delta here before relying on the inventory; never overwrite rows silently"
@@ -2813,11 +2869,11 @@
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "sha256": "08e6e248a5bf61d4382aa66ce19d1ae2f34ea03066fc77478edc865c302e4468"
+        "sha256": "ffa8247daf48163169f68c476241ec0f5e179d520a5ce5ad0a83f15e16e3f3c9"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/CLAUDE.md",
-        "sha256": "08e6e248a5bf61d4382aa66ce19d1ae2f34ea03066fc77478edc865c302e4468"
+        "sha256": "ffa8247daf48163169f68c476241ec0f5e179d520a5ce5ad0a83f15e16e3f3c9"
       },
       {
         "path": "backend/packages/harness/deerflow/community/boxlite/README.md",
@@ -3051,23 +3107,23 @@
     "bytes": [
       {
         "path": "AGENTS.md",
-        "bytes": 10226
+        "bytes": 8137
       },
       {
         "path": "backend/AGENTS.md",
-        "bytes": 2085
+        "bytes": 2098
       },
       {
         "path": "backend/app/channels/AGENTS.md",
-        "bytes": 42470
+        "bytes": 19313
       },
       {
         "path": "backend/app/gateway/AGENTS.md",
-        "bytes": 43605
+        "bytes": 26562
       },
       {
         "path": "backend/packages/harness/deerflow/AGENTS.md",
-        "bytes": 12682
+        "bytes": 12695
       },
       {
         "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
@@ -3079,31 +3135,31 @@
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "bytes": 36319
+        "bytes": 36858
       },
       {
         "path": "backend/packages/harness/deerflow/community/tavily/AGENTS.md",
-        "bytes": 331
+        "bytes": 342
       },
       {
         "path": "backend/packages/harness/deerflow/config/AGENTS.md",
-        "bytes": 12495
+        "bytes": 12524
       },
       {
         "path": "backend/packages/harness/deerflow/extensions/AGENTS.md",
-        "bytes": 29425
+        "bytes": 29451
       },
       {
         "path": "backend/packages/harness/deerflow/mcp/AGENTS.md",
-        "bytes": 25542
+        "bytes": 25553
       },
       {
         "path": "backend/packages/harness/deerflow/models/AGENTS.md",
-        "bytes": 5103
+        "bytes": 5115
       },
       {
         "path": "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md",
-        "bytes": 21481
+        "bytes": 21644
       },
       {
         "path": "backend/packages/harness/deerflow/persistence/user/AGENTS.md",
@@ -3115,27 +3171,27 @@
       },
       {
         "path": "backend/packages/harness/deerflow/runtime/AGENTS.md",
-        "bytes": 42270
+        "bytes": 42439
       },
       {
         "path": "backend/packages/harness/deerflow/sandbox/AGENTS.md",
-        "bytes": 41326
+        "bytes": 41352
       },
       {
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
-        "bytes": 27572
+        "bytes": 27585
       },
       {
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
-        "bytes": 40956
+        "bytes": 40969
       },
       {
         "path": "backend/packages/harness/deerflow/tools/AGENTS.md",
-        "bytes": 12093
+        "bytes": 12104
       },
       {
         "path": "backend/packages/harness/deerflow/tracing/AGENTS.md",
-        "bytes": 5766
+        "bytes": 5792
       },
       {
         "path": "backend/packages/harness/deerflow/tui/AGENTS.md",
@@ -3147,19 +3203,19 @@
       },
       {
         "path": "backend/tests/AGENTS.md",
-        "bytes": 958
+        "bytes": 1415
       },
       {
         "path": "frontend/AGENTS.md",
-        "bytes": 3271
+        "bytes": 3875
       },
       {
         "path": "frontend/src/AGENTS.md",
-        "bytes": 39340
+        "bytes": 38816
       },
       {
         "path": "scripts/AGENTS.md",
-        "bytes": 17999
+        "bytes": 9812
       }
     ]
   },

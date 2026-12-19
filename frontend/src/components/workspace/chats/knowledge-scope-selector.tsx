@@ -39,7 +39,10 @@ export function KnowledgeScopeSelector({
   }
 
   return (
-    <div className="rounded-md border p-3" data-testid="knowledge-scope-selector">
+    <div
+      className="rounded-md border p-3"
+      data-testid="knowledge-scope-selector"
+    >
       <h3 className="type-section-title font-medium">{selector.title}</h3>
       {loadError ? (
         <div role="alert" className="text-destructive type-body mt-2">
@@ -55,9 +58,13 @@ export function KnowledgeScopeSelector({
               const name = source.display_name ?? source.slug;
               const checked = selected.includes(source.resource_id);
               const offline =
-                source.origin === "local_import" && source.device_online === false;
+                source.origin === "local_import" &&
+                source.device_online === false;
               return (
-                <li key={source.resource_id} className="flex items-center gap-2">
+                <li
+                  key={source.resource_id}
+                  className="flex items-center gap-2"
+                >
                   <label className="flex min-w-0 cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
@@ -78,7 +85,9 @@ export function KnowledgeScopeSelector({
                           offline ? "text-destructive" : "text-muted-foreground"
                         }
                       >
-                        {offline ? selector.deviceOffline : selector.deviceSource}
+                        {offline
+                          ? selector.deviceOffline
+                          : selector.deviceSource}
                       </span>
                     ) : (
                       <span>{selector.serverSource}</span>

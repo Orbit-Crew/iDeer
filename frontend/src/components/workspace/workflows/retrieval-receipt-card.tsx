@@ -118,7 +118,10 @@ export function RetrievalReceiptCard({
                 {receipt.truncated ? " · results truncated" : ""}
               </p>
               {failure ? (
-                <p className="type-body mt-2" data-testid="retrieval-source-failure">
+                <p
+                  className="type-body mt-2"
+                  data-testid="retrieval-source-failure"
+                >
                   {failure}
                 </p>
               ) : receipt.items?.length ? (

@@ -127,9 +127,7 @@ describe("RetrievalReceiptCard", () => {
                 revision_no: 1,
                 engine: "local_device",
                 result_status: "success",
-                items: [
-                  { display_name: "guide.txt", content: "device line" },
-                ],
+                items: [{ display_name: "guide.txt", content: "device line" }],
               },
               {
                 receipt_id: "rr-5",
@@ -137,9 +135,7 @@ describe("RetrievalReceiptCard", () => {
                 revision_no: 4,
                 engine: "server_provider",
                 result_status: "success",
-                items: [
-                  { display_name: "policy.txt", content: "server line" },
-                ],
+                items: [{ display_name: "policy.txt", content: "server line" }],
               },
             ],
           },
