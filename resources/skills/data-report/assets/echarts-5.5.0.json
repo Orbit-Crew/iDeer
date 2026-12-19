@@ -1,0 +1,10 @@
+{
+  "name": "echarts",
+  "version": "5.5.0",
+  "license": "Apache-2.0",
+  "source": "https://registry.npmjs.org/echarts/-/echarts-5.5.0.tgz",
+  "source_member": "package/dist/echarts.min.js",
+  "source_sha256": "9e5771738a966d74ca027b0987499cddafe24f5271767b23cee6badb010bf058",
+  "sha256": "42f8329d989b6f6539dd2b15bbdf0d82025762ac112fbb60dc57b27d7bcf3946",
+  "bytes": 1029203
+}

@@ -97,40 +97,31 @@ SKILL.md 规定可视化**只允许用 ECharts**（唯一被 `--validate-html` �
 
 ```html
 <div id="chart1" style="width:100%; height:400px;"></div>
-<script src="https://registry.npmmirror.com/echarts/5.5.0/files/dist/echarts.min.js"></script>
+<!--__ECHARTS_INLINE__-->
 <script>
   const opt = { /* 上面任一 option */ };
   echarts.init(document.getElementById('chart1')).setOption(opt);
 </script>
 ```
 
-## ⚠️ ECharts CDN 选择（在中国使用注意）
+`<!--__ECHARTS_INLINE__-->` 是 ECharts 内联占位符（必须恰好一个，放在 `<head>` 或任何 `echarts.init` 之前），由下一步的 `--embed-echarts` 替换为本地 vendor 库；**禁止**把它改成任何 CDN/外链形式。
 
-**默认用国内 CDN**（在中国可稳定加载）— **优先用 npmmirror (淘宝官方镜像, 最稳定)**:
+## ⚠️ ECharts 离线内联（禁止 CDN）
 
-```html
-<script src="https://registry.npmmirror.com/echarts/5.5.0/files/dist/echarts.min.js"></script>
+报告要在离线/内网双击可开，**ECharts 一律本地 vendor + 内联，禁止任何 CDN/外链 `<script src>` 加载**：
+
+- vendor 资产（本技能自带，固定版本，勿手改）：`assets/echarts.min.js`（ECharts 5.5.0 原样字节，来自官方 npm 包）、`assets/echarts-5.5.0.LICENSE.txt`（Apache License 2.0 全文）、`assets/echarts-5.5.0.json`（版本/来源 URL/sha256/字节数 metadata）。
+- 写 HTML 时在 `<head>` 放占位符 `<!--__ECHARTS_INLINE__-->`。
+- 生成后运行内联（离线执行，自动校验 vendor sha256，原子写，幂等）：
+
+```bash
+python "${SKILL_DIR}/scripts/html_report.py" --embed-echarts <output.html>
 ```
 
-| CDN 白名单（任选一个，validate-html 校验需在此白名单内） | 说明 |
-|---|---|
-| `registry.npmmirror.com/echarts/5.5.0/files/dist/echarts.min.js` ⭐ | **淘宝 npm 镜像 (最稳定, 默认用这个)** |
-| `cdn.bootcdn.net/ajax/libs/echarts/5.5.0/echarts.min.js` | BootCDN（国内备选） |
-| `lib.baomitu.com/echarts/5.5.0/echarts.min.js` | 360 baomitu（国内备选） |
-| `echarts.apache.org/zh/dist/echarts.min.js` | Apache 官方 |
+- 内联产物是带许可证/来源/sha256 注释的 `<script data-echarts-inline="5.5.0">…</script>` 块。**不要**手贴库字节、**不要**写 CDN 标签、**不要**留占位符不替换 —— 三者都会被 `--validate-html` 拒绝。
 
-**慎用 / 避免**（在中国不稳定，用户可能加载失败看到白图）:
-
-| ❌ 慎用 CDN | 风险 |
-|---|---|
-| `cdn.jsdelivr.net/npm/echarts/...` | 国内时段性不可用，用户高概率白屏 |
-| `unpkg.com/echarts/...` | 同上 |
-| `cdnjs.cloudflare.com/ajax/libs/echarts/...` | Cloudflare 节点国内偶发不稳 |
-
-**验证**: `html_report.py --validate-html` 的 `echarts` 检查只允许白名单内的 CDN，用非白名单 CDN 直接报错.
-
-## validate-html 会校验
-- `<script src=...>` 在 `echarts.init(...)` 之前
+## validate-html 会校验（ECharts 相关）
+- 使用 `echarts.*` 时必须存在且仅存在一个完整、sha 匹配的 `data-echarts-inline` vendor 块，且位于首个 `echarts.init` 之前
+- 外部 CDN/外链 `<script src>` 形式的 ECharts、`<!--__ECHARTS_INLINE__-->` 占位残留、截断/篡改/伪造的 vendor 块 → 报错
 - `init(document.getElementById('chart1'))` 的 `'chart1'` 在 HTML 中确实存在
 - option 中数据值不能含裸 `NaN` / `Infinity`（用 `null` 或具体数字代替）
-- 使用的 CDN 在白名单内（**不在白名单的非合法 CDN 报错**）

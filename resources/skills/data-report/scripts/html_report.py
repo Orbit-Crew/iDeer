@@ -12,15 +12,23 @@ Checks (all non-business, pure technical):
      - no NaN/Infinity (JSON.parse rejects these)
      - if the HTML contains <script type="application/json"> blocks or
        CHART_SPECS declarations, those JSON payloads must parse.
-  4. ECharts library availability: if the HTML calls `echarts.*`, there must
-     be either a `<script src="...echarts...">` CDN tag or an inline copy of
-     ECharts in the page.
+  4. ECharts offline self-containment: if the HTML calls `echarts.*`, there
+     must be exactly one complete inline vendor block
+     (`<script data-echarts-inline="...">`, bytes identical to the vendored
+     `assets/echarts.min.js` per sha256 in `assets/echarts-<version>.json`)
+     located before the first `echarts.init`. External CDN `<script src>`
+     references, leftover `<!--__ECHARTS_INLINE__-->` placeholders, and
+     tampered/forged blocks are rejected. The verified vendor block is
+     stripped from the page before the product-JS checks (2/3/5/6/7/8) so
+     library bytes never mask report bugs and stripping never becomes a
+     bypass: those checks keep running on the model-authored code only.
   5. Chart container DOM ids: every `echarts.init(document.getElementById('X'))`
      must have a matching `<div id="X">` in the HTML.
   6. Python f-string leakage: detect `{var}` / `{obj.attr()}` patterns in
      visible HTML text that were meant to be substituted but weren't.
 
 Usage:
+    python scripts/html_report.py --embed-echarts report.html   # inline vendored ECharts (replaces the placeholder)
     python scripts/html_report.py --validate-html report.html
     python scripts/html_report.py --validate-html report.html --strict  # warnings → errors
 
@@ -43,6 +51,7 @@ Output JSON:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -329,44 +338,362 @@ def _check_dom_id_consistency(html):
     return errors
 
 
-# ── ECharts library availability ───────────────────────────────────────
+# ── ECharts offline vendor (内联 ECharts，禁止 CDN) ────────────────────
 
-def _check_echarts_available(html):
-    """If HTML uses echarts, it must have either CDN script or inline lib."""
-    errors = []
-    warnings = []
+ECHARTS_PLACEHOLDER = '<!--__ECHARTS_INLINE__-->'
 
-    uses_echarts = bool(re.search(r'\becharts\.\w+', html))
-    if not uses_echarts:
-        return errors, warnings
+# 内联 vendor 块: <script data-echarts-inline="5.5.0">…库原样字节…</script>
+# (上游库已确认不含 </script / NUL, 非贪婪到首个 </script> 即完整块)
+_VENDOR_SCRIPT_RE = re.compile(
+    r'''<script[^>]*\bdata-echarts-inline\s*=\s*(?P<ver>"[^"]*"|'[^']*')[^>]*>(?P<body>[\s\S]*?)</script>''',
+    re.IGNORECASE,
+)
+# 外部 CDN/外链 script src 形式的 ECharts — 离线自包含要求下一律拒绝
+_CDN_SCRIPT_RE = re.compile(
+    r'<script[^>]+src\s*=\s*["\'][^"\']*echarts[^"\']*["\']',
+    re.IGNORECASE,
+)
 
-    has_cdn = bool(re.search(
-        r'<script[^>]+src=["\'][^"\']*echarts[^"\']*["\']',
-        html, re.IGNORECASE,
-    ))
-    # Inline ECharts ~800KB minified — heuristic: either explicit marker
-    # or very large HTML with typical ECharts identifiers.
-    has_inline = (
-        'echarts.min.js' in html
-        or (len(html) > 500_000 and 'ZRender' in html)
-    )
-    if not has_cdn and not has_inline:
-        errors.append(
-            'HTML 调用了 echarts.* 但既没有 CDN <script src> 也没有内联 ECharts 库，'
-            '图表将报 ReferenceError: echarts is not defined'
+
+class _VendorError(Exception):
+    """vendor 资产缺失/校验失败 (消息面向模型, 可直接展示)."""
+
+
+def _assets_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / 'assets'
+
+
+def _load_echarts_vendor() -> dict:
+    """读取并校验本地 ECharts vendor 资产 (固定版本 + sha256, 不联网).
+
+    资产: assets/echarts.min.js + assets/echarts-<version>.json (version/source/
+    sha256/bytes) + assets/echarts-<version>.LICENSE.txt (Apache-2.0)。
+    资产缺失或 sha256/bytes 与 metadata 不一致时抛 _VendorError。
+    """
+    assets = _assets_dir()
+    meta_files = sorted(assets.glob('echarts-*.json'))
+    if len(meta_files) != 1:
+        raise _VendorError(
+            f'ECharts vendor metadata 缺失或不唯一: 期望 {assets} 下恰好一个 '
+            f'echarts-<version>.json, 实际 {len(meta_files)} 个'
+        )
+    try:
+        meta = json.loads(meta_files[0].read_text(encoding='utf-8'))
+    except (json.JSONDecodeError, OSError) as e:
+        raise _VendorError(f'ECharts vendor metadata 无法读取: {meta_files[0]}: {e}') from e
+    version = meta.get('version')
+    expected_sha = meta.get('sha256')
+    expected_bytes = meta.get('bytes')
+    if not isinstance(version, str) or not isinstance(expected_sha, str) or not isinstance(expected_bytes, int):
+        raise _VendorError(f'ECharts vendor metadata 字段不全 (需要 version/sha256/bytes): {meta_files[0]}')
+
+    lib_path = assets / 'echarts.min.js'
+    if not lib_path.is_file():
+        raise _VendorError(f'ECharts vendor 资产缺失: {lib_path} (应为固定版本 ECharts {version})')
+    try:
+        data = lib_path.read_bytes()
+    except OSError as e:
+        raise _VendorError(f'ECharts vendor 资产无法读取: {lib_path}: {e}') from e
+    actual_sha = hashlib.sha256(data).hexdigest()
+    if actual_sha != expected_sha or len(data) != expected_bytes:
+        raise _VendorError(
+            f'ECharts vendor 资产校验失败: assets/echarts.min.js sha256={actual_sha} bytes={len(data)}, '
+            f'期望 sha256={expected_sha} bytes={expected_bytes} — 资产被篡改或损坏, '
+            f'请重新 vendor 官方包并核对 metadata (不得手改 metadata 迁就)'
         )
 
-    # CDN vs init order: CDN script must appear before first echarts.init
-    if has_cdn:
-        cdn_pos = html.lower().find('echarts.min')
-        init_pos = html.find('echarts.init')
-        if 0 <= cdn_pos and 0 <= init_pos and init_pos < cdn_pos:
+    license_path = assets / f'echarts-{version}.LICENSE.txt'
+    if not license_path.is_file():
+        raise _VendorError(f'ECharts 许可证文件缺失: {license_path}')
+
+    return {
+        'version': version,
+        'sha256': expected_sha,
+        'bytes': expected_bytes,
+        'source': meta.get('source', ''),
+        'library_text': data.decode('utf-8'),
+        'license_path': license_path,
+        'metadata_path': meta_files[0],
+    }
+
+
+def _find_vendor_blocks(html):
+    return list(_VENDOR_SCRIPT_RE.finditer(html))
+
+
+def _strip_vendor_blocks(html):
+    """把内联 vendor 块 (连同紧邻其前、中间只隔空白的许可证注释) 从 HTML 剥离.
+
+    返回 (stripped_html, blocks)。下游产品检查 (JS 语法/f-string/NaN/空数据等)
+    只扫模型编写的代码; vendor 块本身由 echarts 门禁单独校验 (唯一/完整/
+    sha 匹配/先于 init), 剥离不构成校验绕过。
+    """
+    blocks = _find_vendor_blocks(html)
+    if not blocks:
+        return html, blocks
+    spans = []
+    for m in blocks:
+        start = m.start()
+        head = html[:start]
+        comment_end = head.rfind('-->')
+        if comment_end != -1:
+            comment_start = head.rfind('<!--', 0, comment_end)
+            if comment_start != -1 and not head[comment_end + 3:start].strip():
+                start = comment_start  # 许可证注释随块一起剥离
+        spans.append((start, m.end()))
+    merged = []
+    for s, e in sorted(spans):
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    out = []
+    prev = 0
+    for s, e in merged:
+        out.append(html[prev:s])
+        prev = e
+    out.append(html[prev:])
+    return ''.join(out), blocks
+
+
+def _check_echarts_vendor(html):
+    """ECharts 离线门禁: vendor 块必须唯一、完整、sha 匹配、位于首个 init 之前.
+
+    拒绝: 外部 CDN/外链 <script src> 形式的 ECharts、占位符 <!--__ECHARTS_INLINE__-->
+    残留、vendor 块缺失/多于一个/版本或 sha 不符 (截断/篡改/伪造)、vendor 块晚于
+    首个 echarts.init。返回 (errors, warnings, product_html), product_html 为剥离
+    vendor 块后的 HTML, 供其余产品检查使用。
+    """
+    errors = []
+    warnings = []
+    product_html, blocks = _strip_vendor_blocks(html)
+
+    has_placeholder = ECHARTS_PLACEHOLDER in html
+    if has_placeholder:
+        errors.append(
+            f'占位符 {ECHARTS_PLACEHOLDER} 未替换 — 请运行 '
+            f'python scripts/html_report.py --embed-echarts <html> 内联本地 ECharts vendor '
+            f'(assets/echarts.min.js; 禁止外部 CDN 外链)'
+        )
+
+    if _CDN_SCRIPT_RE.search(html):
+        errors.append(
+            '检测到外部 ECharts <script src> CDN 引用 — 离线自包含要求禁止 CDN '
+            '(离线/内网打开图表必白屏): 请删除该 CDN 标签、保留 '
+            f'{ECHARTS_PLACEHOLDER} 占位后重新运行 --embed-echarts'
+        )
+
+    uses_echarts = bool(re.search(r'\becharts\.\w+', product_html))
+    if not (uses_echarts or blocks or has_placeholder):
+        return errors, warnings, product_html
+
+    # 需要 vendor 校验时才读取本地资产 metadata (不用 echarts 的报告不依赖资产)
+    try:
+        vendor = _load_echarts_vendor()
+    except _VendorError as e:
+        errors.append(str(e))
+        return errors, warnings, product_html
+
+    if uses_echarts and not blocks:
+        errors.append(
+            'HTML 调用了 echarts.* 但没有内联 ECharts vendor 块 — 请运行 '
+            f'python scripts/html_report.py --embed-echarts <html> 内联 assets/echarts.min.js '
+            f'(ECharts {vendor["version"]}; 禁止 CDN 外链, 伪造字符串不算内联)'
+        )
+        return errors, warnings, product_html
+
+    if len(blocks) > 1:
+        errors.append(
+            f'内联 ECharts vendor 块必须且只能存在一个, 当前发现 {len(blocks)} 个 — '
+            f'请只保留 --embed-echarts 生成的那一个'
+        )
+        return errors, warnings, product_html
+
+    if blocks:
+        m = blocks[0]
+        ver_raw = m.group('ver').strip('"\'')
+        if ver_raw != vendor['version']:
             errors.append(
-                'ECharts CDN <script> 出现在 echarts.init() 调用之后，'
-                '浏览器会 ReferenceError — 请将 <script src="...echarts..."> 放到 <head> 或 init 调用之前'
+                f'内联 ECharts vendor 块版本属性 {ver_raw!r} 与 metadata 版本 '
+                f'{vendor["version"]} 不一致 (疑似伪造) — 请重新运行 --embed-echarts'
+            )
+        body_sha = hashlib.sha256(m.group('body').encode('utf-8')).hexdigest()
+        if body_sha != vendor['sha256']:
+            errors.append(
+                f'内联 ECharts vendor 块内容 sha256 与 assets/echarts-*.json 记录不一致 '
+                f'(块被截断/篡改/伪造): expected={vendor["sha256"]}, actual={body_sha} — '
+                f'请重新运行 --embed-echarts 生成'
+            )
+        # 顺序: vendor 块必须位于产品代码首个 echarts.init() 之前
+        # (上游库字节不含 echarts.init, 这里仍按位置排除 vendor 块自身区间, 防御上游变化)
+        init_positions = [
+            im.start() for im in re.finditer(r'echarts\.init', html)
+            if not (m.start() <= im.start() < m.end())
+        ]
+        if init_positions and min(init_positions) < m.end():
+            errors.append(
+                '内联 ECharts vendor 块必须出现在首个 echarts.init() 调用之前 '
+                '(否则运行时 ReferenceError) — 请把 --embed-echarts 生成的 vendor 块 '
+                '放到 <head> 或 init 调用之前'
             )
 
-    return errors, warnings
+    return errors, warnings, product_html
+
+
+def embed_echarts_file(html_path):
+    """--embed-echarts: 把本地 vendor ECharts 内联进报告 HTML (离线, 不联网).
+
+    - 用 assets/echarts-<version>.json 校验 assets/echarts.min.js 的 sha256/bytes;
+    - 把 <!--__ECHARTS_INLINE__--> 占位替换为带许可证/来源/sha 注释的
+      <script data-echarts-inline="...">…库原样字节…</script>;
+    - 原子写 (同目录临时文件 + fsync + os.replace), 失败不改原文件;
+    - 幂等: 占位缺失但已存在有效 vendor 块时直接返回 ok, 不重复写入;
+    - 缺占位/多占位/与 CDN 共存/资产校验失败 → ok:false + 明确错误 (退出码非 0)。
+    """
+    path = Path(html_path).resolve()
+    if not path.is_file():
+        return {
+            'ok': False,
+            'file': str(path),
+            'error_class': 'file_not_found',
+            'human_summary': f'文件不存在: {path}',
+        }
+    try:
+        html = path.read_text(encoding='utf-8')
+    except (UnicodeDecodeError, OSError) as e:
+        return {
+            'ok': False,
+            'file': str(path),
+            'error_class': 'read_error',
+            'human_summary': f'无法读取 HTML (需为 UTF-8 文本): {e}',
+        }
+
+    if _CDN_SCRIPT_RE.search(html):
+        return {
+            'ok': False,
+            'file': str(path),
+            'error_class': 'external_echarts_cdn',
+            'human_summary': (
+                'HTML 已含外部 ECharts <script src> CDN 引用 — 离线自包含要求禁止 CDN, '
+                f'CDN 与内联不共存: 请删除 CDN 标签、保留 {ECHARTS_PLACEHOLDER} 占位后重试'
+            ),
+        }
+
+    try:
+        vendor = _load_echarts_vendor()
+    except _VendorError as e:
+        return {
+            'ok': False,
+            'file': str(path),
+            'error_class': 'vendor_asset_error',
+            'human_summary': str(e),
+        }
+
+    blocks = _find_vendor_blocks(html)
+    placeholder_count = html.count(ECHARTS_PLACEHOLDER)
+    version = vendor['version']
+
+    if placeholder_count == 0:
+        if len(blocks) == 1:
+            m = blocks[0]
+            ver_raw = m.group('ver').strip('"\'')
+            body_sha = hashlib.sha256(m.group('body').encode('utf-8')).hexdigest()
+            if ver_raw == version and body_sha == vendor['sha256']:
+                return {
+                    'ok': True,
+                    'file': str(path),
+                    'embedded': False,
+                    'already_embedded': True,
+                    'version': version,
+                    'sha256': vendor['sha256'],
+                    'bytes': vendor['bytes'],
+                    'source': vendor['source'],
+                    'human_summary': (
+                        f'ECharts {version} 已内联且 sha256 匹配 (幂等: 无需重复写入)'
+                    ),
+                }
+        return {
+            'ok': False,
+            'file': str(path),
+            'error_class': 'missing_placeholder',
+            'human_summary': (
+                f'未找到占位符 {ECHARTS_PLACEHOLDER}, 且不存在有效的内联 vendor 块, '
+                f'无法内联 ECharts — 请确认 HTML 模板含且仅含一个该占位 '
+                f'(或该文件已经 --embed-echarts 内联过)'
+            ),
+        }
+
+    if placeholder_count > 1:
+        return {
+            'ok': False,
+            'file': str(path),
+            'error_class': 'multiple_placeholders',
+            'human_summary': (
+                f'发现 {placeholder_count} 个占位符 {ECHARTS_PLACEHOLDER} (必须恰好一个), '
+                f'请清理后重试'
+            ),
+        }
+
+    if blocks:
+        return {
+            'ok': False,
+            'file': str(path),
+            'error_class': 'vendor_block_conflict',
+            'human_summary': (
+                f'占位符 {ECHARTS_PLACEHOLDER} 与已存在的内联 vendor 块并存 — '
+                f'内联会产生两个 vendor 块; 请先移除多余的 vendor 块、保留占位后重试'
+            ),
+        }
+
+    comment = (
+        f'<!-- ECharts {version} (Apache-2.0), vendored from {vendor["source"]}\n'
+        f'     Inlined offline by html_report.py embed-echarts mode (no CDN).\n'
+        f'     sha256: {vendor["sha256"]}  bytes: {vendor["bytes"]}\n'
+        f'     License text: assets/echarts-{version}.LICENSE.txt -->\n'
+    )
+    block = (
+        comment
+        + f'<script data-echarts-inline="{version}">'
+        + vendor['library_text']
+        + '</script>'
+    )
+    new_html = html.replace(ECHARTS_PLACEHOLDER, block, 1)
+
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(
+            dir=str(path.parent), prefix=f'.{path.name}.', suffix='.tmp')
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
+            f.write(new_html)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    except OSError as e:
+        return {
+            'ok': False,
+            'file': str(path),
+            'error_class': 'write_error',
+            'human_summary': f'原子写失败 (原文件未改动): {e}',
+        }
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+    return {
+        'ok': True,
+        'file': str(path),
+        'embedded': True,
+        'already_embedded': False,
+        'version': version,
+        'sha256': vendor['sha256'],
+        'bytes': vendor['bytes'],
+        'source': vendor['source'],
+        'human_summary': f'ECharts {version} 已内联 (sha256 校验通过, 占位符已替换, 原子写入)',
+    }
 
 
 # ── f-string residual detection ────────────────────────────────────────
@@ -793,6 +1120,12 @@ def _check_html_basics(html):
 def validate_html_file(html_path, runtime: str = 'best-effort', runtime_timeout: float = 30.0):
     """Run all technical checks on an HTML file. Returns full validation dict.
 
+    ECharts 离线策略 (item 5 T1): 使用 echarts 时必须存在且仅存在一个完整、
+    sha 匹配 (对照 assets/echarts-<version>.json) 的内联 vendor 块, 且位于首个
+    echarts.init 之前; 外部 CDN/外链 <script src>、占位符残留、篡改/伪造块均
+    报错. vendor 块从产品 JS 检查中剥离, 但剥离不豁免 vendor 校验, 产品错误
+    (语法/空数据/f-string/NaN 等) 仍会被检出.
+
     runtime:
       - 'off': 只跑静态校验，约 50ms
       - 'best-effort' (默认): 静态校验后追加无头浏览器真渲染校验；浏览器不可用则跳过
@@ -816,6 +1149,14 @@ def validate_html_file(html_path, runtime: str = 'best-effort', runtime_timeout:
     info = []  # 校验过程诊断信息 (环境/降级类), 不计入 ok 判定, 不算产物问题
     checks = {}
 
+    # 0. ECharts 离线门禁 (vendor 块唯一/完整/sha 匹配/先于 init; 拒绝 CDN/占位残留/伪造).
+    #    返回剥离 vendor 块后的 product_html — 后续产品检查只扫模型编写的代码,
+    #    vendor 块本身已被本门禁校验, 剥离不构成绕过.
+    ec_vendor_errs, ec_vendor_warns, product_html = _check_echarts_vendor(html)
+    errors.extend(ec_vendor_errs)
+    warnings.extend(ec_vendor_warns)
+    checks['echarts'] = 'fail' if ec_vendor_errs else 'pass'
+
     # 1. HTML basics
     e, w = _check_html_basics(html)
     errors.extend(e)
@@ -824,12 +1165,12 @@ def validate_html_file(html_path, runtime: str = 'best-effort', runtime_timeout:
 
     # 2. Embedded JSON parsability (must come before JS so NaN in CHART_SPECS
     #    surfaces as JSON error rather than a JS syntax issue)
-    json_errs, json_details = _check_json_parsable_in_html(html)
+    json_errs, json_details = _check_json_parsable_in_html(product_html)
     errors.extend(json_errs)
     checks['json'] = 'fail' if json_errs else 'pass'
 
     # 3. Inline JS syntax (node --check)
-    js_blocks = _extract_js_blocks(html)
+    js_blocks = _extract_js_blocks(product_html)
     js_err_list = []
     if js_blocks:
         node_errs, used_node = _check_js_node(js_blocks)
@@ -842,43 +1183,39 @@ def validate_html_file(html_path, runtime: str = 'best-effort', runtime_timeout:
     errors.extend(js_err_list)
     checks['js'] = 'fail' if js_err_list else 'pass'
 
-    # 4. ECharts library available
-    ec_errs, ec_warns = _check_echarts_available(html)
-    errors.extend(ec_errs)
-    warnings.extend(ec_warns)
-    checks['echarts'] = 'fail' if ec_errs else 'pass'
+    # 4. (ECharts 离线门禁已前置为检查 0 — checks['echarts'] 在此产出)
 
     # 5. Chart DOM id consistency
-    dom_errs = _check_dom_id_consistency(html)
+    dom_errs = _check_dom_id_consistency(product_html)
     errors.extend(dom_errs)
     checks['dom_ids'] = 'fail' if dom_errs else 'pass'
 
     # 6. f-string residuals
-    fs_errs, fs_warns = _check_fstring_residuals(html)
+    fs_errs, fs_warns = _check_fstring_residuals(product_html)
     errors.extend(fs_errs)
     warnings.extend(fs_warns)
     checks['fstring'] = 'fail' if (fs_errs or fs_warns) else 'pass'
 
     # 7. inf/Infinity/NaN literal residuals（HTML 文本 + JS 数据）
     # JS 数组/对象内的裸字面量 → error（运行时崩）；HTML 文本 ¥inf → warning（用户可见）
-    num_errs, num_warns = _check_numeric_literal_residuals(html)
+    num_errs, num_warns = _check_numeric_literal_residuals(product_html)
     errors.extend(num_errs)
     warnings.extend(num_warns)
     checks['numeric_literal'] = 'fail' if (num_errs or num_warns) else 'pass'
 
     # 7.5 未渲染的 __XXX__ 模板占位符（.replace 漏写, 用户看到字面量）
-    ph_errs = _check_unrendered_placeholders(html)
+    ph_errs = _check_unrendered_placeholders(product_html)
     errors.extend(ph_errs)
     checks['unrendered_placeholders'] = 'fail' if ph_errs else 'pass'
 
     # 8. ECharts empty data: [] / null / undefined（白图根因，升级 error）
-    ec_empty_errs, ec_empty_warns = _check_echarts_empty_data(html)
+    ec_empty_errs, ec_empty_warns = _check_echarts_empty_data(product_html)
     errors.extend(ec_empty_errs)
     warnings.extend(ec_empty_warns)
     checks['echarts_empty_data'] = 'fail' if (ec_empty_errs or ec_empty_warns) else 'pass'
 
     # 8.5 ECharts series.data 全 0（模型 pivot/groupby 算错填全零, 渲染空白图）
-    ec_zero_errs = _check_echarts_all_zero_data(html)
+    ec_zero_errs = _check_echarts_all_zero_data(product_html)
     errors.extend(ec_zero_errs)
     checks['echarts_all_zero_data'] = 'fail' if ec_zero_errs else 'pass'
 
@@ -971,14 +1308,23 @@ def main():
             '  - HTML basics (DOCTYPE, </html>, charset)\n'
             '  - Inline JS syntax via `node --check`\n'
             '  - Embedded JSON parsable (no NaN/Infinity)\n'
-            '  - ECharts library available when echarts.* is called\n'
+            '  - ECharts inlined from the local vendor asset (CDN forbidden)\n'
             '  - Chart DOM id consistency\n'
             '  - No Python f-string residuals in visible text\n'
+            '\n'
+            '--embed-echarts replaces the <!--__ECHARTS_INLINE__--> placeholder with the\n'
+            'vendored assets/echarts.min.js (sha256-verified, license/source/sha annotated,\n'
+            'atomic write, idempotent). Offline: no network access is performed.\n'
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument('--validate-html', required=True,
+    parser.add_argument('--validate-html', metavar='HTML',
                         help='Path to the HTML file to validate')
+    parser.add_argument('--embed-echarts', metavar='HTML',
+                        help=('Inline the vendored ECharts library into the report HTML: replaces the '
+                              '<!--__ECHARTS_INLINE__--> placeholder with a license/source/sha annotated '
+                              '<script data-echarts-inline="..."> block built from assets/echarts.min.js '
+                              '(offline, sha256-verified, atomic write, idempotent; existing CDN tags are rejected)'))
     parser.add_argument('--strict', action='store_true',
                         help='Treat warnings as errors (ok=false if any warning)')
     parser.add_argument('--runtime', choices=['off', 'best-effort', 'required'],
@@ -990,6 +1336,17 @@ def main():
     parser.add_argument('--runtime-timeout', type=float, default=30.0,
                         help='Hard deadline (seconds) for the runtime check (default 30)')
     args = parser.parse_args()
+
+    if bool(args.validate_html) == bool(args.embed_echarts):
+        parser.error('exactly one of --validate-html / --embed-echarts is required')
+
+    if args.embed_echarts:
+        embed_result = embed_echarts_file(args.embed_echarts)
+        _v = _skill_version()
+        if _v:
+            embed_result['skill_version'] = _v
+        print(json.dumps(embed_result, ensure_ascii=False, indent=2))
+        sys.exit(0 if embed_result.get('ok') else 1)
 
     result = validate_html_file(
         args.validate_html,

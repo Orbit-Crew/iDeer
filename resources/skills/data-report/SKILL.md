@@ -19,6 +19,8 @@ name_zh: 数据可视化
 
 从表格文件生成 HTML 数据分析报告 (KPI + 图表 + 洞察, 数据 inline 内嵌)。
 
+> **路径约定**: 下文命令里的 `${SKILL_DIR}` = 技能提示给出的本 SKILL.md 所在目录 (运行时不注入 `SKILL_DIR` 环境变量, 请用提示中 SKILL.md 路径的父目录替换)。脚本在 `${SKILL_DIR}/scripts/` 下, ECharts vendor 资产在 `${SKILL_DIR}/assets/` 下。
+
 ## 🔒 4 条硬规则 (违反 = 报告作废, 必须重做)
 
 1. **Step 1 INSPECT 必跑** — 直接 `pd.read_excel` = 撞 data_traps (合并表头/百分比串/重复列名/公式错值)
@@ -80,7 +82,7 @@ print(f"[SPOT CHECK] 总销售额 — pandas={total:,.2f} vs raw_stats={raw_stat
 
 **JSON 序列化铁律**: 写 JSON (`analysis_data.json` 等) 必加 `default=` 处理 numpy/Timestamp, 否则 `int64 is not JSON serializable` (最高频脚本错, ~半数 case 撞过)。模板见 [`references/cookbook_pandas.md`](references/cookbook_pandas.md) 「JSON 安全写出」。
 
-**图表**: 渲染只用 ECharts (Chart.js/D3/Plotly 等禁用)。**CDN 必须从中国大陆可访问名单选**, 优先 `registry.npmmirror.com` (最稳定), 备选 `cdn.bootcdn.net` / `lib.baomitu.com` / `echarts.apache.org`; **非中国镜像** (如 `cdn.jsdelivr.net` / `unpkg.com` / `cdnjs.cloudflare.com`) **存在无法访问风险, 禁用**。完整模板见 [`references/chart-reference.md`](references/chart-reference.md)。
+**图表**: 渲染只用 ECharts (Chart.js/D3/Plotly 等禁用)。**离线自包含, 禁止 CDN 外链**: ECharts 5.5.0 已 vendor 到本技能 `assets/echarts.min.js` (Apache-2.0, 来源与 sha256 记录在 `assets/echarts-5.5.0.json`)。写 HTML 时在 `<head>` 保留占位符 `<!--__ECHARTS_INLINE__-->` (恰好一个), 生成后运行 `html_report.py --embed-echarts <output.html>` 把库原样内联 (离线执行, 自动校验 sha256, 原子写, 幂等); **不要**用任何外链 `<script src>` 形式加载 ECharts, 也**不要**把 1MB 库字节贴进上下文。完整模板与内联步骤见 [`references/chart-reference.md`](references/chart-reference.md)。
 
 **洞察三段** (每条都要): 数字事实 / 原因 / 该做什么。禁止"表现不错/建议加强管理/有待提升/趋势上升" 等无数字套话。
 
@@ -91,8 +93,12 @@ print(f"[SPOT CHECK] 总销售额 — pandas={total:,.2f} vs raw_stats={raw_stat
 ### Step 3 · VALIDATE (交付前必做)
 
 ```bash
+# 1) 内联 ECharts: 把 <head> 里的 <!--__ECHARTS_INLINE__--> 占位替换为本地 vendor 库
+#    (离线执行, sha256 校验, 原子写, 幂等; 已内联过再跑不会重复写入)
+python "${SKILL_DIR}/scripts/html_report.py" --embed-echarts <output.html>
+# 2) 校验: 静态校验(含 ECharts 离线内联门禁) + 无头浏览器真渲染
+#    (best-effort 默认开; 环境无可用浏览器时自动降级为纯静态)
 python "${SKILL_DIR}/scripts/html_report.py" --validate-html <output.html>
-# 8 项静态校验 + 无头浏览器真渲染 (best-effort, 默认开; 环境无可用浏览器时自动降级为纯静态)
 ```
 
 校验失败 → 按错误**单点修**, 不要重写整张 HTML。详细 8 项与错误处理见 [`references/validate_details.md`](references/validate_details.md)。
@@ -109,6 +115,7 @@ python "${SKILL_DIR}/scripts/html_report.py" --validate-html <output.html>
 | `xlsx_reader.py <file> --inspect` | 数据陷阱 + 列画像 | Step 1 必跑 |
 | `xlsx_reader.py <file> --validate-columns ...` | 校验列名 (防 KeyError 死循环) | 写完脚本首跑前 |
 | `xlsx_analyze.py <file> [--profile-only / --head N]` | 全量统计 + raw_stats | Step 2 spot check 锚点 |
+| `html_report.py --embed-echarts <html>` | 内联本地 ECharts vendor (替换 `<!--__ECHARTS_INLINE__-->` 占位, sha256 校验, 原子写, 幂等, 离线) | Step 3 校验前必跑 |
 | `html_report.py --validate-html <html>` | 静态 + 无头浏览器真渲染校验 | Step 3 必跑 |
 
 ## 常见错误最小修复
@@ -133,6 +140,6 @@ python "${SKILL_DIR}/scripts/html_report.py" --validate-html <output.html>
 | `references/inspect_details.md` | Step 0 格式护栏 + Step 1 INSPECT 详细 |
 | `references/analysis_details.md` | Step 2 完整 (xlsx_analyze / spot check / 数字单源 / 多 sheet / 大数据 / 洞察) |
 | `references/validate_details.md` | Step 3 校验 8 项 + assistant_message + 数据嵌入 + JS 白名单 |
-| `references/chart-reference.md` | ECharts 模板片段 |
+| `references/chart-reference.md` | ECharts 模板片段 + 离线内联步骤 (vendor 资产路径) |
 | `references/cookbook_pandas.md` | 深度场景 pandas/scipy 模板 |
 | `references/common_fixes.md` | 常见错误最小修复扩展 |
