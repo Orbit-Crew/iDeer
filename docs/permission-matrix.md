@@ -98,19 +98,22 @@ verified-against: worktree docs/doc-disclosure-followup @ d80af8a87
 ```
 pending → approved（审批通过，终态）
 pending → rejected（驳回，可重新提交回到 pending）
-pending → withdrawn（申请人撤回，终态）
+pending → withdrawn（申请人或超级管理员撤回，终态）
 rejected → pending（重新提交，生成新申请记录）
 ```
 
-- 同一资源同时只能有一个 pending 状态的申请。
+- 同一资源（canonical_resource_id）对同一申请人同时只能有一个 pending 状态的申请；提交在 savepoint 内插入并翻译唯一索引冲突，并发重复提交返回 409。
 - rejected 后重新提交视为新申请，保留历次记录。
 - withdrawn 后可重新提交。
+- 撤回与审批均通过原子条件 UPDATE（`WHERE status='pending'`，审批另含 version 匹配）认领状态，rowcount=0 时刷新后分类为版本冲突（409）或非 pending 状态（400/409），失败路径不产生副作用。
+- 审批成功后写入 `visibility_change` 审计、撤回成功后写入 `visibility_application_withdrawn` 审计（均在事务提交后记录）；审批或撤回失败不写审计。
+- 用户删除/禁用触发的批量撤回同样递增 version，避免旧凭据复用。
 
 ### 审批流程表
 
 | 申请场景 | 申请人 | 审批人 | 特殊规则 |
 |---------|--------|--------|---------|
-| visibility 变更（放宽） | 资源 owner | department 级：dept_admin(同部门) / super_admin；public 级：super_admin only | dept_admin 不可自审自己的任何申请，无论是否为 owner |
+| visibility 变更（放宽） | 资源 owner | department 级：dept_admin(同部门) / super_admin；public 级：super_admin only（驳回同样需要 super_admin） | dept_admin 不可自审自己的任何申请，无论是否为 owner；无部门的 dept_admin 审批 fail-closed（403）；治理改造前的 legacy 申请（canonical_resource_id 为 null）不可审批，仅可撤回 |
 | 驳回后重新提交 | 原申请人 | 同首次提交 | 生成新申请记录，保留历次审批历史 |
 
 - 所有角色提交申请均需审批，super_admin 不再跳过审批。
@@ -295,12 +298,15 @@ rejected → pending（重新提交，生成新申请记录）
 
 | 操作 | 方法 | 路径 | 请求体 | 响应体 | 权限 |
 |------|------|------|--------|--------|------|
-| 提交申请 | POST | `/api/visibility-applications` | `{ resource_type, resource_id, target_visibility, reason }` | 申请详情 | 所有可写角色 |
-| 撤回申请 | PUT | `/api/visibility-applications/{id}/withdraw` | — | `{ success }` | 申请人 |
-| 审批 | PUT | `/api/visibility-applications/{id}` | `{ action: approved/rejected, comment, version }` | 申请详情 | dept_admin / super_admin |
-| 查看待审批 | GET | `/api/visibility-applications` | `?status=pending` | `{ applications: [...] }` | dept_admin / super_admin |
+| 提交申请 | POST | `/api/visibility-applications` | `{ resource_type, resource_id, target_visibility, reason }` | 申请详情 | 所有可写角色；`resource_id` 为 canonical 资源 ID，`resource_type` 仅为 schema 兼容字段（不参与查找，tool 类型请求因非 canonical 资源返回 404）；仅接受放宽方向；重复 pending 返回 409 |
+| 撤回申请 | PUT | `/api/visibility-applications/{id}/withdraw` | `{ version }` | 申请详情 | 申请人或超级管理员（可撤回所有待审批申请） |
+| 审批 | PUT | `/api/visibility-applications/{id}` | `{ action: approved/rejected, comment, version }` | 申请详情 | department 级：同部门 dept_admin / super_admin；public 级：super_admin only（含驳回）；legacy 申请不可审批 |
+| 查看申请 | GET | `/api/visibility-applications` | `?status=pending` | `{ applications: [...] }` | dept_admin / super_admin；响应含 `canonical_resource_id`，null 标记 legacy 申请 |
+| 提交申请（canonical 路由） | POST | `/api/resources/{resource_id}/visibility-applications` | 同上 | 申请详情 | 所有可写角色 |
+| 查看申请（canonical 路由） | GET | `/api/resources/admin/visibility-applications` | `?status=pending` | `{ applications: [...] }` | dept_admin / super_admin |
+| 审批（canonical 路由） | POST | `/api/resources/admin/visibility-applications/{id}/review` | `{ action, comment, version }` | 申请详情 | 同独立审批路由 |
 
-> 审批接口使用乐观锁（version 字段），确保并发安全。
+> 审批与撤回通过原子条件 UPDATE（version 乐观锁 + status='pending' 谓词）确保并发安全，冲突返回 409。
 
 ## 数据库表结构
 
