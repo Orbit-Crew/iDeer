@@ -317,14 +317,19 @@ async def _handle_visibility_applications(session: AsyncSession, user_id: str) -
 
 
 async def _bulk_withdraw_applications(session: AsyncSession, user_id: str) -> None:
-    """Withdraw all pending applications where *user_id* is the applicant."""
+    """Withdraw all pending applications where *user_id* is the applicant.
+
+    The version bump keeps the optimistic-lock contract honest: any client
+    still holding the pending version gets a conflict instead of silently
+    acting on a withdrawn row.
+    """
     await session.execute(
         sql_update(VisibilityApplication)
         .where(
             VisibilityApplication.applicant_id == user_id,
             VisibilityApplication.status == "pending",
         )
-        .values(status="withdrawn")
+        .values(status="withdrawn", version=VisibilityApplication.version + 1)
     )
 
 

@@ -699,3 +699,220 @@ async def test_super_admin_alert_only_when_other_owners_are_impacted(session: As
 
     admin_notifications = list((await session.execute(select(ResourceNotification).where(ResourceNotification.recipient_id == "sadmin"))).scalars())
     assert len(admin_notifications) == 1
+
+
+@pytest.mark.asyncio
+async def test_withdraw_visibility_application_enforces_owner_and_lock(session: AsyncSession) -> None:
+    resource = _resource("withdraw-res")
+    session.add_all([resource, _version(resource)])
+    await session.commit()
+    application = await ResourceService(session, _actor("owner")).request_visibility(
+        resource.id,
+        target_visibility="public",
+        scope_department_id=None,
+        reason="needs access",
+    )
+    service = ResourceService(session, _actor("owner"))
+
+    with pytest.raises(ResourcePermissionDenied, match="own applications"):
+        await ResourceService(session, _actor("stranger")).withdraw_visibility_application(
+            application.id,
+            expected_version=1,
+        )
+    with pytest.raises(ResourceConflict, match="Version mismatch"):
+        await service.withdraw_visibility_application(application.id, expected_version=3)
+
+    withdrawn = await service.withdraw_visibility_application(application.id, expected_version=1)
+
+    assert (withdrawn.status, withdrawn.version) == ("withdrawn", 2)
+    with pytest.raises(ValueError, match="pending"):
+        await service.withdraw_visibility_application(application.id, expected_version=2)
+    with pytest.raises(ResourceNotFound, match="not found"):
+        await service.withdraw_visibility_application("missing-id", expected_version=1)
+
+
+@pytest.mark.asyncio
+async def test_withdraw_accepts_legacy_rows_without_canonical_binding(session: AsyncSession) -> None:
+    legacy = VisibilityApplication(
+        id="legacy-withdraw",
+        resource_type="skill",
+        resource_id="legacy-skill",
+        canonical_resource_id=None,
+        requested_version=None,
+        requested_hash=None,
+        applicant_id="owner",
+        current_visibility="private",
+        target_visibility="public",
+        department_id=None,
+        reason="pre-governance",
+        status="pending",
+        version=1,
+    )
+    session.add(legacy)
+    await session.commit()
+
+    withdrawn = await ResourceService(session, _actor("owner")).withdraw_visibility_application(
+        legacy.id,
+        expected_version=1,
+    )
+
+    assert withdrawn.status == "withdrawn"
+    assert withdrawn.version == 2
+
+
+@pytest.mark.asyncio
+async def test_list_visibility_applications_scopes_and_filters(session: AsyncSession) -> None:
+    resource_a = _resource("list-res-a", owner_id="owner-a")
+    resource_b = _resource("list-res-b", owner_id="owner-b")
+    session.add_all([resource_a, resource_b, _version(resource_a), _version(resource_b)])
+    await session.commit()
+    app_a = await ResourceService(session, _actor("owner-a", department_id="dept-a")).request_visibility(
+        resource_a.id,
+        target_visibility="public",
+        scope_department_id=None,
+        reason="a",
+    )
+    app_b = await ResourceService(session, _actor("owner-b", department_id="dept-b")).request_visibility(
+        resource_b.id,
+        target_visibility="public",
+        scope_department_id=None,
+        reason="b",
+    )
+    legacy = VisibilityApplication(
+        id="legacy-listed",
+        resource_type="skill",
+        resource_id="legacy-list-res",
+        canonical_resource_id=None,
+        requested_version=None,
+        requested_hash=None,
+        applicant_id="legacy-applicant",
+        current_visibility="private",
+        target_visibility="public",
+        department_id="dept-a",
+        reason="pre-governance",
+        status="pending",
+        version=1,
+    )
+    session.add(legacy)
+    await session.commit()
+    approve_permissions = {ResourceAction.READ, ResourceAction.APPROVE}
+    super_admin = _actor("root", role="super_admin", permissions=approve_permissions)
+
+    canonical_pending = await ResourceService(session, super_admin).list_visibility_applications()
+
+    assert canonical_pending.total == 2
+    assert {item.canonical_resource_id for item in canonical_pending.items} == {resource_a.id, resource_b.id}
+
+    everything = await ResourceService(session, super_admin).list_visibility_applications(
+        include_all_statuses=True,
+        canonical_only=False,
+    )
+
+    assert everything.total == 3
+    assert {item.id for item in everything.items} == {app_a.id, app_b.id, legacy.id}
+
+    dept_admin = _actor("admin-a", role="department_admin", department_id="dept-a", permissions=approve_permissions)
+    scoped = await ResourceService(session, dept_admin).list_visibility_applications(canonical_only=False)
+
+    assert scoped.total == 2
+    assert {item.id for item in scoped.items} == {app_a.id, legacy.id}
+
+    filtered = await ResourceService(session, super_admin).list_visibility_applications(applicant_id="owner-a")
+
+    assert [item.id for item in filtered.items] == [app_a.id]
+
+    paged = await ResourceService(session, super_admin).list_visibility_applications(
+        include_all_statuses=True,
+        canonical_only=False,
+        offset=1,
+        limit=1,
+    )
+
+    assert paged.total == 3
+    assert len(paged.items) == 1
+
+    with pytest.raises(ValueError, match="limit"):
+        await ResourceService(session, super_admin).list_visibility_applications(limit=0)
+    with pytest.raises(ValueError, match="offset"):
+        await ResourceService(session, super_admin).list_visibility_applications(offset=-1)
+
+    with pytest.raises(ResourcePermissionDenied, match="Permission denied: resources:approve"):
+        await ResourceService(session, _actor("plain")).list_visibility_applications()
+
+    # An APPROVE holder without an admin role is still rejected by the scoping rule.
+    approve_only_user = _actor("plain-approver", permissions=approve_permissions)
+    with pytest.raises(ResourcePermissionDenied, match="authorized admin"):
+        await ResourceService(session, approve_only_user).list_visibility_applications()
+
+
+@pytest.mark.asyncio
+async def test_review_visibility_application_classification(session: AsyncSession) -> None:
+    resource = _resource("review-res")
+    session.add_all([resource, _version(resource)])
+    await session.commit()
+    application = await ResourceService(session, _actor("owner", department_id="dept-a")).request_visibility(
+        resource.id,
+        target_visibility="public",
+        scope_department_id=None,
+        reason="needs access",
+    )
+    legacy = VisibilityApplication(
+        id="legacy-review",
+        resource_type="skill",
+        resource_id="legacy-review-res",
+        canonical_resource_id=None,
+        requested_version=None,
+        requested_hash=None,
+        applicant_id="owner",
+        current_visibility="private",
+        target_visibility="public",
+        department_id="dept-a",
+        reason="pre-governance",
+        status="pending",
+        version=1,
+    )
+    session.add(legacy)
+    await session.commit()
+    approve_permissions = {ResourceAction.READ, ResourceAction.APPROVE}
+
+    self_reviewer = _actor("owner", role="department_admin", department_id="dept-a", permissions=approve_permissions)
+    with pytest.raises(ResourcePermissionDenied, match="Cannot review your own application"):
+        await ResourceService(session, self_reviewer).review_visibility_application(
+            application.id,
+            approve=True,
+            comment="self",
+            expected_version=1,
+        )
+
+    super_admin = _actor("root", role="super_admin", permissions=approve_permissions)
+    with pytest.raises(ResourceNotFound, match="not linked to a canonical resource"):
+        await ResourceService(session, super_admin).review_visibility_application(
+            legacy.id,
+            approve=True,
+            comment="legacy",
+        )
+
+    dept_less_admin = _actor("dept-less-admin", role="department_admin", department_id=None, permissions=approve_permissions)
+    with pytest.raises(ResourcePermissionDenied, match="own department"):
+        await ResourceService(session, dept_less_admin).review_visibility_application(
+            application.id,
+            approve=True,
+            comment="out of scope",
+            expected_version=1,
+        )
+
+    approved = await ResourceService(session, super_admin).review_visibility_application(
+        application.id,
+        approve=True,
+        comment="ok",
+        expected_version=1,
+    )
+
+    assert approved.status == "approved"
+    assert resource.visibility == "public"
+    with pytest.raises(ValueError, match="not pending"):
+        await ResourceService(session, super_admin).review_visibility_application(
+            application.id,
+            approve=False,
+            comment="late",
+        )

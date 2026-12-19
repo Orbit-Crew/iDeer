@@ -1,23 +1,64 @@
-"""Tests for visibility_applications API router."""
+"""Contract tests for the visibility-applications compatibility router.
+
+The router is a thin HTTP adapter over :class:`ResourceService`, which owns
+the whole ``VisibilityApplication`` lifecycle (canonical-only ADR
+2026-08-14).  These tests drive the real ASGI routes against a real
+SQLite-backed session factory so the historical HTTP contract (status codes,
+response shapes, audit trail) is verified together with the service-owned
+lifecycle rules instead of against mock sessions.
+"""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+import json
+import uuid
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+import app.agentplatform.audit_model  # noqa: F401 - register audit_logs
+import app.agentplatform.rbac_models  # noqa: F401 - register users_ext
+import app.agentplatform.resource_models  # noqa: F401 - register resource tables
+import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
+from app.agentplatform.audit_model import AuditLog
 from app.agentplatform.rbac_models import ResourceVisibility
+from app.agentplatform.resource_models import Resource, ResourceVersion
+from app.agentplatform.resources.service import (
+    ResourceAction,
+    ResourceActor,
+    ResourceConflict,
+    ResourceService,
+)
+from app.agentplatform.visibility_models import VisibilityApplication
+from app.gateway import audit as audit_module
 from app.gateway.authz import get_current_rbac_user
 from app.gateway.routers import visibility_applications
 from app.gateway.routers.visibility_applications import CreateApplicationRequest, router
+from deerflow.persistence.base import Base
+
+pytestmark = pytest.mark.no_auto_user
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def session_factory(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'visibility-applications.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    yield factory
+    await engine.dispose()
 
 
 def _make_user(role: str = "user", dept_id: str | None = None, user_id: str = "user-1") -> MagicMock:
@@ -28,114 +69,116 @@ def _make_user(role: str = "user", dept_id: str | None = None, user_id: str = "u
     return u
 
 
-def _make_app(
-    *,
-    id: str | None = None,
-    resource_type: str = "tool",
-    resource_id: str = "res-1",
-    applicant_id: str | None = None,
-    current_visibility: str = "private",
-    target_visibility: str = "department",
-    department_id: str | None = None,
-    reason: str = "",
-    status: str = "pending",
-    submitted_at: str = "2025-01-01T00:00:00",
-    reviewed_by: str | None = None,
-    reviewed_at: str | None = None,
-    review_comment: str = "",
-    version: int = 1,
-) -> MagicMock:
-    app = MagicMock()
-    app.id = id or str(uuid4())
-    app.resource_type = resource_type
-    app.resource_id = resource_id
-    app.applicant_id = applicant_id or str(uuid4())
-    app.current_visibility = current_visibility
-    app.target_visibility = target_visibility
-    app.department_id = department_id
-    app.reason = reason
-    app.status = status
-    app.submitted_at = submitted_at
-    app.reviewed_by = reviewed_by
-    app.reviewed_at = reviewed_at
-    app.review_comment = review_comment
-    app.version = version
-    return app
-
-
-def _make_session_factory(scalar_result=None, scalars_result=None, resource_owner_id: str = "user-1"):
-    """Create a mock session factory that works with `async with sf() as session:`."""
-    mock_session = AsyncMock()
-    _call_count = {"n": 0}
-
-    async def _execute(stmt):
-        _call_count["n"] += 1
-        result = MagicMock()
-        stmt_str = str(stmt)
-        if _call_count["n"] == 1:
-            # First query: check for existing pending application
-            result.scalar_one_or_none.return_value = scalar_result
-        elif "resource_metadata" in stmt_str:
-            # Resource metadata query: return a mock resource owned by the caller
-            resource = MagicMock()
-            resource.visibility = "private"
-            resource.department_id = None
-            resource.owner_id = resource_owner_id
-            mock_scalars = MagicMock()
-            mock_scalars.all.return_value = [resource]
-            result.scalars.return_value = mock_scalars
-        else:
-            result.scalar_one_or_none.return_value = scalar_result
-        if scalars_result is not None:
-            mock_scalars = MagicMock()
-            mock_scalars.all.return_value = scalars_result
-            result.scalars.return_value = mock_scalars
-        return result
-
-    mock_session.execute = AsyncMock(side_effect=_execute)
-    mock_session.add = MagicMock()
-    mock_session.commit = AsyncMock()
-    mock_session.refresh = AsyncMock(side_effect=lambda o: None)
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
-    # MagicMock(return_value=...) makes sf() return mock_session synchronously
-    mock_sf = MagicMock(return_value=mock_session)
-    return mock_sf
-
-
-def _build_app(user: MagicMock | None = None) -> FastAPI:
+def _build_app(user: MagicMock) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
 
-    _user = user or _make_user()
-
     async def _stub_rbac_user():
-        return _user
+        return user
 
     app.dependency_overrides[get_current_rbac_user] = _stub_rbac_user
     return app
 
 
-def _make_capturing_session_factory(statements: list):
-    """Session factory that records every executed statement for SQL assertions."""
-    mock_session = AsyncMock()
-
-    async def _execute(stmt):
-        statements.append(stmt)
-        result = MagicMock()
-        mock_scalars = MagicMock()
-        mock_scalars.all.return_value = []
-        result.scalars.return_value = mock_scalars
-        return result
-
-    mock_session.execute = AsyncMock(side_effect=_execute)
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
-    return MagicMock(return_value=mock_session)
+def _wire(monkeypatch: pytest.MonkeyPatch, session_factory) -> None:
+    """Point the router and the audit writer at the real SQLite factory."""
+    monkeypatch.setattr(visibility_applications, "get_session_factory", lambda: session_factory)
+    monkeypatch.setattr(audit_module, "get_session_factory", lambda: session_factory)
 
 
-def _sql(stmt) -> str:
-    return str(stmt.compile(compile_kwargs={"literal_binds": True}))
+def _client(monkeypatch: pytest.MonkeyPatch, session_factory, user: MagicMock) -> AsyncClient:
+    _wire(monkeypatch, session_factory)
+    return AsyncClient(transport=ASGITransport(app=_build_app(user)), base_url="http://test")
+
+
+async def _seed_resource(
+    session: AsyncSession,
+    *,
+    resource_id: str = "res-1",
+    owner_id: str = "user-1",
+    visibility: str = "private",
+    published: bool = True,
+    resource_type: str = "skill",
+    lifecycle_status: str = "active",
+) -> Resource:
+    resource = Resource(
+        id=resource_id,
+        type=resource_type,
+        slug=f"slug-{resource_id}",
+        display_name=resource_id,
+        owner_id=owner_id,
+        visibility=visibility,
+        scope_department_id=None,
+        lifecycle_status=lifecycle_status,
+        latest_version=1 if published else 0,
+        draft_revision=0,
+        storage_kind="filesystem",
+        storage_key=f"skills/{resource_id}",
+        system_owned=False,
+        authz_revision=1,
+    )
+    session.add(resource)
+    if published:
+        session.add(
+            ResourceVersion(
+                id=f"version-{resource_id}",
+                resource_id=resource_id,
+                version=1,
+                content_hash="a" * 64,
+                storage_key=f"skills/{resource_id}/versions/1",
+                scan_result={"status": "clean"},
+                created_by=owner_id,
+            )
+        )
+    await session.commit()
+    return resource
+
+
+async def _seed_application(session: AsyncSession, **overrides) -> VisibilityApplication:
+    payload = dict(
+        id=str(uuid.uuid4()),
+        resource_type="skill",
+        resource_id="legacy-skill",
+        canonical_resource_id=None,
+        requested_version=None,
+        requested_hash=None,
+        applicant_id="user-1",
+        current_visibility="private",
+        target_visibility="public",
+        department_id=None,
+        reason="legacy",
+        status="pending",
+        version=1,
+    )
+    payload.update(overrides)
+    application = VisibilityApplication(**payload)
+    session.add(application)
+    await session.commit()
+    return application
+
+
+async def _submit_via_service(
+    session: AsyncSession,
+    *,
+    resource: Resource,
+    user_id: str = "user-1",
+    department_id: str | None = None,
+    target_visibility: str = "public",
+) -> VisibilityApplication:
+    actor = ResourceActor(
+        user_id=user_id,
+        department_id=department_id,
+        role="user",
+        permissions=frozenset({ResourceAction.READ, ResourceAction.USE, ResourceAction.WRITE}),
+    )
+    application = await ResourceService(session, actor).request_visibility(
+        resource.id,
+        target_visibility=target_visibility,
+        scope_department_id=department_id if target_visibility == "department" else None,
+        reason="contract seed",
+    )
+    await session.commit()
+    return application
 
 
 # ---------------------------------------------------------------------------
@@ -159,60 +202,57 @@ class TestCreateApplication:
         assert response.json()["detail"] == "Database not initialized"
 
     @pytest.mark.asyncio
-    async def test_creates_application(self):
-        user = _make_user()
-        app_obj = _build_app(user)
+    async def test_creates_application(self, session_factory, monkeypatch):
+        user = _make_user(dept_id="dept-1")
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
 
-        mock_sf = _make_session_factory(scalar_result=None)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "tool",
-                        "resource_id": "my-tool",
-                        "target_visibility": "public",
-                        "reason": "Need public access",
-                    },
-                )
+        async with _client(monkeypatch, session_factory, user) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={
+                    "resource_type": "skill",
+                    "resource_id": resource.id,
+                    "target_visibility": "public",
+                    "reason": "Need public access",
+                },
+            )
 
         assert resp.status_code == 201
         data = resp.json()
-        assert data["resource_type"] == "tool"
-        assert data["resource_id"] == "my-tool"
+        assert data["resource_type"] == "skill"
+        # Canonical rows expose the resource slug in the compatibility shape.
+        assert data["resource_id"] == resource.slug
         assert data["target_visibility"] == "public"
+        assert data["current_visibility"] == "private"
         assert data["reason"] == "Need public access"
         assert data["status"] == "pending"
         assert data["version"] == 1
         assert data["applicant_id"] == str(user.id)
 
     @pytest.mark.asyncio
-    async def test_rejects_duplicate_pending(self):
+    async def test_rejects_duplicate_pending(self, session_factory, monkeypatch):
         user = _make_user()
-        app_obj = _build_app(user)
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
 
-        existing = _make_app()
-        mock_sf = _make_session_factory(scalar_result=existing)
+        body = {
+            "resource_type": "skill",
+            "resource_id": resource.id,
+            "target_visibility": "public",
+            "reason": "",
+        }
+        async with _client(monkeypatch, session_factory, user) as client:
+            first = await client.post("/api/visibility-applications", json=body)
+            second = await client.post("/api/visibility-applications", json=body)
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "tool",
-                        "resource_id": "my-tool",
-                        "target_visibility": "public",
-                        "reason": "",
-                    },
-                )
-
-        assert resp.status_code == 409
+        assert first.status_code == 201
+        assert second.status_code == 409
+        assert "pending" in second.json()["detail"].lower()
 
     @pytest.mark.asyncio
-    async def test_invalid_resource_type(self):
-        user = _make_user()
-        app_obj = _build_app(user)
+    async def test_invalid_resource_type(self, monkeypatch):
+        app_obj = _build_app(_make_user())
 
         async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
             resp = await client.post(
@@ -227,6 +267,136 @@ class TestCreateApplication:
         assert resp.status_code == 422
 
     @pytest.mark.asyncio
+    async def test_tool_type_requests_fail_closed(self, session_factory, monkeypatch):
+        """Tools are not canonical resources; the vestigial type no longer resolves."""
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "tool", "resource_id": "my-tool", "target_visibility": "public"},
+            )
+
+        assert resp.status_code == 404
+        assert "not found" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_resource_not_found(self, session_factory, monkeypatch):
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": "missing-resource", "target_visibility": "public"},
+            )
+
+        assert resp.status_code == 404
+        assert "not found" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_non_owner_forbidden(self, session_factory, monkeypatch):
+        """A visible-but-foreign resource is a 403; an invisible one stays 404."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="someone-else", visibility="public")
+
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+
+        assert resp.status_code == 403
+        assert "resource owner" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_archived_resource_not_found(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, lifecycle_status="archived")
+
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_unpublished_resource_conflicts(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, published=False)
+
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+
+        assert resp.status_code == 409
+        assert "published" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_target_visibility_equal_to_current_rejected(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, visibility="private")
+
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "private"},
+            )
+
+        assert resp.status_code == 400
+        assert "expand" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_reduction_target_rejected(self, session_factory, monkeypatch):
+        """Canonical invariants: applications only expand access."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, visibility="public")
+
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "private"},
+            )
+
+        assert resp.status_code == 400
+        assert "expand" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_department_target_without_user_department_rejected(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+
+        async with _client(monkeypatch, session_factory, _make_user(dept_id=None)) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "department"},
+            )
+
+        assert resp.status_code == 400
+        assert "scope_department_id" in resp.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_submit_fails_fast_on_closure_violation(self, session_factory, monkeypatch):
+        from app.agentplatform.resource_models import ResourceDependency
+
+        async with session_factory() as session:
+            agent = await _seed_resource(session, resource_id="agent-1", resource_type="agent")
+            skill = await _seed_resource(session, resource_id="skill-1", resource_type="skill")
+            session.add(ResourceDependency(id="edge-1", source_resource_id=agent.id, target_resource_id=skill.id))
+            await session.commit()
+
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "agent", "resource_id": agent.id, "target_visibility": "public"},
+            )
+
+        assert resp.status_code == 409
+        detail = resp.json()["detail"]
+        assert detail["code"] == "visibility_closure_violation"
+        assert len(detail["violations"]) == 1
+        assert detail["violations"][0]["target"]["slug"] == skill.slug
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("database_error", "status", "detail"),
         [
@@ -237,6 +407,7 @@ class TestCreateApplication:
         ],
     )
     async def test_create_maps_integrity_errors_to_stable_contracts(self, monkeypatch, database_error, status, detail):
+        """The legacy IntegrityError translation survives the service seam."""
         session = AsyncMock()
         session.execute.side_effect = IntegrityError("insert", {}, Exception(database_error))
         session.__aenter__ = AsyncMock(return_value=session)
@@ -256,26 +427,41 @@ class TestCreateApplication:
         session.execute.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_create_rejects_target_visibility_equal_to_resource_visibility(self, monkeypatch):
-        session = AsyncMock()
-        no_pending = MagicMock()
-        no_pending.scalar_one_or_none.return_value = None
-        resource = MagicMock(visibility="private", department_id=None, owner_id="user-1")
-        resource_result = MagicMock()
-        resource_result.scalars.return_value.all.return_value = [resource]
-        session.execute.side_effect = (no_pending, resource_result)
-        session.__aenter__ = AsyncMock(return_value=session)
-        session.__aexit__ = AsyncMock(return_value=False)
-        monkeypatch.setattr(visibility_applications, "get_session_factory", lambda: MagicMock(return_value=session))
-
-        with pytest.raises(HTTPException, match="cannot be the same") as error:
-            await visibility_applications.create_application(
-                CreateApplicationRequest(resource_type="tool", resource_id="tool-1", target_visibility=ResourceVisibility.PRIVATE),
-                _make_user(),
+    async def test_request_visibility_translates_unique_violation_to_conflict(self, session_factory, monkeypatch):
+        """A duplicate that slips past the pre-checks (concurrent race) surfaces
+        as ResourceConflict at the service boundary, never as a raw IntegrityError."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="user-1")
+            actor = ResourceActor(
+                user_id="user-1",
+                department_id=None,
+                role="user",
+                permissions=frozenset({ResourceAction.READ, ResourceAction.USE, ResourceAction.WRITE}),
             )
+            service = ResourceService(session, actor)
 
-        assert error.value.status_code == 400
-        session.commit.assert_not_awaited()
+            async def conflicting_flush(*args, **kwargs):
+                raise IntegrityError(
+                    "INSERT INTO visibility_applications ...",
+                    {},
+                    Exception("UNIQUE constraint failed: uq_visibility_app_pending"),
+                )
+
+            monkeypatch.setattr(session, "flush", conflicting_flush)
+
+            resource_id = resource.id
+            with pytest.raises(ResourceConflict) as exc_info:
+                await service.request_visibility(
+                    resource.id,
+                    target_visibility="public",
+                    scope_department_id=None,
+                    reason="race",
+                )
+
+            assert "pending application already exists" in str(exc_info.value).lower()
+            # The savepoint rollback leaves the outer session usable without
+            # any caller-side recovery (no lingering pending insert either).
+            assert (await session.get(Resource, resource_id)) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -290,67 +476,146 @@ class TestWithdrawApplication:
         monkeypatch.setattr(visibility_applications, "get_session_factory", lambda: None)
 
         async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-            response = await client.put(f"/api/visibility-applications/{uuid4()}/withdraw", json={"version": 1})
+            response = await client.put(f"/api/visibility-applications/{uuid.uuid4()}/withdraw", json={"version": 1})
 
         assert response.status_code == 500
         assert response.json()["detail"] == "Database not initialized"
 
     @pytest.mark.asyncio
-    async def test_withdraws_own_application(self):
+    async def test_withdraws_own_application(self, session_factory, monkeypatch):
         user = _make_user()
-        app_obj = _build_app(user)
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource, user_id=str(user.id))
 
-        existing = _make_app(applicant_id=str(user.id), status="pending")
-        mock_sf = _make_session_factory(scalar_result=existing)
+        async with _client(monkeypatch, session_factory, user) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(f"/api/visibility-applications/{existing.id}/withdraw", json={"version": 1})
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert (stored.status, stored.version) == ("withdrawn", 2)
+
+    @pytest.mark.asyncio
+    async def test_withdraw_legacy_application_without_canonical_binding(self, session_factory, monkeypatch):
+        """Pre-governance rows stay withdrawable for cleanup."""
+        async with session_factory() as session:
+            application = await _seed_application(session, canonical_resource_id=None, applicant_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(user_id="user-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
 
         assert resp.status_code == 200
         assert resp.json()["success"] is True
 
     @pytest.mark.asyncio
-    async def test_rejects_withdraw_of_others_application(self):
-        user = _make_user()
-        app_obj = _build_app(user)
+    async def test_rejects_withdraw_of_others_application(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            application = await _seed_application(session, applicant_id="other-user")
 
-        other_user_id = str(uuid4())
-        existing = _make_app(applicant_id=other_user_id, status="pending")
-        mock_sf = _make_session_factory(scalar_result=existing)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(f"/api/visibility-applications/{existing.id}/withdraw", json={"version": 1})
+        async with _client(monkeypatch, session_factory, _make_user(user_id="user-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
 
         assert resp.status_code == 403
+        assert "own applications" in resp.json()["detail"].lower()
 
     @pytest.mark.asyncio
-    async def test_rejects_withdraw_of_non_pending(self):
-        user = _make_user()
-        app_obj = _build_app(user)
+    async def test_rejects_withdraw_of_non_pending(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            application = await _seed_application(session, applicant_id="user-1", status="approved")
 
-        existing = _make_app(applicant_id=str(user.id), status="approved")
-        mock_sf = _make_session_factory(scalar_result=existing)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(f"/api/visibility-applications/{existing.id}/withdraw", json={"version": 1})
+        async with _client(monkeypatch, session_factory, _make_user(user_id="user-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
 
         assert resp.status_code == 400
+        assert "pending" in resp.json()["detail"].lower()
 
     @pytest.mark.asyncio
-    async def test_withdraw_not_found(self):
-        user = _make_user()
-        app_obj = _build_app(user)
-
-        mock_sf = _make_session_factory(scalar_result=None)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(f"/api/visibility-applications/{uuid4()}/withdraw", json={"version": 1})
+    async def test_withdraw_not_found(self, session_factory, monkeypatch):
+        async with _client(monkeypatch, session_factory, _make_user()) as client:
+            resp = await client.put(f"/api/visibility-applications/{uuid.uuid4()}/withdraw", json={"version": 1})
 
         assert resp.status_code == 404
+        assert "not found" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_withdraw_optimistic_lock_conflict(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            application = await _seed_application(session, applicant_id="user-1", version=3)
+
+        async with _client(monkeypatch, session_factory, _make_user(user_id="user-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 409
+        assert "version mismatch: expected 3, got 1" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_withdraw_records_audit(self, session_factory, monkeypatch):
+        """Every withdraw writes a lifecycle audit row after the commit."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource, user_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(user_id="user-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 200
+        async with session_factory() as session:
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_application_withdrawn"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].actor_id == "user-1"
+            assert audits[0].resource_type == "skill"
+            assert audits[0].resource_id == resource.id
+            detail = json.loads(audits[0].detail)
+            assert detail["application_id"] == application.id
+            assert detail["resource_type"] == "skill"
+            assert detail["resource_id"] == resource.id
+            assert detail["status"] == "withdrawn"
+
+    @pytest.mark.asyncio
+    async def test_super_admin_can_withdraw_another_applicants_pending(self, session_factory, monkeypatch):
+        """Matrix contract: super_admin may retire any pending application."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="user-1")
+            application = await _submit_via_service(session, resource=resource, user_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert (stored.status, stored.version) == ("withdrawn", 2)
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_application_withdrawn"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].actor_id == "admin-1"
+
+    @pytest.mark.asyncio
+    async def test_super_admin_can_withdraw_legacy_pending(self, session_factory, monkeypatch):
+        """Legacy (pre-canonical) rows stay withdrawable by super admins for cleanup."""
+        async with session_factory() as session:
+            application = await _seed_application(session, applicant_id="user-1", canonical_resource_id=None)
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 200
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert (stored.status, stored.version) == ("withdrawn", 2)
+
+    @pytest.mark.asyncio
+    async def test_department_admin_cannot_withdraw_others_application(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            application = await _seed_application(session, applicant_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 403
+        assert "own applications" in resp.json()["detail"].lower()
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +631,7 @@ class TestReviewApplication:
 
         async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
             response = await client.put(
-                f"/api/visibility-applications/{uuid4()}",
+                f"/api/visibility-applications/{uuid.uuid4()}",
                 json={"action": "approved", "version": 1},
             )
 
@@ -374,123 +639,313 @@ class TestReviewApplication:
         assert response.json()["detail"] == "Database not initialized"
 
     @pytest.mark.asyncio
-    async def test_approves_application(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
+    async def test_approves_application_and_updates_canonical_resource(self, session_factory, monkeypatch):
+        admin = _make_user(role="super_admin", user_id="admin-1")
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="owner-1")
+            application = await _submit_via_service(session, resource=resource, user_id="owner-1")
 
-        existing = _make_app(status="pending", version=1)
-        mock_sf = _make_session_factory(scalar_result=existing)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{existing.id}",
-                    json={"action": "approved", "comment": "Looks good", "version": 1},
-                )
+        async with _client(monkeypatch, session_factory, admin) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "Looks good", "version": 1},
+            )
 
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "approved"
         assert data["review_comment"] == "Looks good"
         assert data["version"] == 2
+        assert data["reviewed_by"] == "admin-1"
+        assert data["reviewed_at"] is not None
+
+        async with session_factory() as session:
+            stored = await session.get(Resource, resource.id)
+            assert stored.visibility == "public"
+            assert stored.authz_revision == 2
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_change"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].resource_id == resource.id
 
     @pytest.mark.asyncio
-    async def test_rejects_application(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
+    async def test_rejects_application(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource)
 
-        existing = _make_app(status="pending", version=1)
-        mock_sf = _make_session_factory(scalar_result=existing)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{existing.id}",
-                    json={"action": "rejected", "comment": "No", "version": 1},
-                )
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "rejected", "comment": "No", "version": 1},
+            )
 
         assert resp.status_code == 200
         assert resp.json()["status"] == "rejected"
+        async with session_factory() as session:
+            stored = await session.get(Resource, resource.id)
+            assert stored.visibility == "private"
 
     @pytest.mark.asyncio
-    async def test_rejects_review_with_wrong_version(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
+    async def test_rejects_review_with_wrong_version(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource)
 
-        existing = _make_app(status="pending", version=2)
-        mock_sf = _make_session_factory(scalar_result=existing)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{existing.id}",
-                    json={"action": "approved", "comment": "", "version": 1},
-                )
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 99},
+            )
 
         assert resp.status_code == 409
+        assert "version changed from 99" in resp.json()["detail"]
 
     @pytest.mark.asyncio
-    async def test_rejects_review_by_user_role(self):
-        user = _make_user(role="user")
-        app_obj = _build_app(user)
+    async def test_rejects_review_by_user_role(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource)
 
-        async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
+        async with _client(monkeypatch, session_factory, _make_user(role="user")) as client:
             resp = await client.put(
-                f"/api/visibility-applications/{uuid4()}",
+                f"/api/visibility-applications/{application.id}",
                 json={"action": "approved", "comment": "", "version": 1},
             )
 
         assert resp.status_code == 403
 
     @pytest.mark.asyncio
-    async def test_review_not_found(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
-
-        mock_sf = _make_session_factory(scalar_result=None)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{uuid4()}",
-                    json={"action": "approved", "comment": "", "version": 1},
-                )
+    async def test_review_not_found(self, session_factory, monkeypatch):
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{uuid.uuid4()}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
 
         assert resp.status_code == 404
+        assert "not found" in resp.json()["detail"].lower()
 
     @pytest.mark.asyncio
-    async def test_review_already_reviewed(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
+    async def test_review_legacy_row_fails_closed(self, session_factory, monkeypatch):
+        """Pre-canonical rows are visible and withdrawable but never reviewable."""
+        async with session_factory() as session:
+            application = await _seed_application(session, canonical_resource_id=None)
 
-        existing = _make_app(status="approved", version=2)
-        mock_sf = _make_session_factory(scalar_result=existing)
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{existing.id}",
-                    json={"action": "rejected", "comment": "", "version": 2},
-                )
-
-        assert resp.status_code == 400
+        assert resp.status_code == 404
+        assert "canonical resource" in resp.json()["detail"].lower()
 
     @pytest.mark.asyncio
-    async def test_dept_admin_cannot_review_own_application(self):
-        user = _make_user(role="department_admin")
-        app_obj = _build_app(user)
+    async def test_review_already_reviewed(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource)
 
-        existing = _make_app(applicant_id=str(user.id), status="pending", version=1)
-        mock_sf = _make_session_factory(scalar_result=existing)
+        admin_client = _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1"))
+        async with admin_client as client:
+            first = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+            second = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "rejected", "comment": "", "version": 2},
+            )
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{existing.id}",
-                    json={"action": "approved", "comment": "", "version": 1},
-                )
+        assert first.status_code == 200
+        assert second.status_code == 400
+        assert "not pending" in second.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_dept_admin_cannot_review_own_application(self, session_factory, monkeypatch):
+        user = _make_user(role="department_admin", dept_id="dept-1", user_id="dept-admin-1")
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="dept-admin-1")
+            application = await _submit_via_service(session, resource=resource, user_id="dept-admin-1", department_id="dept-1")
+
+        async with _client(monkeypatch, session_factory, user) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
 
         assert resp.status_code == 403
+        assert resp.json()["detail"] == "Cannot review your own application"
+
+    @pytest.mark.asyncio
+    async def test_dept_admin_cannot_review_other_department(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="other-owner")
+            application = await _submit_via_service(session, resource=resource, user_id="other-owner", department_id="dept-2")
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 403
+        assert "own department" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_dept_admin_can_review_own_department(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="other-owner")
+            application = await _submit_via_service(
+                session,
+                resource=resource,
+                user_id="other-owner",
+                department_id="dept-1",
+                target_visibility="department",
+            )
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "ok", "version": 1},
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "approved"
+        async with session_factory() as session:
+            stored = await session.get(Resource, resource.id)
+            assert stored.visibility == "department"
+            assert stored.scope_department_id == "dept-1"
+
+    @pytest.mark.asyncio
+    async def test_dept_admin_cannot_approve_public_application(self, session_factory, monkeypatch):
+        """Public-level approval is super_admin only (docs/permission-matrix.md)."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="other-owner")
+            application = await _submit_via_service(
+                session,
+                resource=resource,
+                user_id="other-owner",
+                department_id="dept-1",
+                target_visibility="public",
+            )
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 403
+        assert "super admin" in resp.json()["detail"].lower()
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert (stored.status, stored.version) == ("pending", 1)
+            assert (await session.get(Resource, resource.id)).visibility == "private"
+
+    @pytest.mark.asyncio
+    async def test_dept_admin_cannot_reject_public_application(self, session_factory, monkeypatch):
+        """The public-level guard covers reject as well as approve."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="other-owner")
+            application = await _submit_via_service(
+                session,
+                resource=resource,
+                user_id="other-owner",
+                department_id="dept-1",
+                target_visibility="public",
+            )
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "rejected", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 403
+        assert "super admin" in resp.json()["detail"].lower()
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert stored.status == "pending"
+
+    @pytest.mark.asyncio
+    async def test_department_less_dept_admin_cannot_review_department_less_application(self, session_factory, monkeypatch):
+        """A department admin without a department fails closed on review."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="other-owner")
+            application = await _submit_via_service(
+                session,
+                resource=resource,
+                user_id="other-owner",
+                department_id=None,
+                target_visibility="public",
+            )
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id=None, user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 403
+        assert "own department" in resp.json()["detail"].lower()
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert stored.status == "pending"
+
+    @pytest.mark.asyncio
+    async def test_failed_review_leaves_no_audit_row(self, session_factory, monkeypatch):
+        """Audit rows are written only for committed outcomes."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource, user_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 99},
+            )
+
+        assert resp.status_code == 409
+        async with session_factory() as session:
+            audits = list((await session.execute(select(AuditLog))).scalars())
+            assert audits == []
+
+    @pytest.mark.asyncio
+    async def test_review_closure_violation_is_structured(self, session_factory, monkeypatch):
+        from app.agentplatform.resource_models import ResourceDependency
+
+        async with session_factory() as session:
+            agent = await _seed_resource(session, resource_id="agent-2", resource_type="agent")
+            skill = await _seed_resource(session, resource_id="skill-2", resource_type="skill")
+            session.add(ResourceDependency(id="edge-2", source_resource_id=agent.id, target_resource_id=skill.id))
+            application = VisibilityApplication(
+                id="closure-app",
+                resource_type="agent",
+                resource_id=agent.slug,
+                canonical_resource_id=agent.id,
+                requested_version=1,
+                requested_hash="a" * 64,
+                applicant_id="user-1",
+                current_visibility="private",
+                target_visibility="public",
+                reason="closure",
+                status="pending",
+                version=1,
+            )
+            session.add(application)
+            await session.commit()
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 409
+        detail = resp.json()["detail"]
+        assert detail["code"] == "visibility_closure_violation"
+        assert detail["violations"][0]["target"]["slug"] == skill.slug
 
 
 # ---------------------------------------------------------------------------
@@ -511,152 +966,164 @@ class TestListApplications:
         assert response.json()["detail"] == "Database not initialized"
 
     @pytest.mark.asyncio
-    async def test_lists_pending_for_admin(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
+    async def test_lists_pending_for_admin(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            first = await _seed_application(session, applicant_id="user-1", department_id="dept-1")
+            second = await _seed_application(session, applicant_id="user-2", department_id="dept-1")
+            await _seed_application(session, applicant_id="user-3", status="approved")
 
-        apps = [_make_app(), _make_app()]
-        mock_sf = _make_session_factory(scalars_result=apps)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications")
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.get("/api/visibility-applications")
 
         assert resp.status_code == 200
         data = resp.json()
+        assert data["total"] == 2
         assert len(data["applications"]) == 2
+        assert data["page"] == 1
+        assert data["page_size"] == 20
+        assert {item["id"] for item in data["applications"]} == {first.id, second.id}
+        assert all(item["status"] == "pending" for item in data["applications"])
 
     @pytest.mark.asyncio
-    async def test_rejects_list_by_user_role(self):
-        user = _make_user(role="user")
-        app_obj = _build_app(user)
+    async def test_missing_status_defaults_to_pending_and_all_skips_filter(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            pending_app = await _seed_application(session, applicant_id="user-1")
+            approved_app = await _seed_application(session, applicant_id="user-2", status="approved")
 
-        async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            default = await client.get("/api/visibility-applications")
+            everything = await client.get("/api/visibility-applications?status=all")
+
+        assert default.status_code == 200
+        assert [item["id"] for item in default.json()["applications"]] == [pending_app.id]
+        assert everything.status_code == 200
+        assert {item["id"] for item in everything.json()["applications"]} == {pending_app.id, approved_app.id}
+
+    @pytest.mark.asyncio
+    async def test_rejects_list_by_user_role(self, session_factory, monkeypatch):
+        async with _client(monkeypatch, session_factory, _make_user(role="user")) as client:
             resp = await client.get("/api/visibility-applications")
 
         assert resp.status_code == 403
 
     @pytest.mark.asyncio
-    async def test_lists_by_resource_type(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
+    async def test_lists_by_resource_type(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            skill_app = await _seed_application(session, resource_type="skill", applicant_id="user-1")
+            await _seed_application(session, resource_type="agent", applicant_id="user-2")
 
-        apps = [_make_app(resource_type="skill")]
-        mock_sf = _make_session_factory(scalars_result=apps)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications?resource_type=skill")
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.get("/api/visibility-applications?resource_type=skill")
 
         assert resp.status_code == 200
         data = resp.json()
         assert len(data["applications"]) == 1
         assert data["applications"][0]["resource_type"] == "skill"
+        assert data["applications"][0]["id"] == skill_app.id
 
     @pytest.mark.asyncio
-    async def test_dept_admin_sees_all_applications(self):
-        """dept_admin sees all applications (same 知情权 as super_admin)."""
-        user = _make_user(role="department_admin", dept_id="dept-1")
-        app_obj = _build_app(user)
+    async def test_lists_by_target_visibility_and_applicant(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            matching = await _seed_application(session, resource_id="res-match", applicant_id="user-1", target_visibility="public")
+            await _seed_application(session, resource_id="res-other-target", applicant_id="user-1", target_visibility="department")
+            await _seed_application(session, resource_id="res-other-applicant", applicant_id="user-2", target_visibility="public")
 
-        apps = [_make_app(department_id="dept-1"), _make_app(department_id="dept-2")]
-        mock_sf = _make_session_factory(scalars_result=apps)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications")
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data["applications"]) == 2
-
-    @pytest.mark.asyncio
-    async def test_lists_by_status(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
-
-        apps = [_make_app(status="approved")]
-        mock_sf = _make_session_factory(scalars_result=apps)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications?status=approved")
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.get("/api/visibility-applications?target_visibility=public&applicant_id=user-1")
 
         assert resp.status_code == 200
         data = resp.json()
         assert len(data["applications"]) == 1
-        assert data["applications"][0]["status"] == "approved"
+        assert data["applications"][0]["id"] == matching.id
 
     @pytest.mark.asyncio
-    async def test_status_all_skips_status_filter(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
-        statements: list = []
-        mock_sf = _make_capturing_session_factory(statements)
+    async def test_dept_admin_sees_only_own_department(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            own = await _seed_application(session, applicant_id="user-1", department_id="dept-1")
+            await _seed_application(session, applicant_id="user-2", department_id="dept-2")
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications?status=all")
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1")) as client:
+            resp = await client.get("/api/visibility-applications")
 
         assert resp.status_code == 200
-        assert "status = 'pending'" not in _sql(statements[-1])
+        data = resp.json()
+        assert data["total"] == 1
+        assert [item["id"] for item in data["applications"]] == [own.id]
 
     @pytest.mark.asyncio
-    async def test_missing_status_defaults_to_pending(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
-        statements: list = []
-        mock_sf = _make_capturing_session_factory(statements)
+    async def test_dept_admin_without_department_sees_department_less_applications(self, session_factory, monkeypatch):
+        """Compatibility history: a department-less admin only sees department-less rows."""
+        async with session_factory() as session:
+            unscoped = await _seed_application(session, applicant_id="user-1", department_id=None)
+            await _seed_application(session, applicant_id="user-2", department_id="dept-1")
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications")
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id=None)) as client:
+            resp = await client.get("/api/visibility-applications")
 
         assert resp.status_code == 200
-        assert "status = 'pending'" in _sql(statements[-1])
+        data = resp.json()
+        assert [item["id"] for item in data["applications"]] == [unscoped.id]
 
     @pytest.mark.asyncio
-    async def test_lists_by_target_visibility(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
-        statements: list = []
-        mock_sf = _make_capturing_session_factory(statements)
+    async def test_legacy_rows_remain_visible_for_cleanup(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            legacy = await _seed_application(session, canonical_resource_id=None, applicant_id="user-1")
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications?target_visibility=public")
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.get("/api/visibility-applications")
 
         assert resp.status_code == 200
-        assert "target_visibility = 'public'" in _sql(statements[-1])
+        assert [item["id"] for item in resp.json()["applications"]] == [legacy.id]
 
     @pytest.mark.asyncio
-    async def test_lists_by_applicant_id(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
-        statements: list = []
-        mock_sf = _make_capturing_session_factory(statements)
+    async def test_list_exposes_canonical_binding_marker(self, session_factory, monkeypatch):
+        """The compat list marks canonical binding; a null marker means legacy."""
+        async with session_factory() as session:
+            legacy = await _seed_application(session, canonical_resource_id=None, applicant_id="user-1")
+            canonical = await _seed_application(
+                session,
+                canonical_resource_id="res-1",
+                resource_id="slug-res-1",
+                applicant_id="user-2",
+            )
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications?applicant_id=user-1")
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.get("/api/visibility-applications")
 
         assert resp.status_code == 200
-        assert "applicant_id = 'user-1'" in _sql(statements[-1])
+        items = {item["id"]: item for item in resp.json()["applications"]}
+        assert items[legacy.id]["canonical_resource_id"] is None
+        assert items[canonical.id]["canonical_resource_id"] == "res-1"
 
     @pytest.mark.asyncio
-    async def test_lists_with_combined_filters(self):
-        user = _make_user(role="super_admin")
-        app_obj = _build_app(user)
-        statements: list = []
-        mock_sf = _make_capturing_session_factory(statements)
+    async def test_lists_with_pagination_and_descending_order(self, session_factory, monkeypatch):
+        base = datetime(2025, 1, 1)
+        async with session_factory() as session:
+            oldest = await _seed_application(session, applicant_id="user-1", submitted_at=base)
+            middle = await _seed_application(session, applicant_id="user-2", submitted_at=base.replace(month=2))
+            newest = await _seed_application(session, applicant_id="user-3", submitted_at=base.replace(month=3))
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app_obj), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications?status=approved&resource_type=skill&target_visibility=public&applicant_id=user-1")
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.get("/api/visibility-applications?page=1&page_size=2")
 
         assert resp.status_code == 200
-        sql = _sql(statements[-1])
-        assert "status = 'approved'" in sql
-        assert "resource_type = 'skill'" in sql
-        assert "target_visibility = 'public'" in sql
-        assert "applicant_id = 'user-1'" in sql
+        data = resp.json()
+        assert data["total"] == 3
+        assert data["page"] == 1
+        assert data["page_size"] == 2
+        # Descending submission order keeps the newest applications first.
+        assert [item["id"] for item in data["applications"]] == [newest.id, middle.id]
+        assert oldest.id not in {item["id"] for item in data["applications"]}
+
+    @pytest.mark.asyncio
+    async def test_page_beyond_results_returns_empty(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            await _seed_application(session, applicant_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.get("/api/visibility-applications?page=5&page_size=20")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 1
+        assert data["applications"] == []

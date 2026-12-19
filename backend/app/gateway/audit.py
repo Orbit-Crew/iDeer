@@ -5,9 +5,13 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from typing import TYPE_CHECKING
 
 from app.agentplatform.audit_model import AuditLog
 from deerflow.persistence.engine import get_session_factory
+
+if TYPE_CHECKING:
+    from app.agentplatform.visibility_models import VisibilityApplication
 
 logger = logging.getLogger(__name__)
 
@@ -52,3 +56,59 @@ async def record_audit(
             await session.commit()
     except Exception:
         logger.exception("Failed to record audit log")
+
+
+async def record_visibility_review_audit(
+    application: VisibilityApplication,
+    *,
+    actor_id: str,
+    ip_address: str | None = None,
+) -> None:
+    """Record the post-commit audit row for a reviewed visibility application.
+
+    Single owner of the ``visibility_change`` contract shared by the
+    compatibility and canonical review routes: keyed by the canonical
+    resource id, with the frozen submitted anchor in the detail payload.
+    """
+    await record_audit(
+        actor_id=actor_id,
+        action="visibility_change",
+        resource_type=application.resource_type,
+        resource_id=application.canonical_resource_id,
+        detail={
+            "old_visibility": application.current_visibility,
+            "target_visibility": application.target_visibility,
+            "status": application.status,
+            "requested_version": application.requested_version,
+            "requested_hash": application.requested_hash,
+        },
+        ip_address=ip_address,
+    )
+
+
+async def record_visibility_withdrawal_audit(
+    application: VisibilityApplication,
+    *,
+    actor_id: str,
+    ip_address: str | None = None,
+) -> None:
+    """Record the post-commit audit row for a withdrawn visibility application.
+
+    Covers applicant self-withdrawal and super-admin cleanup of others'
+    (including legacy) pending rows; the detail keeps the acting trail
+    distinct from the resource binding.
+    """
+    resource_id = application.canonical_resource_id or application.resource_id
+    await record_audit(
+        actor_id=actor_id,
+        action="visibility_application_withdrawn",
+        resource_type=application.resource_type,
+        resource_id=resource_id,
+        detail={
+            "application_id": application.id,
+            "resource_type": application.resource_type,
+            "resource_id": resource_id,
+            "status": application.status,
+        },
+        ip_address=ip_address,
+    )
