@@ -13,10 +13,10 @@ Per-Run scoping travels through a ``ContextVar`` binding installed by
 :meth:`ToolAssembler.apply_tool_scopes` reads the binding at the end of the
 stock ``get_available_tools`` assembly. :func:`install_tool_scopes` publishes
 the module singleton :data:`TOOL_ASSEMBLER` as the process-default provider
-(the gateway bootstrap and the workflow executor bridge both call it).  The
-canonical factory has migrated to the ``bind_lead_tool_assembly`` binding
-(candidate #5 T3); the remaining runtime call-site migration (workflow
-adapter/registry routing) lands in the follow-up ticket.
+(the gateway bootstrap and the workflow executor bridge both call it).  All
+runtime call sites have migrated: the canonical factory binds through
+``bind_lead_tool_assembly`` and the workflow adapter/registry route through
+:data:`TOOL_ASSEMBLER` directly (candidate #5 T3/T4).
 
 The legacy :func:`get_available_tools` pass-through below remains the
 ``/api/tools`` router entry point; runtime assembly does not depend on it.
@@ -174,10 +174,11 @@ def effective_tool_groups(
     what this caller may execute. ``None`` declared groups mean "all runner
     groups"; ``None`` runner groups mean no caller restriction. Identical
     rules to the harness lead-agent intersection
-    (``deerflow.agents.lead_agent.agent._intersect_tool_groups``) and
-    ``app.agentplatform.resources.runtime.intersect_tool_groups``: dedup
+    (``deerflow.agents.lead_agent.agent._intersect_tool_groups``): dedup
     preserves the first occurrence, and ``None`` declared groups normalize
-    the runner set into a sorted list.
+    the runner set into a sorted list. The resource-runtime entry point
+    ``app.agentplatform.resources.runtime.intersect_tool_groups`` is a thin
+    alias of this function (candidate #5 T5).
     """
     if declared_groups is None:
         return sorted(runner_allowed_groups) if runner_allowed_groups is not None else None

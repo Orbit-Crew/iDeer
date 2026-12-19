@@ -14,6 +14,7 @@ from app.agentplatform.resources.content_hash import canonical_json_hash
 from app.agentplatform.resources.published_reader import PublishedResourceReader, ResourceRuntimeError, load_validated_agent_definition
 from app.agentplatform.resources.skill_types import Skill
 from app.agentplatform.resources.storage import ResourceStorage, StorageValidationError
+from app.agentplatform.tool_adapter import effective_tool_groups
 from deerflow.config.agents_config import AgentConfig
 
 
@@ -48,11 +49,14 @@ def intersect_tool_groups(
     declared_groups: list[str] | None,
     runner_allowed_groups: frozenset[str] | None,
 ) -> list[str] | None:
-    if declared_groups is None:
-        return sorted(runner_allowed_groups) if runner_allowed_groups is not None else None
-    if runner_allowed_groups is None:
-        return list(dict.fromkeys(declared_groups))
-    return list(dict.fromkeys(group for group in declared_groups if group in runner_allowed_groups))
+    """Thin alias of :func:`app.agentplatform.tool_adapter.effective_tool_groups`.
+
+    Candidate #5 (T5) collapsed the duplicated tool-group intersection rule
+    into the ToolAssembler seam; this entry point keeps the historical
+    resource-runtime name (and its ``__module__``) stable while delegating
+    every call to the seam's single implementation.
+    """
+    return effective_tool_groups(declared_groups, runner_allowed_groups)
 
 
 def resource_memory_key(runner_id: str, agent_resource_id: str) -> tuple[str, str]:
