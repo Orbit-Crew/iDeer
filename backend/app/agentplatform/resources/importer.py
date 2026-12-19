@@ -48,31 +48,13 @@ def _extract_import_archive(
 ) -> None:
     """Extract a bounded ZIP archive, rejecting illegal members fail-closed.
 
-    Mirrors the gateway router's extraction contract member-for-member: file
-    count and size limits, path-traversal/symlink validation, exclusive
-    creation, and the invalid-ZIP translation. Consolidating this into
-    ``ResourceStorage`` is a follow-up ticket; the import path must not drift
-    from the router's guarantees in the meantime.
+    The member rules, limits, and exclusive creation are the shared
+    ``ResourceStorage.extract_archive`` primitive (also used by archive
+    staging and Skill package materialization); the import path keeps its own
+    invalid-ZIP translation.
     """
     try:
-        with zipfile.ZipFile(archive_path) as archive:
-            members = [item for item in archive.infolist() if not item.is_dir()]
-            if len(members) > storage.limits.max_files:
-                raise StorageValidationError("Archive file count exceeds limit")
-            total_size = 0
-            for item in members:
-                relative = storage._validate_archive_member(item)
-                if item.file_size > storage.limits.max_file_bytes:
-                    raise StorageValidationError(f"Archive member exceeds size limit: {relative.as_posix()}")
-                total_size += item.file_size
-                if total_size > storage.limits.max_total_bytes:
-                    raise StorageValidationError("Archive expanded size exceeds limit")
-                target = destination.joinpath(*relative.parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(item) as source, target.open("xb") as output:
-                    while chunk := source.read(1024 * 1024):
-                        output.write(chunk)
-                target.chmod(0o644)
+        storage.extract_archive(archive_path, destination)
     except zipfile.BadZipFile as exc:
         raise StorageValidationError("Resource archive is not a valid ZIP file") from exc
 
@@ -80,9 +62,10 @@ def _extract_import_archive(
 class ResourceImporter:
     """Import resource packages through one committed catalog transaction.
 
-    T1 lands the agent publish path only; the ``kind``/``mode`` dispatch is
-    the extension point later tickets widen for skill imports and draft-mode
-    imports without changing the intake, extraction, or audit contracts.
+    T1 landed the agent publish path; T2 adds the skill publish path. The
+    ``kind``/``mode`` dispatch is the extension point later tickets widen for
+    draft-mode imports without changing the intake, extraction, or audit
+    contracts.
     """
 
     def __init__(
@@ -115,16 +98,28 @@ class ResourceImporter:
         """
         if kind == "agent" and mode == "publish":
             return await self._import_agent_archive(actor, upload)
+        if kind == "skill" and mode == "publish":
+            return await self._import_skill_archive(actor, upload)
         raise ValueError(f"Unsupported import kind/mode combination: {kind}/{mode}")
 
-    async def _drain_bounded_upload(self, upload: Any) -> Path:
+    async def _drain_bounded_upload(
+        self,
+        upload: Any,
+        *,
+        limit: int | None = None,
+        suffix: str = ".zip",
+    ) -> Path:
         """Stream a chunked upload to a temporary file under the size limit.
 
         The returned path belongs to the caller, which must unlink it. On any
         failure the partial file is removed before the exception propagates.
+        The defaults bound the upload at the storage's compressed-archive
+        limit; later import flows (Skill packages) pass their own limit and
+        suffix through the same seam.
         """
-        limit = self.storage.limits.max_archive_bytes
-        with NamedTemporaryFile(suffix=".zip", delete=False) as temporary:
+        if limit is None:
+            limit = self.storage.limits.max_archive_bytes
+        with NamedTemporaryFile(suffix=suffix, delete=False) as temporary:
             archive_path = Path(temporary.name)
         compressed_size = 0
         try:
@@ -197,6 +192,59 @@ class ResourceImporter:
                             str(actor.user_id),
                             "resource_imported",
                             "agent",
+                            publication.resource.id,
+                            {
+                                "version": publication.version.version,
+                                "content_hash": publication.version.content_hash,
+                            },
+                        )
+                    return ImportReceipt(resource=publication.resource, version=publication.version)
+        finally:
+            archive_path.unlink(missing_ok=True)
+
+    async def _import_skill_archive(self, actor: ResourceActor, upload: Any) -> ImportReceipt:
+        """Import a Skill archive and publish it as its first version.
+
+        The archive keeps the harness parser (``deerflow.skills.parser``):
+        switching to the enterprise front-matter validator would tighten what
+        past imports accepted and is a separate decision. Publication rides
+        the same single-commit import primitive as the agent path, so the
+        duplicate-slug 409 and failure-cleanup rules are shared.
+        """
+        archive_path = await self._drain_bounded_upload(upload, suffix=".skill")
+        try:
+            with TemporaryDirectory(prefix="ideer-skill-import-") as extracted:
+                source = Path(extracted)
+                await asyncio.to_thread(_extract_import_archive, archive_path, source, self.storage)
+                from deerflow.skills.parser import parse_skill_file
+                from deerflow.skills.types import SkillCategory
+
+                skill = await asyncio.to_thread(
+                    parse_skill_file,
+                    source / "SKILL.md",
+                    category=SkillCategory.CUSTOM,
+                    relative_path=Path("import"),
+                )
+                if skill is None:
+                    raise StorageValidationError("Skill archive is missing a valid SKILL.md")
+                async with self.session_factory() as session:
+                    service = ResourceService(session, actor)
+                    publisher = ResourcePublisher(service, self.storage)
+                    publication = await publisher.publish_import_filesystem(
+                        resource_type="skill",
+                        slug=skill.name,
+                        display_name=skill.name,
+                        source_dir=source,
+                        scan_result={"status": "validated_import"},
+                    )
+                    # The audit event mirrors the pre-importer router: one
+                    # event, after the publication committed, inside the
+                    # request's session scope.
+                    if self.audit is not None:
+                        await self.audit(
+                            str(actor.user_id),
+                            "resource_imported",
+                            "skill",
                             publication.resource.id,
                             {
                                 "version": publication.version.version,

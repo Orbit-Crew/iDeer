@@ -531,3 +531,105 @@ async def test_builtin_skill_is_read_only_and_changes_need_a_new_copy(
             (builtin_id, 1),
             (copy_id, 1),
         ]
+
+
+@pytest.mark.asyncio
+async def test_import_skill_route_publishes_private_resource_in_one_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T2 migration: /import/skill rides ResourceImporter; the response/audit contract is unchanged."""
+    factory = await _setup(tmp_path, monkeypatch)
+    audit_calls: list[tuple] = []
+
+    async def _audit(actor_id, action, resource_type=None, resource_id=None, detail=None, **kwargs) -> None:
+        audit_calls.append((actor_id, action, resource_type, resource_id, detail))
+
+    monkeypatch.setattr(resources, "record_audit", _audit)
+    payload = await resources.import_skill_resource(
+        UploadFile(filename="report-skill.skill", file=_skill_zip()),
+        _user(),
+    )
+
+    assert payload["slug"] == "report-skill"
+    assert payload["visibility"] == "private"
+    assert payload["owner_id"] == "owner"
+    assert payload["latest_version"] == 1
+    # Publication does not reset the draft revision marker (existing contract).
+    assert payload["draft_revision"] == 1
+    assert payload["can_modify"] is True
+
+    async with factory() as session:
+        resource = (await session.execute(select(Resource))).scalar_one()
+        assert resource.latest_version == 1 and resource.draft_revision == 1
+        version = (await session.execute(select(ResourceVersion))).scalar_one()
+        assert version.version == 1
+        assert version.scan_result == {"status": "validated_import"}
+        assert version.content_hash == _canonical_hash(_skill_members())
+        assert await session.get(ResourceDraft, resource.id) is None
+
+    version_dir = tmp_path / "resources" / "skills" / payload["id"] / "versions" / "1"
+    assert (version_dir / "SKILL.md").read_text(encoding="utf-8") == SKILL_MD
+    assert (version_dir / "scripts" / "analyze.py").is_file()
+    assert not (tmp_path / "resources" / "skills" / payload["id"] / "draft" / "1").exists()
+
+    assert [(call[1], call[2]) for call in audit_calls] == [("resource_imported", "skill")]
+    assert audit_calls[0][4] == {"version": 1, "content_hash": _canonical_hash(_skill_members())}
+
+
+@pytest.mark.asyncio
+async def test_import_skill_route_duplicate_slug_returns_409(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T2 alignment: a repeated import slug is a 409 conflict, not an opaque integrity failure."""
+    await _setup(tmp_path, monkeypatch)
+    await resources.import_skill_resource(
+        UploadFile(filename="report-skill.skill", file=_skill_zip()),
+        _user(),
+    )
+    with pytest.raises(HTTPException) as caught:
+        await resources.import_skill_resource(
+            UploadFile(filename="report-skill.skill", file=_skill_zip()),
+            _user(),
+        )
+    assert caught.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_import_skill_route_rejects_invalid_package_without_residue(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = await _setup(tmp_path, monkeypatch)
+    with pytest.raises(HTTPException) as caught:
+        await resources.import_skill_resource(
+            UploadFile(filename="broken.skill", file=io.BytesIO(b"not a zip")),
+            _user(),
+        )
+    assert caught.value.status_code == 400
+    async with factory() as session:
+        assert (await session.execute(select(Resource))).scalars().all() == []
+        assert (await session.execute(select(ResourceVersion))).scalars().all() == []
+    skills_root = tmp_path / "resources" / "skills"
+    assert not skills_root.exists() or not any(path.is_file() for path in skills_root.rglob("*"))
+
+
+@pytest.mark.asyncio
+async def test_import_skill_route_rejects_archive_without_skill_md(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = await _setup(tmp_path, monkeypatch)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("README.md", "no skill here\n")
+    archive.seek(0)
+    with pytest.raises(HTTPException) as caught:
+        await resources.import_skill_resource(
+            UploadFile(filename="empty.skill", file=archive),
+            _user(),
+        )
+    assert caught.value.status_code == 400
+    async with factory() as session:
+        assert (await session.execute(select(Resource))).scalars().all() == []

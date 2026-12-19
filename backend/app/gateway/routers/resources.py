@@ -400,34 +400,6 @@ def _archive_directory(source: Path, destination: Path) -> None:
                 archive.write(path, path.relative_to(source).as_posix())
 
 
-def _extract_resource_archive(
-    archive_path: Path,
-    destination: Path,
-    storage: ResourceStorage,
-) -> None:
-    try:
-        with zipfile.ZipFile(archive_path) as archive:
-            members = [item for item in archive.infolist() if not item.is_dir()]
-            if len(members) > storage.limits.max_files:
-                raise StorageValidationError("Archive file count exceeds limit")
-            total_size = 0
-            for item in members:
-                relative = storage._validate_archive_member(item)
-                if item.file_size > storage.limits.max_file_bytes:
-                    raise StorageValidationError(f"Archive member exceeds size limit: {relative.as_posix()}")
-                total_size += item.file_size
-                if total_size > storage.limits.max_total_bytes:
-                    raise StorageValidationError("Archive expanded size exceeds limit")
-                target = destination.joinpath(*relative.parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(item) as source, target.open("xb") as output:
-                    while chunk := source.read(1024 * 1024):
-                        output.write(chunk)
-                target.chmod(0o644)
-    except zipfile.BadZipFile as exc:
-        raise StorageValidationError("Resource archive is not a valid ZIP file") from exc
-
-
 def _run_payload(run: WorkflowV2RunRow, resource_id: str) -> dict[str, Any]:
     snapshot = run.snapshot
     if isinstance(snapshot, dict):
@@ -636,63 +608,13 @@ async def import_skill_resource(
     current_user: UserModel = Depends(get_current_rbac_user),
 ) -> dict[str, Any]:
     """Import a validated .skill archive into the canonical catalog."""
-    from deerflow.skills.parser import parse_skill_file
-    from deerflow.skills.types import SkillCategory
-
     storage = ResourceStorage(get_paths().base_dir)
-    archive_path: Path | None = None
+    importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
     try:
-        with NamedTemporaryFile(suffix=".skill", delete=False) as temporary:
-            archive_path = Path(temporary.name)
-            total = 0
-            while chunk := await archive.read(1024 * 1024):
-                total += len(chunk)
-                if total > storage.limits.max_archive_bytes:
-                    raise StorageValidationError("Archive exceeds compressed size limit")
-                temporary.write(chunk)
-        with TemporaryDirectory(prefix="ideer-skill-import-") as extracted:
-            source = Path(extracted)
-            await asyncio.to_thread(_extract_resource_archive, archive_path, source, storage)
-            skill = await asyncio.to_thread(
-                parse_skill_file,
-                source / "SKILL.md",
-                category=SkillCategory.CUSTOM,
-                relative_path=Path("import"),
-            )
-            if skill is None:
-                raise StorageValidationError("Skill archive is missing a valid SKILL.md")
-            async with _factory()() as session:
-                service = ResourceService(session, _resource_actor(current_user))
-                resource = await service.create_resource(
-                    resource_type="skill",
-                    slug=skill.name,
-                    display_name=skill.name,
-                    storage_kind="filesystem",
-                )
-                publisher = ResourcePublisher(service, storage)
-                draft = await publisher.save_filesystem_draft(resource.id, source_dir=source, expected_revision=0)
-                try:
-                    version = await publisher.publish_filesystem(
-                        resource.id,
-                        expected_draft_revision=draft.revision,
-                        scan_result={"status": "validated_import"},
-                    )
-                except BaseException:
-                    await service.archive(resource.id)
-                    await session.commit()
-                    raise
-                await record_audit(
-                    str(current_user.id),
-                    "resource_imported",
-                    "skill",
-                    resource.id,
-                    {"version": version.version, "content_hash": version.content_hash},
-                )
-                return _resource_payload(resource, current_user=current_user)
+        receipt = await importer.import_package(_resource_actor(current_user), archive, kind="skill", mode="publish")
+        return _resource_payload(receipt.resource, current_user=current_user)
     finally:
         await archive.close()
-        if archive_path is not None:
-            archive_path.unlink(missing_ok=True)
 
 
 async def _write_bounded_skill_package_upload(
