@@ -48,7 +48,7 @@ from app.agentplatform.resource_service import (
     ResourcePermissionDenied,
     ResourceService,
 )
-from app.agentplatform.resources import skill_environment, skill_package, skill_script_execution
+from app.agentplatform.resources import skill_package, skill_script_execution
 from app.agentplatform.resources.actors import actor_from_user
 from app.agentplatform.resources.canonical_sandbox import canonical_sandbox_scope
 from app.agentplatform.resources.skill_validation import _validate_skill_frontmatter
@@ -66,7 +66,7 @@ from app.gateway.audit import record_audit
 from app.gateway.authz import get_current_rbac_user
 from app.gateway.knowledge_seam import knowledge_facade, translate_resource_errors
 from app.gateway.knowledge_seam import persistence_factory as _factory
-from app.gateway.skill_script import SkillScriptAuthorizationRepository, script_sha256
+from app.gateway.skill_script import SkillScriptAuthorizationRepository
 from deerflow.config.app_config import get_app_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.models.workflow_v2 import WorkflowV2RunRow
@@ -1042,6 +1042,18 @@ def _skill_script_sandbox(user_id: str):
     return sandbox
 
 
+def _skill_script_gate(current_user: UserModel) -> skill_script_execution.SkillScriptGate:
+    """The deep Server-leg gate for one request; the sandbox stays lazy."""
+    session_factory = _factory()
+    return skill_script_execution.SkillScriptGate(
+        ResourceStorage(get_paths().base_dir),
+        SkillScriptAuthorizationRepository(session_factory),
+        session_factory=session_factory,
+        actor=_resource_actor(current_user),
+        sandbox_factory=_skill_script_sandbox,
+    )
+
+
 _SKILL_SCRIPT_REFUSAL_STATUS = {
     skill_script_execution.PACKAGE_CORRUPTED: 409,
     skill_script_execution.ENVIRONMENT_UNDECLARED: 409,
@@ -1075,61 +1087,23 @@ async def authorize_skill_script(
     confirmed. A device-declared Skill refuses here: its approvals live on
     the device, never on the Server (AC1, no cross-environment downgrade).
     """
-    storage = ResourceStorage(get_paths().base_dir)
-    async with _factory()() as session:
-        service = ResourceService(session, _resource_actor(current_user))
-        resource = await service.get_visible(resource_id)
-        if resource.type != "skill":
-            raise ResourceNotFound(f"Resource {resource_id} is not a Skill")
-        published = await service.get_published_content(resource_id, version=payload.version)
-        expected_key = f"skills/{resource.id}/versions/{published.version}"
-        if published.storage_key != expected_key:
-            raise StorageValidationError("Published resource has an invalid storage key")
-        slug = resource.slug
-        skill_id = str(resource.id)
-        content_hash = str(published.content_hash)
-        frozen_version = int(published.version)
-    version_dir = storage.resources_root / expected_key
-    try:
-        declaration = await asyncio.to_thread(skill_environment.declaration_from_directory, version_dir)
-    except skill_environment.SkillEnvironmentError as exc:
-        raise StorageValidationError(f"Skill environment rejected: {exc}") from exc
-    if declaration is None:
-        raise StorageValidationError("Skill declares no execution environment")
-    if declaration["target"] != "server":
-        raise StorageValidationError("Skill scripts are declared for the user device; authorize them there")
-    requirements_hash = skill_environment.requirements_fingerprint(declaration)
-    script_path = skill_environment.normalize_script_path(payload.script_path)
-    try:
-        data = (version_dir / script_path).read_bytes()
-    except OSError as exc:
-        raise StorageValidationError("Script not found in the frozen Skill version") from exc
-    digest = script_sha256(data)
-    if digest != payload.expected_script_sha256:
-        raise StorageValidationError("Script does not match the confirmed content digest")
-    repository = SkillScriptAuthorizationRepository(_factory())
-    grant = await repository.grant(
+    grant = await _skill_script_gate(current_user).authorize(
         str(current_user.id),
-        skill_id,
-        execution_target="server",
-        device_id="",
-        slug=slug,
-        skill_version=frozen_version,
-        skill_content_hash=content_hash,
-        script_path=script_path,
-        script_digest=digest,
-        requirements_hash=requirements_hash,
+        resource_id,
+        version=payload.version,
+        script_path=payload.script_path,
+        expected_script_sha256=payload.expected_script_sha256,
     )
     await record_audit(
         str(current_user.id),
         "skill_script_authorized",
         "skill",
-        skill_id,
+        grant["skill_resource_id"],
         {
             "authorization_id": grant["authorization_id"],
-            "version": frozen_version,
-            "script_sha256": digest,
-            "requirements_hash": requirements_hash,
+            "version": grant["skill_version"],
+            "script_sha256": grant["script_sha256"],
+            "requirements_hash": grant["requirements_hash"],
         },
     )
     return grant
@@ -1183,41 +1157,12 @@ async def execute_skill_script(
     sandbox runs it; the receipt binds version, digests, and the
     authorization basis (AC3).
     """
-    storage = ResourceStorage(get_paths().base_dir)
-    async with _factory()() as session:
-        service = ResourceService(session, _resource_actor(current_user))
-        resource = await service.get_visible(resource_id)
-        if resource.type != "skill":
-            raise ResourceNotFound(f"Resource {resource_id} is not a Skill")
-        published = await service.get_published_content(resource_id, version=payload.version)
-        expected_key = f"skills/{resource.id}/versions/{published.version}"
-        if published.storage_key != expected_key:
-            raise StorageValidationError("Published resource has an invalid storage key")
-        skill_id = str(resource.id)
-        slug = resource.slug
-        frozen_version = int(published.version)
-        content_hash = str(published.content_hash)
-    version_dir = storage.resources_root / expected_key
-    repository = SkillScriptAuthorizationRepository(_factory())
-    grant = await repository.active(
-        str(current_user.id),
-        skill_id,
-        execution_target="server",
-        device_id="",
-        script_path=skill_environment.normalize_script_path(payload.script_path),
-    )
     try:
-        receipt = await asyncio.to_thread(
-            skill_script_execution.execute_server_skill_script,
-            storage,
-            _skill_script_sandbox(str(current_user.id)),
-            grant,
-            version_dir=version_dir,
+        receipt = await _skill_script_gate(current_user).execute(
+            str(current_user.id),
+            resource_id,
+            version=payload.version,
             script_path=payload.script_path,
-            skill_resource_id=skill_id,
-            slug=slug,
-            skill_version=frozen_version,
-            expected_content_hash=content_hash,
         )
     except skill_script_execution.SkillScriptRefusal as refusal:
         _refuse_script(refusal)
@@ -1226,7 +1171,7 @@ async def execute_skill_script(
         str(current_user.id),
         "skill_script_executed",
         "skill",
-        skill_id,
+        receipt["skill_resource_id"],
         {
             "authorization_basis": receipt["authorization_basis"],
             "version": receipt["skill_version"],
