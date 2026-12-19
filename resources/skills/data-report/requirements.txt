@@ -1,7 +1,17 @@
-pandas>=2.0.0
-openpyxl>=3.1.0
-defusedxml>=0.7.0
-lxml>=4.9.0  # optional: enhanced XML validation
+# data-report 运行时依赖（与 scripts/package-intranet-offline.sh 的
+# WHEEL_RECIPE、docker/sandbox/Dockerfile 的 pin 集合保持一致）。
+# pandas 必须固定 2.x：pandas 3.0 起默认字符串列 dtype 变为 str，
+# xlsx_analyze.py 的 is_object_dtype 分支失效（日期/维度列落入 unclassified，
+# growth_rate/spike/trend/cross_dimension 分析缺失），因此禁止放宽到 3.x。
+pandas==2.3.3
+# openpyxl: xlsx_reader.py 读取工作簿（合并单元格/公式/格式审计）。
+openpyxl==3.1.5
+# numpy: xlsx_analyze.py 直接 import，同时也是 pandas 的依赖。
+numpy==2.4.4
+# 传递依赖（由 pandas 引入；离线打包在 WHEEL_RECIPE/Dockerfile 中固定）：
+# python-dateutil==2.9.0.post0, six==1.17.0, pytz==2026.6, tzdata==2026.2
+# 未使用的 defusedxml/lxml 已移除：data-report 脚本不 import 它们
+# （xlsx_reader.py 仅在提示文案中说明不要 pip install）。
 # optional: Step 3 无头浏览器真渲染校验。未安装时 VALIDATE 自动降级为纯静态校验（8 项）。
 # 安装后还需执行一次: playwright install chromium
 # playwright>=1.40.0

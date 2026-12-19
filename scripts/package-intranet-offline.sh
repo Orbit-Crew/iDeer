@@ -11,9 +11,9 @@ Options:
   --version <value>       Bundle version tag. Default: YYYYMMDD-<git short hash>
   --output-dir <path>     Output directory. Default: dist/intranet/ideer-<version>
   --platform <value>      Build platform. Default: linux/amd64
-  --sandbox-image <value> Sandbox container image to bundle (default:
-                          enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest).
-                          Retagged as ideer-sandbox:<version> inside the bundle.
+  --sandbox-image <value> Base image for the custom ideer-sandbox:<version>
+                          image built from docker/sandbox/Dockerfile (default:
+                          enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0).
   --no-sandbox            Skip bundling the sandbox image (deploy steps will
                           warn unless a sandbox image is provided separately)
   --incremental           Build an incremental bundle for upgrading an existing
@@ -75,7 +75,7 @@ SKILLS_MANIFEST=""
 ALL_SKILLS=0
 EXCLUDED_SKILLS=()
 
-DEFAULT_SANDBOX_IMAGE="enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest"
+DEFAULT_SANDBOX_IMAGE="enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0"
 PREINSTALL_SKILLS_FILE="$REPO_ROOT/bundled-skills.txt"
 BUNDLED_RESOURCES_FILE="$REPO_ROOT/bundled-resources.json"
 
@@ -315,6 +315,10 @@ GATEWAY_IMAGE="ideer-gateway:$VERSION"
 FRONTEND_IMAGE="ideer-frontend:$VERSION"
 NGINX_IMAGE="nginx:alpine"
 BUNDLED_SANDBOX_TAG="ideer-sandbox:$VERSION"
+SANDBOX_CONTEXT_DIR="$REPO_ROOT/docker/sandbox"
+SANDBOX_DOCKERFILE="$SANDBOX_CONTEXT_DIR/Dockerfile"
+SANDBOX_BASE_IMAGE_RECORD=""
+SANDBOX_RECIPE=""
 INCLUDE_SANDBOX=0
 SOURCE_TAR="$OUTPUT_DIR/ideer-source-$VERSION.tar.gz"
 IMAGES_TAR="$OUTPUT_DIR/ideer-images-$VERSION.tar"
@@ -332,7 +336,23 @@ SOURCE_ROOTS=(.env.example Makefile README.md backend bundled-resources.json bun
 BUNDLE_TYPE="full"
 if [ "$INCREMENTAL" -eq 1 ]; then BUNDLE_TYPE="incremental"; fi
 WHEEL_PY_VERSION="${SKILL_WHEELS_PYTHON_VERSION:-3.12}"
-WHEEL_RECIPE="$PLATFORM|$WHEEL_PY_VERSION|duckdb,openpyxl,python-pptx,pillow"
+# Exact runtime pins for data-analysis/ppt-generation/data-report. Keep this
+# list in sync with docker/sandbox/Dockerfile and
+# resources/skills/data-report/requirements.txt (pandas must stay on 2.x).
+SKILL_WHEEL_PINS=(
+    pandas==2.3.3
+    numpy==2.4.4
+    openpyxl==3.1.5
+    python-dateutil==2.9.0.post0
+    six==1.17.0
+    pytz==2026.6
+    tzdata==2026.2
+    duckdb==1.5.2
+    python-pptx==1.0.2
+    pillow==12.3.0
+)
+SKILL_WHEEL_PINS_CSV="$(IFS=,; echo "${SKILL_WHEEL_PINS[*]}")"
+WHEEL_RECIPE="$PLATFORM|$WHEEL_PY_VERSION|$SKILL_WHEEL_PINS_CSV"
 
 log "output: $OUTPUT_DIR"
 log "version: $VERSION"
@@ -389,22 +409,31 @@ else
     docker pull "$NGINX_IMAGE"
 fi
 
-log "[4/7] preparing sandbox image..."
+log "[4/7] building custom sandbox image..."
 if [ "$INCREMENTAL" -eq 1 ]; then
-    log "  incremental bundle: sandbox image not included (target machine reuses its local ideer-sandbox tag)"
+    log "  incremental bundle: sandbox image not included (target machine reuses its local ideer-sandbox tag; use a full bundle to ship the custom image with pinned Python deps)"
 elif [ "$NO_SANDBOX" -eq 1 ]; then
     log "  sandbox image disabled (--no-sandbox); bundle will not include a sandbox image"
 else
     SANDBOX_IMAGE="${SANDBOX_IMAGE:-$DEFAULT_SANDBOX_IMAGE}"
-    log "  pulling: $SANDBOX_IMAGE"
-    docker pull "$SANDBOX_IMAGE"
-    local_arch="$(docker image inspect "$SANDBOX_IMAGE" --format '{{.Architecture}}' 2>/dev/null || true)"
+    [ -f "$SANDBOX_DOCKERFILE" ] || die "sandbox Dockerfile not found: $SANDBOX_DOCKERFILE"
+    log "  base image: $SANDBOX_IMAGE"
+    log "  building $BUNDLED_SANDBOX_TAG from $SANDBOX_DOCKERFILE..."
+    docker build \
+        "${BUILD_CACHE_ARGS[@]}" \
+        --platform "$PLATFORM" \
+        --build-arg SANDBOX_BASE_IMAGE="$SANDBOX_IMAGE" \
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-}" \
+        -f "$SANDBOX_DOCKERFILE" \
+        -t "$BUNDLED_SANDBOX_TAG" \
+        "$SANDBOX_CONTEXT_DIR"
+    local_arch="$(docker image inspect "$BUNDLED_SANDBOX_TAG" --format '{{.Architecture}}' 2>/dev/null || true)"
     expected_arch="${PLATFORM#linux/}"
     if [ -n "$local_arch" ] && [ -n "$expected_arch" ] && [ "$local_arch" != "$expected_arch" ]; then
         warn "sandbox image architecture '$local_arch' does not match --platform '$PLATFORM'; target machines must load it on $local_arch hosts"
     fi
-    log "  tagging as $BUNDLED_SANDBOX_TAG"
-    docker tag "$SANDBOX_IMAGE" "$BUNDLED_SANDBOX_TAG"
+    SANDBOX_BASE_IMAGE_RECORD="$SANDBOX_IMAGE"
+    SANDBOX_RECIPE="docker/sandbox/Dockerfile|sha256:$(sha256sum "$SANDBOX_DOCKERFILE" | cut -d' ' -f1)|$PLATFORM|$SANDBOX_IMAGE|$SKILL_WHEEL_PINS_CSV"
     INCLUDE_SANDBOX=1
 fi
 
@@ -554,9 +583,9 @@ tar \
     python3 "$REPO_ROOT/scripts/intranet_bundle_manifest.py" snapshot --root "$REPO_ROOT" --output "$BUNDLE_MANIFEST_FILE" "${SOURCE_INCLUDE_ARGS[@]}" "${MANIFEST_SKILL_ARGS[@]}"
 fi
 
-python3 - "$BUNDLE_MANIFEST_FILE" "$VERSION" "$BUNDLE_TYPE" "$GATEWAY_FINGERPRINT" "$FRONTEND_FINGERPRINT" "${INCREMENTAL_FROM:-}" "$BUILD_GATEWAY" "$BUILD_FRONTEND" "$PLATFORM" "$BASE_MANIFEST_DIGEST" "$WHEEL_RECIPE" <<'PY'
+python3 - "$BUNDLE_MANIFEST_FILE" "$VERSION" "$BUNDLE_TYPE" "$GATEWAY_FINGERPRINT" "$FRONTEND_FINGERPRINT" "${INCREMENTAL_FROM:-}" "$BUILD_GATEWAY" "$BUILD_FRONTEND" "$PLATFORM" "$BASE_MANIFEST_DIGEST" "$WHEEL_RECIPE" "$SANDBOX_BASE_IMAGE_RECORD" "$SANDBOX_RECIPE" <<'PY'
 import json, sys
-path, version, bundle_type, gateway, frontend, base, build_gateway, build_frontend, platform, base_digest, wheel_recipe = sys.argv[1:]
+path, version, bundle_type, gateway, frontend, base, build_gateway, build_frontend, platform, base_digest, wheel_recipe, sandbox_base_image, sandbox_recipe = sys.argv[1:]
 data = json.load(open(path, encoding="utf-8"))
 data.update({"version": version, "bundle_type": bundle_type,
             "components": {"gateway": gateway, "frontend": frontend},
@@ -564,6 +593,8 @@ data.update({"version": version, "bundle_type": bundle_type,
             "base_manifest_digest": base_digest or None,
             "platform": platform,
             "wheel_recipe": wheel_recipe,
+            "sandbox_base_image": sandbox_base_image or None,
+            "sandbox_recipe": sandbox_recipe or None,
             "changed_images": [name for name, enabled in (("gateway", build_gateway), ("frontend", build_frontend)) if enabled == "1"]})
 open(path, "w", encoding="utf-8").write(json.dumps(data, indent=2, sort_keys=True) + "\n")
 PY
@@ -584,19 +615,19 @@ if [ "$INCREMENTAL" -eq 1 ] && [ "$WHEEL_RECIPE" = "$BASE_WHEEL_RECIPE" ] && [ -
     log "  incremental bundle: reusing baseline skill wheels"
 elif python3 -m pip --version >/dev/null 2>&1; then
     mkdir -p "$SKILL_WHEELS_DIR"
-    log "  collecting skill runtime wheels ($PLATFORM, py$WHEEL_PY_VERSION)..."
+    log "  collecting skill runtime wheels for data-analysis/ppt-generation/data-report ($PLATFORM, py$WHEEL_PY_VERSION)..."
     if python3 -m pip download \
         --dest "$SKILL_WHEELS_DIR" \
         "${WHEEL_PLATFORM_ARGS[@]}" \
         --only-binary=:all: \
         --implementation cp \
         --python-version "$WHEEL_PY_VERSION" \
-        duckdb openpyxl python-pptx pillow > /dev/null 2>&1; then
+        "${SKILL_WHEEL_PINS[@]}" > /dev/null 2>&1; then
         SKILL_WHEEL_COUNT="$(ls "$SKILL_WHEELS_DIR" | wc -l)"
         log "  collected $SKILL_WHEEL_COUNT wheel(s) into wheels/"
     else
         rm -rf "$SKILL_WHEELS_DIR"
-        warn "failed to collect skill runtime wheels; the bundle will lack offline deps for data-analysis"
+        warn "failed to collect skill runtime wheels; the bundle will lack offline deps for data-analysis/ppt-generation/data-report"
     fi
 else
     warn "python3/pip not found on build machine; skipping skill runtime wheel collection"
@@ -627,8 +658,8 @@ else
     NGINX_DIGEST="$(docker image inspect "$NGINX_IMAGE" --format '{{.Id}}' 2>/dev/null | cut -c8-19 || echo 'unknown')"
     if [ "$INCLUDE_SANDBOX" -eq 1 ]; then
         SANDBOX_DIGEST="$(docker image inspect "$BUNDLED_SANDBOX_TAG" --format '{{.Id}}' 2>/dev/null | cut -c8-19 || echo 'unknown')"
-        SANDBOX_SOURCE_NOTE=" (source: $SANDBOX_IMAGE)"
-        SANDBOX_SOURCE_LINE="  - Source image for the sandbox: $SANDBOX_IMAGE"
+        SANDBOX_SOURCE_NOTE=" (base image: $SANDBOX_IMAGE; built from docker/sandbox/Dockerfile)"
+        SANDBOX_SOURCE_LINE="  - Base image for the sandbox: $SANDBOX_IMAGE (custom ideer-sandbox image built from docker/sandbox/Dockerfile with pinned offline Python deps)"
     else
         SANDBOX_DIGEST="not bundled"
         SANDBOX_SOURCE_NOTE=" (not bundled; deployment must supply a sandbox image or use a local provider)"
@@ -646,7 +677,7 @@ MANIFEST_IMAGES="  - $GATEWAY_IMAGE (digest: $GATEWAY_DIGEST)
 if [ "$INCREMENTAL" -eq 1 ]; then
     MANIFEST_IMAGES+="
   - $NGINX_IMAGE (not included; the target machine reuses its local nginx:alpine)
-  - $BUNDLED_SANDBOX_TAG (not included; the target machine reuses its local ideer-sandbox tag)"
+  - $BUNDLED_SANDBOX_TAG (not included; the target machine reuses its local ideer-sandbox tag; use a full bundle to ship the custom image with pinned Python deps)"
 else
     MANIFEST_IMAGES+="
   - $NGINX_IMAGE (digest: $NGINX_DIGEST)
@@ -658,7 +689,8 @@ if [ "$INCREMENTAL" -eq 1 ]; then
     INCREMENTAL_NOTES_LINE="  - Incremental bundles are for upgrading an existing deployment only: the
     images tar carries just the gateway and frontend images. Fresh installs
     must use a full bundle; use a full bundle to update the nginx or sandbox
-    images as well."
+    images as well (including the custom ideer-sandbox image with pinned
+    data-report runtime dependencies)."
 fi
 IMAGES_FILE_LINE="  - $(basename "$IMAGES_TAR")        (Docker images archive)"
 if [ ! -f "$IMAGES_TAR" ]; then IMAGES_FILE_LINE="  - (none; all service images unchanged from the base bundle)"; fi
@@ -690,7 +722,7 @@ ${IMAGES_FILE_LINE}
   - $(basename "$SHA_FILE")          (SHA256 checksums)
 
 Skill Runtime Wheels:
-$([ -d "$SKILL_WHEELS_DIR" ] && printf '  - wheels/ (%s wheel(s), platform %s, python %s; installed offline by deploy-intranet.sh for data-analysis)\n' "$(ls "$SKILL_WHEELS_DIR" | wc -l)" "$PLATFORM" "$WHEEL_PY_VERSION" || echo "  (none collected)")
+$([ -d "$SKILL_WHEELS_DIR" ] && printf '  - wheels/ (%s wheel(s), platform %s, python %s; installed offline by deploy-intranet.sh for data-analysis/ppt-generation/data-report)\n' "$(ls "$SKILL_WHEELS_DIR" | wc -l)" "$PLATFORM" "$WHEEL_PY_VERSION" || echo "  (none collected)")
 
 Custom Skills (resources/skills bundled in the source archive):
 $SKILLS_MANIFEST_TEXT$EXCLUDED_SKILLS_TEXT

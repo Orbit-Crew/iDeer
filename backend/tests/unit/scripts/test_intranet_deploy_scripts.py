@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -82,9 +83,11 @@ if [ "$1" = "images" ]; then
   exit 0
 fi
 if [ "$1" = "build" ]; then
+  printf '%s\n' "build $*" >> "${FAKE_DOCKER_LOG:-/dev/null}"
   exit 0
 fi
 if [ "$1" = "pull" ]; then
+  printf '%s\n' "pull $*" >> "${FAKE_DOCKER_LOG:-/dev/null}"
   exit 0
 fi
 if [ "$1" = "tag" ]; then
@@ -124,9 +127,66 @@ exit 99
     return bin_dir
 
 
+def _write_fake_python3(bin_dir: Path) -> None:
+    """Install a python3 wrapper that delegates to the real interpreter.
+
+    ``-m pip`` is intercepted so packaging tests never reach PyPI or a real
+    pip install: ``--version`` succeeds, ``download`` records its arguments and
+    writes placeholder wheels into ``--dest``.
+    """
+    _write_executable(
+        bin_dir / "python3",
+        f"""#!{sys.executable}
+import os
+import sys
+
+REAL = {sys.executable!r}
+args = sys.argv[1:]
+if len(args) >= 3 and args[0] == "-m" and args[1] == "pip":
+    log = os.environ.get("FAKE_PIP_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(" ".join(args) + "\\n")
+    if args[2:] == ["--version"]:
+        print("pip 24.0 from fake")
+        sys.exit(0)
+    if args[2:3] == ["download"]:
+        dest = None
+        packages = []
+        index = 3
+        while index < len(args):
+            arg = args[index]
+            if arg == "--dest":
+                dest = args[index + 1]
+                index += 2
+                continue
+            if arg in ("--platform", "--implementation", "--python-version"):
+                index += 2
+                continue
+            if arg.startswith("-"):
+                index += 1
+                continue
+            packages.append(arg)
+            index += 1
+        if not dest:
+            sys.exit(3)
+        os.makedirs(dest, exist_ok=True)
+        for package in packages:
+            name = package.split("==")[0].replace("-", "_")
+            target = os.path.join(dest, f"{{name}}-placeholder-py3-none-any.whl")
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write("placeholder wheel\\n")
+        sys.exit(0)
+os.execv(REAL, [REAL, *args])
+""",
+    )
+
+
 def _env_with_fake_docker(tmp_path: Path) -> dict[str, str]:
     env = os.environ.copy()
-    env["PATH"] = f"{_fake_docker_bin(tmp_path)}:{env['PATH']}"
+    bin_dir = _fake_docker_bin(tmp_path)
+    _write_fake_python3(bin_dir)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
     env["HOME"] = str(tmp_path / "home")
     (tmp_path / "home").mkdir()
     return env
@@ -1571,3 +1631,209 @@ def test_package_exclude_skills_warning_fires_for_preinstall_conflict(tmp_path: 
     with tarfile.open(output_dir / "ideer-source-test.tar.gz", "r:gz") as tar:
         names = set(tar.getnames())
     assert f"resources/skills/{skill}" not in names, "the excluded skill must not enter the source archive"
+
+
+# ── Custom sandbox image + pinned offline wheels (item 7 / T3-T1) ──────
+
+SANDBOX_DOCKERFILE = REPO_ROOT / "docker" / "sandbox" / "Dockerfile"
+DEFAULT_SANDBOX_BASE_IMAGE = "enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0"
+PINNED_RUNTIME_DEPS = (
+    "pandas==2.3.3",
+    "numpy==2.4.4",
+    "openpyxl==3.1.5",
+    "python-dateutil==2.9.0.post0",
+    "six==1.17.0",
+    "pytz==2026.6",
+    "tzdata==2026.2",
+    "duckdb==1.5.2",
+    "python-pptx==1.0.2",
+    "pillow==12.3.0",
+)
+EXPECTED_WHEEL_RECIPE = "linux/amd64|3.12|" + ",".join(PINNED_RUNTIME_DEPS)
+
+
+def _run_package(output_dir: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            "bash",
+            str(PACKAGE_SCRIPT),
+            "--version",
+            "test",
+            "--output-dir",
+            str(output_dir),
+            *args,
+        ],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_sandbox_dockerfile_pins_runtime_dependencies_and_keeps_upstream_entrypoint() -> None:
+    dockerfile = SANDBOX_DOCKERFILE.read_text(encoding="utf-8")
+    active_lines = [line.strip() for line in dockerfile.splitlines() if line.strip() and not line.strip().startswith("#")]
+
+    assert f"ARG SANDBOX_BASE_IMAGE={DEFAULT_SANDBOX_BASE_IMAGE}" in dockerfile
+    assert "FROM ${SANDBOX_BASE_IMAGE}" in dockerfile
+    assert "USER root" in dockerfile
+    assert "--no-cache-dir" in dockerfile
+    assert "--only-binary=:all:" in dockerfile
+    assert "python -m pip install" in dockerfile
+    for pin in PINNED_RUNTIME_DEPS:
+        assert pin in dockerfile, f"Dockerfile is missing pinned dependency {pin}"
+    assert "import pandas, numpy, openpyxl" in dockerfile
+    assert "pandas.__version__, numpy.__version__, openpyxl.__version__" in dockerfile
+    assert not any(line.startswith(("ENTRYPOINT", "CMD")) for line in active_lines), "custom sandbox image must keep the upstream AIO startup command"
+
+
+def test_package_full_bundle_builds_pinned_sandbox_image(tmp_path: Path) -> None:
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    pip_log = tmp_path / "pip-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+    env["FAKE_PIP_LOG"] = str(pip_log)
+
+    proc = _run_package(output_dir, env)
+
+    assert proc.returncode == 0, proc.stderr
+
+    docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
+    sandbox_builds = [line for line in docker_calls if line.startswith("build ") and "SANDBOX_BASE_IMAGE=" in line]
+    assert len(sandbox_builds) == 1, docker_calls
+    build = sandbox_builds[0]
+    assert "--platform linux/amd64" in build
+    assert f"--build-arg SANDBOX_BASE_IMAGE={DEFAULT_SANDBOX_BASE_IMAGE}" in build
+    assert f"-f {SANDBOX_DOCKERFILE}" in build
+    assert "-t ideer-sandbox:test" in build
+    assert f" {SANDBOX_DOCKERFILE.parent}" in build
+    assert not any(DEFAULT_SANDBOX_BASE_IMAGE in line and line.startswith("pull ") for line in docker_calls), "sandbox must be built from the base image, not pulled and retagged"
+
+    save_lines = [line for line in proc.stdout.splitlines() if line.startswith("FAKE-SAVE:")]
+    assert save_lines, proc.stdout
+    assert "ideer-sandbox:test" in save_lines[0]
+
+    manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
+    assert manifest_data["sandbox_base_image"] == DEFAULT_SANDBOX_BASE_IMAGE
+    assert "docker/sandbox/Dockerfile" in manifest_data["sandbox_recipe"]
+    assert DEFAULT_SANDBOX_BASE_IMAGE in manifest_data["sandbox_recipe"]
+    assert manifest_data["wheel_recipe"] == EXPECTED_WHEEL_RECIPE
+    for pin in PINNED_RUNTIME_DEPS:
+        assert pin in manifest_data["wheel_recipe"]
+        assert pin in manifest_data["sandbox_recipe"]
+
+    pip_calls = pip_log.read_text(encoding="utf-8")
+    download_lines = [line for line in pip_calls.splitlines() if " download " in line]
+    assert len(download_lines) == 1, pip_calls
+    for pin in PINNED_RUNTIME_DEPS:
+        assert pin in download_lines[0]
+    wheels = sorted(path.name for path in (output_dir / "wheels").iterdir())
+    assert len(wheels) == len(PINNED_RUNTIME_DEPS)
+
+    manifest_text = (output_dir / "MANIFEST.txt").read_text(encoding="utf-8")
+    assert DEFAULT_SANDBOX_BASE_IMAGE in manifest_text
+    assert "docker/sandbox/Dockerfile" in manifest_text
+    assert "data-analysis/ppt-generation/data-report" in manifest_text
+
+
+def test_package_sandbox_image_option_overrides_base_image(tmp_path: Path) -> None:
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+    custom_base = "registry.internal.example/vefaas/all-in-one-sandbox:9.9.9"
+
+    proc = _run_package(output_dir, env, "--sandbox-image", custom_base)
+
+    assert proc.returncode == 0, proc.stderr
+    build = next(line for line in docker_log.read_text(encoding="utf-8").splitlines() if line.startswith("build ") and "SANDBOX_BASE_IMAGE=" in line)
+    assert f"--build-arg SANDBOX_BASE_IMAGE={custom_base}" in build
+    manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
+    assert manifest_data["sandbox_base_image"] == custom_base
+    assert custom_base in manifest_data["sandbox_recipe"]
+
+
+def test_package_no_sandbox_skips_custom_sandbox_build_and_save(tmp_path: Path) -> None:
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = _run_package(output_dir, env, "--no-sandbox")
+
+    assert proc.returncode == 0, proc.stderr
+    docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
+    assert not any("SANDBOX_BASE_IMAGE=" in line or str(SANDBOX_DOCKERFILE) in line for line in docker_calls), docker_calls
+    save_lines = [line for line in proc.stdout.splitlines() if line.startswith("FAKE-SAVE:")]
+    assert save_lines, proc.stdout
+    assert "ideer-sandbox:test" not in save_lines[0]
+    manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
+    assert manifest_data["sandbox_base_image"] is None
+    assert manifest_data["sandbox_recipe"] is None
+
+
+def _write_incremental_base(tmp_path: Path, *, wheel_recipe: str | None) -> Path:
+    base_dir = tmp_path / "base"
+    (base_dir / "wheels").mkdir(parents=True)
+    (base_dir / "wheels" / "baseline-placeholder-py3-none-any.whl").write_text("placeholder\n", encoding="utf-8")
+    manifest: dict[str, object] = {
+        "version": "v1",
+        "platform": "linux/amd64",
+        "components": {"gateway": "old", "frontend": "old"},
+        "source_files": {},
+        "source_roots": [],
+    }
+    if wheel_recipe is not None:
+        manifest["wheel_recipe"] = wheel_recipe
+    (base_dir / "bundle-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return base_dir
+
+
+def test_package_incremental_bundle_recollects_wheels_when_recipe_changes(tmp_path: Path) -> None:
+    base_dir = _write_incremental_base(tmp_path, wheel_recipe="linux/amd64|3.12|duckdb,openpyxl,python-pptx,pillow")
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    pip_log = tmp_path / "pip-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+    env["FAKE_PIP_LOG"] = str(pip_log)
+
+    proc = _run_package(output_dir, env, "--incremental", "--incremental-from", str(base_dir))
+
+    assert proc.returncode == 0, proc.stderr
+    assert "collecting skill runtime wheels" in proc.stdout
+    assert "reusing baseline skill wheels" not in proc.stdout
+    download_lines = [line for line in pip_log.read_text(encoding="utf-8").splitlines() if " download " in line]
+    assert len(download_lines) == 1, pip_log.read_text(encoding="utf-8")
+    for pin in PINNED_RUNTIME_DEPS:
+        assert pin in download_lines[0]
+    assert len(list((output_dir / "wheels").iterdir())) == len(PINNED_RUNTIME_DEPS)
+
+    manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
+    assert manifest_data["wheel_recipe"] == EXPECTED_WHEEL_RECIPE
+    assert manifest_data["sandbox_base_image"] is None
+    assert manifest_data["sandbox_recipe"] is None
+    docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
+    assert not any("SANDBOX_BASE_IMAGE=" in line for line in docker_calls), "incremental bundles must not build the sandbox image"
+
+
+def test_package_incremental_bundle_reuses_wheels_when_recipe_matches(tmp_path: Path) -> None:
+    base_dir = _write_incremental_base(tmp_path, wheel_recipe=EXPECTED_WHEEL_RECIPE)
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    pip_log = tmp_path / "pip-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+    env["FAKE_PIP_LOG"] = str(pip_log)
+
+    proc = _run_package(output_dir, env, "--incremental", "--incremental-from", str(base_dir))
+
+    assert proc.returncode == 0, proc.stderr
+    assert "reusing baseline skill wheels" in proc.stdout
+    assert not pip_log.exists(), "matching wheel recipe must not call pip"
+    manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
+    assert manifest_data["wheel_recipe"] == EXPECTED_WHEEL_RECIPE
+    docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
+    assert not any("SANDBOX_BASE_IMAGE=" in line for line in docker_calls)
