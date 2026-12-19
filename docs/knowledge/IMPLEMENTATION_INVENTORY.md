@@ -70,7 +70,7 @@ archived-reason: survey-era snapshot scoped to the M2 candidate; ticket 02/03/04
 - 写入路径 `ResourceService.create_run_snapshot`（`service.py:1250`）：幂等（同 run 重复 → `ResourceConflict` :1258）；接受预算解析好的 closure；`selected_resource_id`（偏好 Skill）必须属于 closure（:1265）；行按 `selection_role` root/preferred/resolved 落库。
   - Agent Run：`backend/app/gateway/canonical_agent_run_preparation.py:33 prepare_canonical_agent_run` —— 构建 USE-only actor、解析 closure 一次（:110）、检查偏好 Skill ∈ closure（`SelectedSkillOutsideClosure` :18）、写快照（:126）、加载冻结定义并构建每 Run skill 视图（`storage.create_run_skill_view` :137）。
   - Workflow Run：`backend/app/agentplatform/workflows/v2/store.py:292 create_canonical_run` —— 在插入 `WorkflowV2RunRow`（queued）**之前**写快照（:310），`definition_version = root_snapshot.version`，run metadata 带 `run_evidence`（:374）；暂停恢复变体 `create_canonical_paused_run`（:393，快照 :418）。fault-zeroing kernel 同样走此路径（`backend/app/agentplatform/fault_zeroing/kernel.py:240`）。
-- 运行时冻结加载：`backend/app/agentplatform/resources/runtime.py` `CanonicalResourceLoader` —— `_frozen_version`（:107）按 `(run_id, resource_id)` 查快照，缺失 fail-closed，拒绝 suspended 资源（:127），校验 `content_hash`（:139）；`load_agent`(:143)/`load_workflow`(:165，额外校验 JSON hash)/`load_skill`(:176)；`load_agent_skill_definitions`（:202）**UUID 优先、slug 次之**（`_match = by_id.get(name) or by_slug.get(name)`，:226-230），未解析名 → `ResourceRuntimeError`（:236）。worker 侧消费见 `backend/app/workflow_worker.py:82-183`。
+- 运行时冻结加载：`backend/app/agentplatform/resources/runtime.py` `CanonicalResourceLoader` —— `_frozen_version`（:95）按 `(run_id, resource_id)` 查快照，缺失 fail-closed，拒绝 suspended 资源（:122），校验 `content_hash`（:134）；`load_agent`(:137)/`load_workflow`(:172，额外校验 JSON hash)/`load_skill`(:183)；`load_agent_skill_definitions`（:210-247）**UUID 优先、slug 次之**（`_match = by_id.get(name) or by_slug.get(name)`，:237-238），未解析名 → `ResourceRuntimeError`（:244）。已发布版本的布局解析、storage-key 校验、目录检查与 Agent 定义解析统一委托 `backend/app/agentplatform/resources/published_reader.py` `PublishedResourceReader`（`runtime` 仅 re-export `ResourceRuntimeError`/`load_validated_agent_definition`）。worker 侧消费见 `backend/app/workflow_worker.py:82-183`。
 
 ## 3. AuthorizationProvider 集成点
 
@@ -85,7 +85,7 @@ archived-reason: survey-era snapshot scoped to the M2 candidate; ticket 02/03/04
 - 工具装配：`backend/packages/harness/deerflow/tools/tools.py get_available_tools`（:59-202）按 config `tools:` 列表 `use:` 路径反射装载（`deerflow.reflection.resolve_variable`）；企业接缝 `backend/app/agentplatform/tool_adapter.py`（re-export + "enterprise visibility and authorization after assembly"）。
 - Agent 冻结输入：`backend/app/agentplatform/runtime_adapter.py build_canonical_agent_factory` → `FrozenAgentInputs`（含 `runner_tool_groups`）——04 号票注入 run-scoped allowlist 的装配接缝。
 - Run 准备：`backend/app/gateway/run_preparation.py`（`AuthorizationContext`、`RunEvidenceBinding` :211-233 写入 `run_metadata["run_evidence"]`）；canonical agent run 见 §2.2。
-- Agent 依赖声明数据形态：`CanonicalAgentDefinition`（`runtime.py:29`），`definition.config.skills` 过滤 Skill 依赖目标（`load_agent_skill_definitions` :202-236）——KB 依赖将按同一模式扩展（03 号票）。
+- Agent 依赖声明数据形态：`CanonicalAgentDefinition`（`runtime.py:22`），`definition.config.skills` 过滤 Skill 依赖目标（`load_agent_skill_definitions` :210-247）——KB 依赖将按同一模式扩展（03 号票）。
 
 ## 5. 上游 knowledge_search / RAGFlow 现状
 

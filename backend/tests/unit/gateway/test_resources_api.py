@@ -521,6 +521,166 @@ async def test_published_workflow_response_includes_real_yaml(
     await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_published_skill_response_returns_requested_version(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'published-skill.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+        await connection.run_sync(DeerFlowBase.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    storage = ResourceStorage(tmp_path / "runtime")
+    async with factory() as session:
+        session.add(
+            UserModel(
+                id="owner",
+                username="owner@test.com",
+                role=UserRole.SUPER_ADMIN,
+                disabled=False,
+            )
+        )
+        session.add(
+            Resource(
+                id="skill-id",
+                type="skill",
+                slug="demo",
+                display_name="Demo",
+                owner_id="owner",
+                visibility="private",
+                lifecycle_status="active",
+                latest_version=2,
+                draft_revision=0,
+                storage_kind="filesystem",
+                storage_key="skills/skill-id",
+                system_owned=False,
+                authz_revision=1,
+            )
+        )
+        for version, description_zh in ((1, "第一版说明"), (2, "第二版说明")):
+            source = storage.resources_root / f"skills/skill-id/versions/{version}"
+            source.mkdir(parents=True)
+            (source / "SKILL.md").write_text(
+                f"---\nname: demo-v{version}\ndescription: English v{version}\ndescription_zh: {description_zh}\n---\n# Body v{version}\n",
+                encoding="utf-8",
+            )
+            session.add(
+                ResourceVersion(
+                    id=f"skill-version-{version}",
+                    resource_id="skill-id",
+                    version=version,
+                    content_hash=storage.inspect_directory("skill", source).content_hash,
+                    storage_key=f"skills/skill-id/versions/{version}",
+                    scan_result={},
+                    content={},
+                    created_by="owner",
+                )
+            )
+        await session.commit()
+
+    monkeypatch.setattr(resources, "_factory", lambda: factory)
+    monkeypatch.setattr(
+        "app.gateway.routers.resources.get_paths",
+        lambda: SimpleNamespace(base_dir=tmp_path / "runtime"),
+    )
+    user = UserModel(id="owner", username="owner@test.com", role=UserRole.SUPER_ADMIN, disabled=False)
+
+    payload = await resources.get_published_resource("skill-id", version=1, current_user=user)
+
+    assert payload["version"]["version"] == 1
+    assert payload["content"]["name"] == "demo-v1"
+    assert payload["content"]["description"] == "English v1"
+    assert payload["content"]["description_zh"] == "第一版说明"
+    assert "第一版说明" in payload["skill_md"]
+
+    latest = await resources.get_published_resource("skill-id", version=None, current_user=user)
+
+    assert latest["version"]["version"] == 2
+    assert latest["content"]["name"] == "demo-v2"
+    assert latest["content"]["description_zh"] == "第二版说明"
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_published_agent_response_includes_config_and_soul(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'published-agent.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+        await connection.run_sync(DeerFlowBase.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    storage = ResourceStorage(tmp_path / "runtime")
+    async with factory() as session:
+        session.add(
+            UserModel(
+                id="owner",
+                username="owner@test.com",
+                role=UserRole.SUPER_ADMIN,
+                disabled=False,
+            )
+        )
+        session.add(
+            Resource(
+                id="agent-id",
+                type="agent",
+                slug="expert",
+                display_name="Expert",
+                owner_id="owner",
+                visibility="private",
+                lifecycle_status="active",
+                latest_version=1,
+                draft_revision=0,
+                storage_kind="filesystem",
+                storage_key="agents/agent-id",
+                system_owned=False,
+                authz_revision=1,
+            )
+        )
+        source = storage.resources_root / "agents/agent-id/versions/1"
+        source.mkdir(parents=True)
+        (source / "config.yaml").write_text("name: expert\ndescription: Expert agent\n", encoding="utf-8")
+        (source / "SOUL.md").write_text("You are the expert.\n", encoding="utf-8")
+        session.add(
+            ResourceVersion(
+                id="agent-version-1",
+                resource_id="agent-id",
+                version=1,
+                content_hash=storage.inspect_directory("agent", source).content_hash,
+                storage_key="agents/agent-id/versions/1",
+                scan_result={},
+                content={},
+                created_by="owner",
+            )
+        )
+        await session.commit()
+
+    monkeypatch.setattr(resources, "_factory", lambda: factory)
+    monkeypatch.setattr(
+        "app.gateway.routers.resources.get_paths",
+        lambda: SimpleNamespace(base_dir=tmp_path / "runtime"),
+    )
+
+    payload = await resources.get_published_resource(
+        "agent-id",
+        version=None,
+        current_user=UserModel(
+            id="owner",
+            username="owner@test.com",
+            role=UserRole.SUPER_ADMIN,
+            disabled=False,
+        ),
+    )
+
+    assert payload["version"]["version"] == 1
+    assert payload["content"]["config"]["name"] == "expert"
+    assert payload["content"]["config"]["description"] == "Expert agent"
+    assert payload["content"]["soul"] == "You are the expert."
+    await engine.dispose()
+
+
 # --- Canonical run record download ---
 
 

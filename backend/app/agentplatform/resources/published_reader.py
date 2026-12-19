@@ -234,7 +234,9 @@ class PublishedResourceReader:
         cached = self._summaries.get(key)
         if cached is not None:
             return cached
-        source = self._storage.resources_root / f"{directory}/{resource_id}/versions/{version}"
+        # The layout formula stays owned by published_path so a future
+        # layout/validation change cannot miss summaries.
+        source = self.published_path(resource_type, resource_id, version)
         summary = self._skill_summary(source) if resource_type == "skill" else self._agent_summary(source)
         self._summaries.put(key, summary)
         return summary
