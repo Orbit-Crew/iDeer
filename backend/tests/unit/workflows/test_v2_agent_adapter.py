@@ -90,7 +90,9 @@ def env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     FakeExecutor.effective_user_ids = []
     FakeExecutor.canonical_run_ids = []
     monkeypatch.setattr(deerflow.config, "get_app_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(deerflow.tools.tools, "get_available_tools", lambda groups=None, app_config=None: [])
+    # The ToolAssembler seam passes the full request surface to the stock
+    # factory; the stub only consumes the group filter.
+    monkeypatch.setattr(deerflow.tools.tools, "get_available_tools", lambda groups=None, app_config=None, **_kwargs: [])
     monkeypatch.setattr(executor_module, "WorkflowSubagentExecutor", FakeExecutor)
     monkeypatch.setattr(executor_module, "SubagentStatus", _Status)
     return monkeypatch
@@ -184,7 +186,7 @@ async def test_canonical_agent_adapter_intersects_runner_groups_and_never_loads_
     env.setattr(
         deerflow.tools.tools,
         "get_available_tools",
-        lambda groups=None, app_config=None: [tool for tool in tools if tool.group in (groups or [])],
+        lambda groups=None, app_config=None, **_kwargs: [tool for tool in tools if tool.group in (groups or [])],
     )
     definition = CanonicalAgentDefinition(
         resource_id="agent-uuid",

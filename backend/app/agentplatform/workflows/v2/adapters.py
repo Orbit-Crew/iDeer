@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Protocol
 
-from agentplatform_extension.knowledge.runtime_adapter import adapt_knowledge_tools
 from agentplatform_extension.knowledge.scope import KnowledgeScope
+
+from app.agentplatform.tool_adapter import TOOL_ASSEMBLER, ToolAssemblyRequest, narrow_knowledge_scope
 
 
 class ActionAdapter(Protocol):
@@ -20,25 +21,6 @@ class ActionAdapter(Protocol):
 
 class ActionResolutionError(RuntimeError):
     pass
-
-
-def _agent_knowledge_scope(
-    scope: KnowledgeScope | None,
-    declared_resource_ids: frozenset[str],
-) -> KnowledgeScope | None:
-    """Restrict a workflow scope to the KBs declared by one Agent node."""
-
-    if scope is None:
-        return None
-    if not declared_resource_ids:
-        return KnowledgeScope()
-    bindings = tuple((logical, dataset) for logical, dataset in scope.bindings if logical in declared_resource_ids)
-    datasets = {dataset for _, dataset in bindings}
-    return KnowledgeScope.from_bindings(
-        bindings,
-        ready_document_ids={dataset: ids for dataset, ids in scope.ready_document_ids if dataset in datasets},
-        retrieval_profiles={dataset: dict(profile) for dataset, profile in scope.retrieval_profiles if dataset in datasets},
-    )
 
 
 @dataclass
@@ -79,12 +61,10 @@ class _ToolAdapter:
         self._runtime_cache: dict[str, Any] = {}
 
     def _effective_tool(self, context: ActionContext) -> Any:
-        if context.knowledge_scope is None:
-            return self.tool
-        adapted = adapt_knowledge_tools([self.tool], context.knowledge_scope)
-        if not adapted:
+        scoped = TOOL_ASSEMBLER.scope_tools([self.tool], context.knowledge_scope)
+        if not scoped:
             raise ActionResolutionError("knowledge tool is unavailable in this workflow scope")
-        return adapted[0]
+        return scoped[0]
 
     def _build_runtime(self, context: ActionContext) -> Any:
         from langchain.tools import ToolRuntime
@@ -169,7 +149,6 @@ class _CanonicalAgentAdapter:
         self.allowed_tool_groups = allowed_tool_groups
 
     async def _build_executor(self, context: ActionContext, params: dict[str, Any], model_name: str | None = None):
-        from app.agentplatform.resources.runtime import intersect_tool_groups
         from app.agentplatform.workflows.v2.executor_bridge import (
             WorkflowSubagentConfig as SubagentConfig,
         )
@@ -177,10 +156,9 @@ class _CanonicalAgentAdapter:
             WorkflowSubagentExecutor as SubagentExecutor,
         )
         from deerflow.config import get_app_config
-        from deerflow.tools.tools import get_available_tools
 
         config = self.definition.config
-        agent_scope = _agent_knowledge_scope(context.knowledge_scope, self.definition.knowledge_resource_ids)
+        agent_scope = narrow_knowledge_scope(context.knowledge_scope, self.definition.knowledge_resource_ids)
         override = params.get("system_prompt", "")
         system_prompt = _compose_system_prompt(self.definition.soul, override, context)
         subagent = SubagentConfig(
@@ -200,10 +178,16 @@ class _CanonicalAgentAdapter:
                 return list(frozen_skills)
 
         app_config = get_app_config()
-        groups = intersect_tool_groups(config.tool_groups, self.allowed_tool_groups)
         executor = CanonicalSubagentExecutor(
             subagent,
-            adapt_knowledge_tools(get_available_tools(groups=groups, app_config=app_config), agent_scope) if agent_scope is not None else get_available_tools(groups=groups, app_config=app_config),
+            TOOL_ASSEMBLER.assemble(
+                ToolAssemblyRequest(
+                    declared_groups=config.tool_groups,
+                    runner_allowed_groups=self.allowed_tool_groups,
+                    app_config=app_config,
+                    knowledge_scope=agent_scope,
+                )
+            ),
             app_config=app_config,
             thread_id=context.run_id,
         )
