@@ -121,6 +121,7 @@ async def _seed_reviewable_application(
     actor_user_id: str,
     department_id: str | None,
     resource_id: str = "edge-case-res",
+    target_visibility: str = "public",
 ) -> tuple[Resource, VisibilityApplication]:
     """Seed a published private skill plus a pending canonical application.
 
@@ -164,8 +165,8 @@ async def _seed_reviewable_application(
     )
     application = await ResourceService(session, actor).request_visibility(
         resource.id,
-        target_visibility="public",
-        scope_department_id=None,
+        target_visibility=target_visibility,
+        scope_department_id=department_id if target_visibility == "department" else None,
         reason="edge-case seed",
     )
     await session.commit()
@@ -354,7 +355,8 @@ class TestDeptAdminSelfReviewRejection:
 
     @pytest.mark.asyncio
     async def test_dept_admin_can_review_others_application(self, session_factory, monkeypatch):
-        """dept_admin can approve a same-department application from another user."""
+        """dept_admin can approve a same-department department-level application
+        from another user; public-level approval stays super-admin only."""
         reviewer = _make_rbac_user(user_id="dept-admin-1", role="department_admin", department_id="dept-1")
 
         async with session_factory() as session:
@@ -363,6 +365,7 @@ class TestDeptAdminSelfReviewRejection:
                 owner_id="other-user",
                 actor_user_id="other-user",
                 department_id="dept-1",
+                target_visibility="department",
             )
             application_id = application.id
             resource_id = resource.id
@@ -380,7 +383,8 @@ class TestDeptAdminSelfReviewRejection:
 
         async with session_factory() as session:
             stored_resource = await session.get(Resource, resource_id)
-            assert stored_resource.visibility == "public"
+            assert stored_resource.visibility == "department"
+            assert stored_resource.scope_department_id == "dept-1"
 
     @pytest.mark.asyncio
     async def test_super_admin_can_review_own_application(self, session_factory, monkeypatch):

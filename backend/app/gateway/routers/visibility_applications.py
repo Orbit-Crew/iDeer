@@ -34,7 +34,7 @@ from app.agentplatform.resource_service import (
 )
 from app.agentplatform.resources.actors import actor_from_user
 from app.agentplatform.visibility_models import VisibilityApplication, VisibilityApplicationStatus
-from app.gateway.audit import record_audit
+from app.gateway.audit import record_visibility_review_audit, record_visibility_withdrawal_audit
 from app.gateway.authz import get_current_rbac_user, require_role
 from deerflow.persistence.engine import get_session_factory
 
@@ -69,6 +69,9 @@ class ApplicationResponse(BaseModel):
     id: str
     resource_type: str
     resource_id: str
+    # Canonical binding marker: null identifies a legacy (pre-governance)
+    # row that stays visible/withdrawable for cleanup but is not reviewable.
+    canonical_resource_id: str | None = None
     applicant_id: str
     current_visibility: str
     target_visibility: str
@@ -98,6 +101,7 @@ def _to_response(app: VisibilityApplication) -> ApplicationResponse:
         id=app.id,
         resource_type=app.resource_type,
         resource_id=app.resource_id,
+        canonical_resource_id=app.canonical_resource_id,
         applicant_id=app.applicant_id,
         current_visibility=app.current_visibility,
         target_visibility=app.target_visibility,
@@ -198,6 +202,7 @@ async def create_application(
 async def withdraw_application(
     application_id: str,
     body: WithdrawRequest,
+    http_request: Request,
     current_user: UserModel = Depends(get_current_rbac_user),
 ) -> dict:
     sf = get_session_factory()
@@ -206,7 +211,7 @@ async def withdraw_application(
 
     try:
         async with sf() as session:
-            await ResourceService(
+            withdrawn = await ResourceService(
                 session,
                 actor_from_user(current_user),
             ).withdraw_visibility_application(
@@ -214,6 +219,11 @@ async def withdraw_application(
                 expected_version=body.version,
             )
             await session.commit()
+            await record_visibility_withdrawal_audit(
+                withdrawn,
+                actor_id=str(current_user.id),
+                ip_address=http_request.client.host if http_request.client else None,
+            )
             return {"success": True}
     except HTTPException:
         raise
@@ -260,18 +270,9 @@ async def review_application(
             )
             await session.commit()
             await session.refresh(reviewed)
-            await record_audit(
-                actor_id=current_user.id,
-                action="visibility_change",
-                resource_type=reviewed.resource_type,
-                resource_id=reviewed.canonical_resource_id,
-                detail={
-                    "old_visibility": reviewed.current_visibility,
-                    "target_visibility": reviewed.target_visibility,
-                    "status": reviewed.status,
-                    "requested_version": reviewed.requested_version,
-                    "requested_hash": reviewed.requested_hash,
-                },
+            await record_visibility_review_audit(
+                reviewed,
+                actor_id=str(current_user.id),
                 ip_address=http_request.client.host if http_request.client else None,
             )
             return _to_response(reviewed)

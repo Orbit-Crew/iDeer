@@ -10,6 +10,7 @@ lifecycle rules instead of against mock sessions.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
@@ -29,7 +30,12 @@ import app.agentplatform.visibility_models  # noqa: F401 - register visibility t
 from app.agentplatform.audit_model import AuditLog
 from app.agentplatform.rbac_models import ResourceVisibility
 from app.agentplatform.resource_models import Resource, ResourceVersion
-from app.agentplatform.resources.service import ResourceAction, ResourceActor, ResourceService
+from app.agentplatform.resources.service import (
+    ResourceAction,
+    ResourceActor,
+    ResourceConflict,
+    ResourceService,
+)
 from app.agentplatform.visibility_models import VisibilityApplication
 from app.gateway import audit as audit_module
 from app.gateway.authz import get_current_rbac_user
@@ -420,6 +426,43 @@ class TestCreateApplication:
         assert detail.lower() in error.value.detail.lower()
         session.execute.assert_awaited_once()
 
+    @pytest.mark.asyncio
+    async def test_request_visibility_translates_unique_violation_to_conflict(self, session_factory, monkeypatch):
+        """A duplicate that slips past the pre-checks (concurrent race) surfaces
+        as ResourceConflict at the service boundary, never as a raw IntegrityError."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="user-1")
+            actor = ResourceActor(
+                user_id="user-1",
+                department_id=None,
+                role="user",
+                permissions=frozenset({ResourceAction.READ, ResourceAction.USE, ResourceAction.WRITE}),
+            )
+            service = ResourceService(session, actor)
+
+            async def conflicting_flush(*args, **kwargs):
+                raise IntegrityError(
+                    "INSERT INTO visibility_applications ...",
+                    {},
+                    Exception("UNIQUE constraint failed: uq_visibility_app_pending"),
+                )
+
+            monkeypatch.setattr(session, "flush", conflicting_flush)
+
+            resource_id = resource.id
+            with pytest.raises(ResourceConflict) as exc_info:
+                await service.request_visibility(
+                    resource.id,
+                    target_visibility="public",
+                    scope_department_id=None,
+                    reason="race",
+                )
+
+            assert "pending application already exists" in str(exc_info.value).lower()
+            # The savepoint rollback leaves the outer session usable without
+            # any caller-side recovery (no lingering pending insert either).
+            assert (await session.get(Resource, resource_id)) is not None
+
 
 # ---------------------------------------------------------------------------
 # PUT /api/visibility-applications/{id}/withdraw
@@ -506,6 +549,73 @@ class TestWithdrawApplication:
 
         assert resp.status_code == 409
         assert "version mismatch: expected 3, got 1" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_withdraw_records_audit(self, session_factory, monkeypatch):
+        """Every withdraw writes a lifecycle audit row after the commit."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource, user_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(user_id="user-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 200
+        async with session_factory() as session:
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_application_withdrawn"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].actor_id == "user-1"
+            assert audits[0].resource_type == "skill"
+            assert audits[0].resource_id == resource.id
+            detail = json.loads(audits[0].detail)
+            assert detail["application_id"] == application.id
+            assert detail["resource_type"] == "skill"
+            assert detail["resource_id"] == resource.id
+            assert detail["status"] == "withdrawn"
+
+    @pytest.mark.asyncio
+    async def test_super_admin_can_withdraw_another_applicants_pending(self, session_factory, monkeypatch):
+        """Matrix contract: super_admin may retire any pending application."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="user-1")
+            application = await _submit_via_service(session, resource=resource, user_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert (stored.status, stored.version) == ("withdrawn", 2)
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_application_withdrawn"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].actor_id == "admin-1"
+
+    @pytest.mark.asyncio
+    async def test_super_admin_can_withdraw_legacy_pending(self, session_factory, monkeypatch):
+        """Legacy (pre-canonical) rows stay withdrawable by super admins for cleanup."""
+        async with session_factory() as session:
+            application = await _seed_application(session, applicant_id="user-1", canonical_resource_id=None)
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 200
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert (stored.status, stored.version) == ("withdrawn", 2)
+
+    @pytest.mark.asyncio
+    async def test_department_admin_cannot_withdraw_others_application(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            application = await _seed_application(session, applicant_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
+            resp = await client.put(f"/api/visibility-applications/{application.id}/withdraw", json={"version": 1})
+
+        assert resp.status_code == 403
+        assert "own applications" in resp.json()["detail"].lower()
 
 
 # ---------------------------------------------------------------------------
@@ -686,7 +796,13 @@ class TestReviewApplication:
     async def test_dept_admin_can_review_own_department(self, session_factory, monkeypatch):
         async with session_factory() as session:
             resource = await _seed_resource(session, owner_id="other-owner")
-            application = await _submit_via_service(session, resource=resource, user_id="other-owner", department_id="dept-1")
+            application = await _submit_via_service(
+                session,
+                resource=resource,
+                user_id="other-owner",
+                department_id="dept-1",
+                target_visibility="department",
+            )
 
         async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
             resp = await client.put(
@@ -696,6 +812,104 @@ class TestReviewApplication:
 
         assert resp.status_code == 200
         assert resp.json()["status"] == "approved"
+        async with session_factory() as session:
+            stored = await session.get(Resource, resource.id)
+            assert stored.visibility == "department"
+            assert stored.scope_department_id == "dept-1"
+
+    @pytest.mark.asyncio
+    async def test_dept_admin_cannot_approve_public_application(self, session_factory, monkeypatch):
+        """Public-level approval is super_admin only (docs/permission-matrix.md)."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="other-owner")
+            application = await _submit_via_service(
+                session,
+                resource=resource,
+                user_id="other-owner",
+                department_id="dept-1",
+                target_visibility="public",
+            )
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 403
+        assert "super admin" in resp.json()["detail"].lower()
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert (stored.status, stored.version) == ("pending", 1)
+            assert (await session.get(Resource, resource.id)).visibility == "private"
+
+    @pytest.mark.asyncio
+    async def test_dept_admin_cannot_reject_public_application(self, session_factory, monkeypatch):
+        """The public-level guard covers reject as well as approve."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="other-owner")
+            application = await _submit_via_service(
+                session,
+                resource=resource,
+                user_id="other-owner",
+                department_id="dept-1",
+                target_visibility="public",
+            )
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id="dept-1", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "rejected", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 403
+        assert "super admin" in resp.json()["detail"].lower()
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert stored.status == "pending"
+
+    @pytest.mark.asyncio
+    async def test_department_less_dept_admin_cannot_review_department_less_application(self, session_factory, monkeypatch):
+        """A department admin without a department fails closed on review."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, owner_id="other-owner")
+            application = await _submit_via_service(
+                session,
+                resource=resource,
+                user_id="other-owner",
+                department_id=None,
+                target_visibility="public",
+            )
+
+        async with _client(monkeypatch, session_factory, _make_user(role="department_admin", dept_id=None, user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 403
+        assert "own department" in resp.json()["detail"].lower()
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert stored.status == "pending"
+
+    @pytest.mark.asyncio
+    async def test_failed_review_leaves_no_audit_row(self, session_factory, monkeypatch):
+        """Audit rows are written only for committed outcomes."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource, user_id="user-1")
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 99},
+            )
+
+        assert resp.status_code == 409
+        async with session_factory() as session:
+            audits = list((await session.execute(select(AuditLog))).scalars())
+            assert audits == []
 
     @pytest.mark.asyncio
     async def test_review_closure_violation_is_structured(self, session_factory, monkeypatch):
@@ -860,6 +1074,26 @@ class TestListApplications:
 
         assert resp.status_code == 200
         assert [item["id"] for item in resp.json()["applications"]] == [legacy.id]
+
+    @pytest.mark.asyncio
+    async def test_list_exposes_canonical_binding_marker(self, session_factory, monkeypatch):
+        """The compat list marks canonical binding; a null marker means legacy."""
+        async with session_factory() as session:
+            legacy = await _seed_application(session, canonical_resource_id=None, applicant_id="user-1")
+            canonical = await _seed_application(
+                session,
+                canonical_resource_id="res-1",
+                resource_id="slug-res-1",
+                applicant_id="user-2",
+            )
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin")) as client:
+            resp = await client.get("/api/visibility-applications")
+
+        assert resp.status_code == 200
+        items = {item["id"]: item for item in resp.json()["applications"]}
+        assert items[legacy.id]["canonical_resource_id"] is None
+        assert items[canonical.id]["canonical_resource_id"] == "res-1"
 
     @pytest.mark.asyncio
     async def test_lists_with_pagination_and_descending_order(self, session_factory, monkeypatch):

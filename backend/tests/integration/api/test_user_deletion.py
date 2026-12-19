@@ -4,10 +4,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+import app.agentplatform.rbac_models  # noqa: F401 - register users_ext/departments
+import app.agentplatform.resource_models  # noqa: F401 - register resource tables
+import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
 from app.agentplatform.rbac_models import UserModel, UserRole
+from app.agentplatform.visibility_models import VisibilityApplication
 from app.gateway import user_deletion
 from deerflow.config.paths import Paths
+from deerflow.persistence.base import Base
 
 
 def _stub_database_steps(monkeypatch):
@@ -23,6 +30,40 @@ def _stub_database_steps(monkeypatch):
         "_delete_user_rows",
     ):
         monkeypatch.setattr(user_deletion, name, AsyncMock())
+
+
+@pytest.mark.asyncio
+async def test_bulk_withdraw_applications_bumps_version(tmp_path):
+    """User-deletion auto-withdraw keeps the lifecycle version contract."""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/user-deletion-visibility.db")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as session:
+            for app_id, applicant_id in (("app-1", "user-1"), ("app-2", "user-2")):
+                session.add(
+                    VisibilityApplication(
+                        id=app_id,
+                        resource_type="skill",
+                        resource_id=f"slug-{app_id}",
+                        applicant_id=applicant_id,
+                        current_visibility="private",
+                        target_visibility="public",
+                        reason="",
+                        status="pending",
+                        version=1,
+                    )
+                )
+            await session.commit()
+
+            await user_deletion._bulk_withdraw_applications(session, "user-1")
+
+            stored = {row.id: row for row in (await session.execute(select(VisibilityApplication))).scalars()}
+            assert (stored["app-1"].status, stored["app-1"].version) == ("withdrawn", 2)
+            assert (stored["app-2"].status, stored["app-2"].version) == ("pending", 1)
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio

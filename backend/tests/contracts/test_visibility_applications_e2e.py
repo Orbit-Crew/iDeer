@@ -33,6 +33,12 @@ import app.agentplatform.resource_models  # noqa: F401 - register resource table
 import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
 from app.agentplatform.audit_model import AuditLog
 from app.agentplatform.resource_models import Resource, ResourceMetadata, ResourceVersion
+from app.agentplatform.resources.service import (
+    ResourceAction,
+    ResourceActor,
+    ResourceConflict,
+    ResourceService,
+)
 from app.agentplatform.visibility_models import VisibilityApplication
 from app.gateway import audit as audit_module
 from app.gateway.authz import get_current_rbac_user
@@ -150,6 +156,37 @@ async def _seed_legacy_application(session: AsyncSession, **overrides) -> Visibi
     return application
 
 
+def _applicant_actor(user_id: str = "user-1") -> ResourceActor:
+    return ResourceActor(
+        user_id=user_id,
+        department_id=None,
+        role="user",
+        permissions=frozenset({ResourceAction.READ, ResourceAction.USE, ResourceAction.WRITE}),
+    )
+
+
+def _admin_actor(user_id: str) -> ResourceActor:
+    return ResourceActor(
+        user_id=user_id,
+        department_id=None,
+        role="super_admin",
+        permissions=frozenset(ResourceAction),
+    )
+
+
+async def _seed_pending_application(session: AsyncSession, *, resource_id: str) -> tuple[Resource, VisibilityApplication]:
+    """Seed a published private resource plus its pending canonical application."""
+    resource = await _seed_resource(session, resource_id=resource_id, owner_id="user-1")
+    application = await ResourceService(session, _applicant_actor("user-1")).request_visibility(
+        resource.id,
+        target_visibility="public",
+        scope_department_id=None,
+        reason="concurrency seed",
+    )
+    await session.commit()
+    return resource, application
+
+
 # ---------------------------------------------------------------------------
 # Cross-route equivalence
 # ---------------------------------------------------------------------------
@@ -245,6 +282,38 @@ class TestCrossRouteEquivalence:
         assert review.json()["version"] == 2
         async with session_factory() as session:
             assert (await session.get(Resource, resource_b.id)).visibility == "public"
+
+    @pytest.mark.asyncio
+    async def test_canonical_review_route_records_visibility_change_audit(self, session_factory, monkeypatch):
+        """The canonical admin review route writes the same audit outcome as the compat route."""
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        admin_app = _build_app(_make_user(role="super_admin", user_id="admin-1"), monkeypatch, session_factory)
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="review-audit")
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "audit probe"},
+            )
+            assert submit.status_code == 201
+            app_id = submit.json()["id"]
+        async with _client(admin_app) as client:
+            review = await client.post(
+                f"/api/resources/admin/visibility-applications/{app_id}/review",
+                json={"approve": True, "comment": "canonical audit", "version": 1},
+            )
+        assert review.status_code == 200
+        async with session_factory() as session:
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_change"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].actor_id == "admin-1"
+            assert audits[0].resource_id == resource.id
+            detail = json.loads(audits[0].detail)
+            assert detail["old_visibility"] == "private"
+            assert detail["target_visibility"] == "public"
+            assert detail["status"] == "approved"
+            assert detail["requested_version"] == 1
+            assert detail["requested_hash"] == "a" * 64
 
     @pytest.mark.asyncio
     async def test_admin_review_requires_approve_permission(self, session_factory, monkeypatch):
@@ -522,6 +591,8 @@ class TestCanonicalOnly:
             listed = await client.get("/api/visibility-applications")
             assert listed.status_code == 200
             assert [item["id"] for item in listed.json()["applications"]] == [legacy.id]
+            # The compat list marks the canonical binding; legacy rows carry null.
+            assert listed.json()["applications"][0]["canonical_resource_id"] is None
 
             review = await client.put(
                 f"/api/visibility-applications/{legacy.id}",
@@ -538,6 +609,173 @@ class TestCanonicalOnly:
         async with session_factory() as session:
             stored = await session.get(VisibilityApplication, legacy.id)
             assert stored.status == "withdrawn"
+
+
+# ---------------------------------------------------------------------------
+# Submit conflicts (pending-uniqueness contract)
+# ---------------------------------------------------------------------------
+
+
+class TestSubmitConflicts:
+    @pytest.mark.asyncio
+    async def test_canonical_submit_colliding_with_legacy_pending_row_returns_409(self, session_factory, monkeypatch):
+        """A pre-canonical pending row for the same (type, slug, applicant) is
+        invisible to the canonical pre-check but violates the legacy unique
+        index: the canonical route must answer 409, not 500."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="legacy-collision")
+            session.add(
+                VisibilityApplication(
+                    id="legacy-pending",
+                    resource_type="skill",
+                    resource_id=resource.slug,
+                    canonical_resource_id=None,
+                    applicant_id="user-1",
+                    current_visibility="private",
+                    target_visibility="public",
+                    reason="pre-governance",
+                    status="pending",
+                    version=1,
+                )
+            )
+            await session.commit()
+
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            resp = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "new request"},
+            )
+
+        assert resp.status_code == 409
+        assert "pending application already exists" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_duplicate_canonical_submit_returns_409(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="duplicate-submit")
+
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            first = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "first"},
+            )
+            assert first.status_code == 201
+            second = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "second"},
+            )
+
+        assert second.status_code == 409
+        assert "pending" in second.json()["detail"].lower()
+
+
+# ---------------------------------------------------------------------------
+# Concurrent transitions (atomic optimistic locking)
+# ---------------------------------------------------------------------------
+
+
+class TestConcurrentTransitions:
+    """Two sessions race on the same pending application: the atomic conditional
+    UPDATE lets exactly one transition commit; the loser gets a conflict error
+    and the resource/application state stays consistent."""
+
+    @pytest.mark.asyncio
+    async def test_concurrent_approve_and_reject_only_one_commits(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource, application = await _seed_pending_application(session, resource_id="race-review")
+            app_id = application.id
+
+        async with session_factory() as session_a, session_factory() as session_b:
+            # Both reviewers load the same pending v1 row before either commits.
+            assert await session_a.get(VisibilityApplication, app_id) is not None
+            assert await session_b.get(VisibilityApplication, app_id) is not None
+
+            approved = await ResourceService(session_a, _admin_actor("admin-a")).review_visibility_application(
+                app_id,
+                approve=True,
+                comment="yes",
+                expected_version=1,
+            )
+            await session_a.commit()
+
+            with pytest.raises(ResourceConflict):
+                await ResourceService(session_b, _admin_actor("admin-b")).review_visibility_application(
+                    app_id,
+                    approve=False,
+                    comment="no",
+                    expected_version=1,
+                )
+            await session_b.rollback()
+
+        assert approved.status == "approved"
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, app_id)
+            assert (stored.status, stored.version) == ("approved", 2)
+            assert (await session.get(Resource, resource.id)).visibility == "public"
+
+    @pytest.mark.asyncio
+    async def test_concurrent_approve_and_withdraw_only_one_commits(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource, application = await _seed_pending_application(session, resource_id="race-approve-withdraw")
+            app_id = application.id
+
+        async with session_factory() as session_a, session_factory() as session_b:
+            assert await session_a.get(VisibilityApplication, app_id) is not None
+            assert await session_b.get(VisibilityApplication, app_id) is not None
+
+            approved = await ResourceService(session_a, _admin_actor("admin-a")).review_visibility_application(
+                app_id,
+                approve=True,
+                comment="",
+                expected_version=1,
+            )
+            await session_a.commit()
+
+            with pytest.raises(ResourceConflict):
+                await ResourceService(session_b, _applicant_actor("user-1")).withdraw_visibility_application(
+                    app_id,
+                    expected_version=1,
+                )
+            await session_b.rollback()
+
+        assert approved.status == "approved"
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, app_id)
+            assert (stored.status, stored.version) == ("approved", 2)
+            assert (await session.get(Resource, resource.id)).visibility == "public"
+
+    @pytest.mark.asyncio
+    async def test_concurrent_withdraw_then_approve_leaves_resource_untouched(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource, application = await _seed_pending_application(session, resource_id="race-withdraw-approve")
+            app_id = application.id
+
+        async with session_factory() as session_a, session_factory() as session_b:
+            assert await session_a.get(VisibilityApplication, app_id) is not None
+            assert await session_b.get(VisibilityApplication, app_id) is not None
+
+            withdrawn = await ResourceService(session_a, _applicant_actor("user-1")).withdraw_visibility_application(
+                app_id,
+                expected_version=1,
+            )
+            await session_a.commit()
+
+            with pytest.raises(ResourceConflict):
+                await ResourceService(session_b, _admin_actor("admin-b")).review_visibility_application(
+                    app_id,
+                    approve=True,
+                    comment="",
+                    expected_version=1,
+                )
+            await session_b.rollback()
+
+        assert withdrawn.status == "withdrawn"
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, app_id)
+            assert (stored.status, stored.version) == ("withdrawn", 2)
+            assert (await session.get(Resource, resource.id)).visibility == "private"
 
 
 # ---------------------------------------------------------------------------
