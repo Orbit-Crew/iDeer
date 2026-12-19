@@ -63,6 +63,28 @@
       "preapproved_file_sha256s": [],
       "reason": "Required lsof port cleanup for the local eval-viewer HTTP server uses a fixed executable, an argv list, and shell=False, matching the already-waived improve_description/run_eval invocations.",
       "expires_on": "2027-04-06"
+    },
+    {
+      "package": "resources/skills/data-report",
+      "source": "skillscan",
+      "rule_id": "secret-env-assignment",
+      "path": "assets/echarts.min.js",
+      "line": 45,
+      "evidence": "[redacted]",
+      "file_sha256": "sha256:42f8329d989b6f6539dd2b15bbdf0d82025762ac112fbb60dc57b27d7bcf3946",
+      "reason": "Unmodified upstream Apache-2.0 ECharts 5.5.0 minified vendor bundle, pinned at version 5.5.0 from https://registry.npmjs.org/echarts/-/echarts-5.5.0.tgz (sha256 42f8329d989b6f6539dd2b15bbdf0d82025762ac112fbb60dc57b27d7bcf3946); secret-env-assignment is a false positive on minified third-party code, not a credential. Waiver is limited to this vendored asset file; no scan rules were relaxed.",
+      "expires_on": "2027-04-06"
+    },
+    {
+      "package": "resources/skills/data-report",
+      "source": "skillscan",
+      "rule_id": "python-subprocess",
+      "path": "scripts/html_report.py",
+      "line": 247,
+      "evidence": "subprocess.run",
+      "file_sha256": "sha256:66ce2359f24bd65b98349542704239bc459eb6d60573029c424fa0a6349a8597",
+      "reason": "Pre-existing node --check syntax validation invocation uses a fixed executable, an argv list, captured output, and shell=False; it predates this change and was only surfaced by this package's edits, matching the already-waived skill-creator python-subprocess precedent.",
+      "expires_on": "2027-04-06"
     }
   ]
 }
