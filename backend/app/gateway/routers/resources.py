@@ -3282,7 +3282,13 @@ async def list_visibility_applications(
         page = await ResourceService(
             session,
             _resource_actor(current_user),
-        ).list_pending_visibility_applications(offset=offset, limit=limit)
+        ).list_visibility_applications(
+            status="pending",
+            canonical_only=True,
+            offset=offset,
+            limit=limit,
+            order="asc",
+        )
         return {
             "items": [_visibility_application_payload(item) for item in page.items],
             "total": page.total,

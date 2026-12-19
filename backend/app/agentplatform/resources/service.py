@@ -748,17 +748,90 @@ class ResourceService:
         await self.session.flush()
         return application
 
-    def _visibility_review_query(self) -> Select[tuple[VisibilityApplication]]:
+    async def withdraw_visibility_application(
+        self,
+        application_id: str,
+        *,
+        expected_version: int,
+    ) -> VisibilityApplication:
+        """Withdraw a pending visibility application as its applicant.
+
+        Legacy rows without a canonical binding stay withdrawable so the
+        compatibility cleanup path can retire pre-governance applications.
+        """
+
+        application = await self.session.get(VisibilityApplication, application_id)
+        if application is None:
+            raise ResourceNotFound(f"Visibility application {application_id} not found")
+        if application.applicant_id != self.actor.user_id:
+            raise ResourcePermissionDenied("You can only withdraw your own applications")
+        if application.status != "pending":
+            raise ValueError("Only pending applications can be withdrawn")
+        if application.version != expected_version:
+            raise ResourceConflict(f"Version mismatch: expected {application.version}, got {expected_version}")
+        application.status = "withdrawn"
+        application.version += 1
+        await self.session.flush()
+        return application
+
+    async def list_visibility_applications(
+        self,
+        *,
+        status: str | None = None,
+        include_all_statuses: bool = False,
+        resource_type: str | None = None,
+        target_visibility: str | None = None,
+        applicant_id: str | None = None,
+        canonical_only: bool = True,
+        offset: int = 0,
+        limit: int = 50,
+        order: str = "asc",
+    ) -> VisibilityApplicationPage:
+        """List visibility applications for admin views.
+
+        Owns the admin scoping rules: super admins see every application,
+        department admins only their own department's (a department admin
+        without a department only sees department-less applications, matching
+        the compatibility route history). ``status`` defaults to ``pending``
+        unless ``include_all_statuses`` is set; the ``status="all"`` caller
+        convention maps onto that flag. ``canonical_only`` keeps pre-governance
+        rows (no canonical binding) out of canonical admin views.
+        """
+
         self._require_action(ResourceAction.APPROVE)
-        query = select(VisibilityApplication).where(
-            VisibilityApplication.canonical_resource_id.is_not(None),
-            VisibilityApplication.status == "pending",
-        )
+        if offset < 0:
+            raise ValueError("offset must be non-negative")
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        if order not in ("asc", "desc"):
+            raise ValueError("order must be 'asc' or 'desc'")
+        query = select(VisibilityApplication)
+        if canonical_only:
+            query = query.where(VisibilityApplication.canonical_resource_id.is_not(None))
         if self.actor.role == "super_admin":
-            return query
-        if self.actor.role != "department_admin" or self.actor.department_id is None:
-            raise ResourcePermissionDenied("Only an authorized admin may review visibility applications")
-        return query.where(VisibilityApplication.department_id == self.actor.department_id)
+            pass
+        elif self.actor.role == "department_admin":
+            if self.actor.department_id is None:
+                query = query.where(VisibilityApplication.department_id.is_(None))
+            else:
+                query = query.where(VisibilityApplication.department_id == self.actor.department_id)
+        else:
+            raise ResourcePermissionDenied("Only an authorized admin may list visibility applications")
+        if not include_all_statuses:
+            query = query.where(VisibilityApplication.status == (status or "pending"))
+        if resource_type:
+            query = query.where(VisibilityApplication.resource_type == resource_type)
+        if target_visibility:
+            query = query.where(VisibilityApplication.target_visibility == target_visibility)
+        if applicant_id:
+            query = query.where(VisibilityApplication.applicant_id == applicant_id)
+        total = int((await self.session.execute(select(func.count()).select_from(query.subquery()))).scalar_one())
+        if order == "desc":
+            query = query.order_by(VisibilityApplication.submitted_at.desc(), VisibilityApplication.id.desc())
+        else:
+            query = query.order_by(VisibilityApplication.submitted_at, VisibilityApplication.id)
+        applications = list((await self.session.execute(query.offset(offset).limit(limit))).scalars())
+        return VisibilityApplicationPage(items=applications, total=total, offset=offset, limit=limit)
 
     async def list_pending_visibility_applications(
         self,
@@ -766,14 +839,15 @@ class ResourceService:
         offset: int = 0,
         limit: int = 50,
     ) -> VisibilityApplicationPage:
-        if offset < 0:
-            raise ValueError("offset must be non-negative")
-        if limit < 1 or limit > 200:
-            raise ValueError("limit must be between 1 and 200")
-        query = self._visibility_review_query()
-        total = int((await self.session.execute(select(func.count()).select_from(query.subquery()))).scalar_one())
-        applications = list((await self.session.execute(query.order_by(VisibilityApplication.submitted_at, VisibilityApplication.id).offset(offset).limit(limit))).scalars())
-        return VisibilityApplicationPage(items=applications, total=total, offset=offset, limit=limit)
+        """Pending-only canonical listing kept for existing admin callers."""
+
+        return await self.list_visibility_applications(
+            status="pending",
+            canonical_only=True,
+            offset=offset,
+            limit=limit,
+            order="asc",
+        )
 
     async def review_visibility_application(
         self,
@@ -783,17 +857,24 @@ class ResourceService:
         comment: str,
         expected_version: int | None = None,
     ) -> VisibilityApplication:
-        query = self._visibility_review_query().where(VisibilityApplication.id == application_id)
-        if expected_version is not None:
-            query = query.where(VisibilityApplication.version == expected_version)
-        application = (await self.session.execute(query)).scalar_one_or_none()
+        self._require_action(ResourceAction.APPROVE)
+        application = await self.session.get(VisibilityApplication, application_id)
         if application is None:
-            exists = await self.session.get(VisibilityApplication, application_id)
-            if exists is not None and expected_version is not None:
-                raise ResourceConflict(f"Visibility application version changed from {expected_version}")
-            if exists is not None and self.actor.role == "department_admin":
-                raise ResourcePermissionDenied("Department admin cannot review another department")
             raise ResourceNotFound(f"Visibility application {application_id} not found")
+        if application.canonical_resource_id is None:
+            # Pre-governance rows have no canonical resource to mutate; the
+            # compatibility routes still surface them for withdraw/cleanup but
+            # review fails closed instead of writing legacy metadata.
+            raise ResourceNotFound(f"Visibility application {application_id} is not linked to a canonical resource and cannot be reviewed")
+        if application.status != "pending":
+            raise ValueError("Application is not pending")
+        if expected_version is not None and application.version != expected_version:
+            raise ResourceConflict(f"Visibility application version changed from {expected_version}")
+        if self.actor.role == "department_admin":
+            if application.applicant_id == self.actor.user_id:
+                raise ResourcePermissionDenied("Cannot review your own application")
+            if application.department_id != self.actor.department_id:
+                raise ResourcePermissionDenied("You can only review applications from your own department")
         resource = await self.session.get(Resource, application.canonical_resource_id)
         if resource is None or resource.lifecycle_status != "active":
             raise ResourceConflict("Visibility application resource is not active")
