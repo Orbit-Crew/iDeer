@@ -5,13 +5,18 @@ before a Run starts.  The assembly must build the lead graph from that frozen
 closure — never from mutable on-disk agent state — must intersect the frozen
 tool groups with the caller's runner groups, and must withhold agent
 self-mutation for read-only enterprise resources.
+
+Tool assembly is exercised through the real stock factory with stubbed
+dependencies (candidate #5): the ``deerflow.tools`` package attribute stays
+stock — scoping travels through the ``ToolAssembler`` provider and per-Run
+ContextVar binding, never through a rewritten module attribute.
 """
 
 from __future__ import annotations
 
 import pytest
 
-import deerflow.tools as tools_module
+import deerflow.tools.tools
 from deerflow.agents.lead_agent import agent as lead_agent_module
 from deerflow.agents.lead_agent.agent import FrozenAgentInputs, assemble_lead_agent
 from deerflow.config.agents_config import AgentConfig
@@ -83,16 +88,24 @@ def _patch_assembly(monkeypatch, captured: dict) -> None:
     import deerflow.tools.builtins as builtins_module
 
     monkeypatch.setattr(builtins_module, "update_agent", sentinel)
+
+    # Dependency stubs let the real stock factory assemble a controlled list:
+    # every call runs the host-bash gate first, which records the assembly
+    # inputs and keeps the real tool loading out of these tests.
+    def _record_host_bash(app_config):
+        captured.setdefault("tools_calls", []).append(app_config)
+        return True
+
+    monkeypatch.setattr(deerflow.tools.tools, "is_host_bash_allowed", _record_host_bash)
     monkeypatch.setattr(
-        tools_module,
-        "get_available_tools",
-        lambda **kwargs: (
-            captured.setdefault("tools_calls", []).append(kwargs)
-            or [
-                type("T", (), {"name": "read_file"})(),
-            ]
-        ),
+        deerflow.tools.tools,
+        "resolve_variable",
+        lambda use, base: type("T", (), {"name": "read_file"})(),
     )
+    monkeypatch.setattr(deerflow.tools.tools, "BUILTIN_TOOLS", [type("T", (), {"name": "read_file"})()])
+    monkeypatch.setattr(deerflow.tools.tools, "SUBAGENT_TOOLS", [])
+    monkeypatch.setattr(deerflow.tools.tools, "is_mcp_task_runtime_available", lambda: False)
+    monkeypatch.setattr(deerflow.tools.tools, "is_subagent_batch_runtime_available", lambda: False)
 
 
 def test_assemble_lead_agent_builds_from_frozen_inputs(monkeypatch):

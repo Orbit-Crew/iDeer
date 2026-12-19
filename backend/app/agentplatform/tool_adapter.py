@@ -13,9 +13,10 @@ Per-Run scoping travels through a ``ContextVar`` binding installed by
 :meth:`ToolAssembler.apply_tool_scopes` reads the binding at the end of the
 stock ``get_available_tools`` assembly. :func:`install_tool_scopes` publishes
 the module singleton :data:`TOOL_ASSEMBLER` as the process-default provider
-(the gateway bootstrap and the workflow executor bridge both call it); the
-remaining runtime call-site migration (canonical factory lock/patch removal,
-workflow adapter routing) lands in follow-up tickets.
+(the gateway bootstrap and the workflow executor bridge both call it).  The
+canonical factory has migrated to the ``bind_lead_tool_assembly`` binding
+(candidate #5 T3); the remaining runtime call-site migration (workflow
+adapter/registry routing) lands in the follow-up ticket.
 
 The legacy :func:`get_available_tools` pass-through below remains the
 ``/api/tools`` router entry point; runtime assembly does not depend on it.
