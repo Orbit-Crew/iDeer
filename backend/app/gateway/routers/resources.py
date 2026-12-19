@@ -34,11 +34,11 @@ from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.resource_models import Resource, ResourceFavorite, ResourceNotification, ResourceVersion, RunResourceSnapshot
 from app.agentplatform.resource_runtime import (
     PublishedResourceReader,
+    ResourceImporter,
     ResourcePublisher,
     ResourceStorage,
     StorageValidationError,
     build_retention_report,
-    load_validated_agent_definition,
     write_agent_draft_source,
 )
 from app.agentplatform.resource_service import (
@@ -621,90 +621,12 @@ async def import_agent_resource(
 ) -> dict[str, Any]:
     """Import a validated .zip agent archive into the canonical catalog with resolved skill dependencies."""
     storage = ResourceStorage(get_paths().base_dir)
-    archive_path: Path | None = None
+    importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
     try:
-        with NamedTemporaryFile(suffix=".zip", delete=False) as temporary:
-            archive_path = Path(temporary.name)
-            compressed_size = 0
-            while chunk := await archive.read(1024 * 1024):
-                compressed_size += len(chunk)
-                if compressed_size > storage.limits.max_archive_bytes:
-                    raise StorageValidationError("Archive exceeds compressed size limit")
-                temporary.write(chunk)
-        with TemporaryDirectory(prefix="ideer-agent-import-") as extracted:
-            source = Path(extracted)
-            await asyncio.to_thread(
-                _extract_resource_archive,
-                archive_path,
-                source,
-                storage,
-            )
-            config, soul = await asyncio.to_thread(
-                load_validated_agent_definition,
-                source,
-                fallback_name="imported-agent",
-            )
-            async with _factory()() as session:
-                service = ResourceService(session, _resource_actor(current_user))
-                dependencies: list[str] = []
-                for identity in config.skills or []:
-                    target = await session.get(Resource, identity)
-                    if target is None:
-                        target = await service.resolve_legacy_alias(
-                            "skill",
-                            identity,
-                        )
-                    if target.type != "skill":
-                        raise ValueError(f"Agent dependency {identity} is not a Skill")
-                    dependencies.append(target.id)
-                dependencies = list(dict.fromkeys(dependencies))
-                write_agent_draft_source(
-                    source,
-                    slug=config.name,
-                    config={
-                        **config.model_dump(mode="json"),
-                        "skills": dependencies,
-                    },
-                    soul=soul,
-                )
-                resource = await service.create_resource(
-                    resource_type="agent",
-                    slug=config.name,
-                    display_name=config.name,
-                    storage_kind="filesystem",
-                )
-                await service.replace_dependencies(resource.id, dependencies)
-                publisher = ResourcePublisher(service, storage)
-                draft = await publisher.save_filesystem_draft(
-                    resource.id,
-                    source_dir=source,
-                    expected_revision=0,
-                )
-                try:
-                    version = await publisher.publish_filesystem(
-                        resource.id,
-                        expected_draft_revision=draft.revision,
-                        scan_result={"status": "validated_import"},
-                    )
-                except BaseException:
-                    await service.archive(resource.id)
-                    await session.commit()
-                    raise
-                await record_audit(
-                    str(current_user.id),
-                    "resource_imported",
-                    "agent",
-                    resource.id,
-                    {
-                        "version": version.version,
-                        "content_hash": version.content_hash,
-                    },
-                )
-                return _resource_payload(resource, current_user=current_user)
+        receipt = await importer.import_package(_resource_actor(current_user), archive, kind="agent", mode="publish")
+        return _resource_payload(receipt.resource, current_user=current_user)
     finally:
         await archive.close()
-        if archive_path is not None:
-            archive_path.unlink(missing_ok=True)
 
 
 @router.post("/import/skill", status_code=201)

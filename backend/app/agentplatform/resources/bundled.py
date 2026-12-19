@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import tempfile
@@ -19,6 +18,7 @@ from app.agentplatform.resource_models import (
     ResourceProvenance,
     ResourceVersion,
 )
+from app.agentplatform.resources.content_hash import canonical_json_hash
 from app.agentplatform.resources.storage import ResourceStorage, StorageConflict
 from app.agentplatform.workflows.v2.parser import parse_workflow_v2_file
 
@@ -100,13 +100,7 @@ def load_bundled_manifest(path: str | Path) -> BundledManifest:
 
 
 def _database_hash(content: dict) -> str:
-    encoded = json.dumps(
-        content,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    return canonical_json_hash(content)
 
 
 def _allows_dependency(source: BundledResource, target: BundledResource) -> bool:

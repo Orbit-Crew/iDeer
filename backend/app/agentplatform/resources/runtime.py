@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agentplatform.rbac_models import ResourceVisibility
 from app.agentplatform.resource_models import Resource, ResourceDependency, ResourceVersion, RunResourceSnapshot
+from app.agentplatform.resources.content_hash import canonical_json_hash
 from app.agentplatform.resources.published_reader import PublishedResourceReader, ResourceRuntimeError, load_validated_agent_definition
 from app.agentplatform.resources.skill_types import Skill
 from app.agentplatform.resources.storage import ResourceStorage, StorageValidationError
@@ -82,8 +81,7 @@ def _translate_requested_skills_to_names(
 
 
 def _json_hash(content: dict) -> str:
-    canonical = json.dumps(content, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
-    return hashlib.sha256(canonical).hexdigest()
+    return canonical_json_hash(content)
 
 
 class CanonicalResourceLoader:

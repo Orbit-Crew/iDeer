@@ -2,23 +2,44 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import re
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from sqlalchemy.exc import IntegrityError
 
 from app.agentplatform.resource_models import Resource, ResourceDraft, ResourceVersion
+from app.agentplatform.resources.content_hash import canonical_json_hash
 from app.agentplatform.resources.publish_policy import SkillPublishPolicy
 from app.agentplatform.resources.runtime import load_validated_agent_definition
 from app.agentplatform.resources.service import ResourceConflict, ResourceService
-from app.agentplatform.resources.storage import ResourceStorage, StorageError, StorageValidationError
+from app.agentplatform.resources.storage import (
+    DraftResource,
+    PublishedResource,
+    ResourceStorage,
+    StagedResource,
+    StorageError,
+    StorageValidationError,
+)
 from app.agentplatform.workflows.v2.parser import parse_workflow_v2
 
 logger = logging.getLogger(__name__)
+
+
+def _is_slug_constraint_violation(exc: IntegrityError) -> bool:
+    """True when the unique (type, owner, slug) constraint is what fired.
+
+    Backends report the constraint differently (the named constraint vs the
+    column list in the SQLite message), so both forms are recognized; any
+    other integrity failure stays opaque instead of masquerading as a slug
+    conflict.
+    """
+    message = str(exc)
+    return "uq_resources_type_owner_slug" in message or "resources.type, resources.owner_id, resources.slug" in message
 
 
 def write_agent_draft_source(
@@ -36,6 +57,14 @@ def write_agent_draft_source(
         encoding="utf-8",
     )
     (source / "SOUL.md").write_text(soul, encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class ImportedPublication:
+    """Outcome of a filesystem import: the created resource and its first version."""
+
+    resource: Resource
+    version: ResourceVersion
 
 
 class ResourcePublisher:
@@ -206,10 +235,135 @@ class ResourcePublisher:
             logger.warning("Failed to remove published resource draft %s@%s", resource.id, expected_draft_revision, exc_info=True)
         return version
 
+    async def publish_import_filesystem(
+        self,
+        *,
+        resource_type: str,
+        slug: str,
+        display_name: str,
+        source_dir: str | Path,
+        dependency_ids: Sequence[str] = (),
+        scan_result: dict,
+    ) -> ImportedPublication:
+        """Create a resource and publish its first version in one transaction.
+
+        This is the import primitive: the catalog rows for the resource, its
+        dependency edges, and its first version are created and committed
+        together, and every storage artifact is accounted for before the
+        commit becomes observable. A rejected transaction rolls back its rows
+        and discards the staged, stored-draft, and published artifacts it
+        created; a failed commit keeps the directories because the row may
+        exist there (the #167 uncertainty rule shared with publish_filesystem).
+        """
+        resource: Resource | None = None
+        staged: StagedResource | None = None
+        stored: DraftResource | None = None
+        published: PublishedResource | None = None
+        version: ResourceVersion | None = None
+        committing = False
+        try:
+            resource = await self.service.create_resource(
+                resource_type=resource_type,
+                slug=slug,
+                display_name=display_name,
+                storage_kind="filesystem",
+            )
+            self._assert_publishable(resource, scan_result)
+            await self.service.replace_dependencies(resource.id, list(dependency_ids))
+            # Deterministic dependency rejections must surface before any
+            # version directory is published (#167); service.publish
+            # re-checks inside the transaction.
+            await self.service.assert_required_dependencies_ready(resource)
+            staged = self.storage.stage_directory(resource.type, resource.id, source_dir)
+            stored = self.storage.store_draft(staged, revision=1)
+            staged = None  # the staged directory was consumed by store_draft
+            draft = await self.service.save_draft(
+                resource.id,
+                expected_revision=0,
+                content_hash=stored.content_hash,
+                storage_key=stored.storage_key,
+            )
+            staged = self.storage.stage_draft(resource.type, resource.id, revision=draft.revision)
+            if staged.content_hash != draft.content_hash:
+                self.storage.discard_staged(staged)
+                staged = None
+                raise StorageValidationError("Resource draft hash does not match the catalog")
+            if resource.type == "agent":
+                try:
+                    load_validated_agent_definition(staged.path, fallback_name=resource.slug)
+                except BaseException:
+                    self.storage.discard_staged(staged)
+                    staged = None
+                    raise
+            published = self.storage.publish_staged(staged, version=resource.latest_version + 1)
+            staged = None
+            draft.storage_key = published.storage_key
+            draft.content_hash = published.content_hash
+            version = await self.service.publish(
+                resource.id,
+                expected_draft_revision=draft.revision,
+                scan_result=scan_result,
+            )
+            committing = True
+            await self.service.session.commit()
+        except BaseException as exc:
+            await self.service.session.rollback()
+            if isinstance(exc, IntegrityError):
+                # The unique slug constraint is the deterministic duplicate
+                # rejection; every other integrity failure stays opaque.
+                self._discard_import_artifacts(staged, stored, published)
+                if _is_slug_constraint_violation(exc):
+                    raise ResourceConflict(f"A {resource_type} with slug '{slug}' already exists for this owner") from exc
+                raise
+            if not committing:
+                # The transaction is gone; anything it left on disk is
+                # unreferenced and would block the next attempt (#167).
+                self._discard_import_artifacts(staged, stored, published)
+            raise
+        # The catalog row for the draft is gone after publication; the draft
+        # directory must not outlive it.
+        if stored is not None:
+            self.discard_stored_draft(stored)
+        return ImportedPublication(resource=resource, version=version)
+
+    def discard_stored_draft(self, stored: DraftResource) -> None:
+        """Best-effort removal of a stored draft directory, whatever revision it holds.
+
+        The revision comes from the stored artifact itself, so callers that
+        created the draft at a non-obvious revision (imports, draft-mode
+        flows) still clean up correctly.
+        """
+        try:
+            self.storage.discard_draft(stored.resource_type, stored.resource_id, revision=stored.revision)
+        except (OSError, StorageError):
+            logger.warning("Failed to remove stored resource draft %s@%s", stored.resource_id, stored.revision, exc_info=True)
+
+    def _discard_import_artifacts(
+        self,
+        staged: StagedResource | None,
+        stored: DraftResource | None,
+        published: PublishedResource | None,
+    ) -> None:
+        """Best-effort cleanup of every storage artifact a failed import created."""
+        if staged is not None:
+            try:
+                self.storage.discard_staged(staged)
+            except (OSError, StorageError):
+                logger.warning("Failed to discard staged import artifact %s", staged.path, exc_info=True)
+        if stored is not None:
+            try:
+                self.storage.discard_draft(stored.resource_type, stored.resource_id, revision=stored.revision)
+            except (OSError, StorageError):
+                logger.warning("Failed to discard stored draft %s@%s", stored.resource_id, stored.revision, exc_info=True)
+        if published is not None:
+            try:
+                self.storage.discard_published_version(published.resource_type, published.resource_id, version=published.version)
+            except (OSError, StorageError):
+                logger.warning("Failed to discard published version %s", published.storage_key, exc_info=True)
+
     @staticmethod
     def _database_hash(content: dict) -> str:
-        canonical = json.dumps(content, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
-        return hashlib.sha256(canonical).hexdigest()
+        return canonical_json_hash(content)
 
     @staticmethod
     def _assert_knowledge_content_safe(content: dict) -> None:

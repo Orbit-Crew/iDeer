@@ -6,6 +6,7 @@ implementation submodules directly.
 """
 
 from app.agentplatform.resources.bundled import seed_bundled_resources
+from app.agentplatform.resources.importer import ImportReceipt, ResourceImporter
 from app.agentplatform.resources.published_reader import (
     AgentConfigSummary,
     PublishedAgentSource,
@@ -24,9 +25,11 @@ from app.agentplatform.resources.storage import ResourceStorage, StorageConflict
 __all__ = [
     "AgentConfigSummary",
     "CanonicalResourceLoader",
+    "ImportReceipt",
     "PublishedAgentSource",
     "PublishedResourceReader",
     "PublishedSkillDefinition",
+    "ResourceImporter",
     "ResourcePublisher",
     "ResourceRuntimeError",
     "ResourceStorage",
