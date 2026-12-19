@@ -15,17 +15,41 @@ scripts/package-intranet-offline.sh --version <version-tag>
 ```
 
 This produces a self-contained bundle in `dist/intranet/ideer-<version>/` containing:
-- Docker images (gateway, frontend, nginx, and the sandbox image as `ideer-sandbox:<version>`)
+- Docker images (gateway, frontend, nginx, and the custom sandbox image as `ideer-sandbox:<version>`)
 - Source code archive
 - Deploy and pre-check scripts, plus the bundled deployment guide
 - Config templates
 - `bundle-manifest.json` (component fingerprints and source snapshot) and `SHA256SUMS`
-- `wheels/` — offline skill runtime wheels (data-analysis, PPT generation)
+- `wheels/` — offline skill runtime wheels (data-analysis, PPT generation, data-report), pinned to exact versions
 
-The sandbox image (`ideer-sandbox:<version>`) is bundled by default so the AI
-sandbox (file writes, bash execution) works offline. Override the source image
-with `--sandbox-image <image>` or skip it entirely with `--no-sandbox` (not
-recommended -- sandboxed tools will be unavailable).
+The `wheels/` directory pins the same exact runtime versions baked into the
+custom sandbox image and declared in `resources/skills/data-report/requirements.txt`:
+`pandas==2.3.3`, `numpy==2.4.4`, `openpyxl==3.1.5`,
+`python-dateutil==2.9.0.post0`, `six==1.17.0`, `pytz==2026.6`,
+`tzdata==2026.2`, `duckdb==1.5.2`, `python-pptx==1.0.2`, `pillow==12.3.0`.
+`numpy==2.4.4` requires Python >=3.11 (set
+`SKILL_WHEELS_PYTHON_VERSION=3.11` on the build host when the target Python
+differs from the default 3.12). `pandas` must stay on 2.x: pandas 3.x turns
+string columns into `str`, regressing data-report analysis (date/dimension
+columns become unclassified and growth_rate/spike/trend/cross_dimension
+analyses disappear). These wheels are installed into the **host** Python for
+the `LocalSandboxProvider` / local path; the default AIO sandbox path runs
+skill scripts inside `ideer-sandbox:<version>`, whose dependencies are baked
+into the custom image at build time.
+
+The sandbox image (`ideer-sandbox:<version>`) is built by the packaging script
+from `docker/sandbox/Dockerfile` and bundled by default so the AI sandbox (file
+writes, bash execution, data-report/analysis scripts) works offline. The
+Dockerfile extends
+`enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0`
+by default (pinned; mirror `:latest` tags may be frozen on an older digest
+that lacks `/v1/bash/*`), installs the exact pinned Python dependencies at
+build time, and runs an `import pandas, numpy, openpyxl` smoke check without
+overriding `ENTRYPOINT`/`CMD`. Override the base image with
+`--sandbox-image <image>` or skip it entirely with `--no-sandbox` (not
+recommended -- sandboxed tools will be unavailable). `MANIFEST.txt` and
+`bundle-manifest.json` (`sandbox_base_image`, `sandbox_recipe`) record the base
+image and recipe.
 
 `resources/skills/` is fully tracked in git, so the bundle contains the tracked
 skill set of the candidate being packaged. For official releases pass
@@ -89,9 +113,9 @@ models:
 
 If using a self-hosted vLLM, Ollama, or similar service, point `base_url` to its OpenAI-compatible endpoint.
 
-`prepare` also enables `agents_api`, points the officecli tool mount at the bundled `vendor/officecli/officecli` binary (when present), and rewrites `sandbox.image` in `runtime/config.yaml` to the bundled `ideer-sandbox:<version>` tag when the sandbox image is present locally (a user-configured image name that already exists locally is left untouched).
+`prepare` also enables `agents_api`, points the officecli tool mount at the bundled `vendor/officecli/officecli` binary (when present), and rewrites `sandbox.image` in `runtime/config.yaml` to the bundled `ideer-sandbox:<version>` tag when the sandbox image is present locally. On upgrades, an existing `ideer-sandbox:<old>` tag is switched to the current bundle's tag even when the old tag is still present locally, and `IDEER_SANDBOX_IMAGE` in `env.intranet` is updated in place (idempotent, no duplicate lines). A user-configured image name that exists locally and is not `ideer-sandbox:*` is left untouched; missing registry placeholders are rewritten as before, and only `AioSandboxProvider` deployments are patched.
 
-No manual sandbox configuration is required on the normal path: `prepare` points `sandbox.image` at the bundled image automatically.
+No manual sandbox configuration is required on the normal path: `prepare` points `sandbox.image` at the bundled image automatically. The custom image already contains the pinned Python dependencies, so no extra in-container `pip install` is needed.
 
 ### 3. Run Pre-check
 
@@ -163,7 +187,17 @@ successful upgrade, either run `./deploy-intranet.sh prune-old` or add
 `--prune-old` to the restart command (runs only after all health checks
 pass). Only `ideer-gateway:*` / `ideer-frontend:*` tags are pruned; keep
 `--keep-versions <n>` recent versions for rollback (default 2, 0 = current
-version only).
+version only). No `ideer-sandbox:*` tag is ever pruned, so the previous custom
+sandbox image stays available for rollback.
+
+Sandbox image updates ship only in full bundles. An existing deployment
+upgrading from a version whose sandbox image lacks the pinned Python
+dependencies (pandas/numpy/openpyxl for data-report) **must use a full bundle**
+and `docker load -i ideer-images-<new-version>.tar`. Incremental bundles omit
+the sandbox image: `docker load` only retags the local old
+`ideer-sandbox:<old>` image via `ensure_sandbox_tag`, which still lacks those
+dependencies. Once the custom image is present, later incremental upgrades may
+reuse it.
 
 To save transfer size when upgrading an existing deployment, build an
 incremental bundle on the build machine:
@@ -177,7 +211,8 @@ The incremental package compares the new source against the base bundle's
 images, and carries a source delta plus deletion list; unchanged components
 and skill wheels are reused. The target machine reuses its local
 `nginx:alpine` and `ideer-sandbox` image (the deploy script retags a local
-`ideer-sandbox:*` to the new version automatically).
+`ideer-sandbox:*` to the new version automatically). The incremental bundle
+does not ship new sandbox image contents.
 Incremental bundles are for upgrades only -- fresh installs must use a full
 bundle.
 
@@ -259,6 +294,47 @@ Fix by re-loading the images tar (then `./deploy-intranet.sh restart` to let
 and setting `sandbox.image` to it, or by switching `sandbox.use` to
 `deerflow.sandbox.local:LocalSandboxProvider` (no container isolation).
 
+### Sandbox runtime dependencies missing / data-report failure
+
+Symptoms after uploading an xlsx/csv: the data-report script raises
+`ModuleNotFoundError: No module named 'pandas'` / `'numpy'` / `'openpyxl'`, or
+analysis results degrade (date/dimension columns land in `unclassified` and
+growth_rate/spike/trend/cross_dimension analyses disappear, typically from
+pandas 3.x).
+
+Check the image, the running sandbox container, and the host interpreter
+(expected output `2.3.3 2.4.4 3.1.5`):
+```bash
+docker run --rm --entrypoint python ideer-sandbox:<version> -c "import pandas, numpy, openpyxl; print(pandas.__version__, numpy.__version__, openpyxl.__version__)"
+docker ps --filter name=sandbox
+docker exec <sandbox-container> python -c "import pandas, numpy, openpyxl; print(pandas.__version__, numpy.__version__, openpyxl.__version__)"
+# Host/local-sandbox path only:
+python3 -c "import pandas, numpy, openpyxl; print(pandas.__version__, numpy.__version__, openpyxl.__version__)"
+grep -n -A3 '^sandbox:' runtime/config.yaml
+grep '^IDEER_SANDBOX_IMAGE=' env.intranet
+```
+If the image/container reports `ModuleNotFoundError`, it is an old image
+retagged by an incremental bundle (or the wrong tag): load the full bundle
+(`docker load -i ideer-images-<version>.tar`) and run
+`./deploy-intranet.sh prepare` (or `restart`) so `sandbox.image` and
+`IDEER_SANDBOX_IMAGE` point to the new custom image. On the host/local path,
+rerun `prepare` with the pinned wheels (host Python must be >=3.11); an
+existing pandas 3.x is downgraded by the exact pins. On PEP 668
+externally-managed host Pythons, `pip install` fails with a warning only (the
+script does not add `--break-system-packages`); the default AIO path is
+unaffected.
+
+### Rollback the sandbox image
+
+Reload the previous full bundle (`docker load -i ideer-images-<old-version>.tar`)
+and restart with the old deploy script: `./deploy-intranet.sh --version <old-version> restart`.
+The previous `ideer-sandbox:<old-version>` tag is kept locally because
+`prune-old` never removes `ideer-sandbox:*` tags. Manually changing
+`sandbox.image` to an old `ideer-sandbox:<old>` tag is switched back to the
+current tag by a later `prepare`/`restart` using the new deploy script; to pin
+an old image, use the old bundle/script or a non-`ideer-sandbox` local custom
+image name.
+
 ### Full reset
 
 To completely start over:
@@ -288,10 +364,11 @@ The intranet deployment runs five containers:
   (internal)
 - **sandbox** (on demand) -- AIO sandbox containers started by the gateway and
   workflow-worker through the host Docker socket, using the bundled
-  `ideer-sandbox:<version>` image. The socket is NOT mounted by default: when
-  the runtime config selects the AIO sandbox provider (the
-  `config.intranet.yaml` default), `deploy-intranet.sh` appends the opt-in
-  `docker-compose.dood.yaml` overlay to its compose invocations; other sandbox
-  providers never receive it.
+  `ideer-sandbox:<version>` image (built from `docker/sandbox/Dockerfile` with
+  the pinned Python runtime dependencies such as pandas/numpy/openpyxl baked
+  in). The socket is NOT mounted by default: when the runtime config selects
+  the AIO sandbox provider (the `config.intranet.yaml` default),
+  `deploy-intranet.sh` appends the opt-in `docker-compose.dood.yaml` overlay to
+  its compose invocations; other sandbox providers never receive it.
 
 All containers communicate over an internal Docker bridge network (`ideer`).

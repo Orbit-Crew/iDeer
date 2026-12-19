@@ -177,6 +177,8 @@ if len(args) >= 3 and args[0] == "-m" and args[1] == "pip":
             with open(target, "w", encoding="utf-8") as handle:
                 handle.write("placeholder wheel\\n")
         sys.exit(0)
+    if args[2:3] == ["install"]:
+        sys.exit(int(os.environ.get("FAKE_PIP_INSTALL_EXIT", "0")))
 os.execv(REAL, [REAL, *args])
 """,
     )
@@ -1837,3 +1839,273 @@ def test_package_incremental_bundle_reuses_wheels_when_recipe_matches(tmp_path: 
     assert manifest_data["wheel_recipe"] == EXPECTED_WHEEL_RECIPE
     docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
     assert not any("SANDBOX_BASE_IMAGE=" in line for line in docker_calls)
+
+
+# ── Deployment-side sandbox switch + host wheel pins (item 7 / T3-T2) ──
+
+AIO_SANDBOX_PROVIDER = "deerflow.community.aio_sandbox:AioSandboxProvider"
+EXPECTED_HOST_WHEEL_PINS = (
+    "duckdb==1.5.2",
+    "openpyxl==3.1.5",
+    "python-pptx==1.0.2",
+    "pillow==12.3.0",
+    "pandas==2.3.3",
+    "numpy==2.4.4",
+    "python-dateutil==2.9.0.post0",
+    "six==1.17.0",
+    "pytz==2026.6",
+    "tzdata==2026.2",
+)
+
+
+def _write_sandbox_runtime(
+    bundle_root: Path,
+    *,
+    sandbox_use: str = AIO_SANDBOX_PROVIDER,
+    sandbox_image: str = "ideer-sandbox:latest",
+    env_image: str | None = None,
+) -> None:
+    runtime_dir = bundle_root / "runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "config.yaml").write_text(
+        f"config_version: 10\nlog_level: info\nmodels: []\nsandbox:\n  use: {sandbox_use}\n  image: {sandbox_image}\n",
+        encoding="utf-8",
+    )
+    (runtime_dir / ".env").write_text("", encoding="utf-8")
+    (runtime_dir / "frontend.env").write_text("", encoding="utf-8")
+    (runtime_dir / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
+    (runtime_dir / "data").mkdir(exist_ok=True)
+    (runtime_dir / "data" / "SOUL.md").write_text("existing soul\n", encoding="utf-8")
+    if env_image is not None:
+        (bundle_root / "env.intranet").write_text(f"IDEER_SANDBOX_IMAGE={env_image}\n", encoding="utf-8")
+
+
+def _write_bundle_wheels(bundle_root: Path) -> Path:
+    wheels = bundle_root / "wheels"
+    wheels.mkdir()
+    (wheels / "placeholder-py3-none-any.whl").write_text("wheel\n", encoding="utf-8")
+    return wheels
+
+
+def _sandbox_env(tmp_path: Path, inspectable: list[str]) -> dict[str, str]:
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_DOCKER_INSPECTABLE"] = "\n".join(inspectable)
+    return env
+
+
+def _env_without_python3(tmp_path: Path) -> dict[str, str]:
+    """PATH containing the fake docker and host tools, but no python3."""
+    bin_dir = _fake_docker_bin(tmp_path)
+    for base in (Path("/usr/bin"), Path("/bin"), Path("/usr/local/bin")):
+        if not base.is_dir():
+            continue
+        for entry in base.iterdir():
+            name = entry.name
+            if name.startswith("python") or name.startswith("pip"):
+                continue
+            target = bin_dir / name
+            if target.exists() or target.is_symlink():
+                continue
+            try:
+                target.symlink_to(entry)
+            except OSError:
+                continue
+    env = os.environ.copy()
+    env["PATH"] = str(bin_dir)
+    env["HOME"] = str(tmp_path / "home")
+    (tmp_path / "home").mkdir()
+    return env
+
+
+def test_prepare_switches_template_sandbox_image_to_bundled_tag(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_runtime(bundle_root, sandbox_image="ideer-sandbox:latest")
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["image"] == "ideer-sandbox:test"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_IMAGE=ideer-sandbox:test" in env_text
+
+
+def test_prepare_switches_existing_bundled_sandbox_tag_on_upgrade(tmp_path: Path):
+    """Regression gate: an existing deployment whose config points at
+    ideer-sandbox:<old> must switch to the new bundle tag even when the old
+    tag is still present locally, and env.intranet's IDEER_SANDBOX_IMAGE must
+    be updated in place (idempotent, no duplicate lines)."""
+    bundle_root = _make_bundle(tmp_path, version="v2")
+    _write_sandbox_runtime(
+        bundle_root,
+        sandbox_image="ideer-sandbox:v1",
+        env_image="ideer-sandbox:v1",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:v1", "ideer-sandbox:v2"])
+
+    first = _run_deploy(bundle_root, "prepare", env=env, version="v2")
+
+    assert first.returncode == 0, first.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["image"] == "ideer-sandbox:v2"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_IMAGE=ideer-sandbox:v2" in env_text
+    assert "IDEER_SANDBOX_IMAGE=ideer-sandbox:v1" not in env_text
+    assert env_text.count("IDEER_SANDBOX_IMAGE=") == 1
+
+    second = _run_deploy(bundle_root, "prepare", env=env, version="v2")
+
+    assert second.returncode == 0, second.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["image"] == "ideer-sandbox:v2"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert env_text.count("IDEER_SANDBOX_IMAGE=") == 1
+    assert "IDEER_SANDBOX_IMAGE=ideer-sandbox:v2" in env_text
+
+
+def test_prepare_preserves_custom_local_sandbox_image(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    custom = "harbor.internal.com/team/sandbox:custom"
+    _write_sandbox_runtime(bundle_root, sandbox_image=custom)
+    env = _sandbox_env(tmp_path, [custom, "ideer-sandbox:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["image"] == custom
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_IMAGE=" not in env_text
+
+
+def test_prepare_switches_missing_placeholder_sandbox_image(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_runtime(bundle_root, sandbox_image="cr.volces.com/team/sandbox:placeholder")
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["image"] == "ideer-sandbox:test"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_IMAGE=ideer-sandbox:test" in env_text
+
+
+def test_prepare_leaves_non_aio_sandbox_provider_untouched(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_runtime(
+        bundle_root,
+        sandbox_use="deerflow.sandbox.local:LocalSandboxProvider",
+        sandbox_image="ideer-sandbox:v1",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:v1", "ideer-sandbox:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["use"] == "deerflow.sandbox.local:LocalSandboxProvider"
+    assert cfg["sandbox"]["image"] == "ideer-sandbox:v1"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_IMAGE=" not in env_text
+
+
+def test_prepare_dry_run_does_not_rewrite_sandbox_config_or_env(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path, version="v2")
+    _write_sandbox_runtime(
+        bundle_root,
+        sandbox_image="ideer-sandbox:v1",
+        env_image="ideer-sandbox:v1",
+    )
+    config_path = bundle_root / "runtime" / "config.yaml"
+    env_path = bundle_root / "env.intranet"
+    config_before = config_path.read_text(encoding="utf-8")
+    env_before = env_path.read_text(encoding="utf-8")
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:v1", "ideer-sandbox:v2"])
+
+    proc = _run_deploy(bundle_root, "--dry-run", "prepare", env=env, version="v2")
+
+    assert proc.returncode == 0, proc.stderr
+    assert "[dry-run]" in proc.stdout
+    assert config_path.read_text(encoding="utf-8") == config_before
+    assert env_path.read_text(encoding="utf-8") == env_before
+
+
+def test_prepare_installs_pinned_skill_wheels_for_host_python(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    wheels = _write_bundle_wheels(bundle_root)
+    env = _env_with_fake_docker(tmp_path)
+    pip_log = tmp_path / "pip-install.log"
+    env["FAKE_PIP_LOG"] = str(pip_log)
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "installing skill runtime dependencies from offline wheels" in proc.stdout
+    assert pip_log.is_file(), proc.stdout
+    install_lines = [line for line in pip_log.read_text(encoding="utf-8").splitlines() if " pip install " in line]
+    assert len(install_lines) == 1, pip_log.read_text(encoding="utf-8")
+    tokens = install_lines[0].split()
+    assert tokens[:6] == ["-m", "pip", "install", "--no-index", "--find-links", str(wheels)]
+    assert tuple(tokens[6:]) == EXPECTED_HOST_WHEEL_PINS
+    assert set(EXPECTED_HOST_WHEEL_PINS) == set(PINNED_RUNTIME_DEPS)
+    assert "--break-system-packages" not in tokens
+
+
+def test_prepare_skips_wheel_install_when_bundle_has_no_wheels(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    env = _env_with_fake_docker(tmp_path)
+    pip_log = tmp_path / "pip-install.log"
+    env["FAKE_PIP_LOG"] = str(pip_log)
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "no wheels/ in bundle; skipping skill runtime dependency install" in proc.stdout
+    assert not pip_log.exists()
+
+
+def test_prepare_warns_without_python3_for_wheel_install(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    _write_bundle_wheels(bundle_root)
+    secrets_dir = bundle_root / "runtime" / "data"
+    secrets_dir.mkdir(parents=True)
+    (secrets_dir / ".better-auth-secret").write_text("secret\n", encoding="utf-8")
+    (secrets_dir / ".internal-auth-token").write_text("token\n", encoding="utf-8")
+    env = _env_without_python3(tmp_path)
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "python3 not found; cannot install skill runtime wheels" in proc.stderr
+
+
+def test_prepare_warns_when_skill_wheel_install_fails(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    _write_bundle_wheels(bundle_root)
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_PIP_LOG"] = str(tmp_path / "pip-install.log")
+    env["FAKE_PIP_INSTALL_EXIT"] = "1"
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "skill runtime wheel install failed" in proc.stderr
+    assert "data-analysis/ppt-generation/data-report" in proc.stderr
+
+
+def test_prepare_dry_run_does_not_install_skill_wheels(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_runtime(bundle_root, sandbox_image="ideer-sandbox:latest", env_image="ideer-sandbox:latest")
+    _write_bundle_wheels(bundle_root)
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test"])
+    pip_log = tmp_path / "pip-install.log"
+    env["FAKE_PIP_LOG"] = str(pip_log)
+
+    proc = _run_deploy(bundle_root, "--dry-run", "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "[dry-run] python3 -m pip install --no-index --find-links" in proc.stdout
+    assert not pip_log.exists()

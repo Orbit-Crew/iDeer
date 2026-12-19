@@ -438,12 +438,16 @@ patch_officecli_mount() {
 }
 
 # When the sandbox image is bundled with the bundle (ideer-sandbox:<version>)
-# and the seeded runtime config still references a placeholder or default
-# sandbox image (an external registry placeholder, the public default, or a
-# version-less ideer-sandbox:latest template value) that is NOT present
-# locally, rewrite sandbox.image to the bundled tag so the AIO sandbox can
-# start offline. Idempotent: a user-customized image name that is already
-# present locally is left untouched.
+# and the seeded runtime config still references a placeholder or an older
+# bundled tag, rewrite sandbox.image to the bundled tag so the AIO sandbox can
+# start offline with the current bundle's image.
+#  - An older bundled tag (ideer-sandbox:<old>) is always switched to the
+#    current ideer-sandbox:<version> when the current tag exists locally,
+#    even if the old tag is still present after an upgrade; env.intranet's
+#    IDEER_SANDBOX_IMAGE is updated in place (idempotent).
+#  - An external registry placeholder (harbor.internal.com / cr.volces.com)
+#    is switched only when it is NOT present locally, so a user-supplied
+#    custom sandbox image that is already loaded is left untouched.
 patch_sandbox_image() {
     local config="$RUNTIME_DIR/config.yaml"
     local image="ideer-sandbox:$VERSION"
@@ -459,7 +463,16 @@ patch_sandbox_image() {
     [ -n "$current" ] || return 0
     [ "$current" = "$image" ] && return 0
 
-    if echo "$current" | grep -qE 'harbor\.internal\.com|cr\.volces\.com|^ideer-sandbox:'; then
+    if echo "$current" | grep -qE '^ideer-sandbox:'; then
+        # Stock upgrades keep the old tag locally; switch anyway so the new
+        # bundle's baked-in runtime dependencies are actually used.
+        log "patching sandbox image: $current -> $image"
+        run_cmd sed -i "s|image: ${current}|image: ${image}|" "$config"
+        set_env_value "IDEER_SANDBOX_IMAGE" "$image"
+        return 0
+    fi
+
+    if echo "$current" | grep -qE 'harbor\.internal\.com|cr\.volces\.com'; then
         if docker image inspect "$current" >/dev/null 2>&1; then
             return 0
         fi
@@ -1254,9 +1267,15 @@ EOF
 }
 
 # Install offline Python wheels for skill runtime dependencies (data-analysis,
-# ppt-generation) into the interpreter used by local-sandbox skill scripts.
-# Missing wheels/ or pip is non-fatal: the affected skills fail with a clear
-# message instead of attempting network installs.
+# ppt-generation, data-report) into the host python used by
+# LocalSandboxProvider / host-executed skill scripts. The default AIO sandbox
+# path runs skill scripts inside ideer-sandbox:<version>, whose pinned Python
+# dependencies are baked into the custom image at build time and do not use
+# these host packages. Exact pins match SKILL_WHEEL_PINS in
+# package-intranet-offline.sh so a host that already has pandas 3.x is
+# downgraded (pandas 3.x regresses data-report analysis). Missing wheels/ or
+# pip is non-fatal: the affected skills fail with a clear message instead of
+# attempting network installs.
 install_skill_wheels() {
     local wheels_dir="$BUNDLE_ROOT/wheels"
     [ -d "$wheels_dir" ] || {
@@ -1269,9 +1288,11 @@ install_skill_wheels() {
     fi
     log "installing skill runtime dependencies from offline wheels..."
     if ! run_cmd python3 -m pip install --no-index --find-links "$wheels_dir" \
-        duckdb openpyxl python-pptx pillow; then
-        warn "skill runtime wheel install failed; data-analysis/ppt-generation may be unavailable"
-        warn "verify bundled wheels match this machine's architecture and python3 version"
+        duckdb==1.5.2 openpyxl==3.1.5 python-pptx==1.0.2 pillow==12.3.0 \
+        pandas==2.3.3 numpy==2.4.4 python-dateutil==2.9.0.post0 six==1.17.0 \
+        pytz==2026.6 tzdata==2026.2; then
+        warn "skill runtime wheel install failed; data-analysis/ppt-generation/data-report may be unavailable on the host local path"
+        warn "verify bundled wheels match this machine's architecture and python3 version (>=3.11 for numpy==2.4.4)"
     fi
 }
 
