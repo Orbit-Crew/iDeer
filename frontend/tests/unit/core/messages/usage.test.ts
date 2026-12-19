@@ -5,9 +5,13 @@ import {
   accumulateUsage,
   addUsage,
   formatTokenCount,
+  formatTokensPerSecond,
+  getLlmResponseTiming,
+  getMessagesTokensPerSecond,
   getUsageMetadata,
   hasNonZeroUsage,
   selectHeaderTokenUsage,
+  tokensPerSecond,
   type TokenUsage,
 } from "@/core/messages/usage";
 import {
@@ -354,4 +358,113 @@ test("selectHeaderTokenUsage returns backend usage when pendingMessages is empty
       pendingMessages: [],
     }),
   ).toEqual(backend);
+});
+
+// ---------------------------------------------------------------------------
+// llm_response_timing – parsing, speed and aggregation
+// ---------------------------------------------------------------------------
+
+test("getLlmResponseTiming reads validated timing metadata from an AI message", () => {
+  const message = {
+    id: "ai-1",
+    type: "ai",
+    content: "Answer",
+    additional_kwargs: {
+      llm_response_timing: {
+        version: 1,
+        duration_ms: 2000,
+        output_tokens: 85,
+      },
+    },
+  } as Message;
+
+  expect(getLlmResponseTiming(message)).toEqual({
+    durationMs: 2000,
+    outputTokens: 85,
+  });
+});
+
+test("getLlmResponseTiming rejects unsupported or missing timing versions", () => {
+  const unsupported = {
+    type: "ai",
+    content: "Answer",
+    additional_kwargs: {
+      llm_response_timing: { version: 2, duration_ms: 2000, output_tokens: 85 },
+    },
+  } as Message;
+  const unversioned = {
+    type: "ai",
+    content: "Answer",
+    additional_kwargs: {
+      llm_response_timing: { duration_ms: 2000, output_tokens: 85 },
+    },
+  } as Message;
+
+  expect(getLlmResponseTiming(unsupported)).toBeNull();
+  expect(getLlmResponseTiming(unversioned)).toBeNull();
+});
+
+test("getLlmResponseTiming rejects malformed or non-AI timing metadata", () => {
+  const malformed = {
+    type: "ai",
+    content: "Answer",
+    additional_kwargs: {
+      llm_response_timing: { duration_ms: 0, output_tokens: "85" },
+    },
+  } as Message;
+  const human = {
+    type: "human",
+    content: "Question",
+    additional_kwargs: {
+      llm_response_timing: { duration_ms: 2000, output_tokens: 85 },
+    },
+  } as Message;
+
+  expect(getLlmResponseTiming(malformed)).toBeNull();
+  expect(getLlmResponseTiming(human)).toBeNull();
+  expect(
+    getLlmResponseTiming({ type: "ai", content: "No timing" } as Message),
+  ).toBeNull();
+});
+
+test("computes and formats per-call output speed", () => {
+  expect(tokensPerSecond({ durationMs: 2000, outputTokens: 85 })).toBeCloseTo(
+    42.5,
+  );
+  expect(tokensPerSecond({ durationMs: 0, outputTokens: 85 })).toBeNull();
+  expect(formatTokensPerSecond(42.5)).toBe("42.5 tok/s");
+  expect(formatTokensPerSecond(null)).toBeNull();
+});
+
+test("aggregates turn speed by output tokens over summed duration", () => {
+  const fast = {
+    id: "ai-1",
+    type: "ai",
+    content: "fast",
+    usage_metadata: {
+      input_tokens: 1,
+      output_tokens: 99999,
+      total_tokens: 100000,
+    },
+    additional_kwargs: {
+      llm_response_timing: { version: 1, duration_ms: 1000, output_tokens: 10 },
+    },
+  } as Message;
+  const slow = {
+    id: "ai-2",
+    type: "ai",
+    content: "slow",
+    additional_kwargs: {
+      llm_response_timing: { version: 1, duration_ms: 3000, output_tokens: 90 },
+    },
+  } as Message;
+  const untimed = { id: "ai-3", type: "ai", content: "legacy" } as Message;
+
+  // Pooled rate: (10 + 90) / (1 + 3)s = 25 tok/s, not the arithmetic mean of
+  // per-message rates (20 tok/s), and the merged usage_metadata is ignored.
+  expect(getMessagesTokensPerSecond([fast, slow, fast, untimed])).toBeCloseTo(
+    25,
+  );
+  expect(getMessagesTokensPerSecond([untimed])).toBeNull();
+  expect(getMessagesTokensPerSecond([])).toBeNull();
 });

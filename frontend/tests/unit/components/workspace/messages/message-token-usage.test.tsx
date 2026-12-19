@@ -3,34 +3,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({
-    t: {
-      tokenUsage: {
-        label: "Tokens",
-        input: "Input",
-        output: "Output",
-        total: "Total",
-        unavailable: "Unavailable",
-        unavailableShort: "N/A",
-        sharedAttribution: "Shared",
-      },
-    },
-  }),
-}));
-
-vi.mock("@/core/messages/usage", () => ({
-  accumulateUsage: (messages: Array<{ type: string }>) => {
-    const aiMessages = messages.filter((m) => m.type === "ai");
-    if (aiMessages.length === 0) return null;
-    return {
-      inputTokens: 100,
-      outputTokens: 50,
-      totalTokens: 150,
-    };
-  },
-  formatTokenCount: (count: number) => count.toLocaleString(),
-}));
+vi.mock("@/core/i18n/hooks", async () => {
+  const { createI18nMock } = await import("../../../helpers/i18n");
+  return createI18nMock();
+});
 
 vi.mock("@/components/ui/badge", () => ({
   Badge: ({
@@ -89,7 +65,20 @@ describe("MessageTokenUsageList", () => {
     render(
       <MessageTokenUsageList
         enabled={true}
-        messages={[{ type: "ai", content: "response" } as never]}
+        messages={
+          [
+            {
+              id: "ai-1",
+              type: "ai",
+              content: "response",
+              usage_metadata: {
+                input_tokens: 100,
+                output_tokens: 50,
+                total_tokens: 150,
+              },
+            },
+          ] as never
+        }
       />,
     );
     expect(screen.getByText("Tokens")).toBeInTheDocument();
@@ -103,7 +92,20 @@ describe("MessageTokenUsageList", () => {
       <MessageTokenUsageList
         enabled={true}
         className="my-class"
-        messages={[{ type: "ai", content: "response" } as never]}
+        messages={
+          [
+            {
+              id: "ai-1",
+              type: "ai",
+              content: "response",
+              usage_metadata: {
+                input_tokens: 100,
+                output_tokens: 50,
+                total_tokens: 150,
+              },
+            },
+          ] as never
+        }
       />,
     );
     const wrapper = container.firstElementChild;
@@ -174,7 +176,7 @@ describe("MessageTokenUsageDebugList", () => {
       />,
     );
     expect(screen.getByText("Tool Call")).toBeInTheDocument();
-    const naElements = screen.getAllByText("N/A");
+    const naElements = screen.getAllByText("No usage returned");
     expect(naElements.length).toBeGreaterThan(0);
   });
 
@@ -198,7 +200,9 @@ describe("MessageTokenUsageDebugList", () => {
         ]}
       />,
     );
-    expect(screen.getByText("Shared")).toBeInTheDocument();
+    expect(
+      screen.getByText("Shared across multiple actions in this step"),
+    ).toBeInTheDocument();
   });
 
   test("renders multiple steps", () => {
@@ -256,5 +260,117 @@ describe("MessageTokenUsageDebugList", () => {
     );
     const wrapper = container.firstElementChild;
     expect(wrapper?.getAttribute("class")).toContain("debug-class");
+  });
+});
+
+describe("Token usage output speed", () => {
+  test("renders per-turn output speed from model timing metadata", () => {
+    render(
+      <MessageTokenUsageList
+        enabled={true}
+        messages={
+          [
+            {
+              id: "ai-1",
+              type: "ai",
+              content: "response",
+              additional_kwargs: {
+                llm_response_timing: {
+                  version: 1,
+                  duration_ms: 2000,
+                  output_tokens: 85,
+                },
+              },
+              usage_metadata: {
+                input_tokens: 100,
+                output_tokens: 85,
+                total_tokens: 185,
+              },
+            },
+          ] as never
+        }
+      />,
+    );
+    const speed = screen.getByText("Output speed: 42.5 tok/s");
+    expect(speed).toBeInTheDocument();
+    expect(speed).toHaveAttribute(
+      "title",
+      "Average model output speed for this call, including time to first token.",
+    );
+  });
+
+  test("omits per-turn output speed when timing metadata is absent", () => {
+    render(
+      <MessageTokenUsageList
+        enabled={true}
+        messages={
+          [
+            {
+              id: "ai-1",
+              type: "ai",
+              content: "response",
+              usage_metadata: {
+                input_tokens: 100,
+                output_tokens: 85,
+                total_tokens: 185,
+              },
+            },
+          ] as never
+        }
+      />,
+    );
+    expect(screen.queryByText(/Output speed/)).not.toBeInTheDocument();
+  });
+
+  test("renders debug step output speed when timing is present", () => {
+    render(
+      <MessageTokenUsageDebugList
+        enabled={true}
+        steps={[
+          {
+            id: "step-1",
+            messageId: "msg-1",
+            label: "Final answer",
+            usage: {
+              inputTokens: 100,
+              outputTokens: 85,
+              totalTokens: 185,
+            },
+            secondaryLabels: [],
+            sharedAttribution: false,
+            tokensPerSecond: 42.5,
+          },
+        ]}
+      />,
+    );
+    const speed = screen.getByText("Output speed: 42.5 tok/s");
+    expect(speed).toBeInTheDocument();
+    expect(speed).toHaveAttribute(
+      "title",
+      "Average model output speed for this call, including time to first token.",
+    );
+  });
+
+  test("omits debug step output speed when the step has no timing", () => {
+    render(
+      <MessageTokenUsageDebugList
+        enabled={true}
+        steps={[
+          {
+            id: "step-1",
+            messageId: "msg-1",
+            label: "Final answer",
+            usage: {
+              inputTokens: 100,
+              outputTokens: 85,
+              totalTokens: 185,
+            },
+            secondaryLabels: [],
+            sharedAttribution: false,
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByText(/Output speed/)).not.toBeInTheDocument();
   });
 });

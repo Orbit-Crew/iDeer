@@ -6,6 +6,88 @@ export interface TokenUsage {
   totalTokens: number;
 }
 
+export interface LlmResponseTiming {
+  durationMs: number;
+  outputTokens: number;
+}
+
+/**
+ * Read the per-call timing stamped by `TokenUsageMiddleware` on an AI message.
+ */
+export function getLlmResponseTiming(
+  message: Message,
+): LlmResponseTiming | null {
+  if (message.type !== "ai") {
+    return null;
+  }
+  const raw = message.additional_kwargs?.llm_response_timing;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const record = raw as Record<string, unknown>;
+  if (record.version !== 1) {
+    return null;
+  }
+  const durationMs = positiveNumber(record.duration_ms);
+  const outputTokens = positiveNumber(record.output_tokens);
+  if (durationMs === undefined || outputTokens === undefined) {
+    return null;
+  }
+  return { durationMs, outputTokens };
+}
+
+export function tokensPerSecond(
+  timing: LlmResponseTiming | null | undefined,
+): number | null {
+  if (!timing || timing.durationMs <= 0 || timing.outputTokens <= 0) {
+    return null;
+  }
+  return timing.outputTokens / (timing.durationMs / 1000);
+}
+
+export function formatTokensPerSecond(
+  rate: number | null | undefined,
+): string | null {
+  if (
+    rate === null ||
+    rate === undefined ||
+    !Number.isFinite(rate) ||
+    rate <= 0
+  ) {
+    return null;
+  }
+  return `${rate.toFixed(1)} tok/s`;
+}
+
+/**
+ * Pool total output tokens over total model duration across AI messages.
+ * Each message id contributes at most once, mirroring `accumulateUsage`.
+ */
+export function getMessagesTokensPerSecond(messages: Message[]): number | null {
+  let outputTokens = 0;
+  let durationMs = 0;
+  let hasTiming = false;
+  const countedMessageIds = new Set<string>();
+
+  for (const message of messages) {
+    const timing = getLlmResponseTiming(message);
+    if (!timing) {
+      continue;
+    }
+    if (message.id) {
+      if (countedMessageIds.has(message.id)) {
+        continue;
+      }
+      countedMessageIds.add(message.id);
+    }
+    hasTiming = true;
+    outputTokens += timing.outputTokens;
+    durationMs += timing.durationMs;
+  }
+
+  return hasTiming ? tokensPerSecond({ durationMs, outputTokens }) : null;
+}
+
 /**
  * Extract usage_metadata from an AI message if present.
  * The field is added by the backend (PR #1218) but not typed in the SDK.
@@ -107,6 +189,12 @@ export function normalizeTokenUsage(value: unknown): TokenUsage | undefined {
 
 function nonNegativeNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
     ? value
     : undefined;
 }

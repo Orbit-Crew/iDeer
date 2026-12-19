@@ -830,6 +830,8 @@ export const zhCN: Translations = {
     input: "输入",
     output: "输出",
     total: "总计",
+    outputSpeed: "输出速度",
+    outputSpeedDescription: "本次模型调用的平均输出速度，包含首字等待时间。",
     view: "显示方式",
     unavailable: "暂无用量数据，模型成功回复后才会显示。",
     unavailableShort: "未返回用量",

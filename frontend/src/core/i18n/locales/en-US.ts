@@ -879,6 +879,9 @@ export const enUS = {
     input: "Input",
     output: "Output",
     total: "Total",
+    outputSpeed: "Output speed",
+    outputSpeedDescription:
+      "Average model output speed for this call, including time to first token.",
     view: "Display",
     unavailable:
       "No usage data yet. Usage appears only after a successful model response.",

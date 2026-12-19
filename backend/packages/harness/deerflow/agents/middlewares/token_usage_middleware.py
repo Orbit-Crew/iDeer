@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
+from time import monotonic
 from typing import Any, override
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.todo import Todo
+from langchain.agents.middleware.types import ExtendedModelResponse, ModelCallResult, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.runtime import Runtime
 
@@ -18,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 TOKEN_USAGE_ATTRIBUTION_KEY = "token_usage_attribution"
 SUBAGENT_TOKEN_USAGE_ATTRIBUTED_KEY = "subagent_token_usage_attributed"
+LLM_RESPONSE_TIMING_KEY = "llm_response_timing"
 
 
 def _string_arg(value: Any) -> str | None:
@@ -277,8 +281,79 @@ def _build_attribution(message: AIMessage, todos: list[Todo]) -> dict[str, Any]:
     }
 
 
+def _stamp_message_timing(message: AIMessage, duration_ms: int) -> AIMessage:
+    usage = message.usage_metadata or {}
+    output_tokens = usage.get("output_tokens") or 0
+    if not isinstance(output_tokens, (int, float)) or output_tokens <= 0:
+        return message
+
+    additional_kwargs = dict(message.additional_kwargs)
+    additional_kwargs[LLM_RESPONSE_TIMING_KEY] = {
+        "version": 1,
+        "duration_ms": duration_ms,
+        "output_tokens": int(output_tokens),
+    }
+    return message.model_copy(update={"additional_kwargs": additional_kwargs})
+
+
+def _stamp_model_response_timing(response: ModelResponse, duration_ms: int) -> ModelResponse:
+    updated_messages = []
+    changed = False
+    for message in response.result:
+        if isinstance(message, AIMessage):
+            stamped = _stamp_message_timing(message, duration_ms)
+            changed = changed or stamped is not message
+            updated_messages.append(stamped)
+        else:
+            updated_messages.append(message)
+
+    if not changed:
+        return response
+
+    return ModelResponse(result=updated_messages, structured_response=response.structured_response)
+
+
+def _stamp_response_timing(response: ModelCallResult, duration_ms: int) -> ModelCallResult:
+    if duration_ms <= 0:
+        return response
+    if isinstance(response, ModelResponse):
+        return _stamp_model_response_timing(response, duration_ms)
+    if isinstance(response, ExtendedModelResponse):
+        stamped = _stamp_model_response_timing(response.model_response, duration_ms)
+        if stamped is response.model_response:
+            return response
+        return ExtendedModelResponse(model_response=stamped, command=response.command)
+    if isinstance(response, AIMessage):
+        return _stamp_message_timing(response, duration_ms)
+    return response
+
+
 class TokenUsageMiddleware(AgentMiddleware):
     """Logs token usage from model responses and annotates the AI step."""
+
+    @override
+    def wrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], ModelResponse],
+    ) -> ModelCallResult:
+        """Measure the model call and stamp per-call response timing on returned AI messages."""
+        started_at = monotonic()
+        response = handler(request)
+        duration_ms = int((monotonic() - started_at) * 1000)
+        return _stamp_response_timing(response, duration_ms)
+
+    @override
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelCallResult:
+        """Async counterpart of `wrap_model_call` for the streaming agent path."""
+        started_at = monotonic()
+        response = await handler(request)
+        duration_ms = int((monotonic() - started_at) * 1000)
+        return _stamp_response_timing(response, duration_ms)
 
     def _apply(self, state: AgentState) -> dict | None:
         messages = state.get("messages", [])
