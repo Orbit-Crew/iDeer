@@ -11,9 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any
 
-import yaml
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool
 from langgraph.types import Command
@@ -44,6 +42,7 @@ def _update_canonical_agent(
 
     from app.agentplatform.rbac_models import UserModel
     from app.agentplatform.resource_models import Resource
+    from app.agentplatform.resource_runtime import PublishedResourceReader
     from app.agentplatform.resources.actors import actor_from_user
     from app.agentplatform.resources.publisher import ResourcePublisher, write_agent_draft_source
     from app.agentplatform.resources.service import ResourceService
@@ -63,9 +62,9 @@ def _update_canonical_agent(
             resource = await service.resolve_legacy_alias("agent", agent_name)
             published = await service.get_published_content(resource.id)
             storage = ResourceStorage(get_paths().base_dir)
-            version_root = storage.resources_root / published.storage_key
-            config: dict[str, Any] = yaml.safe_load((version_root / "config.yaml").read_text(encoding="utf-8")) or {}
-            current_soul = (version_root / "SOUL.md").read_text(encoding="utf-8")
+            source = PublishedResourceReader(storage).read_agent_source(resource.id, published.version, storage_key=published.storage_key)
+            config = source.config
+            current_soul = source.soul
 
             updated_fields: list[str] = []
             if description is not None and description != config.get("description"):

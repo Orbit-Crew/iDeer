@@ -16,6 +16,12 @@ from app.agentplatform.resource_models import (
     Resource,
     ResourceVersion,
 )
+from app.agentplatform.resource_runtime import (
+    AgentConfigSummary,
+    PublishedResourceReader,
+    ResourceSummary,
+    SummaryCache,
+)
 from app.agentplatform.resources.service import ResourceAction
 from app.agentplatform.resources.storage import ResourceStorage
 from app.gateway.routers import resources
@@ -72,7 +78,11 @@ def _write_skill_md(
     (source / "SKILL.md").write_text(f"---\n{frontmatter.rstrip()}\n---\n{body}", encoding="utf-8")
 
 
-def test_skill_description_prefers_description_zh(tmp_path: Path) -> None:
+def _published_reader(storage: ResourceStorage) -> PublishedResourceReader:
+    return PublishedResourceReader(storage, summaries=SummaryCache())
+
+
+def test_published_summary_prefers_description_zh(tmp_path: Path) -> None:
     storage = ResourceStorage(tmp_path / "runtime")
     _write_skill_md(
         storage,
@@ -80,17 +90,19 @@ def test_skill_description_prefers_description_zh(tmp_path: Path) -> None:
         "name: demo\ndescription: English description\ndescription_zh: 中文说明\n",
     )
 
-    assert resources._skill_description(_skill_resource("skill-zh"), storage) == "中文说明"
+    summary = _published_reader(storage).summarize(_skill_resource("skill-zh"))
+    assert summary.description == "中文说明"
+    assert summary.description_zh == "中文说明"
 
 
-def test_skill_localized_description_is_empty_when_description_zh_is_missing(tmp_path: Path) -> None:
+def test_published_localized_description_is_empty_when_description_zh_is_missing(tmp_path: Path) -> None:
     storage = ResourceStorage(tmp_path / "runtime")
     _write_skill_md(storage, "skill-en", "name: demo\ndescription: English description\n")
 
-    assert resources._skill_description_zh(_skill_resource("skill-en"), storage) is None
+    assert _published_reader(storage).summarize(_skill_resource("skill-en")).description_zh is None
 
 
-def test_skill_description_falls_back_to_english(tmp_path: Path) -> None:
+def test_published_summary_falls_back_to_english(tmp_path: Path) -> None:
     storage = ResourceStorage(tmp_path / "runtime")
     _write_skill_md(
         storage,
@@ -98,10 +110,10 @@ def test_skill_description_falls_back_to_english(tmp_path: Path) -> None:
         "name: demo\ndescription: English description\n",
     )
 
-    assert resources._skill_description(_skill_resource("skill-en"), storage) == "English description"
+    assert _published_reader(storage).summarize(_skill_resource("skill-en")).description == "English description"
 
 
-def test_skill_description_falls_back_to_skill_body(tmp_path: Path) -> None:
+def test_published_summary_falls_back_to_skill_body(tmp_path: Path) -> None:
     storage = ResourceStorage(tmp_path / "runtime")
     _write_skill_md(
         storage,
@@ -110,20 +122,20 @@ def test_skill_description_falls_back_to_skill_body(tmp_path: Path) -> None:
         "# Demo\n\nSummarize documents into concise findings.\n",
     )
 
-    assert resources._skill_description(_skill_resource("skill-body"), storage) == "Summarize documents into concise findings."
+    assert _published_reader(storage).summarize(_skill_resource("skill-body")).description == "Summarize documents into concise findings."
 
 
-def test_skill_description_is_none_for_missing_or_invalid_content(tmp_path: Path) -> None:
+def test_published_summary_degrades_for_missing_or_invalid_content(tmp_path: Path) -> None:
     storage = ResourceStorage(tmp_path / "runtime")
-    assert resources._skill_description(_skill_resource("skill-missing"), storage) is None
+    assert _published_reader(storage).summarize(_skill_resource("skill-missing")) == ResourceSummary()
     _write_skill_md(storage, "skill-bad", "not: yaml: [")
-    assert resources._skill_description(_skill_resource("skill-bad"), storage) is None
+    assert _published_reader(storage).summarize(_skill_resource("skill-bad")) == ResourceSummary()
     workflow = _skill_resource("skill-other")
     workflow.type = "workflow"
-    assert resources._skill_description(workflow, storage) is None
+    assert _published_reader(storage).summarize(workflow) == ResourceSummary()
 
 
-def test_agent_description_uses_config_then_soul(tmp_path: Path) -> None:
+def test_published_agent_summary_uses_config_then_soul(tmp_path: Path) -> None:
     storage = ResourceStorage(tmp_path / "runtime")
     agent = _skill_resource("expert")
     agent.type = "agent"
@@ -131,7 +143,72 @@ def test_agent_description_uses_config_then_soul(tmp_path: Path) -> None:
     source.mkdir(parents=True)
     (source / "config.yaml").write_text("description: Config summary\n", encoding="utf-8")
     (source / "SOUL.md").write_text("Soul summary\n", encoding="utf-8")
-    assert resources._skill_description(agent, storage) == "Config summary"
+    summary = _published_reader(storage).summarize(agent)
+    assert summary.description == "Config summary"
+    assert summary.agent == AgentConfigSummary()
+
+
+@pytest.mark.asyncio
+async def test_get_resource_returns_published_summary_description(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'detail-summary.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    base_dir = tmp_path / "runtime"
+    storage = ResourceStorage(base_dir)
+    source = storage.resources_root / "skills/skill-detail/versions/1"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: English description\ndescription_zh: 中文说明\n---\n",
+        encoding="utf-8",
+    )
+
+    async with factory() as session:
+        session.add(
+            UserModel(
+                id="owner",
+                username="owner@test.com",
+                role=UserRole.USER,
+                disabled=False,
+            )
+        )
+        session.add(
+            Resource(
+                id="skill-detail",
+                type="skill",
+                slug="demo",
+                display_name="Demo",
+                owner_id="owner",
+                visibility="private",
+                lifecycle_status="active",
+                latest_version=1,
+                draft_revision=0,
+                storage_kind="filesystem",
+                storage_key="skills/skill-detail",
+                system_owned=False,
+                authz_revision=1,
+            )
+        )
+        await session.commit()
+
+    monkeypatch.setattr(resources, "_factory", lambda: factory)
+    monkeypatch.setattr(resources, "get_paths", lambda: SimpleNamespace(base_dir=base_dir))
+
+    payload = await resources.get_resource(
+        "skill-detail",
+        current_user=UserModel(
+            id="owner",
+            username="owner@test.com",
+            role=UserRole.USER,
+            disabled=False,
+        ),
+    )
+
+    assert payload["description"] == "中文说明"
+    await engine.dispose()
 
 
 @pytest.mark.asyncio

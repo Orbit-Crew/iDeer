@@ -6,6 +6,15 @@ implementation submodules directly.
 """
 
 from app.agentplatform.resources.bundled import seed_bundled_resources
+from app.agentplatform.resources.published_reader import (
+    AgentConfigSummary,
+    PublishedAgentSource,
+    PublishedResourceReader,
+    PublishedSkillDefinition,
+    ResourceSummary,
+    SummaryCache,
+    default_summary_cache,
+)
 from app.agentplatform.resources.publisher import ResourcePublisher, write_agent_draft_source
 from app.agentplatform.resources.reconciliation import reconcile_catalog_storage
 from app.agentplatform.resources.retention import build_retention_report
@@ -13,13 +22,20 @@ from app.agentplatform.resources.runtime import CanonicalResourceLoader, Resourc
 from app.agentplatform.resources.storage import ResourceStorage, StorageConflict, StorageValidationError
 
 __all__ = [
+    "AgentConfigSummary",
     "CanonicalResourceLoader",
+    "PublishedAgentSource",
+    "PublishedResourceReader",
+    "PublishedSkillDefinition",
     "ResourcePublisher",
     "ResourceRuntimeError",
     "ResourceStorage",
+    "ResourceSummary",
     "StorageConflict",
     "StorageValidationError",
+    "SummaryCache",
     "build_retention_report",
+    "default_summary_cache",
     "load_validated_agent_definition",
     "reconcile_catalog_storage",
     "seed_bundled_resources",

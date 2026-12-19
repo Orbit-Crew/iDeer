@@ -18,11 +18,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path, PurePosixPath
 
-import yaml
-
+from app.agentplatform.resources.skill_parser import split_frontmatter
 from app.agentplatform.resources.skill_types import SKILL_MD_FILE
 
 EXECUTION_ENVIRONMENT_KEY = "execution-environment"
@@ -113,14 +111,7 @@ def _frontmatter(skill_md: Path) -> dict:
         content = skill_md.read_text(encoding="utf-8")
     except (UnicodeError, OSError) as exc:
         raise _refuse("Skill declaration unreadable") from exc
-    match = re.match(r"\A---\s*\n(.*?)\n---", content, re.DOTALL)
-    if match is None:
-        return {}
-    try:
-        parsed = yaml.safe_load(match.group(1))
-    except yaml.YAMLError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
+    return split_frontmatter(content).mapping or {}
 
 
 def declaration_from_directory(skill_dir: Path) -> dict | None:

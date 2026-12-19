@@ -7,22 +7,15 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agentplatform.rbac_models import ResourceVisibility
 from app.agentplatform.resource_models import Resource, ResourceDependency, ResourceVersion, RunResourceSnapshot
-from app.agentplatform.resources.skill_parser import parse_skill_file
-from app.agentplatform.resources.skill_types import Skill, SkillCategory
+from app.agentplatform.resources.published_reader import PublishedResourceReader, ResourceRuntimeError, load_validated_agent_definition
+from app.agentplatform.resources.skill_types import Skill
 from app.agentplatform.resources.storage import ResourceStorage, StorageValidationError
 from deerflow.config.agents_config import AgentConfig
-
-_CREDENTIAL_KEYS = {"api_key", "credential", "credentials", "password", "secret", "token"}
-
-
-class ResourceRuntimeError(RuntimeError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -88,43 +81,16 @@ def _translate_requested_skills_to_names(
     config.skills = [names_by_resource_id.get(entry, entry) for entry in config.skills]
 
 
-def _contains_credentials(value: object) -> bool:
-    if isinstance(value, dict):
-        for key, child in value.items():
-            normalized = str(key).lower().replace("-", "_")
-            if normalized in _CREDENTIAL_KEYS or _contains_credentials(child):
-                return True
-    elif isinstance(value, list):
-        return any(_contains_credentials(child) for child in value)
-    return False
-
-
 def _json_hash(content: dict) -> str:
     canonical = json.dumps(content, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
     return hashlib.sha256(canonical).hexdigest()
-
-
-def load_validated_agent_definition(path: Path, *, fallback_name: str) -> tuple[AgentConfig, str]:
-    try:
-        raw = yaml.safe_load((path / "config.yaml").read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError) as exc:
-        raise ResourceRuntimeError(f"Agent config is invalid: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise ResourceRuntimeError("Agent config must be a mapping")
-    if _contains_credentials(raw):
-        raise ResourceRuntimeError("Agent definition contains credential fields")
-    raw["name"] = raw.get("name") or fallback_name
-    known_fields = set(AgentConfig.model_fields)
-    config = AgentConfig(**{key: value for key, value in raw.items() if key in known_fields})
-    soul_path = path / "SOUL.md"
-    soul = soul_path.read_text(encoding="utf-8").strip() if soul_path.is_file() else ""
-    return config, soul
 
 
 class CanonicalResourceLoader:
     def __init__(self, session: AsyncSession, storage: ResourceStorage) -> None:
         self.session = session
         self.storage = storage
+        self._reader = PublishedResourceReader(storage)
 
     async def _frozen_version(
         self,
@@ -170,12 +136,12 @@ class CanonicalResourceLoader:
 
     async def load_agent(self, run_id: str, resource_id: str) -> CanonicalAgentDefinition:
         resource, version, _snapshot = await self._frozen_version(run_id, resource_id, expected_type="agent")
-        expected_key = f"agents/{resource.id}/versions/{version.version}"
-        if version.storage_key != expected_key:
-            raise ResourceRuntimeError(f"Agent version has invalid storage key: {version.storage_key}")
-        path = self.storage.resources_root / expected_key
         try:
-            inspected = self.storage.inspect_directory("agent", path)
+            path = self._reader.published_path("agent", resource.id, version.version, storage_key=version.storage_key)
+        except StorageValidationError as exc:
+            raise ResourceRuntimeError(f"Agent version has invalid storage key: {version.storage_key}") from exc
+        try:
+            inspected = self._reader.inspect_published("agent", path)
         except (OSError, StorageValidationError) as exc:
             raise ResourceRuntimeError(f"Agent version content is invalid: {exc}") from exc
         if inspected.content_hash != version.content_hash:
@@ -216,19 +182,20 @@ class CanonicalResourceLoader:
 
     async def load_skill(self, run_id: str, resource_id: str) -> CanonicalSkillDefinition:
         resource, version, _snapshot = await self._frozen_version(run_id, resource_id, expected_type="skill")
-        expected_key = f"skills/{resource.id}/versions/{version.version}"
-        if version.storage_key != expected_key:
-            raise ResourceRuntimeError(f"Skill version has invalid storage key: {version.storage_key}")
-        path = self.storage.resources_root / expected_key
         try:
-            inspected = self.storage.inspect_directory("skill", path)
+            path = self._reader.published_path("skill", resource.id, version.version, storage_key=version.storage_key)
+        except StorageValidationError as exc:
+            raise ResourceRuntimeError(f"Skill version has invalid storage key: {version.storage_key}") from exc
+        try:
+            inspected = self._reader.inspect_published("skill", path)
         except (OSError, StorageValidationError) as exc:
             raise ResourceRuntimeError(f"Skill version content is invalid: {exc}") from exc
         if inspected.content_hash != version.content_hash:
             raise ResourceRuntimeError(f"Skill version hash mismatch for {resource.id}@{version.version}")
-        skill = parse_skill_file(path / "SKILL.md", category=SkillCategory.CUSTOM, relative_path=Path(resource.id))
-        if skill is None:
+        definition = self._reader.read_skill_definition(resource.id, path)
+        if definition is None:
             raise ResourceRuntimeError(f"Skill definition is invalid for {resource.id}@{version.version}")
+        skill = definition.skill
         skill.enabled = True
         skill.visibility = ResourceVisibility(resource.visibility)
         skill.owner_id = resource.owner_id
