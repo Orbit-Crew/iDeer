@@ -19,8 +19,10 @@ from app.agentplatform.resource_models import (
     ResourceDependency,
     ResourceProvenance,
     ResourceVersion,
+    RunResourceSnapshot,
 )
 from app.agentplatform.resources.bundled import load_bundled_manifest, seed_bundled_resources
+from app.agentplatform.resources.runtime import CanonicalResourceLoader
 from app.agentplatform.resources.storage import ResourceStorage
 from deerflow.persistence.base import Base
 
@@ -87,10 +89,17 @@ def test_repository_bundled_manifest_has_unique_stable_ids_and_existing_sources(
     manifest = load_bundled_manifest(REPO_ROOT / "bundled-resources.json")
 
     assert manifest.schema_version == 1
-    assert len(manifest.resources) == 79
+    assert len(manifest.resources) == 80
     assert len({item.id for item in manifest.resources}) == len(manifest.resources)
     assert len({(item.type, item.slug) for item in manifest.resources}) == len(manifest.resources)
     assert {(item.type, item.slug): item.id for item in manifest.resources}[("workflow", "fault-zeroing")] == "018ce2c1-4d43-5db4-b4e3-d8d40624260d"
+    data_report = {(item.type, item.slug): item for item in manifest.resources}[("skill", "data-report")]
+    assert data_report.id == "a6e4ca51-a0d8-4eb1-a485-9d8af4399454"
+    assert data_report.type == "skill"
+    assert data_report.slug == "data-report"
+    assert data_report.display_name == "数据分析报告"
+    assert data_report.visibility == "public"
+    assert data_report.source == "resources/skills/data-report"
     assert all((REPO_ROOT / item.source).exists() for item in manifest.resources)
 
 
@@ -279,12 +288,13 @@ async def test_repository_bundle_can_be_seeded_offline_as_one_complete_set(
         await session.commit()
 
     manifest = load_bundled_manifest(REPO_ROOT / "bundled-resources.json")
+    storage = ResourceStorage(
+        tmp_path / "runtime",
+        allow_scanned_executables=True,
+    )
     report = await seed_bundled_resources(
         factory,
-        ResourceStorage(
-            tmp_path / "runtime",
-            allow_scanned_executables=True,
-        ),
+        storage,
         manifest_path=REPO_ROOT / "bundled-resources.json",
         source_root=REPO_ROOT,
         owner_id="system-owner",
@@ -293,10 +303,7 @@ async def test_repository_bundle_can_be_seeded_offline_as_one_complete_set(
     assert report.created == len(manifest.resources)
     second_report = await seed_bundled_resources(
         factory,
-        ResourceStorage(
-            tmp_path / "runtime",
-            allow_scanned_executables=True,
-        ),
+        storage,
         manifest_path=REPO_ROOT / "bundled-resources.json",
         source_root=REPO_ROOT,
         owner_id="system-owner",
@@ -311,6 +318,74 @@ async def test_repository_bundle_can_be_seeded_offline_as_one_complete_set(
         assert set(resources) == {resource.id for resource in manifest.resources}
         assert all(resource.visibility == "public" for resource in resources.values())
         assert all(resource.latest_version == 1 for resource in resources.values())
+
+        # The data-analysis expert closure must ship data-report as a public
+        # seeded skill and declare it as a frozen dependency.
+        by_slug = {(item.type, item.slug): item for item in manifest.resources}
+        data_report = by_slug[("skill", "data-report")]
+        data_analysis_skill = by_slug[("skill", "data-analysis")]
+        anthropic_xlsx = by_slug[("skill", "anthropic-xlsx")]
+        data_analysis_agent = by_slug[("agent", "data-analysis")]
+        assert resources[data_report.id].visibility == "public"
+        assert resources[data_report.id].type == "skill"
+        dependencies = {(item.source_resource_id, item.target_resource_id) for item in (await session.execute(select(ResourceDependency))).scalars()}
+        assert (data_analysis_agent.id, data_report.id) in dependencies
+        agent_resource = resources[data_analysis_agent.id]
+        agent_version = await session.scalar(
+            select(ResourceVersion).where(
+                ResourceVersion.resource_id == agent_resource.id,
+                ResourceVersion.version == agent_resource.latest_version,
+            )
+        )
+        assert agent_version is not None
+        frozen_agent_config = yaml.safe_load((storage.resources_root / agent_version.storage_key / "config.yaml").read_text(encoding="utf-8"))
+        assert frozen_agent_config["skills"] == [
+            data_analysis_skill.id,
+            anthropic_xlsx.id,
+            data_report.id,
+        ]
+
+        # Freeze a run snapshot for the agent closure so the canonical loader
+        # can translate the frozen skill UUIDs back to skill names.
+        run_id = "run-data-report-t2"
+        for target_id in (
+            data_analysis_agent.id,
+            data_analysis_skill.id,
+            anthropic_xlsx.id,
+            data_report.id,
+        ):
+            target = resources[target_id]
+            version = await session.scalar(
+                select(ResourceVersion).where(
+                    ResourceVersion.resource_id == target_id,
+                    ResourceVersion.version == target.latest_version,
+                )
+            )
+            assert version is not None
+            session.add(
+                RunResourceSnapshot(
+                    id=f"t2-snapshot-{target_id}",
+                    run_id=run_id,
+                    root_resource_id=data_analysis_agent.id,
+                    resource_id=target_id,
+                    version=version.version,
+                    content_hash=version.content_hash,
+                    authz_revision=target.authz_revision,
+                )
+            )
+        await session.commit()
+
+    async with factory() as session:
+        loader = CanonicalResourceLoader(session, storage)
+        definition = await loader.load_agent(run_id, data_analysis_agent.id)
+        skill_definitions = await loader.load_agent_skill_definitions(run_id, data_analysis_agent.id, definition=definition)
+
+    assert [item.skill.name for item in skill_definitions] == [
+        "data-analysis",
+        "anthropic-xlsx",
+        "data-report",
+    ]
+    assert definition.config.skills == ["data-analysis", "anthropic-xlsx", "data-report"]
     await engine.dispose()
 
 

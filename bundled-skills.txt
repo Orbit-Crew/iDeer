@@ -93,3 +93,4 @@ skill-creator                # 技能创建与优化
 
 # —— 离线日常办公 ——
 summarize                    # 长文本/本地文档离线摘要（LLM 分级，禁公网，日常办公 Pill）
+data-report                  # 表格→自包含 HTML 数据分析报告（KPI/图表/洞察，ECharts 本地内联，Python 依赖本地提供）
