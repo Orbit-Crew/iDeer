@@ -1,4 +1,4 @@
-"""ResourceImporter contracts: one-transaction import publication (T1 agent, T2 skill).
+"""ResourceImporter contracts: one-transaction import publication (T1 agent, T2 skill, T3 draft).
 
 Real SQLite + temporary ``ResourceStorage``. The importer owns bounded
 intake, extraction, validation, dependency rewriting, and the single commit;
@@ -6,7 +6,9 @@ these tests pin the success path, the #167 ordering/cleanup rules reached
 through the importer, the duplicate-slug 409 alignment, and the canonical
 JSON hash digest that the shared ``content_hash`` helper must preserve. T2
 adds the skill publish path and the shared safe-extraction wording contract
-across every extraction entry point.
+across every extraction entry point. T3 adds the read-only Skill package
+preview and the skill draft-mode import (the #120 confirm leg), including
+the revision-agnostic stored-draft cleanup on rejected transactions.
 """
 
 from __future__ import annotations
@@ -748,15 +750,15 @@ async def test_import_package_rejects_unimplemented_kind_mode_combinations(
     session_factory: async_sessionmaker[AsyncSession],
     tmp_path: Path,
 ) -> None:
-    """T2 lands the skill publish path; draft mode (T3) and other kinds still fail closed."""
+    """T3 lands the skill draft path; agent drafts and unknown kinds still fail closed."""
     storage = ResourceStorage(tmp_path)
     importer = ResourceImporter(storage, session_factory=session_factory)
     archive = _agent_archive_bytes("name: anything-agent\n")
 
     with pytest.raises(ValueError, match="Unsupported import kind/mode"):
-        await importer.import_package(_actor(), _FakeUpload(archive), kind="skill", mode="draft")
-    with pytest.raises(ValueError, match="Unsupported import kind/mode"):
         await importer.import_package(_actor(), _FakeUpload(archive), kind="agent", mode="draft")
+    with pytest.raises(ValueError, match="Unsupported import kind/mode"):
+        await importer.import_package(_actor(), _FakeUpload(archive), kind="workflow", mode="publish")
 
 
 def test_canonical_json_hash_digest_is_unchanged_across_delegates() -> None:
@@ -768,3 +770,289 @@ def test_canonical_json_hash_digest_is_unchanged_across_delegates() -> None:
     assert ResourcePublisher._database_hash(fixture) == expected
     assert bundled._database_hash(fixture) == expected
     assert _json_hash(fixture) == expected
+
+
+# --- T3: read-only Skill package preview -----------------------------------
+
+
+def _skill_package_zip_bytes() -> bytes:
+    """A three-member Skill package (body, script, reference) for preview/draft."""
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("SKILL.md", "---\nname: preview-skill\ndescription: Preview target.\n---\n\n# Preview\n")
+        bundle.writestr("scripts/analyze.py", "print('analyze')\n")
+        bundle.writestr("references/notes.md", "# Notes\n")
+    return archive.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_preview_package_projects_scope_and_persists_nothing(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """The preview projects exactly what a confirmed import would upload — and persists nothing."""
+    storage = ResourceStorage(tmp_path)
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    preview = await importer.preview_package(_actor("previewer"), _FakeUpload(_skill_package_zip_bytes()), origin="zip")
+
+    assert preview["origin"] == "zip"
+    assert preview["name"] == "preview-skill"
+    assert preview["description"] == "Preview target."
+    assert preview["destination"] == {"resource_type": "skill", "visibility": "private", "owner_id": "previewer"}
+    assert [(item["path"], item["role"]) for item in preview["files"]] == [
+        ("SKILL.md", "body"),
+        ("references/notes.md", "reference"),
+        ("scripts/analyze.py", "script"),
+    ]
+    assert preview["file_count"] == 3
+    assert preview["body_truncated"] is False
+    assert len(preview["package_hash"]) == 64
+
+    assert await _resource_rows(session_factory, "skill") == []
+    _assert_no_import_residue(storage, "skill")
+
+
+@pytest.mark.asyncio
+async def test_preview_package_wraps_markdown_origin_as_skill_body(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    storage = ResourceStorage(tmp_path)
+    importer = ResourceImporter(storage, session_factory=session_factory)
+    markdown = "---\nname: md-skill\ndescription: Markdown origin.\n---\n\n# Md\n"
+
+    preview = await importer.preview_package(_actor(), _FakeUpload(markdown.encode()), origin="markdown")
+
+    assert preview["origin"] == "markdown"
+    assert preview["name"] == "md-skill"
+    assert [(item["path"], item["role"]) for item in preview["files"]] == [("SKILL.md", "body")]
+    assert preview["destination"]["owner_id"] == "owner"
+
+
+@pytest.mark.asyncio
+async def test_preview_package_rejects_unsupported_origin(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    storage = ResourceStorage(tmp_path)
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    with pytest.raises(StorageValidationError, match="Unsupported Skill package origin: exe"):
+        await importer.preview_package(_actor(), _FakeUpload(_skill_package_zip_bytes()), origin="exe")
+
+    assert await _resource_rows(session_factory, "skill") == []
+    _assert_no_import_residue(storage, "skill")
+
+
+@pytest.mark.asyncio
+async def test_preview_package_rejects_oversized_upload_with_skill_wording(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """The preview/confirm intake keeps its historical overflow wording, not the archive default."""
+    storage = ResourceStorage(tmp_path, limits=StorageLimits(max_archive_bytes=64))
+    importer = ResourceImporter(storage, session_factory=session_factory)
+    archive = _skill_package_zip_bytes()
+    assert len(archive) > 64
+
+    with pytest.raises(StorageValidationError, match="Skill package exceeds size limit"):
+        await importer.preview_package(_actor(), _FakeUpload(archive), origin="zip")
+
+    _assert_no_import_residue(storage, "skill")
+
+
+# --- T3: Skill draft-mode import (the #120 confirm leg) ---------------------
+
+
+@pytest.mark.asyncio
+async def test_skill_draft_import_lands_private_draft_without_publishing(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """The confirmed import lands as the owner's private draft and never publishes by itself."""
+    storage = ResourceStorage(tmp_path)
+    audit_calls: list[tuple] = []
+
+    async def _audit(actor_id, action, resource_type=None, resource_id=None, detail=None, **kwargs) -> None:
+        audit_calls.append((actor_id, action, resource_type, resource_id, detail))
+
+    importer = ResourceImporter(storage, session_factory=session_factory, audit=_audit)
+    archive = _skill_package_zip_bytes()
+    preview = await importer.preview_package(_actor(), _FakeUpload(archive), origin="zip")
+
+    receipt = await importer.import_package(
+        _actor(),
+        _FakeUpload(archive),
+        kind="skill",
+        mode="draft",
+        origin="zip",
+        expected_package_hash=preview["package_hash"],
+    )
+
+    assert receipt.version is None
+    assert receipt.draft is not None and receipt.draft.revision == 1
+    assert receipt.draft.content_hash == preview["package_hash"]
+    assert receipt.resource.visibility == "private"
+
+    async with session_factory() as session:
+        resource = await session.get(Resource, receipt.resource.id)
+        assert resource is not None
+        assert resource.latest_version == 0 and resource.draft_revision == 1
+        assert (await session.execute(select(ResourceVersion))).scalars().all() == []
+        draft = await session.get(ResourceDraft, resource.id)
+        assert draft is not None and draft.revision == 1 and draft.content_hash == preview["package_hash"]
+
+    draft_dir = storage.resources_root / "skills" / receipt.resource.id / "draft" / "1"
+    assert (draft_dir / "SKILL.md").is_file()
+    assert (draft_dir / "scripts" / "analyze.py").is_file()
+    assert (draft_dir / "references" / "notes.md").is_file()
+
+    assert [(call[1], call[2]) for call in audit_calls] == [("skill_import_confirmed", "skill")]
+    assert audit_calls[0][0] == "owner"
+    assert audit_calls[0][4] == {"origin": "zip", "revision": 1, "content_hash": preview["package_hash"]}
+
+
+@pytest.mark.asyncio
+async def test_skill_draft_import_rejects_hash_mismatch_without_residue(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """Content that does not match the confirmed preview hash is refused before anything persists."""
+    storage = ResourceStorage(tmp_path)
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    with pytest.raises(StorageValidationError, match="Skill package does not match the confirmed preview hash"):
+        await importer.import_package(
+            _actor(),
+            _FakeUpload(_skill_package_zip_bytes()),
+            kind="skill",
+            mode="draft",
+            origin="zip",
+            expected_package_hash="0" * 64,
+        )
+
+    assert await _resource_rows(session_factory, "skill") == []
+    _assert_no_import_residue(storage, "skill")
+
+
+@pytest.mark.asyncio
+async def test_skill_draft_import_duplicate_slug_returns_conflict(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """A repeated confirm slug is a 409 conflict; the first draft survives."""
+    storage = ResourceStorage(tmp_path)
+    importer = ResourceImporter(storage, session_factory=session_factory)
+    archive = _skill_package_zip_bytes()
+    preview = await importer.preview_package(_actor(), _FakeUpload(archive), origin="zip")
+    await importer.import_package(
+        _actor(),
+        _FakeUpload(archive),
+        kind="skill",
+        mode="draft",
+        origin="zip",
+        expected_package_hash=preview["package_hash"],
+    )
+
+    with pytest.raises(ResourceConflict):
+        await importer.import_package(
+            _actor(),
+            _FakeUpload(archive),
+            kind="skill",
+            mode="draft",
+            origin="zip",
+            expected_package_hash=preview["package_hash"],
+        )
+
+    skills = await _resource_rows(session_factory, "skill")
+    assert len(skills) == 1
+    draft_dir = storage.resources_root / "skills" / skills[0].id / "draft" / "1"
+    assert (draft_dir / "SKILL.md").is_file()
+
+
+@pytest.mark.asyncio
+async def test_skill_draft_import_failure_after_store_draft_leaves_no_residue(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The T3 cleanup replacement: a DB failure after store_draft drops the stored draft at its own revision."""
+    storage = ResourceStorage(tmp_path)
+    importer = ResourceImporter(storage, session_factory=session_factory)
+    archive = _skill_package_zip_bytes()
+    preview = await importer.preview_package(_actor(), _FakeUpload(archive), origin="zip")
+
+    async def _exploding_save_draft(self, resource_id, **kwargs):
+        raise RuntimeError("save draft exploded")
+
+    monkeypatch.setattr(ResourceService, "save_draft", _exploding_save_draft)
+
+    with pytest.raises(RuntimeError, match="save draft exploded"):
+        await importer.import_package(
+            _actor(),
+            _FakeUpload(archive),
+            kind="skill",
+            mode="draft",
+            origin="zip",
+            expected_package_hash=preview["package_hash"],
+        )
+
+    assert await _resource_rows(session_factory, "skill") == []
+    _assert_no_import_residue(storage, "skill")
+
+
+@pytest.mark.asyncio
+async def test_skill_draft_import_commit_failure_keeps_draft_directory_for_reconciliation(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An uncertain commit keeps the draft directory (#167 semantics, draft-mode mirror of the publish rule)."""
+    storage = ResourceStorage(tmp_path)
+    importer = ResourceImporter(storage, session_factory=session_factory)
+    archive = _skill_package_zip_bytes()
+    preview = await importer.preview_package(_actor(), _FakeUpload(archive), origin="zip")
+
+    async def _broken_commit(self, *args, **kwargs):
+        raise RuntimeError("commit exploded")
+
+    monkeypatch.setattr(AsyncSession, "commit", _broken_commit)
+
+    with pytest.raises(RuntimeError, match="commit exploded"):
+        await importer.import_package(
+            _actor(),
+            _FakeUpload(archive),
+            kind="skill",
+            mode="draft",
+            origin="zip",
+            expected_package_hash=preview["package_hash"],
+        )
+
+    skills_root = storage.resources_root / "skills"
+    kept_drafts = [path for path in skills_root.glob("*/draft/1") if path.is_dir()]
+    assert len(kept_drafts) == 1 and (kept_drafts[0] / "SKILL.md").is_file()
+    assert await _resource_rows(session_factory, "skill") == []
+
+
+@pytest.mark.asyncio
+async def test_skill_draft_import_requires_origin_and_expected_hash(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """Draft mode fails closed when the preview-binding inputs are missing."""
+    storage = ResourceStorage(tmp_path)
+    importer = ResourceImporter(storage, session_factory=session_factory)
+    archive = _skill_package_zip_bytes()
+
+    with pytest.raises(ValueError, match="requires origin and expected_package_hash"):
+        await importer.import_package(_actor(), _FakeUpload(archive), kind="skill", mode="draft")
+    with pytest.raises(ValueError, match="requires origin and expected_package_hash"):
+        await importer.import_package(
+            _actor(),
+            _FakeUpload(archive),
+            kind="skill",
+            mode="draft",
+            origin="zip",
+            expected_package_hash=None,
+        )

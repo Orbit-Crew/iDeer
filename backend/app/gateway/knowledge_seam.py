@@ -21,7 +21,7 @@ from app.agentplatform.knowledge.retrieval_test import (
     RetrievalTestStorageUnavailable,
     RetrievalTestUnavailable,
 )
-from app.agentplatform.resource_runtime import StorageConflict, StorageValidationError
+from app.agentplatform.resource_runtime import ResourceRuntimeError, StorageConflict, StorageValidationError
 from app.agentplatform.resource_service import (
     ResourceApprovalRequired,
     ResourceConflict,
@@ -79,6 +79,11 @@ def translate_resource_errors(handler):
             ) from exc
         except (ResourceConflict, ResourceApprovalRequired, StorageConflict) as exc:
             raise HTTPException(409, str(exc)) from exc
+        except ResourceRuntimeError as exc:
+            # Deterministic rejections of invalid resource content (a
+            # malformed agent config, credential fields, a suspended or
+            # tampered runtime state) are client-visible 400s, not opaque 500s.
+            raise HTTPException(400, str(exc)) from exc
         except KnowledgeProviderUnavailable as exc:
             # Environment readiness, not a client mistake: align with the admin
             # reconciliation endpoint's 503 semantics.

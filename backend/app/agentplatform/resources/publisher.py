@@ -67,6 +67,14 @@ class ImportedPublication:
     version: ResourceVersion
 
 
+@dataclass(frozen=True)
+class ImportedDraft:
+    """Outcome of a draft-mode filesystem import: the created resource and its first draft."""
+
+    resource: Resource
+    draft: ResourceDraft
+
+
 class ResourcePublisher:
     """Order filesystem publication before committing its database pointer."""
 
@@ -338,6 +346,64 @@ class ResourcePublisher:
         except (OSError, StorageError):
             logger.warning("Failed to remove stored resource draft %s@%s", stored.resource_id, stored.revision, exc_info=True)
 
+    async def import_draft_filesystem(
+        self,
+        *,
+        resource_type: str,
+        slug: str,
+        display_name: str,
+        source_dir: str | Path,
+    ) -> ImportedDraft:
+        """Create a resource and land its first stored draft in one transaction.
+
+        The draft-mode counterpart of :meth:`publish_import_filesystem`: the
+        stored draft directory is the committed content and stays on disk
+        because the draft row references it — publication later rides the
+        existing draft/publish flow. A rejected transaction rolls back its
+        rows and discards the staged and stored artifacts it created (the
+        stored cleanup derives the revision from the stored artifact, never
+        from a caller guess); a failed commit keeps the directories because
+        the row may exist there (the #167 uncertainty rule shared with the
+        publish primitive).
+        """
+        resource: Resource | None = None
+        staged: StagedResource | None = None
+        stored: DraftResource | None = None
+        committing = False
+        try:
+            resource = await self.service.create_resource(
+                resource_type=resource_type,
+                slug=slug,
+                display_name=display_name,
+                storage_kind="filesystem",
+            )
+            staged = self.storage.stage_directory(resource.type, resource.id, source_dir)
+            stored = self.storage.store_draft(staged, revision=1)
+            staged = None  # the staged directory was consumed by store_draft
+            draft = await self.service.save_draft(
+                resource.id,
+                expected_revision=0,
+                content_hash=stored.content_hash,
+                storage_key=stored.storage_key,
+            )
+            committing = True
+            await self.service.session.commit()
+        except BaseException as exc:
+            await self.service.session.rollback()
+            if isinstance(exc, IntegrityError):
+                # The unique slug constraint is the deterministic duplicate
+                # rejection; every other integrity failure stays opaque.
+                self._discard_import_artifacts(staged, stored, None)
+                if _is_slug_constraint_violation(exc):
+                    raise ResourceConflict(f"A {resource_type} with slug '{slug}' already exists for this owner") from exc
+                raise
+            if not committing:
+                # The transaction is gone; anything it left on disk is
+                # unreferenced and would block the next attempt (#167).
+                self._discard_import_artifacts(staged, stored, None)
+            raise
+        return ImportedDraft(resource=resource, draft=draft)
+
     def _discard_import_artifacts(
         self,
         staged: StagedResource | None,
@@ -351,10 +417,9 @@ class ResourcePublisher:
             except (OSError, StorageError):
                 logger.warning("Failed to discard staged import artifact %s", staged.path, exc_info=True)
         if stored is not None:
-            try:
-                self.storage.discard_draft(stored.resource_type, stored.resource_id, revision=stored.revision)
-            except (OSError, StorageError):
-                logger.warning("Failed to discard stored draft %s@%s", stored.resource_id, stored.revision, exc_info=True)
+            # The generic T1 primitive is the single stored-draft cleanup:
+            # it derives the revision from the stored artifact itself.
+            self.discard_stored_draft(stored)
         if published is not None:
             try:
                 self.storage.discard_published_version(published.resource_type, published.resource_id, version=published.version)
