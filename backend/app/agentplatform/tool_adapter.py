@@ -1,17 +1,341 @@
-"""AgentPlatform boundary for DeerFlow tool assembly."""
+"""AgentPlatform boundary for DeerFlow tool assembly.
+
+This module is the ``ToolAssembler`` seam: the single owner of *which tools an
+Agent or workflow node may see*. It bundles the tool-group intersection
+(:func:`effective_tool_groups`), knowledge-scope narrowing and adaptation
+(:func:`narrow_knowledge_scope`, :meth:`ToolAssembler.scope_tools`), local-tool
+mounting (:meth:`ToolAssembler.mount_local_tools`) and the assembly entry
+point (:meth:`ToolAssembler.assemble`).
+
+Per-Run scoping travels through a ``ContextVar`` binding installed by
+:func:`bind_lead_tool_assembly` (canonical lead) or :func:`bind_workflow_tool_scope`
+(workflow nodes); the ``ToolScopeAdapter`` implementation
+:meth:`ToolAssembler.apply_tool_scopes` reads the binding at the end of the
+stock ``get_available_tools`` assembly. Provider registration
+(``install_tool_scopes``) and the runtime call-site migration land in
+follow-up tickets, so this module currently ships the seam without wiring it
+into any production path.
+
+The legacy :func:`get_available_tools` pass-through below remains the
+``/api/tools`` router entry point; runtime assembly does not depend on it.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
+
+from agentplatform_extension.knowledge.runtime_adapter import adapt_knowledge_tools
+from agentplatform_extension.knowledge.scope import KnowledgeScope
+from agentplatform_extension.local_runtime import (
+    LocalAuthorization,
+    LocalToolExecutor,
+    build_langchain_local_tools,
+)
 
 from deerflow.tools import get_available_tools as _get_available_tools
 
 
 def get_available_tools(**kwargs: Any) -> list[Any]:
-    """Assemble tools with DeerFlow's runtime factory.
+    """Thin pass-through to the DeerFlow stock tool factory for ``/api/tools``.
 
-    The gateway deliberately does not pass its legacy AppConfig object. The
-    DeerFlow factory resolves the active runtime config, while AgentPlatform
-    applies enterprise visibility and authorization after assembly.
+    The gateway deliberately does not pass its legacy AppConfig object; the
+    DeerFlow factory resolves the active runtime config. This shim applies no
+    enterprise visibility or authorization of its own: the tools router filters
+    the assembled list by resource metadata, and runtime tool scoping
+    (knowledge scope, local tools) lives in the ``ToolAssembler`` seam below,
+    not here.
     """
     return _get_available_tools(**kwargs)
+
+
+# --- Assembly request / per-Run scope binding ----------------------------------
+
+
+@dataclass(frozen=True)
+class ToolAssemblyRequest:
+    """One caller's complete tool-assembly intent (candidate #5, spec §3).
+
+    ``declared_groups`` describe what the resource may use and
+    ``runner_allowed_groups`` what this caller may execute; the seam
+    intersects them (:func:`effective_tool_groups`) before the stock factory
+    is consulted. ``knowledge_scope`` is the already-narrowed final scope
+    (see :func:`narrow_knowledge_scope`); local-tool fields mount device-local
+    capabilities only when both ``local_authorization`` and
+    ``local_tool_executor`` are present.
+    """
+
+    declared_groups: list[str] | None = None
+    runner_allowed_groups: frozenset[str] | None = None
+    model_name: str | None = None
+    subagent_enabled: bool = False
+    include_mcp: bool = True
+    include_upload_tool: bool = True
+    include_conversation_reader: bool = False
+    app_config: Any = None
+    knowledge_scope: KnowledgeScope | None = None
+    local_knowledge_search: Callable[[str, str], Any] | None = None
+    local_authorization: LocalAuthorization | None = None
+    local_tool_executor: LocalToolExecutor | None = None
+    local_tool_descriptors: Mapping[str, Mapping[str, Any]] | None = None
+
+
+@dataclass(frozen=True)
+class ToolScopeBinding:
+    """Per-Run scope binding consumed by :meth:`ToolAssembler.apply_tool_scopes`.
+
+    ``fail_closed_on_non_subagent`` marks workflow bindings: native task-tool
+    delegation has no canonical child dependency declaration, so the child
+    stays fail-closed with an empty ``KnowledgeScope`` instead of inheriting
+    the parent's KB allowlist. Canonical lead bindings keep ``False``.
+    """
+
+    knowledge_scope: KnowledgeScope | None
+    fail_closed_on_non_subagent: bool = False
+    local_knowledge_search: Callable[[str, str], Any] | None = None
+    local_authorization: LocalAuthorization | None = None
+    local_tool_executor: LocalToolExecutor | None = None
+    local_tool_descriptors: Mapping[str, Mapping[str, Any]] | None = None
+
+
+#: The per-Run binding read by the ``ToolScopeAdapter`` implementation at the
+#: end of the stock assembly. ``None`` (no binding) is the passthrough for
+#: every non-assembly caller. ContextVar propagation across the assembly
+#: thread-pool hop is guaranteed by ``run_assembly``'s explicit
+#: ``contextvars.copy_context()`` (deerflow ``utils/assembly_io.py``).
+_PENDING_TOOL_ASSEMBLY: ContextVar[ToolScopeBinding | None] = ContextVar("agentplatform_tool_assembly", default=None)
+
+
+@contextmanager
+def bind_lead_tool_assembly(
+    *,
+    knowledge_scope: KnowledgeScope | None = None,
+    local_knowledge_search: Callable[[str, str], Any] | None = None,
+    local_authorization: LocalAuthorization | None = None,
+    local_tool_executor: LocalToolExecutor | None = None,
+    local_tool_descriptors: Mapping[str, Mapping[str, Any]] | None = None,
+) -> Iterator[None]:
+    """Bind the canonical lead assembly scope for the current context.
+
+    The canonical factory wraps its ``assemble_lead_agent`` call in this
+    context manager so the knowledge adaptation and local-tool mounting apply
+    to that Run's assembly only — no module attribute is rewritten and no
+    process-wide lock serializes concurrent Runs.
+    """
+    token = _PENDING_TOOL_ASSEMBLY.set(
+        ToolScopeBinding(
+            knowledge_scope=knowledge_scope,
+            fail_closed_on_non_subagent=False,
+            local_knowledge_search=local_knowledge_search,
+            local_authorization=local_authorization,
+            local_tool_executor=local_tool_executor,
+            local_tool_descriptors=local_tool_descriptors,
+        )
+    )
+    try:
+        yield
+    finally:
+        _PENDING_TOOL_ASSEMBLY.reset(token)
+
+
+@contextmanager
+def bind_workflow_tool_scope(scope: KnowledgeScope | None) -> Iterator[None]:
+    """Bind the workflow-node knowledge scope for the current context.
+
+    Workflow bindings are fail-closed for native non-subagent tool assembly:
+    with ``subagent_enabled`` false a bound scope is replaced by an empty
+    ``KnowledgeScope`` (the ``knowledge_search`` tool is dropped), because
+    native task delegation has no canonical child dependency declaration; a
+    ``None`` scope is a pure passthrough — the exact matrix the former
+    ``WorkflowKnowledgeToolScopes`` provider pinned.
+    """
+    token = _PENDING_TOOL_ASSEMBLY.set(ToolScopeBinding(knowledge_scope=scope, fail_closed_on_non_subagent=True))
+    try:
+        yield
+    finally:
+        _PENDING_TOOL_ASSEMBLY.reset(token)
+
+
+# --- Pure assembly rules ---------------------------------------------------------
+
+
+def effective_tool_groups(
+    declared_groups: list[str] | None,
+    runner_allowed_groups: frozenset[str] | None,
+) -> list[str] | None:
+    """Intersect a resource's declared tool groups with the caller's runner groups.
+
+    Declared groups describe what the resource may use; runner groups describe
+    what this caller may execute. ``None`` declared groups mean "all runner
+    groups"; ``None`` runner groups mean no caller restriction. Identical
+    rules to the harness lead-agent intersection
+    (``deerflow.agents.lead_agent.agent._intersect_tool_groups``) and
+    ``app.agentplatform.resources.runtime.intersect_tool_groups``: dedup
+    preserves the first occurrence, and ``None`` declared groups normalize
+    the runner set into a sorted list.
+    """
+    if declared_groups is None:
+        return sorted(runner_allowed_groups) if runner_allowed_groups is not None else None
+    if runner_allowed_groups is None:
+        return list(dict.fromkeys(declared_groups))
+    return list(dict.fromkeys(group for group in declared_groups if group in runner_allowed_groups))
+
+
+def narrow_knowledge_scope(
+    scope: KnowledgeScope | None,
+    declared_ids: frozenset[str] | None,
+) -> KnowledgeScope | None:
+    """Restrict a workflow scope to the KBs declared by one Agent node.
+
+    Migrated verbatim from the workflow adapters' ``_agent_knowledge_scope``:
+    ``scope is None`` stays ``None``; ``declared_ids is None`` means "do not
+    narrow" (workflow tool nodes use the workflow-level scope as-is); an empty
+    ``declared_ids`` fails closed with an empty ``KnowledgeScope``. Otherwise
+    bindings, ``ready_document_ids`` and ``retrieval_profiles`` are filtered
+    by the declared logical selectors / their datasets.
+
+    ``revision_metadata`` is intentionally not carried over: the workflow
+    evidence path never populates it, and decision A (spec §2) keeps that
+    current behavior instead of fixing the gap here.
+    """
+    if scope is None:
+        return None
+    if declared_ids is None:
+        return scope
+    if not declared_ids:
+        return KnowledgeScope()
+    bindings = tuple((logical, dataset) for logical, dataset in scope.bindings if logical in declared_ids)
+    datasets = {dataset for _, dataset in bindings}
+    return KnowledgeScope.from_bindings(
+        bindings,
+        ready_document_ids={dataset: ids for dataset, ids in scope.ready_document_ids if dataset in datasets},
+        retrieval_profiles={dataset: dict(profile) for dataset, profile in scope.retrieval_profiles if dataset in datasets},
+    )
+
+
+def _resolve_stock_get_available_tools() -> Callable[..., list[Any]]:
+    """Resolve the stock factory from ``deerflow.tools.tools`` at call time.
+
+    The seam deliberately reads the stock module attribute on every assembly
+    instead of the ``deerflow.tools`` package attribute: tests stub the stock
+    module, and the package binding stays untouched (no monkey-patching).
+    """
+    from deerflow.tools import tools as tools_module
+
+    return tools_module.get_available_tools
+
+
+# --- The seam ---------------------------------------------------------------------
+
+
+class ToolAssembler:
+    """Single owner of AgentPlatform tool assembly (candidate #5).
+
+    ``assemble`` runs the fixed seam order — stock factory (with the
+    effective tool-group intersection) → knowledge-scope adaptation → local
+    tool mounting — and ``apply_tool_scopes`` implements the existing
+    ``deerflow_extension_api.ToolScopeAdapter`` protocol so the harness can
+    consult the per-Run ``ContextVar`` binding at the end of its own assembly.
+    Stateless by design: every Run carries its own scope through the binding,
+    so one instance serves all concurrent assembly paths.
+    """
+
+    def assemble(self, request: ToolAssemblyRequest) -> list[Any]:
+        """Assemble one caller's tool list in the fixed seam order.
+
+        The stock factory is resolved dynamically (see
+        :func:`_resolve_stock_get_available_tools`) and receives every request
+        field explicitly, so the request stays the single source of truth for
+        the assembly call.
+        """
+        groups = effective_tool_groups(request.declared_groups, request.runner_allowed_groups)
+        stock_get_available_tools = _resolve_stock_get_available_tools()
+        tools = stock_get_available_tools(
+            groups=groups,
+            include_mcp=request.include_mcp,
+            model_name=request.model_name,
+            subagent_enabled=request.subagent_enabled,
+            include_upload_tool=request.include_upload_tool,
+            include_conversation_reader=request.include_conversation_reader,
+            app_config=request.app_config,
+        )
+        tools = self.scope_tools(tools, request.knowledge_scope, local_search=request.local_knowledge_search)
+        return self.mount_local_tools(tools, request)
+
+    def scope_tools(
+        self,
+        tools: Sequence[Any],
+        knowledge_scope: KnowledgeScope | None,
+        *,
+        local_search: Callable[[str, str], Any] | None = None,
+    ) -> list[Any]:
+        """Adapt the assembled list to the Run's knowledge scope.
+
+        ``knowledge_scope is None`` is the passthrough (a fresh list with the
+        tools unchanged); otherwise the knowledge tool is replaced in place by
+        the scope-enforcing wrapper — and dropped when the scope has no
+        bindings — while every other tool is carried over untouched.
+        """
+        if knowledge_scope is None:
+            return list(tools)
+        return adapt_knowledge_tools(list(tools), knowledge_scope, local_search=local_search)
+
+    def mount_local_tools(self, tools: Sequence[Any], request: ToolAssemblyRequest) -> list[Any]:
+        """Append device-local tools at the end, only when fully authorized.
+
+        Mounting requires both ``local_authorization`` and
+        ``local_tool_executor``; a partial pair mounts nothing (the executor
+        revalidates the frozen authorization before any dispatch).
+        """
+        if request.local_tool_executor is None or request.local_authorization is None:
+            return list(tools)
+        return [
+            *tools,
+            *build_langchain_local_tools(
+                request.local_authorization,
+                request.local_tool_executor,
+                descriptors=request.local_tool_descriptors,
+            ),
+        ]
+
+    def apply_tool_scopes(self, tools: Sequence[Any], *, subagent_enabled: bool) -> Sequence[Any]:
+        """``ToolScopeAdapter`` implementation reading the per-Run binding.
+
+        Passthrough matrix (identical to the former ``WorkflowKnowledgeToolScopes``
+        provider, extended with the canonical local-tool mount):
+
+        - no binding → the input sequence unchanged;
+        - binding with ``knowledge_scope is None`` and no complete local pair
+          → the input sequence unchanged;
+        - workflow binding (``fail_closed_on_non_subagent``) with
+          ``subagent_enabled is False`` and a scope → adapt with an empty
+          ``KnowledgeScope`` (fail-closed: ``knowledge_search`` is dropped);
+        - otherwise a bound scope adapts the list in place, and a bound
+          ``local_authorization`` + ``local_tool_executor`` pair appends the
+          local tools at the end.
+        """
+        binding = _PENDING_TOOL_ASSEMBLY.get()
+        if binding is None:
+            return tools
+        has_local_tools = binding.local_tool_executor is not None and binding.local_authorization is not None
+        if binding.knowledge_scope is None and not has_local_tools:
+            return tools
+        scoped = list(tools)
+        scope = binding.knowledge_scope
+        if scope is not None:
+            if binding.fail_closed_on_non_subagent and subagent_enabled is False:
+                scope = KnowledgeScope()
+            scoped = adapt_knowledge_tools(scoped, scope, local_search=binding.local_knowledge_search)
+        if has_local_tools:
+            scoped = [
+                *scoped,
+                *build_langchain_local_tools(
+                    binding.local_authorization,
+                    binding.local_tool_executor,
+                    descriptors=binding.local_tool_descriptors,
+                ),
+            ]
+        return scoped
