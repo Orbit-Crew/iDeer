@@ -510,3 +510,32 @@ def test_skill_docs_drop_cdn_instructions_and_document_inline_workflow() -> None
     validate_ref = docs["references/validate_details.md"]
     assert "--embed-echarts" in validate_ref
     assert "assets/echarts.min.js" in validate_ref
+
+
+# ── Runtime dependency pins ─────────────────────────────────────────────
+
+
+def _active_requirements() -> list[str]:
+    lines = []
+    for raw in (SKILL_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        requirement = raw.split("#", 1)[0].strip()
+        if requirement:
+            lines.append(requirement)
+    return lines
+
+
+def test_requirements_pin_pandas_2_and_actual_imports() -> None:
+    """pandas 3.x regresses xlsx_analyze.py (string columns become str dtype,
+    is_object_dtype misses them, and growth_rate/spike/trend/cross_dimension
+    analyses disappear), so the skill declares exact pins for what it imports."""
+    active = _active_requirements()
+
+    assert set(active) == {"pandas==2.3.3", "openpyxl==3.1.5", "numpy==2.4.4"}
+    assert not any(re.match(r"^(defusedxml|lxml)\b", line) for line in active)
+    assert not any(line.startswith("pandas") and line != "pandas==2.3.3" for line in active)
+    assert not any(re.match(r"^pandas\s*(>=|~=|>|\^)", line) for line in active), "pandas must not allow 3.x"
+
+    text = (SKILL_DIR / "requirements.txt").read_text(encoding="utf-8")
+    assert "pandas 3" in text, "requirements.txt must explain why pandas 3.x is forbidden"
+    assert "3.0" in text
+    assert "# playwright" in text, "playwright stays optional/commented"
