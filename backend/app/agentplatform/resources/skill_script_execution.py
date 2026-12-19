@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.agentplatform.resources import skill_environment
+from app.agentplatform.resources.published_reader import PublishedResourceReader
 from app.agentplatform.resources.service import ResourceActor, ResourceNotFound, ResourceService
 from app.agentplatform.resources.skill_environment import (
     APPROVAL_REQUIRED,
@@ -302,7 +303,7 @@ class SkillScriptGate:
         execution_target: str = "server",
         device_id: str = "",
     ) -> None:
-        self._storage = storage
+        self._reader = PublishedResourceReader(storage)
         self._repository = repository
         self._session_factory = session_factory
         self._actor = actor
@@ -317,15 +318,12 @@ class SkillScriptGate:
             if resource.type != "skill":
                 raise ResourceNotFound(f"Resource {resource_id} is not a Skill")
             published = await service.get_published_content(resource_id, version=version)
-            expected_key = f"skills/{resource.id}/versions/{published.version}"
-            if published.storage_key != expected_key:
-                raise StorageValidationError("Published resource has an invalid storage key")
             return _FrozenVersion(
                 resource_id=str(resource.id),
                 slug=resource.slug,
                 version=int(published.version),
                 content_hash=str(published.content_hash),
-                version_dir=self._storage.resources_root / expected_key,
+                version_dir=self._reader.published_path("skill", resource.id, published.version, storage_key=published.storage_key),
             )
 
     def _derive_script(self, frozen: _FrozenVersion, script_path: str, *, inspect_package: bool) -> _ResolvedScript:
@@ -334,7 +332,7 @@ class SkillScriptGate:
         package_hash = frozen.content_hash
         if inspect_package:
             try:
-                inspected = self._storage.inspect_directory("skill", frozen.version_dir)
+                inspected = self._reader.inspect_published("skill", frozen.version_dir)
             except (OSError, ValueError, StorageError) as exc:
                 raise _FrozenScriptError("package_corrupted", cause=exc) from exc
             if inspected.content_hash != frozen.content_hash:
