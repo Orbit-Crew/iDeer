@@ -414,17 +414,23 @@ class ResourceStorage:
             raise StorageValidationError("Archive contains symlink")
         return relative
 
-    def stage_archive(self, resource_type: ResourceType | str, resource_id: str, archive_path: str | Path) -> StagedResource:
-        archive = Path(archive_path)
-        if archive.stat().st_size > self.limits.max_archive_bytes:
-            raise StorageValidationError("Archive exceeds compressed size limit")
-        self.resources_root.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(archive) as value, tempfile.TemporaryDirectory(prefix="resource-archive-", dir=self.resources_root) as temp_dir:
+    def extract_archive(self, archive_path: str | Path, destination: str | Path) -> None:
+        """Extract a bounded ZIP archive into ``destination`` under the canonical member rules.
+
+        The single safe-extraction primitive shared by archive staging, Skill
+        package materialization, and package import: member validation (no
+        backslash, absolute, traversal, or symlink members), the file-count,
+        single-file, and total-expansion limits, exclusive file creation, and
+        0644 modes. Callers bound the compressed size at intake; a malformed
+        archive surfaces as ``zipfile.BadZipFile`` for the caller to translate
+        into its own contract error.
+        """
+        target_root = Path(destination)
+        with zipfile.ZipFile(archive_path) as value:
             members = [info for info in value.infolist() if not info.is_dir()]
             if len(members) > self.limits.max_files:
-                raise StorageValidationError(f"Archive file count exceeds limit {self.limits.max_files}")
+                raise StorageValidationError("Archive file count exceeds limit")
             total_size = 0
-            extracted_root = Path(temp_dir)
             for info in members:
                 relative = self._validate_archive_member(info)
                 if info.file_size > self.limits.max_file_bytes:
@@ -432,12 +438,20 @@ class ResourceStorage:
                 total_size += info.file_size
                 if total_size > self.limits.max_total_bytes:
                     raise StorageValidationError("Archive expanded size exceeds limit")
-                destination = extracted_root.joinpath(*relative.parts)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with value.open(info) as source_file, destination.open("xb") as destination_file:
-                    shutil.copyfileobj(source_file, destination_file)
-                destination.chmod(0o644)
-            return self.stage_directory(resource_type, resource_id, extracted_root)
+                destination_file = target_root.joinpath(*relative.parts)
+                destination_file.parent.mkdir(parents=True, exist_ok=True)
+                with value.open(info) as source_file, destination_file.open("xb") as destination_stream:
+                    shutil.copyfileobj(source_file, destination_stream)
+                destination_file.chmod(0o644)
+
+    def stage_archive(self, resource_type: ResourceType | str, resource_id: str, archive_path: str | Path) -> StagedResource:
+        archive = Path(archive_path)
+        if archive.stat().st_size > self.limits.max_archive_bytes:
+            raise StorageValidationError("Archive exceeds compressed size limit")
+        self.resources_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="resource-archive-", dir=self.resources_root) as temp_dir:
+            self.extract_archive(archive, temp_dir)
+            return self.stage_directory(resource_type, resource_id, temp_dir)
 
     def discard_staged(self, staged: StagedResource) -> bool:
         expected_staging_root = self._resource_root(staged.resource_type, staged.resource_id) / "staging"

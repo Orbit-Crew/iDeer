@@ -176,3 +176,106 @@ def test_inspection_is_read_only_and_agent_runtime_state_is_rejected(tmp_path: P
     (source / "memory.json").write_text("{}")
     with pytest.raises(StorageValidationError, match="runtime state"):
         storage.inspect_directory("agent", source)
+
+
+def _write_archive(tmp_path: Path, name: str, members: list[tuple[str, bytes]]) -> Path:
+    archive = tmp_path / name
+    with zipfile.ZipFile(archive, "w") as value:
+        for member, data in members:
+            value.writestr(member, data)
+    return archive
+
+
+def test_extract_archive_extracts_members_with_canonical_rules(tmp_path: Path) -> None:
+    """The shared primitive lays members out under the destination with exclusive 0644 files."""
+    storage = ResourceStorage(tmp_path)
+    archive = _write_archive(tmp_path, "package.zip", [("SKILL.md", b"# Skill\n"), ("scripts/run.py", b"print(1)\n")])
+    destination = tmp_path / "extracted"
+
+    storage.extract_archive(archive, destination)
+
+    assert (destination / "SKILL.md").read_bytes() == b"# Skill\n"
+    assert (destination / "scripts" / "run.py").read_bytes() == b"print(1)\n"
+    assert stat.S_IMODE((destination / "SKILL.md").stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize(
+    ("member_name", "expected_message"),
+    [
+        ("../escape.txt", "Archive member contains path traversal"),
+        ("nested/../../escape.txt", "Archive member contains path traversal"),
+        ("/absolute.txt", "Archive member contains path traversal"),
+        ("back\\slash.txt", "Archive member contains path traversal separator"),
+    ],
+)
+def test_extract_archive_rejects_traversal_members(tmp_path: Path, member_name: str, expected_message: str) -> None:
+    storage = ResourceStorage(tmp_path)
+    archive = _write_archive(tmp_path, "unsafe.zip", [("SKILL.md", b"# Safe\n"), (member_name, b"evil")])
+
+    with pytest.raises(StorageValidationError, match=expected_message):
+        storage.extract_archive(archive, tmp_path / "extracted")
+
+    assert not (tmp_path / "escape.txt").exists()
+    assert not (tmp_path / "absolute.txt").exists()
+
+
+def test_extract_archive_rejects_symlink_members(tmp_path: Path) -> None:
+    storage = ResourceStorage(tmp_path)
+    archive = tmp_path / "link.zip"
+    with zipfile.ZipFile(archive, "w") as value:
+        info = zipfile.ZipInfo("link.txt")
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        value.writestr(info, "target")
+
+    with pytest.raises(StorageValidationError, match="Archive contains symlink"):
+        storage.extract_archive(archive, tmp_path / "extracted")
+
+
+def test_extract_archive_enforces_file_count_limit_without_embedding_it(tmp_path: Path) -> None:
+    """The unified count message is shared verbatim with the importer and skill-package entries."""
+    storage = ResourceStorage(tmp_path, limits=StorageLimits(max_files=1))
+    archive = _write_archive(tmp_path, "many.zip", [("a.md", b"1"), ("b.md", b"2")])
+
+    with pytest.raises(StorageValidationError, match="^Archive file count exceeds limit$"):
+        storage.extract_archive(archive, tmp_path / "extracted")
+
+
+def test_extract_archive_enforces_member_and_expanded_size_limits(tmp_path: Path) -> None:
+    oversized = ResourceStorage(tmp_path, limits=StorageLimits(max_file_bytes=4))
+    archive = _write_archive(tmp_path, "big.zip", [("big.txt", b"12345")])
+    with pytest.raises(StorageValidationError, match=r"^Archive member exceeds size limit: big\.txt$"):
+        oversized.extract_archive(archive, tmp_path / "extracted-big")
+
+    expanded = ResourceStorage(tmp_path, limits=StorageLimits(max_total_bytes=4))
+    archive = _write_archive(tmp_path, "total.zip", [("a.txt", b"123"), ("b.txt", b"456")])
+    with pytest.raises(StorageValidationError, match="^Archive expanded size exceeds limit$"):
+        expanded.extract_archive(archive, tmp_path / "extracted-total")
+
+
+def test_extract_archive_propagates_bad_zip_for_the_caller_to_translate(tmp_path: Path) -> None:
+    """The primitive leaves the invalid-ZIP translation to its callers, which keep their own wording."""
+    storage = ResourceStorage(tmp_path)
+    archive = tmp_path / "broken.zip"
+    archive.write_bytes(b"not a zip file")
+
+    with pytest.raises(zipfile.BadZipFile):
+        storage.extract_archive(archive, tmp_path / "extracted")
+
+
+def test_stage_archive_reuses_the_shared_extraction_rules(tmp_path: Path) -> None:
+    """stage_archive keeps its compressed-size pre-check and gains the shared member rules."""
+    storage = ResourceStorage(tmp_path)
+    resource_id = _uuid()
+    archive = _write_archive(tmp_path, "skill.zip", [("SKILL.md", b"# Example\n")])
+
+    staged = storage.stage_archive("skill", resource_id, archive)
+
+    assert (staged.path / "SKILL.md").read_bytes() == b"# Example\n"
+
+    oversized = ResourceStorage(tmp_path, limits=StorageLimits(max_archive_bytes=4))
+    with pytest.raises(StorageValidationError, match="Archive exceeds compressed size limit"):
+        oversized.stage_archive("skill", _uuid(), archive)
+
+    many = ResourceStorage(tmp_path, limits=StorageLimits(max_files=0))
+    with pytest.raises(StorageValidationError, match="^Archive file count exceeds limit$"):
+        many.stage_archive("skill", _uuid(), archive)

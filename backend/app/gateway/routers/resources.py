@@ -34,11 +34,12 @@ from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.resource_models import Resource, ResourceFavorite, ResourceNotification, ResourceVersion, RunResourceSnapshot
 from app.agentplatform.resource_runtime import (
     PublishedResourceReader,
+    PublishedResourceReadError,
+    ResourceImporter,
     ResourcePublisher,
     ResourceStorage,
     StorageValidationError,
     build_retention_report,
-    load_validated_agent_definition,
     write_agent_draft_source,
 )
 from app.agentplatform.resource_service import (
@@ -48,11 +49,10 @@ from app.agentplatform.resource_service import (
     ResourcePermissionDenied,
     ResourceService,
 )
-from app.agentplatform.resources import skill_package, skill_script_execution
+from app.agentplatform.resources import skill_script_execution
 from app.agentplatform.resources.actors import actor_from_user
 from app.agentplatform.resources.canonical_sandbox import canonical_sandbox_scope
 from app.agentplatform.resources.skill_validation import _validate_skill_frontmatter
-from app.agentplatform.resources.storage import StorageError
 from app.agentplatform.workflow_runtime import (
     WorkflowConcurrencyExceeded,
     WorkflowV2Store,
@@ -400,34 +400,6 @@ def _archive_directory(source: Path, destination: Path) -> None:
                 archive.write(path, path.relative_to(source).as_posix())
 
 
-def _extract_resource_archive(
-    archive_path: Path,
-    destination: Path,
-    storage: ResourceStorage,
-) -> None:
-    try:
-        with zipfile.ZipFile(archive_path) as archive:
-            members = [item for item in archive.infolist() if not item.is_dir()]
-            if len(members) > storage.limits.max_files:
-                raise StorageValidationError("Archive file count exceeds limit")
-            total_size = 0
-            for item in members:
-                relative = storage._validate_archive_member(item)
-                if item.file_size > storage.limits.max_file_bytes:
-                    raise StorageValidationError(f"Archive member exceeds size limit: {relative.as_posix()}")
-                total_size += item.file_size
-                if total_size > storage.limits.max_total_bytes:
-                    raise StorageValidationError("Archive expanded size exceeds limit")
-                target = destination.joinpath(*relative.parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(item) as source, target.open("xb") as output:
-                    while chunk := source.read(1024 * 1024):
-                        output.write(chunk)
-                target.chmod(0o644)
-    except zipfile.BadZipFile as exc:
-        raise StorageValidationError("Resource archive is not a valid ZIP file") from exc
-
-
 def _run_payload(run: WorkflowV2RunRow, resource_id: str) -> dict[str, Any]:
     snapshot = run.snapshot
     if isinstance(snapshot, dict):
@@ -620,91 +592,13 @@ async def import_agent_resource(
     current_user: UserModel = Depends(get_current_rbac_user),
 ) -> dict[str, Any]:
     """Import a validated .zip agent archive into the canonical catalog with resolved skill dependencies."""
-    storage = ResourceStorage(get_paths().base_dir)
-    archive_path: Path | None = None
     try:
-        with NamedTemporaryFile(suffix=".zip", delete=False) as temporary:
-            archive_path = Path(temporary.name)
-            compressed_size = 0
-            while chunk := await archive.read(1024 * 1024):
-                compressed_size += len(chunk)
-                if compressed_size > storage.limits.max_archive_bytes:
-                    raise StorageValidationError("Archive exceeds compressed size limit")
-                temporary.write(chunk)
-        with TemporaryDirectory(prefix="ideer-agent-import-") as extracted:
-            source = Path(extracted)
-            await asyncio.to_thread(
-                _extract_resource_archive,
-                archive_path,
-                source,
-                storage,
-            )
-            config, soul = await asyncio.to_thread(
-                load_validated_agent_definition,
-                source,
-                fallback_name="imported-agent",
-            )
-            async with _factory()() as session:
-                service = ResourceService(session, _resource_actor(current_user))
-                dependencies: list[str] = []
-                for identity in config.skills or []:
-                    target = await session.get(Resource, identity)
-                    if target is None:
-                        target = await service.resolve_legacy_alias(
-                            "skill",
-                            identity,
-                        )
-                    if target.type != "skill":
-                        raise ValueError(f"Agent dependency {identity} is not a Skill")
-                    dependencies.append(target.id)
-                dependencies = list(dict.fromkeys(dependencies))
-                write_agent_draft_source(
-                    source,
-                    slug=config.name,
-                    config={
-                        **config.model_dump(mode="json"),
-                        "skills": dependencies,
-                    },
-                    soul=soul,
-                )
-                resource = await service.create_resource(
-                    resource_type="agent",
-                    slug=config.name,
-                    display_name=config.name,
-                    storage_kind="filesystem",
-                )
-                await service.replace_dependencies(resource.id, dependencies)
-                publisher = ResourcePublisher(service, storage)
-                draft = await publisher.save_filesystem_draft(
-                    resource.id,
-                    source_dir=source,
-                    expected_revision=0,
-                )
-                try:
-                    version = await publisher.publish_filesystem(
-                        resource.id,
-                        expected_draft_revision=draft.revision,
-                        scan_result={"status": "validated_import"},
-                    )
-                except BaseException:
-                    await service.archive(resource.id)
-                    await session.commit()
-                    raise
-                await record_audit(
-                    str(current_user.id),
-                    "resource_imported",
-                    "agent",
-                    resource.id,
-                    {
-                        "version": version.version,
-                        "content_hash": version.content_hash,
-                    },
-                )
-                return _resource_payload(resource, current_user=current_user)
+        storage = ResourceStorage(get_paths().base_dir)
+        importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
+        receipt = await importer.import_package(_resource_actor(current_user), archive, kind="agent", mode="publish")
+        return _resource_payload(receipt.resource, current_user=current_user)
     finally:
         await archive.close()
-        if archive_path is not None:
-            archive_path.unlink(missing_ok=True)
 
 
 @router.post("/import/skill", status_code=201)
@@ -714,87 +608,13 @@ async def import_skill_resource(
     current_user: UserModel = Depends(get_current_rbac_user),
 ) -> dict[str, Any]:
     """Import a validated .skill archive into the canonical catalog."""
-    from deerflow.skills.parser import parse_skill_file
-    from deerflow.skills.types import SkillCategory
-
-    storage = ResourceStorage(get_paths().base_dir)
-    archive_path: Path | None = None
     try:
-        with NamedTemporaryFile(suffix=".skill", delete=False) as temporary:
-            archive_path = Path(temporary.name)
-            total = 0
-            while chunk := await archive.read(1024 * 1024):
-                total += len(chunk)
-                if total > storage.limits.max_archive_bytes:
-                    raise StorageValidationError("Archive exceeds compressed size limit")
-                temporary.write(chunk)
-        with TemporaryDirectory(prefix="ideer-skill-import-") as extracted:
-            source = Path(extracted)
-            await asyncio.to_thread(_extract_resource_archive, archive_path, source, storage)
-            skill = await asyncio.to_thread(
-                parse_skill_file,
-                source / "SKILL.md",
-                category=SkillCategory.CUSTOM,
-                relative_path=Path("import"),
-            )
-            if skill is None:
-                raise StorageValidationError("Skill archive is missing a valid SKILL.md")
-            async with _factory()() as session:
-                service = ResourceService(session, _resource_actor(current_user))
-                resource = await service.create_resource(
-                    resource_type="skill",
-                    slug=skill.name,
-                    display_name=skill.name,
-                    storage_kind="filesystem",
-                )
-                publisher = ResourcePublisher(service, storage)
-                draft = await publisher.save_filesystem_draft(resource.id, source_dir=source, expected_revision=0)
-                try:
-                    version = await publisher.publish_filesystem(
-                        resource.id,
-                        expected_draft_revision=draft.revision,
-                        scan_result={"status": "validated_import"},
-                    )
-                except BaseException:
-                    await service.archive(resource.id)
-                    await session.commit()
-                    raise
-                await record_audit(
-                    str(current_user.id),
-                    "resource_imported",
-                    "skill",
-                    resource.id,
-                    {"version": version.version, "content_hash": version.content_hash},
-                )
-                return _resource_payload(resource, current_user=current_user)
+        storage = ResourceStorage(get_paths().base_dir)
+        importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
+        receipt = await importer.import_package(_resource_actor(current_user), archive, kind="skill", mode="publish")
+        return _resource_payload(receipt.resource, current_user=current_user)
     finally:
         await archive.close()
-        if archive_path is not None:
-            archive_path.unlink(missing_ok=True)
-
-
-async def _write_bounded_skill_package_upload(
-    archive: UploadFile,
-    storage: ResourceStorage,
-    origin: str,
-) -> Path:
-    """Drain one package upload into a temporary file under the origin's cap."""
-    if origin not in skill_package.SKILL_PACKAGE_ORIGINS:
-        raise StorageValidationError(f"Unsupported Skill package origin: {origin}")
-    limit = storage.limits.max_file_bytes if origin == "markdown" else storage.limits.max_archive_bytes
-    with NamedTemporaryFile(suffix=".md" if origin == "markdown" else ".zip", delete=False) as temporary:
-        package_path = Path(temporary.name)
-        try:
-            total = 0
-            while chunk := await archive.read(1024 * 1024):
-                total += len(chunk)
-                if total > limit:
-                    raise StorageValidationError("Skill package exceeds size limit")
-                temporary.write(chunk)
-        except BaseException:
-            package_path.unlink(missing_ok=True)
-            raise
-    return package_path
 
 
 @router.post("/import/skill/preview")
@@ -812,24 +632,16 @@ async def preview_skill_import(
     and no content is stored, so an unconfirmed package never uploads into
     the catalog.
     """
-    storage = ResourceStorage(get_paths().base_dir)
-    package_path: Path | None = None
     try:
-        package_path = await _write_bounded_skill_package_upload(archive, storage, origin)
-        with TemporaryDirectory(prefix="ideer-skill-preview-") as extracted:
-            source = Path(extracted) / "package"
-            await asyncio.to_thread(skill_package.materialize, origin, package_path, source, storage)
-            preview = await asyncio.to_thread(skill_package.build_preview, source, origin=origin, storage=storage)
-        preview["destination"] = {
-            "resource_type": "skill",
-            "visibility": "private",
-            "owner_id": str(current_user.id),
-        }
-        return preview
+        storage = ResourceStorage(get_paths().base_dir)
+        # Preview is read-only and persists nothing, so it needs no session
+        # factory; resolving one here would 503 a preview that requires no
+        # persistence.
+        importer = ResourceImporter(storage, session_factory=None, audit=record_audit)
+        # The import path owns the bounded intake and projection.
+        return await importer.preview_package(_resource_actor(current_user), archive, origin=origin)
     finally:
         await archive.close()
-        if package_path is not None:
-            package_path.unlink(missing_ok=True)
 
 
 @router.post("/import/skill/confirm", status_code=201)
@@ -848,62 +660,25 @@ async def confirm_skill_import(
     flow, and the local package never becomes an executable channel — it only
     ever becomes catalog content served to Server-orchestrated Runs.
     """
-    storage = ResourceStorage(get_paths().base_dir)
-    package_path: Path | None = None
     try:
-        package_path = await _write_bounded_skill_package_upload(archive, storage, origin)
-        with TemporaryDirectory(prefix="ideer-skill-confirm-") as extracted:
-            source = Path(extracted) / "package"
-            await asyncio.to_thread(skill_package.materialize, origin, package_path, source, storage)
-            preview = await asyncio.to_thread(skill_package.build_preview, source, origin=origin, storage=storage)
-            if preview["package_hash"] != expected_package_hash:
-                raise StorageValidationError("Skill package does not match the confirmed preview hash")
-            async with _factory()() as session:
-                service = ResourceService(session, _resource_actor(current_user))
-                collision = (
-                    await session.execute(
-                        select(Resource.id).where(
-                            Resource.type == "skill",
-                            Resource.owner_id == str(current_user.id),
-                            Resource.slug == preview["name"],
-                        )
-                    )
-                ).scalar_one_or_none()
-                if collision is not None:
-                    raise ResourceConflict(f"Current owner already has skill slug '{preview['name']}'")
-                resource = await service.create_resource(
-                    resource_type="skill",
-                    slug=preview["name"],
-                    display_name=preview["name"],
-                    storage_kind="filesystem",
-                )
-                publisher = ResourcePublisher(service, storage)
-                try:
-                    draft = await publisher.save_filesystem_draft(resource.id, source_dir=source, expected_revision=0)
-                except BaseException:
-                    # The publisher's rollback already removed the rows; only
-                    # the staged draft directory can linger, and reconciliation
-                    # reports orphans. Nothing partial may present as imported.
-                    try:
-                        storage.discard_draft("skill", resource.id, revision=1)
-                    except (OSError, StorageError):
-                        pass
-                    raise
-                await record_audit(
-                    str(current_user.id),
-                    "skill_import_confirmed",
-                    "skill",
-                    resource.id,
-                    {"origin": origin, "revision": draft.revision, "content_hash": draft.content_hash},
-                )
-                return {
-                    **_resource_payload(resource, current_user=current_user),
-                    "draft": {"revision": draft.revision, "content_hash": draft.content_hash},
-                }
+        storage = ResourceStorage(get_paths().base_dir)
+        importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
+        # The import path owns the bounded intake, the preview-hash binding,
+        # and the single-transaction draft landing.
+        receipt = await importer.import_package(
+            _resource_actor(current_user),
+            archive,
+            kind="skill",
+            mode="draft",
+            origin=origin,
+            expected_package_hash=expected_package_hash,
+        )
+        return {
+            **_resource_payload(receipt.resource, current_user=current_user),
+            "draft": {"revision": receipt.draft.revision, "content_hash": receipt.draft.content_hash},
+        }
     finally:
         await archive.close()
-        if package_path is not None:
-            package_path.unlink(missing_ok=True)
 
 
 class SkillScriptAuthorizeRequest(BaseModel):
@@ -2026,32 +1801,38 @@ async def get_published_resource(
             payload["yaml_content"] = yaml.safe_dump(published.content, sort_keys=False, allow_unicode=True)
             return payload
         reader = _published_reader()
-        source = reader.published_path(resource.type, resource.id, published.version, storage_key=published.storage_key)
-        inspected = await asyncio.to_thread(reader.inspect_published, resource.type, source)
-        reader.require_content_hash(inspected, published.content_hash)
-        if resource.type == "agent":
-            config, soul = await asyncio.to_thread(
-                reader.read_agent_definition,
-                source,
-                fallback_name=resource.slug,
-            )
-            payload["content"] = {"config": config.model_dump(mode="json"), "soul": soul}
-        else:
-            # Enterprise parser: the canonical Skill carries requires_internet
-            # and the governance fields the payload below exposes. One read of
-            # SKILL.md yields the skill and the read projections.
-            definition = await asyncio.to_thread(reader.read_skill_definition, resource.id, source)
-            if definition is None:
-                raise StorageValidationError("Published Skill definition is invalid")
-            payload["content"] = {
-                "name": definition.skill.name,
-                "description": definition.skill.description,
-                "description_zh": definition.description_zh,
-                "license": definition.skill.license,
-                "allowed_tools": definition.skill.allowed_tools,
-                "requires_internet": definition.skill.requires_internet,
-            }
-            payload["skill_md"] = definition.skill_md
+        try:
+            source = reader.published_path(resource.type, resource.id, published.version, storage_key=published.storage_key)
+            inspected = await asyncio.to_thread(reader.inspect_published, resource.type, source)
+            reader.require_content_hash(inspected, published.content_hash)
+            if resource.type == "agent":
+                config, soul = await asyncio.to_thread(
+                    reader.read_agent_definition,
+                    source,
+                    fallback_name=resource.slug,
+                )
+                payload["content"] = {"config": config.model_dump(mode="json"), "soul": soul}
+            else:
+                # Enterprise parser: the canonical Skill carries requires_internet
+                # and the governance fields the payload below exposes. One read of
+                # SKILL.md yields the skill and the read projections.
+                definition = await asyncio.to_thread(reader.read_skill_definition, resource.id, source)
+                if definition is None:
+                    raise StorageValidationError("Published Skill definition is invalid")
+                payload["content"] = {
+                    "name": definition.skill.name,
+                    "description": definition.skill.description,
+                    "description_zh": definition.description_zh,
+                    "license": definition.skill.license,
+                    "allowed_tools": definition.skill.allowed_tools,
+                    "requires_internet": definition.skill.requires_internet,
+                }
+                payload["skill_md"] = definition.skill_md
+        except (StorageValidationError, ValueError) as exc:
+            # Stored published content that fails inspection/hash/parse is a
+            # server-side storage problem, not a client validation error, so
+            # keep it out of the import-validation 400 mapping and fail 5xx.
+            raise PublishedResourceReadError(str(exc)) from exc
         return payload
 
 

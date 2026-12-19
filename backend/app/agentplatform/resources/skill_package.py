@@ -61,26 +61,14 @@ def materialize(origin: str, upload: Path, destination: Path, storage: ResourceS
 
 
 def _extract_archive(archive_path: Path, destination: Path, storage: ResourceStorage) -> None:
-    """Safe extraction with the canonical member rules, before any resource identity exists."""
+    """Safe extraction with the canonical member rules, before any resource identity exists.
+
+    The member rules and limits themselves are the shared
+    ``ResourceStorage.extract_archive`` primitive; the Skill package keeps its
+    own invalid-ZIP translation.
+    """
     try:
-        with zipfile.ZipFile(archive_path) as archive:
-            members = [item for item in archive.infolist() if not item.is_dir()]
-            if len(members) > storage.limits.max_files:
-                raise StorageValidationError("Archive file count exceeds limit")
-            total_size = 0
-            for item in members:
-                relative = storage._validate_archive_member(item)
-                if item.file_size > storage.limits.max_file_bytes:
-                    raise StorageValidationError(f"Archive member exceeds size limit: {relative.as_posix()}")
-                total_size += item.file_size
-                if total_size > storage.limits.max_total_bytes:
-                    raise StorageValidationError("Archive expanded size exceeds limit")
-                target = destination.joinpath(*relative.parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(item) as source, target.open("xb") as output:
-                    while chunk := source.read(1024 * 1024):
-                        output.write(chunk)
-                target.chmod(0o644)
+        storage.extract_archive(archive_path, destination)
     except zipfile.BadZipFile as exc:
         raise StorageValidationError("Skill package is not a valid ZIP file") from exc
 
