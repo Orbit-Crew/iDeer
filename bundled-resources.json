@@ -34,6 +34,14 @@
       "source": "resources/skills/data-analysis"
     },
     {
+      "id": "a6e4ca51-a0d8-4eb1-a485-9d8af4399454",
+      "type": "skill",
+      "slug": "data-report",
+      "display_name": "数据分析报告",
+      "visibility": "public",
+      "source": "resources/skills/data-report"
+    },
+    {
       "id": "f6d20629-ce42-5807-ad5c-ea1935a10473",
       "type": "skill",
       "slug": "skill-creator",

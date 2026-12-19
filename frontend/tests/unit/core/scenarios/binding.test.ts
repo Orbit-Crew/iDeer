@@ -5,6 +5,7 @@ import {
   buildScenarioSubmissionBinding,
   useScenarioBinding,
 } from "@/core/scenarios/binding";
+import { getChipsByPill } from "@/core/scenarios/config";
 
 describe("useScenarioBinding", () => {
   it("does not retain a paper-review Skill when the Expert switches to fault-zeroing", () => {
@@ -137,5 +138,43 @@ describe("useScenarioBinding", () => {
     act(() => result.current.toggleChip("excel-data-analysis"));
 
     expect(result.current.selectedChip).toBeNull();
+  });
+
+  it("binds the daily data-analysis data-report chip through the agent closure", () => {
+    const binding = buildScenarioSubmissionBinding({
+      baseContext: { mode: "flash" },
+      selectedPill: { scenarioId: "daily", agentSlug: "data-analysis" },
+      selectedChip: {
+        scenarioId: "daily",
+        agentSlug: "data-analysis",
+        taskId: "data-report",
+      },
+      agent: { resource_id: "data-analysis-agent-id", slug: "data-analysis" },
+      agentDetails: { skills: ["data-report-skill-id"] },
+      skills: [
+        {
+          resource_id: "data-report-skill-id",
+          slug: "data-report",
+          name: "数据分析报告",
+        },
+      ],
+    });
+
+    expect(binding.valid).toBe(true);
+    if (!binding.valid) throw new Error("expected valid binding");
+    const chip = getChipsByPill("daily", "data-analysis").find(
+      (entry) => entry.taskId === "data-report",
+    );
+    expect(binding.context).toMatchObject({
+      context_source: "scenario_binding",
+      scenario_id: "daily",
+      agent_name: "data-analysis",
+      agent_resource_id: "data-analysis-agent-id",
+      skill_name: "data-report",
+      skill_resource_id: "data-report-skill-id",
+      task_id: "data-report",
+      task_label: "数据分析报告",
+      prompt_template: chip?.promptTemplate,
+    });
   });
 });

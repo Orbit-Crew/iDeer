@@ -8,3 +8,4 @@ tool_groups:
 skills:
 - data-analysis
 - anthropic-xlsx
+- data-report

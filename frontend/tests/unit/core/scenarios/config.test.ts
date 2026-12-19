@@ -63,7 +63,7 @@ describe("SCENARIOS config", () => {
       SCENARIOS.flatMap((scenario) =>
         scenario.agentPills.flatMap((pill) => pill.chips ?? []),
       ),
-    ).toHaveLength(46);
+    ).toHaveLength(47);
   });
 
   it("assigns a unique task ID to every task entry", () => {
@@ -74,6 +74,21 @@ describe("SCENARIOS config", () => {
     );
 
     expect(taskIds).toHaveLength(new Set(taskIds).size);
+  });
+
+  it("exposes the data analysis report task under the daily data-analysis pill", () => {
+    const chip = getChipsByPill("daily", "data-analysis").find(
+      (entry) => entry.taskId === "data-report",
+    );
+
+    expect(chip).toMatchObject({
+      taskId: "data-report",
+      label: "数据分析报告",
+      skillName: "data-report",
+    });
+    expect(chip?.promptTemplate).toBeTruthy();
+    expect(chip?.promptTemplate).toContain("[");
+    expect(chip?.promptTemplate).toContain("报告");
   });
 
   it("maps configured resources to the bundled catalog and agent closures", () => {
