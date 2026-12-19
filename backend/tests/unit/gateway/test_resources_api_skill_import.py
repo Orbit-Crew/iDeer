@@ -633,3 +633,67 @@ async def test_import_skill_route_rejects_archive_without_skill_md(
     assert caught.value.status_code == 400
     async with factory() as session:
         assert (await session.execute(select(Resource))).scalars().all() == []
+
+
+class _TrackingUpload:
+    """A minimal upload surface that records whether the route closed or read it."""
+
+    def __init__(self) -> None:
+        self.close_calls = 0
+        self.read_calls = 0
+
+    async def read(self, size: int = -1) -> bytes:
+        self.read_calls += 1
+        return b""
+
+    async def close(self) -> None:
+        self.close_calls += 1
+
+
+def _unavailable_factory():
+    """A persistence factory that mirrors the gateway's no-persistence 503."""
+    raise HTTPException(503, "Resource persistence is unavailable")
+
+
+@pytest.mark.asyncio
+async def test_import_route_closes_upload_when_persistence_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Low-3: a 503 while resolving the session factory still closes the upload.
+
+    The storage/importer construction rides inside the request's ``try``, so the
+    ``finally`` closes the upload even when ``_factory()`` rejects first, and the
+    bounded intake is never drained.
+    """
+    await _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(resources, "_factory", _unavailable_factory)
+
+    upload = _TrackingUpload()
+    with pytest.raises(HTTPException) as caught:
+        await resources.import_skill_resource(upload, _user())
+
+    assert caught.value.status_code == 503
+    assert upload.close_calls == 1
+    assert upload.read_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_preview_succeeds_without_a_session_factory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Low-3: the read-only preview resolves no persistence factory, so it
+    succeeds even when ``_factory()`` would 503."""
+    await _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(resources, "_factory", _unavailable_factory)
+
+    preview = await resources.preview_skill_import(
+        UploadFile(filename="report-skill.zip", file=_skill_zip()),
+        "zip",
+        _user(),
+    )
+
+    assert preview["origin"] == "zip"
+    assert preview["name"] == "report-skill"
+    assert preview["package_hash"] == _canonical_hash(_skill_members())

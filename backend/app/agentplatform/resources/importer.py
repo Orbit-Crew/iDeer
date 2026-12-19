@@ -203,12 +203,22 @@ class ResourceImporter:
         self,
         storage: ResourceStorage,
         *,
-        session_factory: async_sessionmaker[AsyncSession],
+        # The session factory is optional so the read-only Skill preview can be
+        # constructed without a persistence factory (preview writes nothing).
+        # Every persistence path (import_package / seed_manifest) requires it;
+        # the gateway routes resolve a real factory and 503 before constructing
+        # an importer for those paths, so None only ever reaches preview.
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
         audit: AuditSink | None = None,
     ) -> None:
         self.storage = storage
         self.session_factory = session_factory
         self.audit = audit
+
+    def _require_session_factory(self) -> async_sessionmaker[AsyncSession]:
+        if self.session_factory is None:
+            raise RuntimeError("Resource persistence is unavailable")
+        return self.session_factory
 
     async def import_package(
         self,
@@ -349,7 +359,8 @@ class ResourceImporter:
         published_new: list[PublishedResource] = []
         committing = False
         try:
-            async with self.session_factory() as session:
+            factory = self._require_session_factory()
+            async with factory() as session:
                 try:
                     for item in manifest.resources:
                         content_hash, content_or_source, _dependencies, _cleanup = prepared[item.id]
@@ -570,7 +581,8 @@ class ResourceImporter:
                 source = Path(extracted)
                 await asyncio.to_thread(_extract_import_archive, archive_path, source, self.storage)
                 config, soul = await asyncio.to_thread(load_validated_agent_definition, source, fallback_name="imported-agent")
-                async with self.session_factory() as session:
+                factory = self._require_session_factory()
+                async with factory() as session:
                     service = ResourceService(session, actor)
                     dependencies = await self._resolve_agent_skill_dependencies(session, service, config.skills or [])
                     write_agent_draft_source(
@@ -639,7 +651,8 @@ class ResourceImporter:
                 preview = await asyncio.to_thread(skill_package.build_preview, source, origin=origin, storage=self.storage)
                 if preview["package_hash"] != expected_package_hash:
                     raise StorageValidationError("Skill package does not match the confirmed preview hash")
-                async with self.session_factory() as session:
+                factory = self._require_session_factory()
+                async with factory() as session:
                     service = ResourceService(session, actor)
                     publisher = ResourcePublisher(service, self.storage)
                     imported = await publisher.import_draft_filesystem(
@@ -692,7 +705,8 @@ class ResourceImporter:
                 )
                 if skill is None:
                     raise StorageValidationError("Skill archive is missing a valid SKILL.md")
-                async with self.session_factory() as session:
+                factory = self._require_session_factory()
+                async with factory() as session:
                     service = ResourceService(session, actor)
                     publisher = ResourcePublisher(service, self.storage)
                     publication = await publisher.publish_import_filesystem(

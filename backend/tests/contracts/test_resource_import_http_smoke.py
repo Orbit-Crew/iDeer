@@ -246,3 +246,29 @@ async def test_import_agent_endpoint_maps_invalid_config_to_400_over_http(client
 
     assert response.status_code == 400
     assert "Agent config is invalid" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_import_agent_endpoint_missing_config_does_not_leak_storage_path_over_http(client: AsyncClient, tmp_path: Path) -> None:
+    """An agent archive without config.yaml is a deterministic 400 whose detail
+    carries no server filesystem path.
+
+    The unreadable-config branch fails closed on a fixed message; the OSError
+    detail (temp extraction path / storage root / file name) stays server-side
+    in the exception chain and never reaches the client.
+    """
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("SOUL.md", "Review carefully.\n")
+    response = await client.post(
+        "/api/resources/import/agent",
+        files={"archive": ("no-config-agent.zip", archive.getvalue(), "application/zip")},
+    )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "Agent config" in detail
+    # No server filesystem path may leak through the client-visible detail.
+    assert "/tmp/" not in detail
+    assert str(tmp_path) not in detail
+    assert "config.yaml" not in detail

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.agentplatform import rbac_models as _rbac_models  # noqa: F401
@@ -678,6 +679,116 @@ async def test_published_agent_response_includes_config_and_soul(
     assert payload["content"]["config"]["name"] == "expert"
     assert payload["content"]["config"]["description"] == "Expert agent"
     assert payload["content"]["soul"] == "You are the expert."
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("config_text", "expected_message"),
+    [
+        ("not: yaml: [\n", "Agent config is invalid"),
+        (None, "Resource is missing required file config.yaml"),
+        ("- just\n- a\n- list\n", "Agent config must be a mapping"),
+        ("name: expert\nskills: 5\n", "AgentConfig"),
+    ],
+)
+async def test_published_agent_corrupt_stored_config_surfaces_500(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    config_text: str | None,
+    expected_message: str,
+) -> None:
+    """A stored agent whose published config.yaml is missing, corrupt, or not a
+    mapping is a server-side storage read failure (500), not a client-content
+    400.
+
+    inspect + hash verification pass (the directory matches its recorded hash);
+    the failure is the config read/parse inside read_agent_definition, which the
+    seam classifies as PublishedResourceReadError -> 500 and whose detail never
+    carries a server filesystem path.
+    """
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'published-corrupt.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+        await connection.run_sync(DeerFlowBase.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    storage = ResourceStorage(tmp_path / "runtime")
+    async with factory() as session:
+        session.add(
+            UserModel(
+                id="owner",
+                username="owner@test.com",
+                role=UserRole.SUPER_ADMIN,
+                disabled=False,
+            )
+        )
+        session.add(
+            Resource(
+                id="agent-id",
+                type="agent",
+                slug="expert",
+                display_name="Expert",
+                owner_id="owner",
+                visibility="private",
+                lifecycle_status="active",
+                latest_version=1,
+                draft_revision=0,
+                storage_kind="filesystem",
+                storage_key="agents/agent-id",
+                system_owned=False,
+                authz_revision=1,
+            )
+        )
+        source = storage.resources_root / "agents/agent-id/versions/1"
+        source.mkdir(parents=True)
+        if config_text is None:
+            # Record the hash of an intact version, then remove config.yaml to
+            # simulate stored-content corruption after publication.
+            (source / "config.yaml").write_text("name: expert\n", encoding="utf-8")
+            (source / "SOUL.md").write_text("You are the expert.\n", encoding="utf-8")
+            content_hash = storage.inspect_directory("agent", source).content_hash
+            (source / "config.yaml").unlink()
+        else:
+            (source / "config.yaml").write_text(config_text, encoding="utf-8")
+            (source / "SOUL.md").write_text("You are the expert.\n", encoding="utf-8")
+            content_hash = storage.inspect_directory("agent", source).content_hash
+        session.add(
+            ResourceVersion(
+                id="agent-version-1",
+                resource_id="agent-id",
+                version=1,
+                content_hash=content_hash,
+                storage_key="agents/agent-id/versions/1",
+                scan_result={},
+                content={},
+                created_by="owner",
+            )
+        )
+        await session.commit()
+
+    monkeypatch.setattr(resources, "_factory", lambda: factory)
+    monkeypatch.setattr(
+        "app.gateway.routers.resources.get_paths",
+        lambda: SimpleNamespace(base_dir=tmp_path / "runtime"),
+    )
+
+    with pytest.raises(HTTPException) as caught:
+        await resources.get_published_resource(
+            "agent-id",
+            version=None,
+            current_user=UserModel(
+                id="owner",
+                username="owner@test.com",
+                role=UserRole.SUPER_ADMIN,
+                disabled=False,
+            ),
+        )
+
+    assert caught.value.status_code == 500
+    detail = str(caught.value.detail)
+    assert expected_message in detail
+    assert str(tmp_path) not in detail
+    assert "/tmp/" not in detail
     await engine.dispose()
 
 

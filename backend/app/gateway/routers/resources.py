@@ -34,6 +34,7 @@ from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.resource_models import Resource, ResourceFavorite, ResourceNotification, ResourceVersion, RunResourceSnapshot
 from app.agentplatform.resource_runtime import (
     PublishedResourceReader,
+    PublishedResourceReadError,
     ResourceImporter,
     ResourcePublisher,
     ResourceStorage,
@@ -591,9 +592,9 @@ async def import_agent_resource(
     current_user: UserModel = Depends(get_current_rbac_user),
 ) -> dict[str, Any]:
     """Import a validated .zip agent archive into the canonical catalog with resolved skill dependencies."""
-    storage = ResourceStorage(get_paths().base_dir)
-    importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
     try:
+        storage = ResourceStorage(get_paths().base_dir)
+        importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
         receipt = await importer.import_package(_resource_actor(current_user), archive, kind="agent", mode="publish")
         return _resource_payload(receipt.resource, current_user=current_user)
     finally:
@@ -607,9 +608,9 @@ async def import_skill_resource(
     current_user: UserModel = Depends(get_current_rbac_user),
 ) -> dict[str, Any]:
     """Import a validated .skill archive into the canonical catalog."""
-    storage = ResourceStorage(get_paths().base_dir)
-    importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
     try:
+        storage = ResourceStorage(get_paths().base_dir)
+        importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
         receipt = await importer.import_package(_resource_actor(current_user), archive, kind="skill", mode="publish")
         return _resource_payload(receipt.resource, current_user=current_user)
     finally:
@@ -629,11 +630,15 @@ async def preview_skill_import(
     references, per-file and package hashes, and the private destination —
     while persisting nothing: no resource, draft, or version row is created
     and no content is stored, so an unconfirmed package never uploads into
-    the catalog. The import path owns the bounded intake and projection.
+    the catalog.
     """
-    storage = ResourceStorage(get_paths().base_dir)
-    importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
     try:
+        storage = ResourceStorage(get_paths().base_dir)
+        # Preview is read-only and persists nothing, so it needs no session
+        # factory; resolving one here would 503 a preview that requires no
+        # persistence.
+        importer = ResourceImporter(storage, session_factory=None, audit=record_audit)
+        # The import path owns the bounded intake and projection.
         return await importer.preview_package(_resource_actor(current_user), archive, origin=origin)
     finally:
         await archive.close()
@@ -653,13 +658,13 @@ async def confirm_skill_import(
     package hash, and lands it as the importing account's private draft. No
     version is published here: publication rides the existing draft/publish
     flow, and the local package never becomes an executable channel — it only
-    ever becomes catalog content served to Server-orchestrated Runs. The
-    import path owns the bounded intake, the preview-hash binding, and the
-    single-transaction draft landing.
+    ever becomes catalog content served to Server-orchestrated Runs.
     """
-    storage = ResourceStorage(get_paths().base_dir)
-    importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
     try:
+        storage = ResourceStorage(get_paths().base_dir)
+        importer = ResourceImporter(storage, session_factory=_factory(), audit=record_audit)
+        # The import path owns the bounded intake, the preview-hash binding,
+        # and the single-transaction draft landing.
         receipt = await importer.import_package(
             _resource_actor(current_user),
             archive,
@@ -1796,32 +1801,38 @@ async def get_published_resource(
             payload["yaml_content"] = yaml.safe_dump(published.content, sort_keys=False, allow_unicode=True)
             return payload
         reader = _published_reader()
-        source = reader.published_path(resource.type, resource.id, published.version, storage_key=published.storage_key)
-        inspected = await asyncio.to_thread(reader.inspect_published, resource.type, source)
-        reader.require_content_hash(inspected, published.content_hash)
-        if resource.type == "agent":
-            config, soul = await asyncio.to_thread(
-                reader.read_agent_definition,
-                source,
-                fallback_name=resource.slug,
-            )
-            payload["content"] = {"config": config.model_dump(mode="json"), "soul": soul}
-        else:
-            # Enterprise parser: the canonical Skill carries requires_internet
-            # and the governance fields the payload below exposes. One read of
-            # SKILL.md yields the skill and the read projections.
-            definition = await asyncio.to_thread(reader.read_skill_definition, resource.id, source)
-            if definition is None:
-                raise StorageValidationError("Published Skill definition is invalid")
-            payload["content"] = {
-                "name": definition.skill.name,
-                "description": definition.skill.description,
-                "description_zh": definition.description_zh,
-                "license": definition.skill.license,
-                "allowed_tools": definition.skill.allowed_tools,
-                "requires_internet": definition.skill.requires_internet,
-            }
-            payload["skill_md"] = definition.skill_md
+        try:
+            source = reader.published_path(resource.type, resource.id, published.version, storage_key=published.storage_key)
+            inspected = await asyncio.to_thread(reader.inspect_published, resource.type, source)
+            reader.require_content_hash(inspected, published.content_hash)
+            if resource.type == "agent":
+                config, soul = await asyncio.to_thread(
+                    reader.read_agent_definition,
+                    source,
+                    fallback_name=resource.slug,
+                )
+                payload["content"] = {"config": config.model_dump(mode="json"), "soul": soul}
+            else:
+                # Enterprise parser: the canonical Skill carries requires_internet
+                # and the governance fields the payload below exposes. One read of
+                # SKILL.md yields the skill and the read projections.
+                definition = await asyncio.to_thread(reader.read_skill_definition, resource.id, source)
+                if definition is None:
+                    raise StorageValidationError("Published Skill definition is invalid")
+                payload["content"] = {
+                    "name": definition.skill.name,
+                    "description": definition.skill.description,
+                    "description_zh": definition.description_zh,
+                    "license": definition.skill.license,
+                    "allowed_tools": definition.skill.allowed_tools,
+                    "requires_internet": definition.skill.requires_internet,
+                }
+                payload["skill_md"] = definition.skill_md
+        except (StorageValidationError, ValueError) as exc:
+            # Stored published content that fails inspection/hash/parse is a
+            # server-side storage problem, not a client validation error, so
+            # keep it out of the import-validation 400 mapping and fail 5xx.
+            raise PublishedResourceReadError(str(exc)) from exc
         return payload
 
 

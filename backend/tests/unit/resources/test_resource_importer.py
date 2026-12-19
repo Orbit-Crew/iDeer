@@ -39,7 +39,7 @@ import app.agentplatform.visibility_models  # noqa: F401 - register visibility t
 from app.agentplatform.resource_models import Resource, ResourceDependency, ResourceDraft, ResourceProvenance, ResourceVersion
 from app.agentplatform.resources import bundled
 from app.agentplatform.resources.content_hash import canonical_json_hash
-from app.agentplatform.resources.importer import ImportReceipt, ResourceImporter, _extract_import_archive
+from app.agentplatform.resources.importer import ImportReceipt, ResourceImporter, _assert_acyclic, _extract_import_archive
 from app.agentplatform.resources.publisher import ResourcePublisher
 from app.agentplatform.resources.runtime import _json_hash
 from app.agentplatform.resources.service import ResourceAction, ResourceActor, ResourceConflict, ResourceService
@@ -1142,6 +1142,15 @@ async def _add_seed_squatter(session_factory: async_sessionmaker[AsyncSession]) 
         await session.commit()
 
 
+async def _remove_seed_squatter(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """Clear the planted identity collision so a retry can proceed."""
+    async with session_factory() as session:
+        squatter = await session.get(Resource, SEED_SQUATTER_ID)
+        if squatter is not None:
+            await session.delete(squatter)
+            await session.commit()
+
+
 @pytest.mark.asyncio
 async def test_seed_manifest_publishes_one_transaction_and_wrapper_matches(
     session_factory: async_sessionmaker[AsyncSession],
@@ -1227,11 +1236,20 @@ async def test_seed_manifest_failure_keeps_existing_matching_version_directories
     session_factory: async_sessionmaker[AsyncSession],
     tmp_path: Path,
 ) -> None:
-    """Retry recovery: an existing directory whose hash matches is reused, never discarded on a later failure."""
+    """Retry recovery: a versions/N directory a prior run published but never
+    committed is hash-verified and reused on the retry, and a later manifest
+    failure never discards it.
+
+    The rerun must reach the ``expected_path.exists()`` reuse branch, so the
+    stored latest hash has to differ from the manifest hash (otherwise the
+    unchanged-skill ``continue`` short-circuits before the reuse check). The
+    skill source therefore moves to content B while versions/2 already holds B.
+    """
     source_root = _write_seed_source_root(tmp_path)
     storage = ResourceStorage(tmp_path / "seed-runtime")
     importer = ResourceImporter(storage, session_factory=session_factory)
 
+    # Seed the skill alone (content A) so v1 exists and latest_version=1.
     skill_only = _write_seed_manifest(source_root, with_agent=False)
     first = await importer.seed_manifest(
         manifest_path=skill_only,
@@ -1242,8 +1260,24 @@ async def test_seed_manifest_failure_keeps_existing_matching_version_directories
     skill_version_dir = storage.resources_root / "skills" / SEED_SKILL_ID / "versions" / "1"
     assert skill_version_dir.is_dir()
 
-    # Now widen the manifest and plant the identity collision: the rerun
-    # reuses the untouched skill directory and fails on the agent entry.
+    # The skill source now ships content B, so the manifest hashes to B — which
+    # differs from the stored v1 (A) and keeps the rerun off the unchanged path.
+    skill_dir = source_root / "skills" / "review"
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: review\ndescription: Review\n---\nReview thoroughly (revised).\n",
+        encoding="utf-8",
+    )
+
+    # Simulate the uncertain-commit residue: a prior run published versions/2
+    # (content B) to disk but never committed its ResourceVersion row. The
+    # reuse branch must hash-verify and adopt that directory, not re-publish it.
+    staged = storage.stage_directory("skill", SEED_SKILL_ID, skill_dir)
+    storage.publish_staged(staged, version=2)
+    reused_version_dir = storage.resources_root / "skills" / SEED_SKILL_ID / "versions" / "2"
+    assert reused_version_dir.is_dir()
+
+    # Widen the manifest and plant the identity collision: the rerun reuses the
+    # existing versions/2 for the skill, then fails on the agent entry.
     manifest_path = _write_seed_manifest(source_root)
     await _add_seed_squatter(session_factory)
 
@@ -1254,11 +1288,108 @@ async def test_seed_manifest_failure_keeps_existing_matching_version_directories
             owner_id="system-owner",
         )
 
-    assert skill_version_dir.is_dir()
-    assert (skill_version_dir / "SKILL.md").is_file()
+    # The reused versions/2 was not published this run, so the rolled-back
+    # transaction leaves it intact (content B, untouched); the skill row stays
+    # at v1 because the v2 row never committed.
+    assert reused_version_dir.is_dir()
+    assert (reused_version_dir / "SKILL.md").read_text(encoding="utf-8").endswith("Review thoroughly (revised).\n")
     async with session_factory() as session:
         rows = {resource.id for resource in (await session.execute(select(Resource))).scalars()}
         assert rows == {SEED_SKILL_ID, SEED_SQUATTER_ID}
+        skill = await session.get(Resource, SEED_SKILL_ID)
+        assert skill.latest_version == 1
+        v2_rows = list(
+            (
+                await session.execute(
+                    select(ResourceVersion).where(
+                        ResourceVersion.resource_id == SEED_SKILL_ID,
+                        ResourceVersion.version == 2,
+                    )
+                )
+            ).scalars()
+        )
+        assert v2_rows == []
+
+    # Clearing the collision lets the retry land: the skill reuses versions/2
+    # (updated=1) and the agent publishes fresh (created=1).
+    await _remove_seed_squatter(session_factory)
+    second = await importer.seed_manifest(
+        manifest_path=manifest_path,
+        source_root=source_root,
+        owner_id="system-owner",
+    )
+    assert (second.created, second.updated, second.unchanged, second.skipped) == (1, 1, 0, 0)
+    async with session_factory() as session:
+        skill = await session.get(Resource, SEED_SKILL_ID)
+        assert skill.latest_version == 2
+        agent = await session.get(Resource, SEED_AGENT_ID)
+        assert agent is not None and agent.latest_version == 1
+
+
+@pytest.mark.asyncio
+async def test_seed_manifest_version_path_hash_conflict_is_kept_not_discarded(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """A versions/N directory whose hash contradicts the manifest is a hard
+    StorageConflict; the existing directory is neither adopted nor deleted.
+    """
+    source_root = _write_seed_source_root(tmp_path)
+    storage = ResourceStorage(tmp_path / "seed-runtime")
+    importer = ResourceImporter(storage, session_factory=session_factory)
+
+    # Seed the skill alone (content A) so v1 exists and latest_version=1.
+    skill_only = _write_seed_manifest(source_root, with_agent=False)
+    first = await importer.seed_manifest(
+        manifest_path=skill_only,
+        source_root=source_root,
+        owner_id="system-owner",
+    )
+    assert first.created == 1
+
+    # A prior run left versions/2 holding content A. The skill source then moves
+    # to content B, so the retry's manifest hash (B) contradicts versions/2 (A).
+    skill_dir = source_root / "skills" / "review"
+    staged = storage.stage_directory("skill", SEED_SKILL_ID, skill_dir)
+    storage.publish_staged(staged, version=2)
+    conflict_dir = storage.resources_root / "skills" / SEED_SKILL_ID / "versions" / "2"
+    assert conflict_dir.is_dir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: review\ndescription: Review\n---\nReview thoroughly (revised).\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(StorageConflict, match=f"Bundled version path conflict: {SEED_SKILL_ID}@2"):
+        await importer.seed_manifest(
+            manifest_path=skill_only,
+            source_root=source_root,
+            owner_id="system-owner",
+        )
+
+    # The mismatched directory is a conflict, not garbage: it survives with its
+    # original content, and the catalog stays at v1.
+    assert conflict_dir.is_dir()
+    assert "Review carefully." in (conflict_dir / "SKILL.md").read_text(encoding="utf-8")
+    async with session_factory() as session:
+        skill = await session.get(Resource, SEED_SKILL_ID)
+        assert skill.latest_version == 1
+
+
+def test_bundled_dependency_cycle_guard_detects_cycles() -> None:
+    """The seed graph guard rejects dependency cycles and self-loops.
+
+    The bundled manifest schema has no generic dependency field (dependencies
+    only flow workflow -> agent -> skill, and skills are leaves), so a cycle
+    cannot be expressed through ``seed_manifest``; this pins ``_assert_acyclic``
+    directly as the guard's last line of defense.
+    """
+    with pytest.raises(ValueError, match="Bundled resource dependency cycle detected"):
+        _assert_acyclic({"a": ["b"], "b": ["a"]})
+    with pytest.raises(ValueError, match="Bundled resource dependency cycle detected"):
+        _assert_acyclic({"a": ["a"]})
+    # Acyclic controls: a simple chain and a diamond both pass.
+    _assert_acyclic({"a": ["b"], "b": []})
+    _assert_acyclic({"a": ["b", "c"], "b": ["d"], "c": ["d"], "d": []})
 
 
 @pytest.mark.asyncio

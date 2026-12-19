@@ -41,6 +41,15 @@ class ResourceRuntimeError(RuntimeError):
     pass
 
 
+class PublishedResourceReadError(ResourceRuntimeError):
+    """An already-stored published resource could not be read or validated.
+
+    Read failures on stored content are server-side storage problems, not
+    client content mistakes, so the gateway seam keeps them out of the
+    import-time client-validation 400 mapping and surfaces them as 5xx.
+    """
+
+
 def _contains_credentials(value: object) -> bool:
     if isinstance(value, dict):
         for key, child in value.items():
@@ -54,8 +63,15 @@ def _contains_credentials(value: object) -> bool:
 
 def load_validated_agent_definition(path: Path, *, fallback_name: str) -> tuple[AgentConfig, str]:
     try:
-        raw = yaml.safe_load((path / "config.yaml").read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError) as exc:
+        config_text = (path / "config.yaml").read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        # Fail closed without echoing the server filesystem path: the read
+        # failure stays server-side in the exception chain only, and the
+        # client-visible wording carries no temp/storage locations.
+        raise ResourceRuntimeError("Agent config is missing or unreadable") from exc
+    try:
+        raw = yaml.safe_load(config_text) or {}
+    except yaml.YAMLError as exc:
         raise ResourceRuntimeError(f"Agent config is invalid: {exc}") from exc
     if not isinstance(raw, dict):
         raise ResourceRuntimeError("Agent config must be a mapping")
@@ -304,10 +320,17 @@ class PublishedResourceReader:
         """The validated AgentConfig + SOUL of one published agent source.
 
         Delegates to the shared credential-checked loader; config problems
-        raise ``ResourceRuntimeError`` and the SOUL read keeps its historical
-        hard failure so update flows never silently drop an agent's soul.
+        raise :class:`PublishedResourceReadError` (a ``ResourceRuntimeError``
+        subclass) and the SOUL read keeps its historical hard failure so
+        update flows never silently drop an agent's soul. Reading an
+        already-stored published source is a server-side storage read, so its
+        failures are classified apart from the client-content rejections the
+        import paths raise.
         """
-        return load_validated_agent_definition(path, fallback_name=fallback_name)
+        try:
+            return load_validated_agent_definition(path, fallback_name=fallback_name)
+        except ResourceRuntimeError as exc:
+            raise PublishedResourceReadError(str(exc)) from exc
 
     def read_agent_source(self, resource_id: str, version: int, *, storage_key: str | None = None) -> PublishedAgentSource:
         """The raw published agent source for update flows (config mapping + full SOUL).
