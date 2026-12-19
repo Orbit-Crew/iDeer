@@ -30,6 +30,7 @@ const mockApplications = [
     id: "app-1",
     resource_type: "tool",
     resource_id: "web-search",
+    canonical_resource_id: "res-web-search",
     applicant_id: "user-2",
     current_visibility: "private",
     target_visibility: "public",
@@ -46,6 +47,7 @@ const mockApplications = [
     id: "app-2",
     resource_type: "skill",
     resource_id: "code-review",
+    canonical_resource_id: "res-code-review",
     applicant_id: "user-3",
     current_visibility: "private",
     target_visibility: "department",
@@ -62,6 +64,7 @@ const mockApplications = [
     id: "app-3",
     resource_type: "workflow",
     resource_id: "data-pipeline",
+    canonical_resource_id: "res-data-pipeline",
     applicant_id: "user-1",
     current_visibility: "department",
     target_visibility: "public",
@@ -231,6 +234,11 @@ describe("VisibilityApplicationsPage", () => {
   });
 
   test("shows withdraw button for own pending applications", async () => {
+    mockUser = {
+      id: "user-1",
+      system_role: "department_admin",
+      email: "admin@test.com",
+    };
     render(<VisibilityApplicationsPage />);
     await waitFor(() => {
       expect(screen.getByText("data-pipeline")).toBeInTheDocument();
@@ -238,13 +246,51 @@ describe("VisibilityApplicationsPage", () => {
     expect(screen.getByText("撤回")).toBeInTheDocument();
   });
 
-  test("shows only review button for others' applications", async () => {
+  test("shows withdraw buttons for others' pending applications as super admin", async () => {
     render(<VisibilityApplicationsPage />);
     await waitFor(() => {
       expect(screen.getByText("web-search")).toBeInTheDocument();
     });
     const allWithdrawButtons = screen.getAllByText("撤回");
-    expect(allWithdrawButtons.length).toBe(1);
+    expect(allWithdrawButtons.length).toBe(2);
+  });
+
+  test("hides withdraw for others' applications as department admin", async () => {
+    mockUser = {
+      id: "dept-admin-1",
+      system_role: "department_admin",
+      email: "dept-admin@test.com",
+    };
+    render(<VisibilityApplicationsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("web-search")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("撤回")).not.toBeInTheDocument();
+    expect(screen.getAllByText("审核").length).toBe(2);
+  });
+
+  test("marks legacy applications without canonical resource id", async () => {
+    mockFetchApplications.mockResolvedValue({
+      applications: [
+        {
+          ...mockApplications[0],
+          id: "app-legacy",
+          resource_id: "legacy-tool",
+          canonical_resource_id: null,
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    });
+    render(<VisibilityApplicationsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("legacy-tool")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("审核")).not.toBeInTheDocument();
+    expect(screen.getByText("旧版申请")).toBeInTheDocument();
+    expect(screen.getByText("撤回")).toBeInTheDocument();
   });
 
   test("opens review dialog when review button is clicked", async () => {
@@ -317,7 +363,7 @@ describe("VisibilityApplicationsPage", () => {
       expect(screen.getByText("data-pipeline")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByText("撤回"));
+    await user.click(screen.getAllByText("撤回")[0]!);
     expect(
       screen.getByRole("heading", { name: "确认撤回" }),
     ).toBeInTheDocument();
@@ -333,12 +379,12 @@ describe("VisibilityApplicationsPage", () => {
       expect(screen.getByText("data-pipeline")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByText("撤回"));
+    await user.click(screen.getAllByText("撤回")[0]!);
     const confirmButton = screen.getByRole("button", { name: "确认撤回" });
     await user.click(confirmButton);
 
     await waitFor(() => {
-      expect(mockWithdrawApplication).toHaveBeenCalledWith("app-3", 1);
+      expect(mockWithdrawApplication).toHaveBeenCalledWith("app-1", 1);
     });
   });
 
@@ -616,7 +662,7 @@ describe("VisibilityApplicationsPage", () => {
       expect(screen.getByText("data-pipeline")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByText("撤回"));
+    await user.click(screen.getAllByText("撤回")[0]!);
     await user.click(screen.getByRole("button", { name: "确认撤回" }));
 
     await waitFor(() => {
@@ -634,7 +680,7 @@ describe("VisibilityApplicationsPage", () => {
       expect(screen.getByText("data-pipeline")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByText("撤回"));
+    await user.click(screen.getAllByText("撤回")[0]!);
     expect(
       screen.getByRole("heading", { name: "确认撤回" }),
     ).toBeInTheDocument();
@@ -654,7 +700,7 @@ describe("VisibilityApplicationsPage", () => {
       expect(screen.getByText("data-pipeline")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByText("撤回"));
+    await user.click(screen.getAllByText("撤回")[0]!);
     expect(
       screen.getByRole("heading", { name: "确认撤回" }),
     ).toBeInTheDocument();

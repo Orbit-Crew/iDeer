@@ -438,22 +438,36 @@ export default function VisibilityApplicationsPage() {
                           </p>
                         )}
                         {app.status === "pending" && (
-                          <div className="mt-2 flex gap-2">
-                            <Button
-                              size="sm"
-                              onClick={() => setReviewingApplication(app)}
-                            >
-                              {t.admin.visibilityApplications.review}
-                            </Button>
-                            {app.applicant_id === currentUser?.id && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={withdrawingId === app.id}
-                                onClick={() => setWithdrawConfirm(app)}
-                              >
-                                {t.admin.visibilityApplications.withdraw}
-                              </Button>
+                          <div className="mt-2 flex flex-col gap-2">
+                            <div className="flex gap-2">
+                              {app.canonical_resource_id ? (
+                                <Button
+                                  size="sm"
+                                  onClick={() => setReviewingApplication(app)}
+                                >
+                                  {t.admin.visibilityApplications.review}
+                                </Button>
+                              ) : (
+                                <Badge variant="outline">
+                                  {t.admin.visibilityApplications.legacy}
+                                </Badge>
+                              )}
+                              {(app.applicant_id === currentUser?.id ||
+                                currentUser?.system_role === "super_admin") && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={withdrawingId === app.id}
+                                  onClick={() => setWithdrawConfirm(app)}
+                                >
+                                  {t.admin.visibilityApplications.withdraw}
+                                </Button>
+                              )}
+                            </div>
+                            {!app.canonical_resource_id && (
+                              <p className="text-muted-foreground type-body">
+                                {t.admin.visibilityApplications.legacyHint}
+                              </p>
                             )}
                           </div>
                         )}
