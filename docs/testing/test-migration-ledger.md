@@ -1786,3 +1786,20 @@ and schema-drift checks remain intact. No tests moved or removed. New receipt
 archive, broker replay, identity restart and migration tests extend the existing
 device-control and persistence boundaries. The original migrated Local Runtime
 tests and pinned Server protocol snapshot remain unchanged in Desktop.
+
+## Batch 2026-12-19: Visibility lifecycle ownership refactor (PR #185)
+
+`41bc85131` made `ResourceService` the sole owner of the visibility
+application lifecycle and retired the C3 `ResourceMetadata` dual-write on
+approval. `TestApprovalIncrementsResourceMetadataVersion` pinned that
+removed dual-write contract and was deleted from
+`backend/tests/unit/runtime/test_concurrent_updates.py` (the file keeps its
+remaining optimistic-lock and concurrency suites); the replacement asserts
+the canonical-only guarantee instead. The lifecycle suites in
+`tests/contracts/test_visibility_applications*.py`, the governance/access
+unit suites and the user-deletion suite were rewritten for atomic claim
+transitions, review guards, and post-commit audit semantics.
+
+| Deleted source | Retained primary owner | Contract retained | Validation |
+| --- | --- | --- | --- |
+| `backend/tests/unit/runtime/test_concurrent_updates.py::TestApprovalIncrementsResourceMetadataVersion` (approval/rejection incrementing the legacy ResourceMetadata version) | `backend/tests/contracts/test_visibility_applications_e2e.py::TestCanonicalOnly::test_approval_never_writes_resource_metadata` | Approval never writes the legacy ResourceMetadata dual-write; only the canonical resource is mutated | `cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest tests/contracts/test_visibility_applications.py tests/contracts/test_visibility_applications_e2e.py tests/contracts/test_permission_model_edge_cases.py tests/unit/resources/test_resource_service_governance.py tests/unit/resources/test_resource_service_access.py tests/integration/api/test_user_deletion.py tests/unit/runtime/test_concurrent_updates.py -q` → 199 passed, 1 skipped |

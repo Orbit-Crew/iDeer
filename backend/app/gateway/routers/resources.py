@@ -62,7 +62,7 @@ from app.agentplatform.workflow_runtime import (
     render_roots,
     workflow_record_path,
 )
-from app.gateway.audit import record_audit
+from app.gateway.audit import record_audit, record_visibility_review_audit
 from app.gateway.authz import get_current_rbac_user
 from app.gateway.knowledge_seam import knowledge_facade, translate_resource_errors
 from app.gateway.knowledge_seam import persistence_factory as _factory
@@ -443,6 +443,10 @@ def _visibility_application_payload(application: Any) -> dict[str, Any]:
         "id": application.id,
         "resource_type": application.resource_type,
         "resource_id": application.canonical_resource_id or application.resource_id,
+        # Canonical binding marker: null identifies a legacy (pre-governance)
+        # row. The canonical admin list hides those rows; the compatibility
+        # surface exposes the marker so clients can flag them.
+        "canonical_resource_id": application.canonical_resource_id,
         "applicant_id": application.applicant_id,
         "current_visibility": application.current_visibility,
         "target_visibility": application.target_visibility,
@@ -3227,7 +3231,13 @@ async def list_visibility_applications(
         page = await ResourceService(
             session,
             _resource_actor(current_user),
-        ).list_pending_visibility_applications(offset=offset, limit=limit)
+        ).list_visibility_applications(
+            status="pending",
+            canonical_only=True,
+            offset=offset,
+            limit=limit,
+            order="asc",
+        )
         return {
             "items": [_visibility_application_payload(item) for item in page.items],
             "total": page.total,
@@ -3275,4 +3285,7 @@ async def review_visibility_application(
             expected_version=body.version,
         )
         await session.commit()
+        # Post-commit audit: failed reviews (4xx/5xx) never reach this line,
+        # so no audit row can describe an uncommitted outcome.
+        await record_visibility_review_audit(application, actor_id=str(current_user.id))
         return _visibility_application_payload(application)

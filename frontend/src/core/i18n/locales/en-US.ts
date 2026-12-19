@@ -2499,6 +2499,9 @@ export const enUS = {
       reviewComment: "Review Comment",
       review: "Review",
       withdraw: "Withdraw",
+      legacy: "Legacy",
+      legacyHint:
+        "Pre-governance application: review is unavailable; a super admin can withdraw it.",
       previousPage: "Previous",
       nextPage: "Next",
       reviewDialogTitle: "Review Visibility Change Request",

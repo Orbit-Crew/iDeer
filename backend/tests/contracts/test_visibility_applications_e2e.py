@@ -1,42 +1,51 @@
-"""Mock-session HTTP-router tests for visibility applications.
+"""End-to-end workflow tests for the visibility application lifecycle.
 
-Covers router workflows through TestClient with mocked database sessions:
-- POST   /api/visibility-applications          — submit application
-- PUT    /api/visibility-applications/{id}      — approve / reject (optimistic lock)
-- PUT    /api/visibility-applications/{id}/withdraw — withdraw own application
-- GET    /api/visibility-applications           — list pending applications (admin)
+Drives both HTTP surfaces — the ``/api/visibility-applications``
+compatibility router and the canonical ``/api/resources`` router — against
+real SQLite persistence, proving ``ResourceService`` is the single lifecycle
+owner (canonical-only ADR 2026-08-14):
 
-Scenarios:
-  - Full workflow: create resource → submit → approve → visibility changed
-  - Full workflow: create resource → submit → reject
-  - Withdraw own pending application
-  - Optimistic lock conflict on review
-  - Optimistic lock conflict on withdraw
-  - Duplicate pending application (409)
-  - Resource not found (404)
-  - Application not found (404)
-  - Target visibility same as current (400)
-  - Non-admin cannot review (403)
-  - Non-admin cannot list (403)
-  - Only pending applications can be withdrawn (400)
-  - Cannot review own application as department_admin (403)
-  - List with filters (status, resource_type)
-SQLite-backed approval and rejection remain the responsibility of the isolated
-real-browser lane.
+- submissions from either route target the same canonical record with the
+  frozen published-version anchor;
+- review through either route produces the same outcome;
+- approval mutates the canonical resource and never writes legacy
+  ``resource_metadata`` rows (the dual-write branch is removed);
+- legacy (pre-canonical) rows remain visible and withdrawable for cleanup
+  but fail closed on review.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
-from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
-from _router_auth_helpers import make_authed_test_app
-from fastapi.testclient import TestClient
+import pytest_asyncio
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+import app.agentplatform.audit_model  # noqa: F401 - register audit_logs
+import app.agentplatform.rbac_models  # noqa: F401 - register users_ext
+import app.agentplatform.resource_models  # noqa: F401 - register resource tables
+import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
+from app.agentplatform.audit_model import AuditLog
+from app.agentplatform.resource_models import Resource, ResourceMetadata, ResourceVersion
+from app.agentplatform.resources.service import (
+    ResourceAction,
+    ResourceActor,
+    ResourceConflict,
+    ResourceService,
+)
+from app.agentplatform.visibility_models import VisibilityApplication
+from app.gateway import audit as audit_module
 from app.gateway.authz import get_current_rbac_user
+from app.gateway.routers import resources as resources_router
+from app.gateway.routers import visibility_applications
 from app.gateway.routers.visibility_applications import router as vis_router
+from deerflow.persistence.base import Base
 
 pytestmark = pytest.mark.no_auto_user
 
@@ -46,8 +55,14 @@ pytestmark = pytest.mark.no_auto_user
 # ---------------------------------------------------------------------------
 
 
-def _uid() -> str:
-    return str(uuid.uuid4())
+@pytest_asyncio.fixture
+async def session_factory(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'visibility-e2e.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    yield factory
+    await engine.dispose()
 
 
 def _make_user(user_id: str = "user-1", role: str = "user", dept_id: str | None = "dept-1") -> MagicMock:
@@ -60,808 +75,741 @@ def _make_user(user_id: str = "user-1", role: str = "user", dept_id: str | None 
     return user
 
 
-def _make_resource(
-    resource_type: str = "skill",
-    resource_id: str = "my-skill",
-    visibility: str = "private",
-    department_id: str | None = "dept-1",
-    owner_id: str | None = None,
-) -> MagicMock:
-    res = MagicMock()
-    res.resource_type = resource_type
-    res.resource_id = resource_id
-    res.visibility = visibility
-    res.department_id = department_id
-    res.owner_id = owner_id
-    res.deleted_at = None
-    return res
-
-
-def _make_application(
-    *,
-    app_id: str | None = None,
-    resource_type: str = "skill",
-    resource_id: str = "my-skill",
-    applicant_id: str = "user-1",
-    current_visibility: str = "private",
-    target_visibility: str = "public",
-    department_id: str | None = "dept-1",
-    reason: str = "need public",
-    status: str = "pending",
-    reviewed_by: str | None = None,
-    review_comment: str = "",
-    version: int = 1,
-) -> MagicMock:
-    app = MagicMock()
-    app.id = app_id or _uid()
-    app.resource_type = resource_type
-    app.resource_id = resource_id
-    app.applicant_id = applicant_id
-    app.current_visibility = current_visibility
-    app.target_visibility = target_visibility
-    app.department_id = department_id
-    app.reason = reason
-    app.status = status
-    app.submitted_at = datetime.now(UTC)
-    app.reviewed_by = reviewed_by
-    app.reviewed_at = datetime.now(UTC) if reviewed_by else None
-    app.review_comment = review_comment
-    app.version = version
-    return app
-
-
-def _make_app(role: str = "super_admin", user_id: str = "admin-1") -> tuple:
-    user = _make_user(user_id=user_id, role=role)
-    app = make_authed_test_app()
+def _build_app(user: MagicMock, monkeypatch: pytest.MonkeyPatch, session_factory) -> FastAPI:
+    """Mount both visibility surfaces with one authenticated user."""
+    app = FastAPI()
     app.include_router(vis_router)
+    app.include_router(resources_router.router)
 
     async def _stub_rbac():
         return user
 
     app.dependency_overrides[get_current_rbac_user] = _stub_rbac
-    return app, user
+    monkeypatch.setattr(visibility_applications, "get_session_factory", lambda: session_factory)
+    monkeypatch.setattr(resources_router, "_factory", lambda: session_factory)
+    monkeypatch.setattr(audit_module, "get_session_factory", lambda: session_factory)
+    return app
 
 
-def _patch_session(session_mock: MagicMock):
-    """Patch get_session_factory and record_audit for the session mock."""
-    ctx = AsyncMock()
-    ctx.__aenter__ = AsyncMock(return_value=session_mock)
-    ctx.__aexit__ = AsyncMock(return_value=False)
-    factory = MagicMock(return_value=ctx)
-    return patch(
-        "app.gateway.routers.visibility_applications.get_session_factory",
-        return_value=factory,
-    ), patch(
-        "app.gateway.routers.visibility_applications.record_audit",
-        new_callable=AsyncMock,
+def _client(app: FastAPI) -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+async def _seed_resource(
+    session: AsyncSession,
+    *,
+    resource_id: str,
+    owner_id: str = "user-1",
+    visibility: str = "private",
+    resource_type: str = "skill",
+) -> Resource:
+    resource = Resource(
+        id=resource_id,
+        type=resource_type,
+        slug=f"slug-{resource_id}",
+        display_name=resource_id,
+        owner_id=owner_id,
+        visibility=visibility,
+        scope_department_id=None,
+        lifecycle_status="active",
+        latest_version=1,
+        draft_revision=0,
+        storage_kind="filesystem" if resource_type != "workflow" else "database",
+        storage_key=f"{resource_type}s/{resource_id}",
+        system_owned=False,
+        authz_revision=1,
+    )
+    session.add(resource)
+    session.add(
+        ResourceVersion(
+            id=f"version-{resource_id}",
+            resource_id=resource_id,
+            version=1,
+            content_hash="a" * 64,
+            storage_key=f"{resource_type}s/{resource_id}/versions/1",
+            scan_result={"status": "clean"},
+            created_by=owner_id,
+        )
+    )
+    await session.commit()
+    return resource
+
+
+async def _seed_legacy_application(session: AsyncSession, **overrides) -> VisibilityApplication:
+    payload = dict(
+        id=str(uuid.uuid4()),
+        resource_type="skill",
+        resource_id="legacy-skill",
+        canonical_resource_id=None,
+        applicant_id="user-1",
+        current_visibility="private",
+        target_visibility="public",
+        department_id=None,
+        reason="pre-governance",
+        status="pending",
+        version=1,
+    )
+    payload.update(overrides)
+    application = VisibilityApplication(**payload)
+    session.add(application)
+    await session.commit()
+    return application
+
+
+def _applicant_actor(user_id: str = "user-1") -> ResourceActor:
+    return ResourceActor(
+        user_id=user_id,
+        department_id=None,
+        role="user",
+        permissions=frozenset({ResourceAction.READ, ResourceAction.USE, ResourceAction.WRITE}),
     )
 
 
-def _setup_create_session(*resources: MagicMock):
-    """Build a session mock for POST (create application).
-
-    Call sequence: pending check → resource lookup → add → commit → refresh.
-    ``resources`` are the candidate resource rows returned by the lookup.
-    """
-    session = MagicMock()
-    pending_result = MagicMock()
-    pending_result.scalar_one_or_none.return_value = None  # no existing pending
-
-    resource_result = MagicMock()
-    resource_result.scalars.return_value.all.return_value = list(resources)
-
-    session.execute = AsyncMock(side_effect=[pending_result, resource_result])
-    session.add = MagicMock()
-    session.commit = AsyncMock()
-    session.refresh = AsyncMock()
-    return session
+def _admin_actor(user_id: str) -> ResourceActor:
+    return ResourceActor(
+        user_id=user_id,
+        department_id=None,
+        role="super_admin",
+        permissions=frozenset(ResourceAction),
+    )
 
 
-def _setup_list_session(applications: list[MagicMock], total: int | None = None):
-    """Build a session mock for GET (list applications)."""
-    session = MagicMock()
-    if total is None:
-        total = len(applications)
-
-    count_result = MagicMock()
-    count_result.scalar.return_value = total
-
-    list_result = MagicMock()
-    list_result.scalars.return_value.all.return_value = applications
-
-    session.execute = AsyncMock(side_effect=[count_result, list_result])
-    return session
+async def _seed_pending_application(session: AsyncSession, *, resource_id: str) -> tuple[Resource, VisibilityApplication]:
+    """Seed a published private resource plus its pending canonical application."""
+    resource = await _seed_resource(session, resource_id=resource_id, owner_id="user-1")
+    application = await ResourceService(session, _applicant_actor("user-1")).request_visibility(
+        resource.id,
+        target_visibility="public",
+        scope_department_id=None,
+        reason="concurrency seed",
+    )
+    await session.commit()
+    return resource, application
 
 
 # ---------------------------------------------------------------------------
-# Tests — POST /api/visibility-applications — submit application
+# Cross-route equivalence
 # ---------------------------------------------------------------------------
 
 
-class TestCreateApplication:
-    """Tests for POST /api/visibility-applications."""
+class TestCrossRouteEquivalence:
+    @pytest.mark.asyncio
+    async def test_submit_via_both_routes_targets_same_canonical_record(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="cross-route")
 
-    def test_create_application_success(self):
-        """Submit application succeeds with valid resource and different visibility."""
-        resource = _make_resource(visibility="private", owner_id="applicant-1")
-        session = _setup_create_session(resource)
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            canonical_submit = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "via canonical route"},
+            )
+            assert canonical_submit.status_code == 201
+            canonical_payload = canonical_submit.json()
+            assert canonical_payload["resource_id"] == resource.id
+            assert canonical_payload["requested_version"] == 1
+            assert canonical_payload["requested_hash"] == "a" * 64
+            canonical_id = canonical_payload["id"]
 
-        # After add+commit, refresh should set attributes on the app obj
-        def _refresh(app_obj):
-            app_obj.id = app_obj.id or "app-1"
-            app_obj.version = 1
-            app_obj.status = "pending"
-            app_obj.submitted_at = datetime.now(UTC)
-            app_obj.applicant_id = app_obj.applicant_id or "user-1"
-            app_obj.current_visibility = "private"
-            app_obj.reviewed_by = None
-            app_obj.reviewed_at = None
-            app_obj.review_comment = ""
+            # Release the pending slot, then submit through the compatibility route.
+            withdraw = await client.put(f"/api/visibility-applications/{canonical_id}/withdraw", json={"version": 1})
+            assert withdraw.status_code == 200
 
-        session.refresh = AsyncMock(side_effect=_refresh)
+            compat_submit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public", "reason": "via compat route"},
+            )
+            assert compat_submit.status_code == 201
+            compat_payload = compat_submit.json()
+            # The compatibility shape exposes the canonical slug.
+            assert compat_payload["resource_id"] == resource.slug
 
-        sf_patch, audit_patch = _patch_session(session)
-        app, user = _make_app(role="user", user_id="applicant-1")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "my-skill",
-                        "target_visibility": "public",
-                        "reason": "Need public access",
-                    },
-                )
-        assert resp.status_code == 201
-        data = resp.json()
-        assert data["resource_type"] == "skill"
-        assert data["resource_id"] == "my-skill"
-        assert data["target_visibility"] == "public"
-        assert data["current_visibility"] == "private"
-        assert data["applicant_id"] == "applicant-1"
-        assert data["reason"] == "Need public access"
-        assert data["status"] == "pending"
-        assert data["version"] == 1
+        async with session_factory() as session:
+            rows = list((await session.execute(select(VisibilityApplication))).scalars())
+            assert len(rows) == 2  # one withdrawn, one pending
+            pending = [row for row in rows if row.status == "pending"]
+            assert len(pending) == 1
+            assert pending[0].id == compat_payload["id"]
+            assert pending[0].canonical_resource_id == resource.id
+            assert pending[0].requested_version == 1
+            assert pending[0].requested_hash == "a" * 64
 
-    def test_create_application_target_same_as_current(self):
-        """Reject application when target == current visibility."""
-        resource = _make_resource(visibility="private", owner_id="admin-1")
-        session = _setup_create_session(resource)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app()
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "my-skill",
-                        "target_visibility": "private",
-                        "reason": "Same visibility",
-                    },
-                )
-        assert resp.status_code == 400
-        assert "same as current" in resp.json()["detail"].lower()
+    @pytest.mark.asyncio
+    async def test_review_via_either_route_produces_same_outcome(self, session_factory, monkeypatch):
+        owner = _make_user(user_id="user-1")
+        admin = _make_user(role="super_admin", user_id="admin-1")
+        owner_app = _build_app(owner, monkeypatch, session_factory)
+        admin_app = _build_app(admin, monkeypatch, session_factory)
 
-    def test_create_application_non_owner_forbidden(self):
-        """Non-owner cannot submit a visibility application (403)."""
-        resource = _make_resource(visibility="public", owner_id="someone-else")
-        session = _setup_create_session(resource)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="user", user_id="applicant-1")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "my-skill",
-                        "target_visibility": "private",
-                    },
-                )
+        # Case A: compatibility submit → canonical admin review route.
+        async with session_factory() as session:
+            resource_a = await _seed_resource(session, resource_id="review-route-a")
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource_a.id, "target_visibility": "public"},
+            )
+            assert submit.status_code == 201
+            app_id = submit.json()["id"]
+        async with _client(admin_app) as client:
+            review = await client.post(
+                f"/api/resources/admin/visibility-applications/{app_id}/review",
+                json={"approve": True, "comment": "canonical review", "version": 1},
+            )
+        assert review.status_code == 200
+        assert review.json()["status"] == "approved"
+        assert review.json()["version"] == 2
+        async with session_factory() as session:
+            assert (await session.get(Resource, resource_a.id)).visibility == "public"
+
+        # Case B: canonical submit → compatibility review route.
+        async with session_factory() as session:
+            resource_b = await _seed_resource(session, resource_id="review-route-b")
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                f"/api/resources/{resource_b.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "canonical submit"},
+            )
+            assert submit.status_code == 201
+            app_id = submit.json()["id"]
+        async with _client(admin_app) as client:
+            review = await client.put(
+                f"/api/visibility-applications/{app_id}",
+                json={"action": "approved", "comment": "compat review", "version": 1},
+            )
+        assert review.status_code == 200
+        assert review.json()["status"] == "approved"
+        assert review.json()["version"] == 2
+        async with session_factory() as session:
+            assert (await session.get(Resource, resource_b.id)).visibility == "public"
+
+    @pytest.mark.asyncio
+    async def test_canonical_review_route_records_visibility_change_audit(self, session_factory, monkeypatch):
+        """The canonical admin review route writes the same audit outcome as the compat route."""
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        admin_app = _build_app(_make_user(role="super_admin", user_id="admin-1"), monkeypatch, session_factory)
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="review-audit")
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "audit probe"},
+            )
+            assert submit.status_code == 201
+            app_id = submit.json()["id"]
+        async with _client(admin_app) as client:
+            review = await client.post(
+                f"/api/resources/admin/visibility-applications/{app_id}/review",
+                json={"approve": True, "comment": "canonical audit", "version": 1},
+            )
+        assert review.status_code == 200
+        async with session_factory() as session:
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_change"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].actor_id == "admin-1"
+            assert audits[0].resource_id == resource.id
+            detail = json.loads(audits[0].detail)
+            assert detail["old_visibility"] == "private"
+            assert detail["target_visibility"] == "public"
+            assert detail["status"] == "approved"
+            assert detail["requested_version"] == 1
+            assert detail["requested_hash"] == "a" * 64
+
+    @pytest.mark.asyncio
+    async def test_admin_review_requires_approve_permission(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="admin-review-rbac")
+            application = VisibilityApplication(
+                id="admin-review-app",
+                resource_type="skill",
+                resource_id=resource.slug,
+                canonical_resource_id=resource.id,
+                requested_version=1,
+                requested_hash="a" * 64,
+                applicant_id="user-1",
+                current_visibility="private",
+                target_visibility="public",
+                reason="rbac",
+                status="pending",
+                version=1,
+            )
+            session.add(application)
+            await session.commit()
+
+        plain_user_app = _build_app(_make_user(user_id="plain-user"), monkeypatch, session_factory)
+        async with _client(plain_user_app) as client:
+            resp = await client.post(
+                f"/api/resources/admin/visibility-applications/{application.id}/review",
+                json={"approve": True, "comment": "", "version": 1},
+            )
         assert resp.status_code == 403
-        assert "resource owner" in resp.json()["detail"].lower()
-        session.add.assert_not_called()
 
-    def test_create_application_same_name_different_owners(self):
-        """Same-named resources owned by different users each get their own
-        pending application."""
-        resource_a = _make_resource(resource_id="shared-name", owner_id="user-a")
-        resource_b = _make_resource(resource_id="shared-name", owner_id="user-b")
-        session = _setup_create_session(resource_a, resource_b)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="user", user_id="user-a")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "shared-name",
-                        "target_visibility": "public",
-                    },
-                )
-        assert resp.status_code == 201
-        assert resp.json()["applicant_id"] == "user-a"
+    @pytest.mark.asyncio
+    async def test_admin_listing_hides_legacy_rows(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            canonical = VisibilityApplication(
+                id="canonical-row",
+                resource_type="skill",
+                resource_id="slug-canonical-row",
+                canonical_resource_id="canonical-res-id",
+                requested_version=1,
+                requested_hash="a" * 64,
+                applicant_id="user-1",
+                current_visibility="private",
+                target_visibility="public",
+                reason="canonical",
+                status="pending",
+                version=1,
+            )
+            legacy = await _seed_legacy_application(session, applicant_id="user-2")
+            session.add(canonical)
+            await session.commit()
 
-    def test_create_application_resource_not_found(self):
-        """Reject application when resource does not exist."""
-        session = MagicMock()
-        pending_result = MagicMock()
-        pending_result.scalar_one_or_none.return_value = None
-        resource_result = MagicMock()
-        resource_result.scalars.return_value.all.return_value = []
-        session.execute = AsyncMock(side_effect=[pending_result, resource_result])
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app()
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "nonexistent",
-                        "target_visibility": "public",
-                    },
-                )
-        assert resp.status_code == 404
-        assert "not found" in resp.json()["detail"].lower()
+        admin_app = _build_app(_make_user(role="super_admin", user_id="admin-1"), monkeypatch, session_factory)
+        async with _client(admin_app) as client:
+            resp = await client.get("/api/resources/admin/visibility-applications")
 
-    def test_create_application_duplicate_pending(self):
-        """Reject when a pending application already exists for the resource."""
-        session = MagicMock()
-        pending_result = MagicMock()
-        existing_app = _make_application(status="pending")
-        pending_result.scalar_one_or_none.return_value = existing_app
-        session.execute = AsyncMock(return_value=pending_result)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app()
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "my-skill",
-                        "target_visibility": "public",
-                    },
-                )
-        assert resp.status_code == 409
-        assert "pending" in resp.json()["detail"].lower()
-
-
-# ---------------------------------------------------------------------------
-# Tests — PUT /api/visibility-applications/{id} — approve / reject
-# ---------------------------------------------------------------------------
-
-
-class TestReviewApplication:
-    """Tests for PUT /api/visibility-applications/{id} (approve/reject)."""
-
-    def test_approve_application_updates_visibility(self):
-        """Approving an application updates resource_visibility."""
-        app_obj = _make_application(version=1, status="pending")
-        resource = _make_resource(visibility="private")
-
-        session = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        resource_result = MagicMock()
-        resource_result.scalar_one_or_none.return_value = resource
-        update_result = MagicMock()
-        session.execute = AsyncMock(side_effect=[find_result, update_result])
-        session.commit = AsyncMock()
-        session.refresh = AsyncMock()
-
-        sf_patch, audit_patch = _patch_session(session)
-        app, user = _make_app(role="super_admin")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_obj.id}",
-                    json={"action": "approved", "comment": "LGTM", "version": 1},
-                )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "approved"
-        assert data["version"] == 2
-        assert data["reviewed_by"] == "admin-1"
-        assert data["reviewed_at"] is not None
-        # Verify resource visibility update was executed (2nd execute call)
-        assert session.execute.await_count == 2
-
-    def test_reject_application(self):
-        """Rejecting an application sets status to rejected."""
-        app_obj = _make_application(version=1, status="pending")
-        session = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        session.execute = AsyncMock(return_value=find_result)
-        session.commit = AsyncMock()
-        session.refresh = AsyncMock()
-
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="super_admin")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_obj.id}",
-                    json={"action": "rejected", "comment": "Not now", "version": 1},
-                )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "rejected"
-        assert data["version"] == 2
-        assert data["reviewed_by"] == "admin-1"
-        assert data["reviewed_at"] is not None
-
-    def test_dept_admin_cannot_review_other_department_application(self):
-        """A department admin is restricted to applications from their own department."""
-        # Application belongs to dept-2, reviewer is dept admin of dept-1
-        app_obj = _make_application(
-            applicant_id="user-from-dept2",
-            department_id="dept-2",
-            version=1,
-            status="pending",
-        )
-        resource = _make_resource(visibility="private", department_id="dept-2")
-
-        session = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        update_result = MagicMock()
-        resource_result = MagicMock()
-        resource_result.scalar_one_or_none.return_value = resource
-        session.execute = AsyncMock(side_effect=[find_result, update_result])
-        session.commit = AsyncMock()
-        session.refresh = AsyncMock()
-
-        sf_patch, audit_patch = _patch_session(session)
-        # dept_admin belongs to dept-1, reviewing an app from dept-2
-        app, user = _make_app(role="department_admin", user_id="dept-admin-dept1")
-        # Explicitly verify: reviewer is dept-1, application is dept-2 — different departments
-        assert app_obj.department_id == "dept-2"
-        assert user.department_id == "dept-1"
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_obj.id}",
-                    json={"action": "approved", "comment": "Approved cross-dept", "version": 1},
-                )
-        assert resp.status_code == 403
-        assert "own department" in resp.json()["detail"].lower()
-
-    def test_super_admin_can_review_cross_department(self):
-        """Super admin is not restricted by department — can review any department's application."""
-        app_obj = _make_application(applicant_id="user-from-dept2", department_id="dept-2", version=1, status="pending")
-        resource = _make_resource(visibility="private", department_id="dept-2")
-
-        session = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        update_result = MagicMock()
-        resource_result = MagicMock()
-        resource_result.scalar_one_or_none.return_value = resource
-        session.execute = AsyncMock(side_effect=[find_result, update_result])
-        session.commit = AsyncMock()
-        session.refresh = AsyncMock()
-
-        sf_patch, audit_patch = _patch_session(session)
-        # super_admin reviews an app from dept-2
-        app, user = _make_app(role="super_admin", user_id="super-admin-1")
-        assert app_obj.department_id == "dept-2"
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_obj.id}",
-                    json={"action": "approved", "comment": "Cross-dept approved", "version": 1},
-                )
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "approved"
-
-    def test_dept_admin_cannot_review_application_without_department(self):
-        """An unscoped application is not in a department admin's review scope."""
-        app_obj = _make_application(applicant_id="user-no-dept", department_id=None, version=1, status="pending")
-        resource = _make_resource(visibility="private", department_id=None)
-
-        session = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        update_result = MagicMock()
-        resource_result = MagicMock()
-        resource_result.scalar_one_or_none.return_value = resource
-        session.execute = AsyncMock(side_effect=[find_result, update_result])
-        session.commit = AsyncMock()
-        session.refresh = AsyncMock()
-        sf_patch, audit_patch = _patch_session(session)
-        app, user = _make_app(role="department_admin", user_id="dept-admin-1")
-        # Verify: application has no department, user has dept-1
-        assert app_obj.department_id is None
-        assert user.department_id == "dept-1"
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_obj.id}",
-                    json={"action": "approved", "comment": "", "version": 1},
-                )
-        assert resp.status_code == 403
-        assert "own department" in resp.json()["detail"].lower()
-
-
-# ---------------------------------------------------------------------------
-# Tests — PUT /api/visibility-applications/{id}/withdraw
-# ---------------------------------------------------------------------------
-
-
-class TestWithdrawApplication:
-    """Tests for PUT /api/visibility-applications/{id}/withdraw."""
-
-    def test_withdraw_own_application(self):
-        """User can withdraw their own pending application."""
-        app_obj = _make_application(applicant_id="applicant-1", version=1, status="pending")
-        session = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        session.execute = AsyncMock(return_value=find_result)
-        session.commit = AsyncMock()
-
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="user", user_id="applicant-1")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_obj.id}/withdraw",
-                    json={"version": 1},
-                )
-        assert resp.status_code == 200
-        assert resp.json()["success"] is True
-        # Verify mock was mutated correctly
-        assert str(app_obj.status) == "withdrawn"
-        assert app_obj.version == 2
-
-    def test_withdraw_optimistic_lock_conflict(self):
-        """Withdraw fails when version does not match."""
-        app_obj = _make_application(applicant_id="user-1", version=3, status="pending")
-        session = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        session.execute = AsyncMock(return_value=find_result)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="user", user_id="user-1")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_obj.id}/withdraw",
-                    json={"version": 1},
-                )
-        assert resp.status_code == 409
-        assert "version" in resp.json()["detail"].lower()
-
-
-# ---------------------------------------------------------------------------
-# Tests — GET /api/visibility-applications — list applications
-# ---------------------------------------------------------------------------
-
-
-class TestListApplications:
-    """Tests for GET /api/visibility-applications (admin view)."""
-
-    def test_list_pending_applications(self):
-        """Admin can list pending applications."""
-        apps = [
-            _make_application(status="pending", version=1),
-            _make_application(status="pending", version=1),
-        ]
-        session = _setup_list_session(apps)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="super_admin")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.get("/api/visibility-applications")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["total"] == 2
-        assert len(data["applications"]) == 2
-        assert data["page"] == 1
-        assert data["page_size"] == 20
-
-    def test_list_with_status_filter(self):
-        """List respects status query parameter — only matching records returned."""
-        approved_app = _make_application(status="approved", resource_type="skill", resource_id="res-2")
-        # When filtering by status=approved, only approved_app should appear
-        session = _setup_list_session([approved_app], total=1)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="super_admin")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.get("/api/visibility-applications?status=approved")
         assert resp.status_code == 200
         data = resp.json()
         assert data["total"] == 1
-        assert len(data["applications"]) == 1
-        assert data["applications"][0]["status"] == "approved"
-        assert data["applications"][0]["resource_id"] == "res-2"
-
-    def test_list_with_resource_type_filter(self):
-        """List respects resource_type query parameter — only matching records returned."""
-        skill_app = _make_application(status="pending", resource_type="skill", resource_id="res-1")
-        # When filtering by resource_type=skill, only skill_app should appear
-        session = _setup_list_session([skill_app], total=1)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="super_admin")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.get("/api/visibility-applications?resource_type=skill")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["total"] == 1
-        assert len(data["applications"]) == 1
-        assert data["applications"][0]["resource_type"] == "skill"
-        assert data["applications"][0]["resource_id"] == "res-1"
-
-    def test_list_combined_filters(self):
-        """List respects both status and resource_type filters simultaneously."""
-        # Only one record matches both pending + tool
-        matching_app = _make_application(status="pending", resource_type="tool", resource_id="res-tool")
-        session = _setup_list_session([matching_app], total=1)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="super_admin")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.get("/api/visibility-applications?status=pending&resource_type=tool")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["total"] == 1
-        assert data["applications"][0]["status"] == "pending"
-        assert data["applications"][0]["resource_type"] == "tool"
-
-    def test_list_with_pagination(self):
-        """List respects page and page_size parameters."""
-        session = _setup_list_session([], total=5)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="super_admin")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.get("/api/visibility-applications?page=2&page_size=2")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["page"] == 2
-        assert data["page_size"] == 2
-        assert data["total"] == 5
+        assert [item["id"] for item in data["items"]] == [canonical.id]
+        assert legacy.id not in {item["id"] for item in data["items"]}
 
 
 # ---------------------------------------------------------------------------
-# Tests — RBAC enforcement
-# ---------------------------------------------------------------------------
-
-
-class TestRBAC:
-    """Tests for role-based access control."""
-
-    def test_dept_admin_can_review(self):
-        """Department admin can approve applications from their own department (not their own)."""
-        # Explicitly set both to dept-1 to verify same-department match
-        app_obj = _make_application(applicant_id="other-user", department_id="dept-1", version=1, status="pending")
-        session = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        session.execute = AsyncMock(return_value=find_result)
-        session.commit = AsyncMock()
-        session.refresh = AsyncMock()
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="department_admin", user_id="dept-admin-1")
-        # Verify the reviewer belongs to the same department as the application
-        assert app_obj.department_id == "dept-1"
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_obj.id}",
-                    json={"action": "approved", "comment": "", "version": 1},
-                )
-        assert resp.status_code == 200
-
-    def test_viewer_cannot_review(self):
-        """Viewer cannot approve applications."""
-        session = MagicMock()
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="viewer")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.put(
-                    "/api/visibility-applications/fake-id",
-                    json={"action": "approved", "comment": "", "version": 1},
-                )
-        assert resp.status_code in (403, 401)
-
-    def test_regular_user_can_submit(self):
-        """Regular user can submit applications."""
-        resource = _make_resource(visibility="private", owner_id="applicant-1")
-        session = _setup_create_session(resource)
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="user", user_id="applicant-1")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "my-skill",
-                        "target_visibility": "public",
-                    },
-                )
-        assert resp.status_code == 201
-
-
-# ---------------------------------------------------------------------------
-# Tests — Full workflow integration
+# Full workflows through the compatibility router
 # ---------------------------------------------------------------------------
 
 
 class TestFullWorkflow:
-    """End-to-end workflow tests through the HTTP stack."""
+    @pytest.mark.asyncio
+    async def test_submit_then_approve_updates_canonical_resource(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="workflow-approve")
 
-    def test_submit_then_approve_updates_visibility(self):
-        """Submit → approve flow updates resource visibility."""
-        resource = _make_resource(visibility="private", owner_id="applicant-1")
-        session = _setup_create_session(resource)
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        admin_app = _build_app(_make_user(role="super_admin", user_id="admin-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public", "reason": "Need public"},
+            )
+            assert submit.status_code == 201
+            app_id = submit.json()["id"]
 
-        # Refresh sets fields on the app object after commit
-        def _refresh(app_obj):
-            app_obj.version = 1
-            app_obj.status = "pending"
-            app_obj.submitted_at = datetime.now(UTC)
-            app_obj.applicant_id = app_obj.applicant_id or "applicant-1"
+        async with _client(admin_app) as client:
+            review = await client.put(
+                f"/api/visibility-applications/{app_id}",
+                json={"action": "approved", "comment": "Approved", "version": 1},
+            )
+        assert review.status_code == 200
+        data = review.json()
+        assert data["status"] == "approved"
+        assert data["version"] == 2
+        assert data["reviewed_by"] == "admin-1"
+        assert data["reviewed_at"] is not None
 
-        session.refresh = AsyncMock(side_effect=_refresh)
+        async with session_factory() as session:
+            stored = await session.get(Resource, resource.id)
+            assert stored.visibility == "public"
+            assert stored.scope_department_id is None
+            assert stored.authz_revision == 2
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_change"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].resource_id == resource.id
+            detail = json.loads(audits[0].detail)
+            assert detail["old_visibility"] == "private"
+            assert detail["target_visibility"] == "public"
+            assert detail["status"] == "approved"
+            assert detail["requested_version"] == 1
+            assert detail["requested_hash"] == "a" * 64
 
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="user", user_id="applicant-1")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                # Step 1: submit
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "my-skill",
-                        "target_visibility": "public",
-                        "reason": "Need public",
-                    },
+    @pytest.mark.asyncio
+    async def test_submit_then_reject(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="workflow-reject")
+
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        admin_app = _build_app(_make_user(role="super_admin", user_id="admin-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+            assert submit.status_code == 201
+            app_id = submit.json()["id"]
+
+        async with _client(admin_app) as client:
+            review = await client.put(
+                f"/api/visibility-applications/{app_id}",
+                json={"action": "rejected", "comment": "Denied", "version": 1},
+            )
+        assert review.status_code == 200
+        assert review.json()["status"] == "rejected"
+        assert review.json()["version"] == 2
+        async with session_factory() as session:
+            assert (await session.get(Resource, resource.id)).visibility == "private"
+
+    @pytest.mark.asyncio
+    async def test_submit_then_withdraw_then_resubmit(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="workflow-withdraw")
+
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+            assert submit.status_code == 201
+            first_id = submit.json()["id"]
+
+            withdraw = await client.put(f"/api/visibility-applications/{first_id}/withdraw", json={"version": 1})
+            assert withdraw.status_code == 200
+            assert withdraw.json()["success"] is True
+
+            # The pending slot is released, so a fresh application succeeds.
+            resubmit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "department"},
+            )
+            assert resubmit.status_code == 201
+
+        async with session_factory() as session:
+            rows = {row.id: row for row in (await session.execute(select(VisibilityApplication))).scalars()}
+            assert (rows[first_id].status, rows[first_id].version) == ("withdrawn", 2)
+            fresh = rows[resubmit.json()["id"]]
+            assert fresh.status == "pending"
+            assert fresh.target_visibility == "department"
+            assert fresh.department_id == "dept-1"
+
+    @pytest.mark.asyncio
+    async def test_review_optimistic_lock_conflict(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="workflow-lock")
+
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        admin_app = _build_app(_make_user(role="super_admin", user_id="admin-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+            app_id = submit.json()["id"]
+
+        async with _client(admin_app) as client:
+            stale = await client.put(
+                f"/api/visibility-applications/{app_id}",
+                json={"action": "approved", "comment": "", "version": 99},
+            )
+            assert stale.status_code == 409
+            assert "version changed" in stale.json()["detail"].lower()
+
+            current = await client.put(
+                f"/api/visibility-applications/{app_id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+            assert current.status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_withdraw_optimistic_lock_conflict(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="workflow-withdraw-lock")
+
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+            app_id = submit.json()["id"]
+
+            stale = await client.put(f"/api/visibility-applications/{app_id}/withdraw", json={"version": 5})
+            assert stale.status_code == 409
+            assert "version mismatch" in stale.json()["detail"].lower()
+
+            current = await client.put(f"/api/visibility-applications/{app_id}/withdraw", json={"version": 1})
+            assert current.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Canonical-only guarantees (removed dual-write)
+# ---------------------------------------------------------------------------
+
+
+class TestCanonicalOnly:
+    @pytest.mark.asyncio
+    async def test_approval_never_writes_resource_metadata(self, session_factory, monkeypatch):
+        """The legacy ResourceMetadata dual-write is gone: approval touches only
+        the canonical resource (replaces the retired C3 dual-write contract)."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="dual-write", owner_id="user-1")
+            for legacy_type in ("skill", "agent", "workflow"):
+                session.add(
+                    ResourceMetadata(
+                        id=f"meta-{legacy_type}",
+                        resource_type=legacy_type,
+                        resource_id=resource.slug,
+                        owner_id="user-1",
+                        visibility="private",
+                        version=3,
+                    )
                 )
-                assert resp.status_code == 201
-                app_data = resp.json()
+            await session.commit()
 
-        # Step 2: approve (separate session with different user)
-        app_obj = _make_application(
-            app_id=app_data["id"],
-            version=1,
-            status="pending",
-            target_visibility="public",
-        )
-        session2 = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        update_result = MagicMock()
-        session2.execute = AsyncMock(side_effect=[find_result, update_result])
-        session2.commit = AsyncMock()
-        session2.refresh = AsyncMock()
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        admin_app = _build_app(_make_user(role="super_admin", user_id="admin-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            submit = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+            assert submit.status_code == 201
+            app_id = submit.json()["id"]
+        async with _client(admin_app) as client:
+            review = await client.put(
+                f"/api/visibility-applications/{app_id}",
+                json={"action": "approved", "comment": "canonical only", "version": 1},
+            )
+        assert review.status_code == 200
 
-        sf_patch2, audit_patch2 = _patch_session(session2)
-        admin_app, _ = _make_app(role="super_admin", user_id="admin-1")
-        with sf_patch2, audit_patch2:
-            with TestClient(admin_app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{app_data['id']}",
-                    json={"action": "approved", "comment": "Approved", "version": 1},
+        async with session_factory() as session:
+            assert (await session.get(Resource, resource.id)).visibility == "public"
+            metadata_rows = list((await session.execute(select(ResourceMetadata))).scalars())
+            assert len(metadata_rows) == 3
+            assert all(row.visibility == "private" and row.version == 3 for row in metadata_rows)
+
+    @pytest.mark.asyncio
+    async def test_legacy_row_visible_withdrawable_but_not_reviewable(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            legacy = await _seed_legacy_application(session, applicant_id="user-1")
+
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        admin_app = _build_app(_make_user(role="super_admin", user_id="admin-1"), monkeypatch, session_factory)
+
+        async with _client(admin_app) as client:
+            listed = await client.get("/api/visibility-applications")
+            assert listed.status_code == 200
+            assert [item["id"] for item in listed.json()["applications"]] == [legacy.id]
+            # The compat list marks the canonical binding; legacy rows carry null.
+            assert listed.json()["applications"][0]["canonical_resource_id"] is None
+
+            review = await client.put(
+                f"/api/visibility-applications/{legacy.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+            assert review.status_code == 404
+            assert "canonical resource" in review.json()["detail"].lower()
+
+        async with _client(owner_app) as client:
+            withdraw = await client.put(f"/api/visibility-applications/{legacy.id}/withdraw", json={"version": 1})
+            assert withdraw.status_code == 200
+            assert withdraw.json()["success"] is True
+
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, legacy.id)
+            assert stored.status == "withdrawn"
+
+
+# ---------------------------------------------------------------------------
+# Submit conflicts (pending-uniqueness contract)
+# ---------------------------------------------------------------------------
+
+
+class TestSubmitConflicts:
+    @pytest.mark.asyncio
+    async def test_canonical_submit_colliding_with_legacy_pending_row_returns_409(self, session_factory, monkeypatch):
+        """A pre-canonical pending row for the same (type, slug, applicant) is
+        invisible to the canonical pre-check but violates the legacy unique
+        index: the canonical route must answer 409, not 500."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="legacy-collision")
+            session.add(
+                VisibilityApplication(
+                    id="legacy-pending",
+                    resource_type="skill",
+                    resource_id=resource.slug,
+                    canonical_resource_id=None,
+                    applicant_id="user-1",
+                    current_visibility="private",
+                    target_visibility="public",
+                    reason="pre-governance",
+                    status="pending",
+                    version=1,
                 )
-                assert resp.status_code == 200
-                assert resp.json()["status"] == "approved"
+            )
+            await session.commit()
 
-    def test_submit_then_withdraw(self):
-        """Submit → withdraw flow."""
-        resource = _make_resource(visibility="private", owner_id="applicant-1")
-        session = _setup_create_session(resource)
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            resp = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "new request"},
+            )
 
-        created_app_id = "app-withdraw-test"
+        assert resp.status_code == 409
+        assert "pending application already exists" in resp.json()["detail"].lower()
 
-        def _refresh(app_obj):
-            app_obj.id = created_app_id
-            app_obj.version = 1
-            app_obj.status = "pending"
-            app_obj.submitted_at = datetime.now(UTC)
-            app_obj.applicant_id = "applicant-1"
+    @pytest.mark.asyncio
+    async def test_duplicate_canonical_submit_returns_409(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="duplicate-submit")
 
-        session.refresh = AsyncMock(side_effect=_refresh)
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            first = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "first"},
+            )
+            assert first.status_code == 201
+            second = await client.post(
+                f"/api/resources/{resource.id}/visibility-applications",
+                json={"target_visibility": "public", "reason": "second"},
+            )
 
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="user", user_id="applicant-1")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "my-skill",
-                        "target_visibility": "public",
-                    },
+        assert second.status_code == 409
+        assert "pending" in second.json()["detail"].lower()
+
+
+# ---------------------------------------------------------------------------
+# Concurrent transitions (atomic optimistic locking)
+# ---------------------------------------------------------------------------
+
+
+class TestConcurrentTransitions:
+    """Two sessions race on the same pending application: the atomic conditional
+    UPDATE lets exactly one transition commit; the loser gets a conflict error
+    and the resource/application state stays consistent."""
+
+    @pytest.mark.asyncio
+    async def test_concurrent_approve_and_reject_only_one_commits(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource, application = await _seed_pending_application(session, resource_id="race-review")
+            app_id = application.id
+
+        async with session_factory() as session_a, session_factory() as session_b:
+            # Both reviewers load the same pending v1 row before either commits.
+            assert await session_a.get(VisibilityApplication, app_id) is not None
+            assert await session_b.get(VisibilityApplication, app_id) is not None
+
+            approved = await ResourceService(session_a, _admin_actor("admin-a")).review_visibility_application(
+                app_id,
+                approve=True,
+                comment="yes",
+                expected_version=1,
+            )
+            await session_a.commit()
+
+            with pytest.raises(ResourceConflict):
+                await ResourceService(session_b, _admin_actor("admin-b")).review_visibility_application(
+                    app_id,
+                    approve=False,
+                    comment="no",
+                    expected_version=1,
                 )
-                assert resp.status_code == 201
+            await session_b.rollback()
 
-        # Step 2: withdraw
-        app_obj = _make_application(
-            app_id=created_app_id,
-            applicant_id="applicant-1",
-            version=1,
-            status="pending",
-        )
-        session2 = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        session2.execute = AsyncMock(return_value=find_result)
-        session2.commit = AsyncMock()
+        assert approved.status == "approved"
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, app_id)
+            assert (stored.status, stored.version) == ("approved", 2)
+            assert (await session.get(Resource, resource.id)).visibility == "public"
 
-        sf_patch2, audit_patch2 = _patch_session(session2)
-        app2, _ = _make_app(role="user", user_id="applicant-1")
-        with sf_patch2, audit_patch2:
-            with TestClient(app2) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{created_app_id}/withdraw",
-                    json={"version": 1},
+    @pytest.mark.asyncio
+    async def test_concurrent_approve_and_withdraw_only_one_commits(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource, application = await _seed_pending_application(session, resource_id="race-approve-withdraw")
+            app_id = application.id
+
+        async with session_factory() as session_a, session_factory() as session_b:
+            assert await session_a.get(VisibilityApplication, app_id) is not None
+            assert await session_b.get(VisibilityApplication, app_id) is not None
+
+            approved = await ResourceService(session_a, _admin_actor("admin-a")).review_visibility_application(
+                app_id,
+                approve=True,
+                comment="",
+                expected_version=1,
+            )
+            await session_a.commit()
+
+            with pytest.raises(ResourceConflict):
+                await ResourceService(session_b, _applicant_actor("user-1")).withdraw_visibility_application(
+                    app_id,
+                    expected_version=1,
                 )
-                assert resp.status_code == 200
-                assert resp.json()["success"] is True
+            await session_b.rollback()
 
-    def test_submit_then_reject(self):
-        """Submit → reject flow."""
-        resource = _make_resource(visibility="private", owner_id="applicant-1")
-        session = _setup_create_session(resource)
+        assert approved.status == "approved"
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, app_id)
+            assert (stored.status, stored.version) == ("approved", 2)
+            assert (await session.get(Resource, resource.id)).visibility == "public"
 
-        created_app_id = "app-reject-test"
+    @pytest.mark.asyncio
+    async def test_concurrent_withdraw_then_approve_leaves_resource_untouched(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource, application = await _seed_pending_application(session, resource_id="race-withdraw-approve")
+            app_id = application.id
 
-        def _refresh(app_obj):
-            app_obj.id = created_app_id
-            app_obj.version = 1
-            app_obj.status = "pending"
-            app_obj.submitted_at = datetime.now(UTC)
-            app_obj.applicant_id = "applicant-1"
+        async with session_factory() as session_a, session_factory() as session_b:
+            assert await session_a.get(VisibilityApplication, app_id) is not None
+            assert await session_b.get(VisibilityApplication, app_id) is not None
 
-        session.refresh = AsyncMock(side_effect=_refresh)
+            withdrawn = await ResourceService(session_a, _applicant_actor("user-1")).withdraw_visibility_application(
+                app_id,
+                expected_version=1,
+            )
+            await session_a.commit()
 
-        sf_patch, audit_patch = _patch_session(session)
-        app, _ = _make_app(role="user", user_id="applicant-1")
-        with sf_patch, audit_patch:
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "skill",
-                        "resource_id": "my-skill",
-                        "target_visibility": "public",
-                    },
+            with pytest.raises(ResourceConflict):
+                await ResourceService(session_b, _admin_actor("admin-b")).review_visibility_application(
+                    app_id,
+                    approve=True,
+                    comment="",
+                    expected_version=1,
                 )
-                assert resp.status_code == 201
+            await session_b.rollback()
 
-        # Step 2: reject
-        app_obj = _make_application(
-            app_id=created_app_id,
-            version=1,
-            status="pending",
-        )
-        session2 = MagicMock()
-        find_result = MagicMock()
-        find_result.scalar_one_or_none.return_value = app_obj
-        session2.execute = AsyncMock(return_value=find_result)
-        session2.commit = AsyncMock()
-        session2.refresh = AsyncMock()
+        assert withdrawn.status == "withdrawn"
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, app_id)
+            assert (stored.status, stored.version) == ("withdrawn", 2)
+            assert (await session.get(Resource, resource.id)).visibility == "private"
 
-        sf_patch2, audit_patch2 = _patch_session(session2)
-        admin_app, _ = _make_app(role="super_admin")
-        with sf_patch2, audit_patch2:
-            with TestClient(admin_app) as client:
-                resp = client.put(
-                    f"/api/visibility-applications/{created_app_id}",
-                    json={"action": "rejected", "comment": "Denied", "version": 1},
-                )
-                assert resp.status_code == 200
-                assert resp.json()["status"] == "rejected"
+
+# ---------------------------------------------------------------------------
+# RBAC
+# ---------------------------------------------------------------------------
+
+
+class TestRBAC:
+    @pytest.mark.asyncio
+    async def test_viewer_cannot_review(self, session_factory, monkeypatch):
+        viewer_app = _build_app(_make_user(role="viewer", user_id="viewer-1"), monkeypatch, session_factory)
+        async with _client(viewer_app) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{uuid.uuid4()}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+        assert resp.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_regular_user_cannot_list(self, session_factory, monkeypatch):
+        user_app = _build_app(_make_user(role="user", user_id="user-1"), monkeypatch, session_factory)
+        async with _client(user_app) as client:
+            resp = await client.get("/api/visibility-applications")
+        assert resp.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_regular_user_can_submit(self, session_factory, monkeypatch):
+        async with session_factory() as session:
+            resource = await _seed_resource(session, resource_id="rbac-submit")
+
+        user_app = _build_app(_make_user(role="user", user_id="user-1"), monkeypatch, session_factory)
+        async with _client(user_app) as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={"resource_type": "skill", "resource_id": resource.id, "target_visibility": "public"},
+            )
+        assert resp.status_code == 201

@@ -2357,6 +2357,8 @@ export const zhCN: Translations = {
       reviewComment: "审批意见",
       review: "审核",
       withdraw: "撤回",
+      legacy: "旧版申请",
+      legacyHint: "治理改造前的申请，无法审核；超级管理员可撤回。",
       previousPage: "上一页",
       nextPage: "下一页",
       reviewDialogTitle: "审核可见性变更申请",

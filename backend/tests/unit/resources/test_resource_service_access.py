@@ -233,6 +233,8 @@ async def test_visibility_expansion_requires_approval_but_shrink_is_immediate(se
     assert changed.scope_department_id is None
     assert changed.authz_revision == 2
     assert (await session.execute(select(VisibilityApplication.status).where(VisibilityApplication.id == application.id))).scalar_one() == "withdrawn"
+    # Auto-withdraw stays inside the lifecycle contract: the version bumps.
+    assert (await session.execute(select(VisibilityApplication.version).where(VisibilityApplication.id == application.id))).scalar_one() == 2
 
 
 def _version(resource: Resource) -> ResourceVersion:

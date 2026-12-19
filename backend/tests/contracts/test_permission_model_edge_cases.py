@@ -21,16 +21,27 @@ P2 (robustness):
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+import app.agentplatform.audit_model  # noqa: F401 - register audit_logs
+import app.agentplatform.rbac_models  # noqa: F401 - register users_ext
+import app.agentplatform.resource_models  # noqa: F401 - register resource tables
+import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
+from app.agentplatform.resource_models import Resource, ResourceVersion
+from app.agentplatform.resources.service import ResourceAction, ResourceActor, ResourceService
+from app.agentplatform.visibility_models import VisibilityApplication
+from app.gateway import audit as audit_module
 from app.gateway.authz import get_current_rbac_user, get_optional_rbac_user
+from app.gateway.routers import visibility_applications
+from deerflow.persistence.base import Base
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -66,6 +77,100 @@ def _make_app_with_user(user: MagicMock | None = None, *, role: str = "user", de
     app.dependency_overrides[get_current_rbac_user] = _stub
     app.dependency_overrides[get_optional_rbac_user] = _stub
     return app
+
+
+# ---------------------------------------------------------------------------
+# Real-database helpers for the visibility lifecycle classes below
+# ---------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def session_factory(tmp_path):
+    """Real SQLite-backed session factory for the lifecycle contract tests."""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'permission-edge-cases.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    yield factory
+    await engine.dispose()
+
+
+def _wire_visibility_router(monkeypatch: pytest.MonkeyPatch, factory) -> None:
+    """Point the router and the audit writer at the real SQLite factory."""
+    monkeypatch.setattr(visibility_applications, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(audit_module, "get_session_factory", lambda: factory)
+
+
+def _build_visibility_app(user: MagicMock) -> FastAPI:
+    from app.gateway.routers.visibility_applications import router
+
+    app = FastAPI()
+    app.include_router(router)
+
+    async def _stub():
+        return user
+
+    app.dependency_overrides[get_current_rbac_user] = _stub
+    return app
+
+
+async def _seed_reviewable_application(
+    session: AsyncSession,
+    *,
+    owner_id: str,
+    actor_user_id: str,
+    department_id: str | None,
+    resource_id: str = "edge-case-res",
+    target_visibility: str = "public",
+) -> tuple[Resource, VisibilityApplication]:
+    """Seed a published private skill plus a pending canonical application.
+
+    The application is created through ``ResourceService.request_visibility``
+    so the review tests exercise the real canonical lifecycle (requested
+    version/hash anchors, department attribution) instead of mock rows.
+    """
+    resource = Resource(
+        id=resource_id,
+        type="skill",
+        slug=f"slug-{resource_id}",
+        display_name=resource_id,
+        owner_id=owner_id,
+        visibility="private",
+        scope_department_id=None,
+        lifecycle_status="active",
+        latest_version=1,
+        draft_revision=0,
+        storage_kind="filesystem",
+        storage_key=f"skills/{resource_id}",
+        system_owned=False,
+        authz_revision=1,
+    )
+    session.add(resource)
+    session.add(
+        ResourceVersion(
+            id=f"version-{resource_id}",
+            resource_id=resource_id,
+            version=1,
+            content_hash="a" * 64,
+            storage_key=f"skills/{resource_id}/versions/1",
+            scan_result={"status": "clean"},
+            created_by=owner_id,
+        )
+    )
+    actor = ResourceActor(
+        user_id=actor_user_id,
+        department_id=department_id,
+        role="user",
+        permissions=frozenset({ResourceAction.READ, ResourceAction.USE, ResourceAction.WRITE}),
+    )
+    application = await ResourceService(session, actor).request_visibility(
+        resource.id,
+        target_visibility=target_visibility,
+        scope_department_id=department_id if target_visibility == "department" else None,
+        reason="edge-case seed",
+    )
+    await session.commit()
+    return resource, application
 
 
 # ===========================================================================
@@ -210,128 +315,98 @@ class TestPathTraversalDefense:
 
 
 class TestDeptAdminSelfReviewRejection:
-    """Verify dept_admin cannot approve/reject their own visibility application."""
+    """Verify dept_admin cannot approve/reject their own visibility application.
 
-    def _build_app(self, user: MagicMock) -> FastAPI:
-        from app.gateway.routers.visibility_applications import router
-
-        app = FastAPI()
-        app.include_router(router)
-
-        async def _stub():
-            return user
-
-        app.dependency_overrides[get_current_rbac_user] = _stub
-        return app
-
-    def _make_session_factory(self, application: MagicMock):
-        mock_session = AsyncMock()
-
-        async def _execute(stmt):
-            result = MagicMock()
-            result.scalar_one_or_none.return_value = application
-            return result
-
-        mock_session.execute = AsyncMock(side_effect=_execute)
-        mock_session.add = MagicMock()
-        mock_session.commit = AsyncMock()
-        mock_session.refresh = AsyncMock(side_effect=lambda o: None)
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-        return MagicMock(return_value=mock_session)
+    Driven against a real SQLite-backed lifecycle: applications are canonical
+    rows created through ``ResourceService`` and reviewed through the
+    compatibility router, so the authorization rules are checked together
+    with the persistence outcome.
+    """
 
     @pytest.mark.asyncio
-    async def test_dept_admin_cannot_review_own_application(self):
-        """dept_admin reviewing their own application gets 403."""
-        user = _make_rbac_user(role="department_admin", department_id="dept-1")
-        app = self._build_app(user)
+    async def test_dept_admin_cannot_review_own_application(self, session_factory, monkeypatch):
+        """dept_admin reviewing their own application gets 403 and stays pending."""
+        reviewer = _make_rbac_user(user_id="dept-admin-1", role="department_admin", department_id="dept-1")
 
-        application = SimpleNamespace(
-            id=str(uuid4()),
-            resource_type="tool",
-            resource_id="res-1",
-            applicant_id=str(user.id),
-            current_visibility="private",
-            target_visibility="public",
-            status="pending",
-            version=1,
-        )
-        mock_sf = self._make_session_factory(application)
+        async with session_factory() as session:
+            _resource, application = await _seed_reviewable_application(
+                session,
+                owner_id="dept-admin-1",
+                actor_user_id="dept-admin-1",
+                department_id="dept-1",
+            )
+            application_id = application.id
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{application.id}",
-                    json={"action": "approved", "comment": "self-approve", "version": 1},
-                )
+        _wire_visibility_router(monkeypatch, session_factory)
+        app = _build_visibility_app(reviewer)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application_id}",
+                json={"action": "approved", "comment": "self-approve", "version": 1},
+            )
 
         assert resp.status_code == 403
-        assert "Cannot review your own application" in resp.json()["detail"]
+        assert resp.json()["detail"] == "Cannot review your own application"
+
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application_id)
+            assert stored.status == "pending"
+            assert stored.version == 1
 
     @pytest.mark.asyncio
-    async def test_dept_admin_can_review_others_application(self):
-        """dept_admin can approve others' applications."""
-        user = _make_rbac_user(role="department_admin", department_id="dept-1")
-        app = self._build_app(user)
+    async def test_dept_admin_can_review_others_application(self, session_factory, monkeypatch):
+        """dept_admin can approve a same-department department-level application
+        from another user; public-level approval stays super-admin only."""
+        reviewer = _make_rbac_user(user_id="dept-admin-1", role="department_admin", department_id="dept-1")
 
-        application = SimpleNamespace(
-            id=str(uuid4()),
-            resource_type="tool",
-            resource_id="res-1",
-            applicant_id=str(uuid4()),  # different user
-            current_visibility="private",
-            target_visibility="public",
-            department_id="dept-1",
-            reason="need access",
-            status="pending",
-            submitted_at=datetime.now(UTC),
-            reviewed_by=None,
-            reviewed_at=None,
-            review_comment="",
-            version=1,
-        )
-        mock_sf = self._make_session_factory(application)
+        async with session_factory() as session:
+            resource, application = await _seed_reviewable_application(
+                session,
+                owner_id="other-user",
+                actor_user_id="other-user",
+                department_id="dept-1",
+                target_visibility="department",
+            )
+            application_id = application.id
+            resource_id = resource.id
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{application.id}",
-                    json={"action": "approved", "comment": "ok", "version": 1},
-                )
+        _wire_visibility_router(monkeypatch, session_factory)
+        app = _build_visibility_app(reviewer)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application_id}",
+                json={"action": "approved", "comment": "ok", "version": 1},
+            )
 
         assert resp.status_code == 200
         assert resp.json()["status"] == "approved"
 
+        async with session_factory() as session:
+            stored_resource = await session.get(Resource, resource_id)
+            assert stored_resource.visibility == "department"
+            assert stored_resource.scope_department_id == "dept-1"
+
     @pytest.mark.asyncio
-    async def test_super_admin_can_review_own_application(self):
+    async def test_super_admin_can_review_own_application(self, session_factory, monkeypatch):
         """super_admin is NOT blocked by the self-review check (only dept_admin is)."""
-        user = _make_rbac_user(role="super_admin")
-        app = self._build_app(user)
+        reviewer = _make_rbac_user(user_id="super-admin-1", role="super_admin")
 
-        application = SimpleNamespace(
-            id=str(uuid4()),
-            resource_type="tool",
-            resource_id="res-1",
-            applicant_id=str(user.id),
-            current_visibility="private",
-            target_visibility="public",
-            department_id=None,
-            reason="self review",
-            status="pending",
-            submitted_at=datetime.now(UTC),
-            reviewed_by=None,
-            reviewed_at=None,
-            review_comment="",
-            version=1,
-        )
-        mock_sf = self._make_session_factory(application)
+        async with session_factory() as session:
+            _resource, application = await _seed_reviewable_application(
+                session,
+                owner_id="super-admin-1",
+                actor_user_id="super-admin-1",
+                department_id=None,
+            )
+            application_id = application.id
 
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{application.id}",
-                    json={"action": "approved", "comment": "self-approve ok", "version": 1},
-                )
+        _wire_visibility_router(monkeypatch, session_factory)
+        app = _build_visibility_app(reviewer)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application_id}",
+                json={"action": "approved", "comment": "self-approve ok", "version": 1},
+            )
 
         assert resp.status_code == 200
         assert resp.json()["status"] == "approved"
@@ -345,104 +420,66 @@ class TestDeptAdminSelfReviewRejection:
 class TestDeptAdminDepartmentFilter:
     """Verify dept_admin list_applications is scoped to their department."""
 
-    def _build_app(self, user: MagicMock) -> FastAPI:
-        from app.gateway.routers.visibility_applications import router
-
-        app = FastAPI()
-        app.include_router(router)
-
-        async def _stub():
-            return user
-
-        app.dependency_overrides[get_current_rbac_user] = _stub
-        return app
+    async def _seed_legacy_rows(self, session: AsyncSession) -> tuple[str, str]:
+        """Seed one pending application per department; returns (dept1_id, dept2_id)."""
+        row_ids = []
+        for department_id, applicant_id in (("dept-1", "applicant-1"), ("dept-2", "applicant-2")):
+            row = VisibilityApplication(
+                id=str(uuid4()),
+                resource_type="skill",
+                resource_id=f"legacy-{department_id}",
+                canonical_resource_id=None,
+                requested_version=None,
+                requested_hash=None,
+                applicant_id=applicant_id,
+                current_visibility="private",
+                target_visibility="department",
+                department_id=department_id,
+                reason="",
+                status="pending",
+                version=1,
+            )
+            session.add(row)
+            row_ids.append(row.id)
+        await session.commit()
+        return row_ids[0], row_ids[1]
 
     @pytest.mark.asyncio
-    async def test_dept_admin_sees_only_own_department_applications(self):
-        """dept_admin's GET query applies the department boundary in SQL."""
+    async def test_dept_admin_sees_only_own_department_applications(self, session_factory, monkeypatch):
+        """dept_admin's GET only returns their own department's applications."""
         user = _make_rbac_user(role="department_admin", department_id="dept-1")
-        app = self._build_app(user)
 
-        dept1_app = SimpleNamespace(
-            id=str(uuid4()),
-            resource_type="tool",
-            resource_id="res-1",
-            applicant_id=str(uuid4()),
-            current_visibility="private",
-            target_visibility="department",
-            department_id="dept-1",
-            reason="",
-            status="pending",
-            submitted_at=datetime.now(UTC),
-            reviewed_by=None,
-            reviewed_at=None,
-            review_comment="",
-            version=1,
-        )
+        async with session_factory() as session:
+            dept1_id, dept2_id = await self._seed_legacy_rows(session)
 
-        captured_stmts = []
-
-        mock_session = AsyncMock()
-
-        async def _execute(stmt):
-            captured_stmts.append(str(stmt))
-            result = MagicMock()
-            # Return the application only for the scalars() call (the actual query)
-            mock_scalars = MagicMock()
-            mock_scalars.all.return_value = [dept1_app]
-            result.scalars.return_value = mock_scalars
-            # For count query, return 1
-            result.scalar.return_value = 1
-            return result
-
-        mock_session.execute = AsyncMock(side_effect=_execute)
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-        mock_sf = MagicMock(return_value=mock_session)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications")
+        _wire_visibility_router(monkeypatch, session_factory)
+        app = _build_visibility_app(user)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/api/visibility-applications")
 
         assert resp.status_code == 200
-        # The filter must be part of both the count and page queries instead of
-        # relying on post-query filtering.
-        combined = " ".join(captured_stmts)
-        assert "department_id =" in combined
+        data = resp.json()
+        assert data["total"] == 1
+        assert [item["id"] for item in data["applications"]] == [dept1_id]
+        assert dept2_id not in {item["id"] for item in data["applications"]}
 
     @pytest.mark.asyncio
-    async def test_super_admin_no_department_filter(self):
-        """super_admin's list does NOT include department_id filter."""
+    async def test_super_admin_sees_all_departments(self, session_factory, monkeypatch):
+        """super_admin's list has no department boundary."""
         user = _make_rbac_user(role="super_admin")
-        app = self._build_app(user)
 
-        captured_stmts = []
+        async with session_factory() as session:
+            dept1_id, dept2_id = await self._seed_legacy_rows(session)
 
-        mock_session = AsyncMock()
-
-        async def _execute(stmt):
-            captured_stmts.append(str(stmt))
-            result = MagicMock()
-            mock_scalars = MagicMock()
-            mock_scalars.all.return_value = []
-            result.scalars.return_value = mock_scalars
-            result.scalar.return_value = 0
-            return result
-
-        mock_session.execute = AsyncMock(side_effect=_execute)
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-        mock_sf = MagicMock(return_value=mock_session)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.get("/api/visibility-applications")
+        _wire_visibility_router(monkeypatch, session_factory)
+        app = _build_visibility_app(user)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/api/visibility-applications")
 
         assert resp.status_code == 200
-        # super_admin should not have department_id filter in WHERE
-        # (the stmt may contain 'department_id' in column refs, but not as a filter value)
-        # Just verify the endpoint works for super_admin
-        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 2
+        assert {item["id"] for item in data["applications"]} == {dept1_id, dept2_id}
 
 
 # ===========================================================================
@@ -637,123 +674,87 @@ class TestMetadataWhenDbUnavailable:
 class TestVisibilityApplicationEdgeCases:
     """Additional edge cases for visibility applications."""
 
-    def _build_app(self, user: MagicMock) -> FastAPI:
-        from app.gateway.routers.visibility_applications import router
-
-        app = FastAPI()
-        app.include_router(router)
-
-        async def _stub():
-            return user
-
-        app.dependency_overrides[get_current_rbac_user] = _stub
-        return app
-
     @pytest.mark.asyncio
-    async def test_create_application_resource_not_found(self):
+    async def test_create_application_resource_not_found(self, session_factory, monkeypatch):
         """Creating application for nonexistent resource returns 404."""
         user = _make_rbac_user(role="user")
-        app = self._build_app(user)
 
-        mock_session = AsyncMock()
-        call_count = 0
-
-        async def _execute(stmt):
-            nonlocal call_count
-            call_count += 1
-            result = MagicMock()
-            if call_count == 1:
-                # First call: check for existing pending application
-                result.scalar_one_or_none.return_value = None
-            else:
-                # Second call: resource lookup
-                mock_scalars = MagicMock()
-                mock_scalars.all.return_value = []
-                result.scalars.return_value = mock_scalars
-            return result
-
-        mock_session.execute = AsyncMock(side_effect=_execute)
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-        mock_sf = MagicMock(return_value=mock_session)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "tool",
-                        "resource_id": "nonexistent",
-                        "target_visibility": "public",
-                    },
-                )
+        _wire_visibility_router(monkeypatch, session_factory)
+        app = _build_visibility_app(user)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={
+                    "resource_type": "skill",
+                    "resource_id": "nonexistent",
+                    "target_visibility": "public",
+                },
+            )
 
         assert resp.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_create_application_same_visibility_rejected(self):
-        """Creating application with same target as current visibility returns 400."""
-        user = _make_rbac_user(role="user")
-        app = self._build_app(user)
+    async def test_create_application_same_visibility_rejected(self, session_factory, monkeypatch):
+        """Applications only expand access; a same-visibility target is rejected."""
+        user = _make_rbac_user(user_id="user-1")
 
-        mock_session = AsyncMock()
-        call_count = 0
-
-        async def _execute(stmt):
-            nonlocal call_count
-            call_count += 1
-            result = MagicMock()
-            if call_count == 1:
-                result.scalar_one_or_none.return_value = None  # no pending
-            else:
-                # Resource with visibility=public, owned by the caller
-                resource = MagicMock()
-                resource.visibility = "public"
-                resource.department_id = None
-                resource.owner_id = str(user.id)
-                mock_scalars = MagicMock()
-                mock_scalars.all.return_value = [resource]
-                result.scalars.return_value = mock_scalars
-            return result
-
-        mock_session.execute = AsyncMock(side_effect=_execute)
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-        mock_sf = MagicMock(return_value=mock_session)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.post(
-                    "/api/visibility-applications",
-                    json={
-                        "resource_type": "tool",
-                        "resource_id": "res-1",
-                        "target_visibility": "public",  # same as current
-                    },
+        async with session_factory() as session:
+            resource = Resource(
+                id="edge-public-res",
+                type="skill",
+                slug="slug-edge-public-res",
+                display_name="edge-public-res",
+                owner_id="user-1",
+                visibility="public",
+                scope_department_id=None,
+                lifecycle_status="active",
+                latest_version=1,
+                draft_revision=0,
+                storage_kind="filesystem",
+                storage_key="skills/edge-public-res",
+                system_owned=False,
+                authz_revision=1,
+            )
+            session.add(resource)
+            session.add(
+                ResourceVersion(
+                    id="version-edge-public-res",
+                    resource_id="edge-public-res",
+                    version=1,
+                    content_hash="b" * 64,
+                    storage_key="skills/edge-public-res/versions/1",
+                    scan_result={"status": "clean"},
+                    created_by="user-1",
                 )
+            )
+            await session.commit()
+
+        _wire_visibility_router(monkeypatch, session_factory)
+        app = _build_visibility_app(user)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/visibility-applications",
+                json={
+                    "resource_type": "skill",
+                    "resource_id": resource.id,
+                    "target_visibility": "public",  # same as current
+                },
+            )
 
         assert resp.status_code == 400
-        assert "same as current" in resp.json()["detail"].lower()
+        assert "expand" in resp.json()["detail"].lower()
 
     @pytest.mark.asyncio
-    async def test_withdraw_nonexistent_returns_404(self):
+    async def test_withdraw_nonexistent_returns_404(self, session_factory, monkeypatch):
         """Withdrawing a nonexistent application returns 404."""
         user = _make_rbac_user(role="user")
-        app = self._build_app(user)
 
-        mock_session = AsyncMock()
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_session.execute = AsyncMock(return_value=mock_result)
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-        mock_sf = MagicMock(return_value=mock_session)
-
-        with patch("app.gateway.routers.visibility_applications.get_session_factory", return_value=mock_sf):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.put(
-                    f"/api/visibility-applications/{uuid4()}/withdraw",
-                    json={"version": 1},
-                )
+        _wire_visibility_router(monkeypatch, session_factory)
+        app = _build_visibility_app(user)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{uuid4()}/withdraw",
+                json={"version": 1},
+            )
 
         assert resp.status_code == 404

@@ -51,6 +51,7 @@ const sampleApplication: VisibilityApplication = {
   id: "app-1",
   resource_type: "agent",
   resource_id: "agent-1",
+  canonical_resource_id: "res-agent-1",
   applicant_id: "user-1",
   current_visibility: "private",
   target_visibility: "public",

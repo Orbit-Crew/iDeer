@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from sqlalchemy import Select, delete, func, or_, select, tuple_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agentplatform.knowledge.integrity import UNUSABLE_INTEGRITY
@@ -347,7 +348,7 @@ class ResourceService:
                 VisibilityApplication.canonical_resource_id == resource_id,
                 VisibilityApplication.status == "pending",
             )
-            .values(status="withdrawn")
+            .values(status="withdrawn", version=VisibilityApplication.version + 1)
         )
 
     async def _notify_dependent_owners(
@@ -713,6 +714,23 @@ class ResourceService:
         ).scalar_one_or_none()
         if pending is not None:
             raise ResourceConflict("Resource already has a pending visibility application")
+        # Pre-governance (legacy) rows carry no canonical binding, so the
+        # canonical pre-check above cannot see them; a same-(type, slug,
+        # applicant) legacy pending row still trips the legacy unique index
+        # at insert time. Surface that collision as a stable conflict here.
+        legacy_pending = (
+            await self.session.execute(
+                select(VisibilityApplication.id).where(
+                    VisibilityApplication.canonical_resource_id.is_(None),
+                    VisibilityApplication.resource_type == resource.type,
+                    VisibilityApplication.resource_id == resource.slug,
+                    VisibilityApplication.applicant_id == self.actor.user_id,
+                    VisibilityApplication.status == "pending",
+                )
+            )
+        ).scalar_one_or_none()
+        if legacy_pending is not None:
+            raise ResourceConflict("A pending application already exists for this resource")
         requested_version = published_version.version if published_version is not None else published_knowledge_revision.revision_no
         requested_hash = published_version.content_hash if published_version is not None else published_knowledge_revision.manifest_hash
         violations = await self._visibility_closure_violations_for(
@@ -744,21 +762,122 @@ class ResourceService:
             status="pending",
             version=1,
         )
-        self.session.add(application)
-        await self.session.flush()
+        # A concurrent submitter can slip past both pre-checks; the unique
+        # indexes then reject the insert. Translate that race into the same
+        # stable conflict instead of leaking a raw IntegrityError (500), and
+        # keep the outer session usable via a savepoint rollback.
+        try:
+            async with self.session.begin_nested():
+                self.session.add(application)
+                await self.session.flush()
+        except IntegrityError as exc:
+            if "unique" in str(getattr(exc, "orig", exc)).lower():
+                raise ResourceConflict("A pending application already exists for this resource") from exc
+            raise
         return application
 
-    def _visibility_review_query(self) -> Select[tuple[VisibilityApplication]]:
-        self._require_action(ResourceAction.APPROVE)
-        query = select(VisibilityApplication).where(
-            VisibilityApplication.canonical_resource_id.is_not(None),
-            VisibilityApplication.status == "pending",
+    async def withdraw_visibility_application(
+        self,
+        application_id: str,
+        *,
+        expected_version: int,
+    ) -> VisibilityApplication:
+        """Withdraw a pending visibility application as its applicant.
+
+        Legacy rows without a canonical binding stay withdrawable so the
+        compatibility cleanup path can retire pre-governance applications.
+        Super admins may withdraw any applicant's pending application; every
+        other actor only their own.
+
+        The transition is an atomic conditional UPDATE on (status, version),
+        so a concurrent review or withdraw loses with ResourceConflict
+        instead of silently overwriting the committed outcome.
+        """
+
+        application = await self.session.get(VisibilityApplication, application_id)
+        if application is None:
+            raise ResourceNotFound(f"Visibility application {application_id} not found")
+        if application.applicant_id != self.actor.user_id and self.actor.role != "super_admin":
+            raise ResourcePermissionDenied("You can only withdraw your own applications")
+        claim = await self.session.execute(
+            update(VisibilityApplication)
+            .where(
+                VisibilityApplication.id == application_id,
+                VisibilityApplication.status == "pending",
+                VisibilityApplication.version == expected_version,
+            )
+            .values(status="withdrawn", version=VisibilityApplication.version + 1)
         )
+        if claim.rowcount == 0:
+            # The pending row moved underneath us (concurrent review or
+            # withdraw, or a stale version): classify the committed outcome.
+            await self.session.refresh(application)
+            if application.version != expected_version:
+                raise ResourceConflict(f"Version mismatch: expected {application.version}, got {expected_version}")
+            if application.status != "pending":
+                raise ValueError("Only pending applications can be withdrawn")
+            raise ResourceConflict(f"Visibility application {application_id} cannot be withdrawn")
+        await self.session.refresh(application)
+        return application
+
+    async def list_visibility_applications(
+        self,
+        *,
+        status: str | None = None,
+        include_all_statuses: bool = False,
+        resource_type: str | None = None,
+        target_visibility: str | None = None,
+        applicant_id: str | None = None,
+        canonical_only: bool = True,
+        offset: int = 0,
+        limit: int = 50,
+        order: str = "asc",
+    ) -> VisibilityApplicationPage:
+        """List visibility applications for admin views.
+
+        Owns the admin scoping rules: super admins see every application,
+        department admins only their own department's (a department admin
+        without a department only sees department-less applications, matching
+        the compatibility route history). ``status`` defaults to ``pending``
+        unless ``include_all_statuses`` is set; the ``status="all"`` caller
+        convention maps onto that flag. ``canonical_only`` keeps pre-governance
+        rows (no canonical binding) out of canonical admin views.
+        """
+
+        self._require_action(ResourceAction.APPROVE)
+        if offset < 0:
+            raise ValueError("offset must be non-negative")
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        if order not in ("asc", "desc"):
+            raise ValueError("order must be 'asc' or 'desc'")
+        query = select(VisibilityApplication)
+        if canonical_only:
+            query = query.where(VisibilityApplication.canonical_resource_id.is_not(None))
         if self.actor.role == "super_admin":
-            return query
-        if self.actor.role != "department_admin" or self.actor.department_id is None:
-            raise ResourcePermissionDenied("Only an authorized admin may review visibility applications")
-        return query.where(VisibilityApplication.department_id == self.actor.department_id)
+            pass
+        elif self.actor.role == "department_admin":
+            if self.actor.department_id is None:
+                query = query.where(VisibilityApplication.department_id.is_(None))
+            else:
+                query = query.where(VisibilityApplication.department_id == self.actor.department_id)
+        else:
+            raise ResourcePermissionDenied("Only an authorized admin may list visibility applications")
+        if not include_all_statuses:
+            query = query.where(VisibilityApplication.status == (status or "pending"))
+        if resource_type:
+            query = query.where(VisibilityApplication.resource_type == resource_type)
+        if target_visibility:
+            query = query.where(VisibilityApplication.target_visibility == target_visibility)
+        if applicant_id:
+            query = query.where(VisibilityApplication.applicant_id == applicant_id)
+        total = int((await self.session.execute(select(func.count()).select_from(query.subquery()))).scalar_one())
+        if order == "desc":
+            query = query.order_by(VisibilityApplication.submitted_at.desc(), VisibilityApplication.id.desc())
+        else:
+            query = query.order_by(VisibilityApplication.submitted_at, VisibilityApplication.id)
+        applications = list((await self.session.execute(query.offset(offset).limit(limit))).scalars())
+        return VisibilityApplicationPage(items=applications, total=total, offset=offset, limit=limit)
 
     async def list_pending_visibility_applications(
         self,
@@ -766,14 +885,15 @@ class ResourceService:
         offset: int = 0,
         limit: int = 50,
     ) -> VisibilityApplicationPage:
-        if offset < 0:
-            raise ValueError("offset must be non-negative")
-        if limit < 1 or limit > 200:
-            raise ValueError("limit must be between 1 and 200")
-        query = self._visibility_review_query()
-        total = int((await self.session.execute(select(func.count()).select_from(query.subquery()))).scalar_one())
-        applications = list((await self.session.execute(query.order_by(VisibilityApplication.submitted_at, VisibilityApplication.id).offset(offset).limit(limit))).scalars())
-        return VisibilityApplicationPage(items=applications, total=total, offset=offset, limit=limit)
+        """Pending-only canonical listing kept for existing admin callers."""
+
+        return await self.list_visibility_applications(
+            status="pending",
+            canonical_only=True,
+            offset=offset,
+            limit=limit,
+            order="asc",
+        )
 
     async def review_visibility_application(
         self,
@@ -783,17 +903,26 @@ class ResourceService:
         comment: str,
         expected_version: int | None = None,
     ) -> VisibilityApplication:
-        query = self._visibility_review_query().where(VisibilityApplication.id == application_id)
-        if expected_version is not None:
-            query = query.where(VisibilityApplication.version == expected_version)
-        application = (await self.session.execute(query)).scalar_one_or_none()
+        self._require_action(ResourceAction.APPROVE)
+        application = await self.session.get(VisibilityApplication, application_id)
         if application is None:
-            exists = await self.session.get(VisibilityApplication, application_id)
-            if exists is not None and expected_version is not None:
-                raise ResourceConflict(f"Visibility application version changed from {expected_version}")
-            if exists is not None and self.actor.role == "department_admin":
-                raise ResourcePermissionDenied("Department admin cannot review another department")
             raise ResourceNotFound(f"Visibility application {application_id} not found")
+        if application.canonical_resource_id is None:
+            # Pre-governance rows have no canonical resource to mutate; the
+            # compatibility routes still surface them for withdraw/cleanup but
+            # review fails closed instead of writing legacy metadata.
+            raise ResourceNotFound(f"Visibility application {application_id} is not linked to a canonical resource and cannot be reviewed")
+        if self.actor.role == "department_admin":
+            if application.applicant_id == self.actor.user_id:
+                raise ResourcePermissionDenied("Cannot review your own application")
+            # Fail closed: a department admin without a department has no
+            # department to compare against, so nothing is reviewable.
+            if self.actor.department_id is None or application.department_id != self.actor.department_id:
+                raise ResourcePermissionDenied("You can only review applications from your own department")
+        if application.target_visibility == "public" and self.actor.role != "super_admin":
+            # Public-level review is super_admin only (docs/permission-matrix.md);
+            # the guard covers reject as well as approve.
+            raise ResourcePermissionDenied("Only a super admin may review applications targeting public visibility")
         resource = await self.session.get(Resource, application.canonical_resource_id)
         if resource is None or resource.lifecycle_status != "active":
             raise ResourceConflict("Visibility application resource is not active")
@@ -842,6 +971,36 @@ class ResourceService:
             ranks = {"private": 0, "department": 1, "public": 2}
             reduction = ranks[application.target_visibility] < ranks[resource.visibility]
             rescope = application.target_visibility == "department" and resource.scope_department_id != application.department_id
+
+        # Atomic claim: the conditional UPDATE is the single arbiter for
+        # concurrent transitions (review-vs-review, review-vs-withdraw). A
+        # stale in-memory view can no longer overwrite a committed outcome.
+        claim_statement = update(VisibilityApplication).where(
+            VisibilityApplication.id == application_id,
+            VisibilityApplication.status == "pending",
+        )
+        if expected_version is not None:
+            claim_statement = claim_statement.where(VisibilityApplication.version == expected_version)
+        claim = await self.session.execute(
+            claim_statement.values(
+                status="approved" if approve else "rejected",
+                reviewed_by=self.actor.user_id,
+                reviewed_at=datetime.now(UTC),
+                review_comment=comment,
+                version=VisibilityApplication.version + 1,
+            )
+        )
+        if claim.rowcount == 0:
+            # The pending row moved underneath us (concurrent review or
+            # withdraw, or a stale version): classify the committed outcome.
+            await self.session.refresh(application)
+            if expected_version is not None and application.version != expected_version:
+                raise ResourceConflict(f"Visibility application version changed from {expected_version}")
+            if application.status != "pending":
+                raise ValueError("Application is not pending")
+            raise ResourceConflict(f"Visibility application {application_id} cannot be reviewed")
+
+        if approve:
             repaired_ids: set[str] = set()
             if reduction or rescope:
                 # An approved narrowing or department re-point changes who can
@@ -868,14 +1027,7 @@ class ResourceService:
                     },
                     exclude_resource_ids=repaired_ids,
                 )
-            application.status = "approved"
-        else:
-            application.status = "rejected"
-        application.reviewed_by = self.actor.user_id
-        application.reviewed_at = datetime.now(UTC)
-        application.review_comment = comment
-        application.version += 1
-        await self.session.flush()
+        await self.session.refresh(application)
         return application
 
     async def archive(self, resource_id: str) -> Resource:

@@ -2,6 +2,8 @@ export interface VisibilityApplication {
   id: string;
   resource_type: string;
   resource_id: string;
+  /** Canonical binding marker; null identifies a legacy (pre-governance) row. */
+  canonical_resource_id: string | null;
   applicant_id: string;
   current_visibility: string;
   target_visibility: string;
