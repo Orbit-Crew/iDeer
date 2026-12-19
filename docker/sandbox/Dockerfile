@@ -17,11 +17,12 @@ ARG PIP_INDEX_URL=
 # resources/skills/data-report/requirements.txt. pandas stays on 2.x because
 # pandas 3.x turns string columns into `str` dtype, which breaks
 # xlsx_analyze.py's is_object_dtype branches (growth_rate/spike/trend/
-# cross_dimension analyses silently disappear).
+# cross_dimension analyses silently disappear). numpy stays on 2.2.6
+# because the base image ships Python 3.10 and numpy>=2.3 requires 3.11+.
 RUN if [ -n "${PIP_INDEX_URL:-}" ]; then export PIP_INDEX_URL; else unset PIP_INDEX_URL; fi; \
     python -m pip install --no-cache-dir --only-binary=:all: \
         pandas==2.3.3 \
-        numpy==2.4.4 \
+        numpy==2.2.6 \
         openpyxl==3.1.5 \
         python-dateutil==2.9.0.post0 \
         six==1.17.0 \
