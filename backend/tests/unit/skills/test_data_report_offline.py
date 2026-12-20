@@ -512,6 +512,19 @@ def test_skill_docs_drop_cdn_instructions_and_document_inline_workflow() -> None
     assert "assets/echarts.min.js" in validate_ref
 
 
+def test_skill_md_documents_bash_budget_and_script_batching() -> None:
+    """Prevent bash-churn failures observed in D3 smoke attempts 3 & 4:
+    SKILL.md must steer file reads/edits to structured file tools, batch
+    analysis/HTML generation into scripts instead of repeated bash peeks,
+    and avoid reading html_report.py source via sed/grep."""
+    skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+
+    assert "read_file" in skill_md and "write_file" in skill_md
+    assert "sed" in skill_md and "cat >>" in skill_md
+    assert "html_report.py" in skill_md
+    assert "present_files" in skill_md
+
+
 # ── Runtime dependency pins ─────────────────────────────────────────────
 
 

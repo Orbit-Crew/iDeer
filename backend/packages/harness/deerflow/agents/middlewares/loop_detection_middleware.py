@@ -236,8 +236,11 @@ _WARNING_MSG = (
 )
 
 _TOOL_FREQ_WARNING_MSG = (
-    "[LOOP DETECTED] You have called {tool_name} {count} times without producing a "
-    "final answer. Stop starting new work and do not repeat this tool call. "
+    "[LOOP DETECTED] You have called {tool_name} {count}/{hard_limit} times without producing a "
+    "final answer. Stop exploratory checks, repeated inspections, and new work. "
+    "If you are finishing an in-progress deliverable that has not yet been written under "
+    "`/mnt/user-data/outputs`, run only the minimal remaining build and validation steps "
+    "needed to materialize it before reaching the hard limit ({hard_limit}). "
     f"{_DELIVERY_CLOSING_GUIDANCE} "
     "Then produce your final answer now. If you cannot complete the task, summarize "
     "what you accomplished so far."
@@ -694,7 +697,11 @@ class LoopDetectionMiddleware(AgentMiddleware[AgentState]):
                     freq_warned = self._tool_freq_warned[scope_key]
                     if warning is None and name not in freq_warned:
                         warning = _LoopDecision(
-                            message=_TOOL_FREQ_WARNING_MSG.format(tool_name=name, count=freq_count),
+                            message=_TOOL_FREQ_WARNING_MSG.format(
+                                tool_name=name,
+                                count=freq_count,
+                                hard_limit=eff_hard,
+                            ),
                             action="warn",
                             detection_layer="tool_frequency",
                             tool_names=(name,),

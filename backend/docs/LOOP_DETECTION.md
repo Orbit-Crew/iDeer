@@ -5,7 +5,7 @@ status: current
 owner: repository maintainers
 scope: loop detection middleware run-scoped state and decision-ordering invariants
 last-verified: 2026-12-20
-verified-against: worktree d3-loop-delivery @ 09095dc82
+verified-against: worktree d3-root-cause @ 87d2c5ff2
 ---
 
 # Loop detection lifecycle
@@ -34,14 +34,20 @@ every retained run scope for that thread.
 
 ## Warning guidance
 
-Warnings stop new work without forbidding the delivery close-out. When this
-run created or modified files under `/mnt/user-data/outputs` and has not
-presented them yet, the injected warning tells the model to call
-`present_files` once before its final answer and states that this delivery
-call is allowed and required even after the warning. This keeps the platform
-delivery contract (the worker marks a run as failed when produced outputs are
-unpresented) compatible with the loop guard without exempting `present_files`
-from counting, weakening thresholds, or bypassing worker validation.
+Warnings stop new work without forbidding the delivery close-out. Both layers
+share `_DELIVERY_CLOSING_GUIDANCE`: when this run created or modified files
+under `/mnt/user-data/outputs` and has not presented them yet, the injected
+warning tells the model to call `present_files` once before its final answer
+and states that this delivery call is allowed and required even after the
+warning. Layer 1 (`identical_call_set`) strictly forbids repeating the
+identical calls. Layer 2 (`tool_frequency`) surfaces the `{count}/{hard_limit}`
+budget, stops exploratory checks and repeated inspections, and permits only
+the minimal remaining build and validation steps needed to materialize an
+already-in-progress deliverable under `/mnt/user-data/outputs` before reaching
+the per-tool hard limit. This keeps the platform delivery contract (the worker
+marks a run as failed when produced outputs are unpresented) compatible with
+the loop guard both before and after outputs are written, without exempting
+any tool from counting, weakening thresholds, or bypassing worker validation.
 
 ## Decision ordering
 

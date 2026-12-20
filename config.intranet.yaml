@@ -71,6 +71,10 @@ loop_detection:
   max_tracked_threads: 100
   tool_freq_warn: 30
   tool_freq_hard_limit: 50
+  tool_freq_overrides:
+    bash:
+      warn: 45
+      hard_limit: 65
 safety_finish_reason:
   enabled: true
 uploads:

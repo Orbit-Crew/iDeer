@@ -2430,3 +2430,105 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
         present_call = [{"name": "present_files", "id": "call_present", "args": {"filepaths": ["/mnt/user-data/outputs/2026H1_sales_report.html"]}}]
         assert mw._apply(_make_state(tool_calls=present_call), runtime) is None
         assert mw.consume_stop_reason("test-run") is None
+
+    def test_freq_warn_before_outputs_guides_minimal_close_out_and_hard_limit_in_graph(self):
+        """Attempt-3 root-cause regression: when tool_freq warning fires while
+        outputs have not yet been generated, the model-visible warning must
+        surface count/hard_limit and allow minimal build+validate+present_files
+        close-out instead of forbidding the tool outright."""
+        from langchain.agents import create_agent
+        from langchain_core.tools import tool
+
+        executed: list[tuple[str, object]] = []
+
+        @tool
+        def bash(command: str) -> str:
+            """Run a sandbox shell command."""
+            executed.append(("bash", command))
+            return f"ok:{command}"
+
+        @tool
+        def present_files(filepaths: list[str]) -> str:
+            """Present output files to the user."""
+            executed.append(("present_files", tuple(filepaths)))
+            return "presented"
+
+        mw = LoopDetectionMiddleware(tool_freq_warn=2, tool_freq_hard_limit=5)
+        model = _CapturingFakeMessagesListChatModel(
+            responses=[
+                AIMessage(content="", tool_calls=[_bash_call("inspect_data")]),
+                AIMessage(content="", tool_calls=[_bash_call("check_json")]),
+                AIMessage(content="", tool_calls=[_bash_call("build_and_validate_report")]),
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "present_files",
+                            "id": "c4",
+                            "args": {"filepaths": ["/mnt/user-data/outputs/report.html"]},
+                        }
+                    ],
+                ),
+                AIMessage(content="Report generated, validated, and delivered."),
+            ]
+        )
+        graph = create_agent(model=model, tools=[bash, present_files], middleware=[mw])
+
+        result = graph.invoke(
+            {"messages": [("user", "generate and deliver an HTML data report")]},
+            context={"thread_id": "pre-output-thread", "run_id": "pre-output-run"},
+            config={"recursion_limit": 25},
+        )
+
+        assert executed == [
+            ("bash", "inspect_data"),
+            ("bash", "check_json"),
+            ("bash", "build_and_validate_report"),
+            ("present_files", ("/mnt/user-data/outputs/report.html",)),
+        ]
+        warnings = [message for message in model.seen_messages[2] if isinstance(message, HumanMessage) and message.name == "loop_warning"]
+        assert len(warnings) == 1
+        warning_text = warnings[0].content
+        assert "bash" in warning_text
+        assert "2/5" in warning_text
+        assert "hard limit (5)" in warning_text
+        assert "do not repeat this tool call" not in warning_text
+        assert "Stop calling tools" not in warning_text
+        assert "minimal remaining build and validation steps" in warning_text
+        assert "/mnt/user-data/outputs" in warning_text
+        assert "present_files" in warning_text
+        assert "allowed and required even after this warning" in warning_text
+        assert result["messages"][-1].content == "Report generated, validated, and delivered."
+        assert not any("FORCED STOP" in str(message.content) for message in result["messages"])
+        assert mw.consume_stop_reason("pre-output-run") is None
+        assert not mw._pending_warnings
+
+    def test_freq_warn_before_outputs_still_hard_stops_if_loop_continues(self):
+        """Allowing minimal close-out at the soft warn threshold must not weaken
+        the Layer-2 hard limit."""
+        mw = LoopDetectionMiddleware(tool_freq_warn=2, tool_freq_hard_limit=4)
+        runtime = _make_runtime()
+
+        assert mw._apply(_make_state(tool_calls=[_bash_call("s1")]), runtime) is None
+        assert mw._apply(_make_state(tool_calls=[_bash_call("s2")]), runtime) is None
+        assert "2/4" in mw._pending_warnings[_pending_key()][0]
+        assert mw._apply(_make_state(tool_calls=[_bash_call("s3")]), runtime) is None
+
+        stopped = mw._apply(_make_state(tool_calls=[_bash_call("s4")]), runtime)
+        assert stopped is not None
+        assert "FORCED STOP" in stopped["messages"][0].content
+        assert mw.consume_stop_reason("test-run") == "loop_capped"
+
+    def test_default_frequency_warn_surfaces_thirty_of_fifty_budget(self):
+        """Under default LoopDetectionConfig (30/50), the 30th distinct bash call
+        reports the 30/50 budget and still hard-stops at 50."""
+        mw = LoopDetectionMiddleware.from_config(self._config())
+        runtime = _make_runtime()
+
+        for i in range(30):
+            assert mw._apply(_make_state(tool_calls=[_bash_call(f"step_{i}")]), runtime) is None
+
+        warning = mw._pending_warnings[_pending_key()][0]
+        assert "30/50" in warning
+        assert "minimal remaining build and validation steps" in warning
+        assert "do not repeat this tool call" not in warning

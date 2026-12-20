@@ -88,6 +88,8 @@ print(f"[SPOT CHECK] 总销售额 — pandas={total:,.2f} vs raw_stats={raw_stat
 
 **多 sheet**: INSPECT `sheet_dims` 显示多 sheet 时用 `sheet_name=None` 读全部, 不要默认只读第一个。
 
+**工具预算与脚本批处理**: 读/改文件优先用 `read_file` / `write_file` / `str_replace`, 不要用 `bash` 反复 `sed` / `grep` / `cat >>` 拼接模板或读 `references/` 与 `scripts/html_report.py` 源码; 把 Step 2 的统计计算与 spot check 合并进一个分析脚本写出 `analysis_data.json`, 再用一个生成脚本读取 `analysis_data.json` 直接生成 `/mnt/user-data/outputs/<报告名>.html`, 避免用零碎 `bash` 反复打印 JSON 片段耗尽工具调用预算。
+
 完整规则 (xlsx_analyze 用法 / 13 类 finding / 偏差处理 / 多 sheet 决策 / 大数据降级 / 洞察写法 / 套话黑名单) 见 [`references/analysis_details.md`](references/analysis_details.md)。
 
 ### Step 3 · VALIDATE (交付前必做)
@@ -101,7 +103,7 @@ python "${SKILL_DIR}/scripts/html_report.py" --embed-echarts <output.html>
 python "${SKILL_DIR}/scripts/html_report.py" --validate-html <output.html>
 ```
 
-校验失败 → 按错误**单点修**, 不要重写整张 HTML。详细 8 项与错误处理见 [`references/validate_details.md`](references/validate_details.md)。
+校验失败 → 按错误**单点修**, 不要重写整张 HTML, 也不要逐段 `sed`/`grep` 翻读 `html_report.py` 源码。校验通过后, 调用一次 `present_files` 交付 `/mnt/user-data/outputs/<报告名>.html`。详细 8 项与错误处理见 [`references/validate_details.md`](references/validate_details.md)。
 
 **交付 (assistant_message)**:
 - 全中文, 不要泄露 `[SPOT CHECK]` / `raw_stats` / `kpis['xxx']` 等开发术语
