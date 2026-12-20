@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import stat
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,6 +65,17 @@ def test_run_skill_view_contains_only_frozen_versions_and_is_read_only(tmp_path:
     assert (view / "second" / "SKILL.md").read_text() == "# Second\n"
     assert not (view / "custom" / first_id / "versions").exists()
     assert not (view / "custom" / first_id / "draft").exists()
+    first_version = tmp_path / "resources" / "skills" / first_id / "versions" / "1"
+    first_source_file = first_version / "SKILL.md"
+    for view_file in (
+        view / "custom" / first_id / "SKILL.md",
+        view / "custom" / "first" / "SKILL.md",
+        view / "first" / "SKILL.md",
+    ):
+        assert view_file.stat().st_ino == first_source_file.stat().st_ino
+    assert first_source_file.stat().st_nlink >= 2
+    assert stat.S_IMODE(first_source_file.stat().st_mode) == 0o444
+    assert stat.S_IMODE(first_version.stat().st_mode) == 0o555
     with pytest.raises(StorageConflict, match="hash mismatch"):
         storage.create_run_skill_view(
             run_id,

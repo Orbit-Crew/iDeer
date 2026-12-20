@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import shutil
 import stat
@@ -14,6 +15,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from app.agentplatform.resource_models import ResourceType
+from app.agentplatform.resources.run_skill_views import (
+    link_or_copy_file,
+    safe_remove_tree,
+    set_staging_read_only,
+    view_path,
+    view_root,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class StorageError(RuntimeError):
@@ -324,11 +334,8 @@ class ResourceStorage:
         allowed to resolve mutable global Skill storage.
         """
 
-        from app.agentplatform.resources.canonical_sandbox import canonical_run_key
-
-        canonical_run_id = canonical_run_key(run_id)
-        view_root = self.resources_root / "run-skill-views"
-        destination = view_root / canonical_run_id
+        destination = view_path(self.base_dir, run_id)
+        canonical_run_id = destination.name
         aliases_supplied = aliases is not None
         alias_map = {self._resource_id(resource_id): str(alias) for resource_id, alias in (aliases or {}).items()}
         expected_version_ids = {self._resource_id(resource_id) for resource_id, _version, _hash in versions}
@@ -363,8 +370,9 @@ class ResourceStorage:
                         raise StorageConflict(f"Run Skill view {canonical_run_id} root alias has a hash mismatch")
             return destination
 
-        view_root.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=f".{canonical_run_id}-", dir=view_root))
+        views_root = view_root(self.base_dir)
+        views_root.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{canonical_run_id}-", dir=views_root))
         try:
             custom_root = staging / "custom"
             custom_root.mkdir()
@@ -379,26 +387,29 @@ class ResourceStorage:
                 inspected = self.inspect_directory("skill", source)
                 if inspected.content_hash != content_hash:
                     raise StorageValidationError(f"Frozen Skill hash mismatch for {canonical_id}@{version}")
+                source_files = self._relative_files(source)
                 target = custom_root / canonical_id
                 target.mkdir()
-                for relative, source_file in self._relative_files(source):
-                    self._copy_regular_file(source_file, target / relative)
+                for relative, source_file in source_files:
+                    link_or_copy_file(source_file, target / relative)
                 alias = alias_map.get(canonical_id)
                 if alias is not None:
                     alias_target = custom_root / alias
                     alias_target.mkdir()
-                    for relative, source_file in self._relative_files(source):
-                        self._copy_regular_file(source_file, alias_target / relative)
+                    for relative, source_file in source_files:
+                        link_or_copy_file(source_file, alias_target / relative)
                     root_alias_target = staging / alias
                     root_alias_target.mkdir()
-                    for relative, source_file in self._relative_files(source):
-                        self._copy_regular_file(source_file, root_alias_target / relative)
+                    for relative, source_file in source_files:
+                        link_or_copy_file(source_file, root_alias_target / relative)
                 seen.add(canonical_id)
-            self._make_read_only(staging)
+            set_staging_read_only(staging)
             os.replace(staging, destination)
         except BaseException:
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
+            try:
+                safe_remove_tree(staging, views_root)
+            except Exception:
+                logger.warning("Failed to clean up run skill view staging directory %s", staging, exc_info=True)
             raise
         return destination
 
