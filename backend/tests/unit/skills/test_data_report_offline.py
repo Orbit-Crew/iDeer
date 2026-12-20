@@ -512,6 +512,26 @@ def test_skill_docs_drop_cdn_instructions_and_document_inline_workflow() -> None
     assert "assets/echarts.min.js" in validate_ref
 
 
+def test_skill_md_documents_bash_budget_and_script_batching() -> None:
+    """Prevent bash-churn failures observed in D3 smoke attempts 3 & 4:
+    SKILL.md must steer file reads/edits to structured file tools, batch
+    analysis/HTML generation into scripts instead of repeated bash peeks,
+    and avoid reading html_report.py source via sed/grep."""
+    skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+
+    # Structured file tools preferred over bash sed/grep/cat >>
+    assert "优先用 `read_file` / `write_file` / `str_replace`" in skill_md
+    assert "不要用 `bash` 反复 `sed` / `grep` / `cat >>`" in skill_md
+    # Script batching into analysis_data.json + single HTML generator to outputs
+    assert "analysis_data.json" in skill_md
+    assert "合并进一个分析脚本写出 `analysis_data.json`" in skill_md
+    assert "用一个生成脚本读取 `analysis_data.json` 直接生成 `/mnt/user-data/outputs/" in skill_md
+    # Negative polarity: forbid reading html_report.py source via sed/grep
+    assert "不要逐段 `sed`/`grep` 翻读 `html_report.py` 源码" in skill_md
+    # Explicit present_files delivery after validation passes
+    assert "校验通过后, 调用一次 `present_files` 交付 `/mnt/user-data/outputs/" in skill_md
+
+
 # ── Runtime dependency pins ─────────────────────────────────────────────
 
 
