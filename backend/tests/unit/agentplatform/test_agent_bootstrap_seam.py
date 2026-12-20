@@ -22,6 +22,7 @@ import app.agentplatform.agent_bootstrap as agent_bootstrap
 from deerflow.extensions import (
     reset_default_extension_seams,
     resolve_builtin_tool_overrides,
+    resolve_tool_scopes,
 )
 
 _BACKEND_DIR = Path(__file__).resolve().parents[3]
@@ -56,7 +57,7 @@ def test_gateway_import_leaves_the_builtin_stock_and_registers_the_override() ->
             "import deerflow.tools.builtins as builtins_module",
             "import deerflow.tools.builtins.setup_agent_tool as tool_module",
             "import app.agentplatform.agent_bootstrap as agent_bootstrap",
-            "from deerflow.extensions import resolve_builtin_tool_overrides",
+            "from deerflow.extensions import resolve_builtin_tool_overrides, resolve_tool_scopes",
             "assert builtins_module.setup_agent is tool_module.setup_agent, 'builtins re-export rewritten'",
             "assert not getattr(tool_module.setup_agent, '__module__', '').startswith('app.'), 'tool module attribute rewritten'",
             "assert not hasattr(tool_module, 'get_session_factory'), 'attribute leaked onto the upstream module'",
@@ -66,6 +67,8 @@ def test_gateway_import_leaves_the_builtin_stock_and_registers_the_override() ->
             "stock = tool_module.setup_agent",
             "assert provider.resolve_builtin_tool('setup_agent', stock) is agent_bootstrap.setup_agent",
             "assert provider.resolve_builtin_tool('update_agent', stock) is stock, 'unmanaged builtins keep the host default'",
+            "import app.agentplatform.tool_adapter as tool_adapter_module",
+            "assert resolve_tool_scopes(None) is tool_adapter_module.TOOL_ASSEMBLER, 'gateway composition must register the ToolAssembler provider'",
         ]
     )
     result = _run_probe(probe)
@@ -81,9 +84,16 @@ def test_install_registers_once_and_is_idempotent(monkeypatch: pytest.MonkeyPatc
         agent_bootstrap.install()
         first = resolve_builtin_tool_overrides(None)
         assert isinstance(first, agent_bootstrap.CanonicalBuiltinToolOverrides)
+        # The gateway composition is the canonical registration point for the
+        # tool-scope seam too: ``install()`` must publish TOOL_ASSEMBLER even
+        # in a process that never imported the workflow executor bridge.
+        from app.agentplatform.tool_adapter import TOOL_ASSEMBLER
+
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
 
         agent_bootstrap.install()  # idempotent: same-object re-registration is a no-op
         assert resolve_builtin_tool_overrides(None) is first
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
     finally:
         reset_default_extension_seams()
 
@@ -98,12 +108,17 @@ def test_install_re_arms_after_the_process_default_is_cleared(monkeypatch: pytes
         agent_bootstrap.install()
         first = resolve_builtin_tool_overrides(None)
         assert first is agent_bootstrap._provider
+        from app.agentplatform.tool_adapter import TOOL_ASSEMBLER
+
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
 
         reset_default_extension_seams()  # simulate unbalanced test hygiene
         assert resolve_builtin_tool_overrides(None) is None
+        assert resolve_tool_scopes(None) is None
 
         agent_bootstrap.install()  # next gateway composition (create_app)
         assert resolve_builtin_tool_overrides(None) is first
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
     finally:
         reset_default_extension_seams()
 

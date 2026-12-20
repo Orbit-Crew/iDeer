@@ -19,10 +19,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
+import pytest
 from agentplatform_extension.knowledge.scope import KnowledgeScope
 from agentplatform_extension.local_runtime import LocalAuthorization, LocalToolExecutor
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, StructuredTool
 
 import deerflow.tools
 import deerflow.tools.tools
@@ -184,6 +186,72 @@ def test_canonical_factory_scopes_tools_at_the_assembly_seam(monkeypatch) -> Non
 
         assert observed and observed[0][0].name == "knowledge_search"
         assert isinstance(observed[0][0], BaseTool)
+    finally:
+        reset_default_extension_seams()
+
+
+@pytest.mark.asyncio
+async def test_canonical_factory_delivers_local_knowledge_search_to_device_dispatch(monkeypatch) -> None:
+    """Device-local retrieval wiring (#113), end to end through the production
+    chain: ``build_canonical_agent_factory`` passes ``local_knowledge_search``
+    into ``bind_lead_tool_assembly``, the stock assembly tail reads it off the
+    bound provider and hands it to ``adapt_knowledge_tools`` — invoking the
+    adapted tool for a ``local:`` dataset dispatches the callback instead of
+    touching a provider (which stays untouched and fail-closed here)."""
+
+    async def _provider(query: str, *, dataset_ids: list[str] | None = None, **kwargs: Any) -> dict:
+        raise AssertionError("a device-local dataset must never reach the provider")
+
+    knowledge_tool = StructuredTool.from_function(coroutine=_provider, name="knowledge_search", description="search")
+    stock_config = SimpleNamespace(
+        tools=[SimpleNamespace(name="knowledge_search", group="test", use="tests.fake:knowledge_search")],
+        models=[],
+    )
+    monkeypatch.setattr(deerflow.tools.tools, "is_host_bash_allowed", lambda app_config: True)
+    monkeypatch.setattr(deerflow.tools.tools, "resolve_variable", lambda use, base: knowledge_tool)
+    monkeypatch.setattr(deerflow.tools.tools, "BUILTIN_TOOLS", [])
+    monkeypatch.setattr(deerflow.tools.tools, "SUBAGENT_TOOLS", [])
+    monkeypatch.setattr(deerflow.tools.tools, "is_mcp_task_runtime_available", lambda: False)
+    monkeypatch.setattr(deerflow.tools.tools, "is_subagent_batch_runtime_available", lambda: False)
+
+    observed: list[list[object]] = []
+
+    def fake_assemble(config, *, app_config=None, frozen=None):
+        # The harness resolves tools through the package attribute at call
+        # time; the stubbed stock tail consults the binding.
+        observed.append(
+            deerflow.tools.get_available_tools(
+                app_config=stock_config,
+                include_mcp=False,
+                include_upload_tool=False,
+            )
+        )
+        return SimpleNamespace(graph="graph")
+
+    monkeypatch.setattr("app.agentplatform.runtime_adapter.assemble_lead_agent", fake_assemble)
+    reset_default_extension_seams()
+    install_tool_scopes()
+    try:
+        definition = _Definition("agent", 1, "hash", Path("/tmp/agent"), object(), "soul")
+        dispatched: list[tuple[str, str]] = []
+
+        def local_knowledge_search(query: str, dataset_id: str) -> dict:
+            dispatched.append((query, dataset_id))
+            return {"results": ["local-hit"]}
+
+        factory = build_canonical_agent_factory(
+            definition,
+            [],
+            runner_tool_groups=None,
+            knowledge_scope=KnowledgeScope.from_bindings({"local-kb": "local:rev-1"}),
+            local_knowledge_search=local_knowledge_search,
+        )
+        factory({"configurable": {}})
+
+        assert observed and observed[0][0].name == "knowledge_search"
+        outcome = await observed[0][0].ainvoke({"query": "q", "knowledge_base": "local-kb"})
+        assert outcome == {"results": ["local-hit"]}
+        assert dispatched == [("q", "local:rev-1")]
     finally:
         reset_default_extension_seams()
 

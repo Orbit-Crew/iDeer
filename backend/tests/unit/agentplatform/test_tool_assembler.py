@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from agentplatform_extension.knowledge.scope import KnowledgeScope
+from langchain_core.tools import StructuredTool
 
 import deerflow.tools.tools
 from app.agentplatform import tool_adapter
@@ -160,14 +161,24 @@ def test_scope_tools_single_knowledge_tool_with_empty_scope_is_empty() -> None:
     assert assembler.scope_tools([_tool("knowledge_search")], KnowledgeScope()) == []
 
 
-def test_scope_tools_accepts_local_search_dispatch() -> None:
+def test_scope_tools_accepts_local_search_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     # The adapter wiring for device-local datasets (#113); dispatch semantics
-    # themselves belong to ``adapt_knowledge_tools`` and its own tests.
+    # themselves belong to ``adapt_knowledge_tools`` and its own tests. The
+    # dispatch callable must reach ``adapt_knowledge_tools`` unchanged — a
+    # dropped ``local_search`` would silently deny every local dataset search.
     def local_search(query: str, dataset_id: str) -> Any:
         return None
 
+    recorded: dict[str, Any] = {}
+
+    def recording_adapt(tools: list[Any], scope: Any, *, local_search: Any = None) -> list[Any]:
+        recorded["local_search"] = local_search
+        return [_tool(tool.name) for tool in tools]
+
+    monkeypatch.setattr(tool_adapter, "adapt_knowledge_tools", recording_adapt)
     result = assembler.scope_tools([_tool("knowledge_search")], _FULL_SCOPE, local_search=local_search)
     assert _names(result) == ["knowledge_search"]
+    assert recorded["local_search"] is local_search
 
 
 # --- mount_local_tools ---------------------------------------------------------
@@ -322,6 +333,100 @@ def test_assemble_scope_none_keeps_knowledge_tool_and_skips_local(monkeypatch: p
     result = assembler.assemble(request)
     assert _names(result) == ["knowledge_search", "write_file"]
     assert not calls
+
+
+def test_assemble_suspends_an_active_binding_for_the_stock_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An explicit ``assemble`` call must see a clean stock list even inside an
+    active binding: the stock factory observes ``_PENDING_TOOL_ASSEMBLY`` as
+    ``None`` during the call (its tail then passes the list through untouched),
+    and the outer binding is restored before ``assemble`` returns so it keeps
+    governing every assembly after this call."""
+    observed: list[Any] = []
+
+    def fake_factory(**kwargs: Any) -> list[Any]:
+        observed.append(tool_adapter._PENDING_TOOL_ASSEMBLY.get())
+        return [_tool("knowledge_search"), _tool("write_file")]
+
+    monkeypatch.setattr(deerflow.tools.tools, "get_available_tools", fake_factory)
+    scope = KnowledgeScope.from_bindings({"kb-a": "ds-a"})
+
+    with bind_lead_tool_assembly(knowledge_scope=scope):
+        result = assembler.assemble(ToolAssemblyRequest(knowledge_scope=scope))
+        assert tool_adapter._PENDING_TOOL_ASSEMBLY.get() is not None
+
+    assert observed == [None]
+    assert tool_adapter._PENDING_TOOL_ASSEMBLY.get() is None
+    # The request scope is still applied exactly once through ``scope_tools``.
+    assert getattr(result[0], "args_schema", None) is not None
+
+
+def test_assemble_under_lead_binding_mounts_request_local_tools_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under a bound local-tool pair, an explicit ``assemble`` call with its own
+    local pair mounts the local tools exactly once — the request's pair. (The
+    pre-isolation stock tail mounted the binding's pair and ``assemble`` the
+    request's, duplicating the tool names past the stock dedup.)"""
+    _stub_stock_factory(monkeypatch, [_tool("knowledge_search")])
+    build_calls: list[tuple[Any, Any]] = []
+
+    def fake_build(authorization: Any, executor: Any, *, descriptors: Any = None) -> list[Any]:
+        build_calls.append((authorization, executor))
+        return [_tool("local_device")]
+
+    monkeypatch.setattr(tool_adapter, "build_langchain_local_tools", fake_build)
+    request_auth = object()
+    request_executor = object()
+    request = ToolAssemblyRequest(local_authorization=request_auth, local_tool_executor=request_executor)
+    with bind_lead_tool_assembly(local_authorization=object(), local_tool_executor=object()):
+        result = assembler.assemble(request)
+    assert _names(result) == ["knowledge_search", "local_device"]
+    assert build_calls == [(request_auth, request_executor)]
+
+
+def test_assemble_passes_local_knowledge_search_to_the_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``assemble`` must hand ``request.local_knowledge_search`` to the
+    knowledge adapter unchanged (device-local retrieval, #113)."""
+    _stub_stock_factory(monkeypatch, [_tool("knowledge_search"), _tool("write_file")])
+    recorded: dict[str, Any] = {}
+
+    def recording_adapt(tools: list[Any], scope: Any, *, local_search: Any = None) -> list[Any]:
+        recorded["local_search"] = local_search
+        return [_tool(tool.name) for tool in tools]
+
+    monkeypatch.setattr(tool_adapter, "adapt_knowledge_tools", recording_adapt)
+
+    def local_search(query: str, dataset_id: str) -> Any:
+        return None
+
+    request = ToolAssemblyRequest(knowledge_scope=_FULL_SCOPE, local_knowledge_search=local_search)
+    result = assembler.assemble(request)
+    assert _names(result) == ["knowledge_search", "write_file"]
+    assert recorded["local_search"] is local_search
+
+
+@pytest.mark.asyncio
+async def test_assemble_dispatches_local_dataset_through_local_knowledge_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """End-to-end wiring for #113: a ``local:`` dataset binding resolves through
+    the adapted tool into ``request.local_knowledge_search`` — never the
+    provider (a local KB must not silently fall back to a provider)."""
+
+    async def _provider(query: str, *, dataset_ids: list[str] | None = None, **kwargs: Any) -> dict:
+        raise AssertionError("a device-local dataset must never reach the provider")
+
+    knowledge_tool = StructuredTool.from_function(coroutine=_provider, name="knowledge_search", description="search")
+    _stub_stock_factory(monkeypatch, [knowledge_tool])
+    dispatched: list[tuple[str, str]] = []
+
+    def local_search(query: str, dataset_id: str) -> Any:
+        dispatched.append((query, dataset_id))
+        return {"results": ["local-hit"]}
+
+    scope = KnowledgeScope.from_bindings({"kb-local": "local:rev-1"})
+    request = ToolAssemblyRequest(knowledge_scope=scope, local_knowledge_search=local_search)
+    result = assembler.assemble(request)
+    assert _names(result) == ["knowledge_search"]
+    outcome = await result[0].ainvoke({"query": "q", "knowledge_base": "kb-local"})
+    assert outcome == {"results": ["local-hit"]}
+    assert dispatched == [("q", "local:rev-1")]
 
 
 # --- apply_tool_scopes (ToolScopeAdapter protocol) ------------------------------

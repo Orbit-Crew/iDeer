@@ -28,9 +28,7 @@ async def build_canonical_registry(run: Any, config: Any, session_factory: Any, 
     # The tool table is assembled through the ToolAssembler seam: with no
     # declared groups the request reduces to the runner's allowed groups
     # (``effective_tool_groups``), the same filter the stock factory applied.
-    for tool in TOOL_ASSEMBLER.assemble(
-        ToolAssemblyRequest(runner_allowed_groups=allowed_groups, app_config=config)
-    ):
+    for tool in TOOL_ASSEMBLER.assemble(ToolAssemblyRequest(runner_allowed_groups=allowed_groups, app_config=config)):
         registry.register("tool", tool.name, _ToolAdapter(tool, user_id=run.created_by))
 
     async with session_factory() as session:

@@ -253,18 +253,32 @@ class ToolAssembler:
         :func:`_resolve_stock_get_available_tools`) and receives every request
         field explicitly, so the request stays the single source of truth for
         the assembly call.
+
+        The stock factory consults the process-default ``ToolScopeAdapter`` at
+        its assembly tail, so an explicit ``assemble`` call suspends whatever
+        binding is already active in the current context for the duration of
+        the stock call: an outer ``bind_lead_tool_assembly`` /
+        ``bind_workflow_tool_scope`` binding must not adapt the stock list a
+        second time (double-wrapped ``knowledge_search``, duplicated local
+        tools) nor override the request's own scope. The outer binding is
+        restored before ``assemble`` returns, so it keeps governing every
+        assembly after this call.
         """
         groups = effective_tool_groups(request.declared_groups, request.runner_allowed_groups)
         stock_get_available_tools = _resolve_stock_get_available_tools()
-        tools = stock_get_available_tools(
-            groups=groups,
-            include_mcp=request.include_mcp,
-            model_name=request.model_name,
-            subagent_enabled=request.subagent_enabled,
-            include_upload_tool=request.include_upload_tool,
-            include_conversation_reader=request.include_conversation_reader,
-            app_config=request.app_config,
-        )
+        suspension = _PENDING_TOOL_ASSEMBLY.set(None)
+        try:
+            tools = stock_get_available_tools(
+                groups=groups,
+                include_mcp=request.include_mcp,
+                model_name=request.model_name,
+                subagent_enabled=request.subagent_enabled,
+                include_upload_tool=request.include_upload_tool,
+                include_conversation_reader=request.include_conversation_reader,
+                app_config=request.app_config,
+            )
+        finally:
+            _PENDING_TOOL_ASSEMBLY.reset(suspension)
         tools = self.scope_tools(tools, request.knowledge_scope, local_search=request.local_knowledge_search)
         return self.mount_local_tools(tools, request)
 

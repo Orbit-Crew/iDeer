@@ -10,6 +10,14 @@ assemble the same tool names in the same order, and each entry must adapt the
 knowledge tool exactly once — no double adaptation when a scope binding is
 present around the assembly.
 
+An explicit ``TOOL_ASSEMBLER.assemble`` call is isolated from whatever binding
+is active in the calling context: the stock factory sees a clean list and the
+request — never an outer binding — decides the adaptation, so a nested
+explicit assembly can never double-wrap ``knowledge_search``, duplicate local
+tools or have its scope silently overridden. The native ``task`` delegation
+path (no explicit request) is the opposite case: it reads the binding at the
+stock tail and stays fail-closed under a workflow binding.
+
 Declared pre-existing differences (A2/A3 scope — declared, not fixed here):
 
 - workflow nodes never mount device-local tools: the parity config carries no
@@ -27,16 +35,27 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from agentplatform_extension.knowledge.runtime_adapter import KnowledgeAccessDenied
 from agentplatform_extension.knowledge.scope import KnowledgeScope
+from langchain_core.tools import StructuredTool
 
 import app.agentplatform.tool_adapter as tool_adapter_module
 import deerflow.config
+import deerflow.tools
 import deerflow.tools.tools
 from app.agentplatform.resources.runtime import CanonicalAgentDefinition
 from app.agentplatform.runtime_adapter import build_canonical_agent_factory
-from app.agentplatform.tool_adapter import bind_workflow_tool_scope, install_tool_scopes, narrow_knowledge_scope
+from app.agentplatform.tool_adapter import (
+    TOOL_ASSEMBLER,
+    ToolAssemblyRequest,
+    bind_lead_tool_assembly,
+    bind_workflow_tool_scope,
+    install_tool_scopes,
+    narrow_knowledge_scope,
+)
 from app.agentplatform.workflows.v2 import executor_bridge as executor_module
 from app.agentplatform.workflows.v2.adapters import (
     ActionContext,
@@ -220,13 +239,13 @@ async def _workflow_tool_names(
     *,
     skills: list[Skill] | None = None,
     knowledge_scope: KnowledgeScope | None = None,
-    under_workflow_binding: bool = False,
 ) -> list[str]:
     """Assemble one workflow Agent node's executor tools and return their names.
 
-    ``under_workflow_binding`` simulates a nested run: the node assembly
-    executes inside the ``bind_workflow_tool_scope`` binding the executor
-    bridge installs around ``_aexecute`` for native task delegation.
+    The node assembly (``_build_executor``) runs before the executor bridge
+    installs ``bind_workflow_tool_scope`` around ``_aexecute``, so it sees a
+    clean context; the binding governs the native ``task`` delegation inside
+    the execution, covered separately below.
     """
     _CapturingExecutor.captured = []
     monkeypatch.setattr(deerflow.config, "get_app_config", lambda: _make_app_config())
@@ -241,13 +260,29 @@ async def _workflow_tool_names(
         outputs={},
         knowledge_scope=knowledge_scope,
     )
-    if under_workflow_binding:
-        agent_scope = narrow_knowledge_scope(context.knowledge_scope, definition.knowledge_resource_ids)
-        with bind_workflow_tool_scope(agent_scope):
-            await adapter._build_executor(context, {"prompt": "work"})
-    else:
-        await adapter._build_executor(context, {"prompt": "work"})
+    await adapter._build_executor(context, {"prompt": "work"})
     return [tool.name for tool in _CapturingExecutor.captured]
+
+
+def _stub_knowledge_tool_with_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the stock factory resolve a knowledge tool that carries a real
+    provider coroutine, so a test can invoke the scope-enforcing wrapper end
+    to end. The default parity stub resolves bare placeholders without
+    ``func``/``coroutine``, which the adapter's wrapper would deny before any
+    provider dispatch."""
+    fallback = deerflow.tools.tools.resolve_variable
+
+    async def _provider(query: str, *, dataset_ids: list[str] | None = None, **kwargs: Any) -> dict:
+        return {"results": ["hit"], "dataset_ids": dataset_ids}
+
+    provider_tool = StructuredTool.from_function(coroutine=_provider, name=KNOWLEDGE, description="search the KB")
+
+    def resolve(use: str, base: Any) -> Any:
+        if use == f"parity:{KNOWLEDGE}":
+            return provider_tool
+        return fallback(use, base)
+
+    monkeypatch.setattr(deerflow.tools.tools, "resolve_variable", resolve)
 
 
 @pytest.mark.asyncio
@@ -299,29 +334,134 @@ async def test_empty_declared_kb_set_fails_closed_identically_on_both_entries(
 
 
 @pytest.mark.asyncio
-async def test_nested_workflow_binding_drops_knowledge_tool_without_double_adaptation(
+async def test_assemble_under_workflow_binding_keeps_the_request_scope(env: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An explicit ``TOOL_ASSEMBLER.assemble`` call nested inside an active
+    binding is isolated — the request is the single source of truth. Under a
+    fail-closed workflow binding with ``subagent_enabled=False`` the stock
+    tail sees no binding, so the request's own scope survives (it is not
+    silently overridden by the binding's empty-scope drop), is applied exactly
+    once, and the outer binding is restored for every assembly after the
+    call."""
+    outer = KnowledgeScope.from_bindings({"kb-outer": "dataset-outer"})
+    inner = KnowledgeScope.from_bindings({"kb-inner": "dataset-inner"})
+    app_config = _make_app_config()
+    monkeypatch.setattr(deerflow.config, "get_app_config", lambda: app_config)
+    _stub_knowledge_tool_with_provider(monkeypatch)
+
+    with bind_workflow_tool_scope(outer):
+        result = TOOL_ASSEMBLER.assemble(
+            ToolAssemblyRequest(
+                runner_allowed_groups=frozenset({"read"}),
+                subagent_enabled=False,
+                knowledge_scope=inner,
+                include_mcp=False,
+                app_config=app_config,
+            )
+        )
+        # The request's scope wins: knowledge_search survives (not the
+        # fail-closed empty-scope drop of the outer binding), wrapped exactly
+        # once — with the request scope.
+        assert [tool.name for tool in result] == STOCK_READ_NAMES
+        assert len(env) == 1
+        assert env[0] == inner
+
+        # The adapted tool enforces the request scope when invoked: an
+        # in-scope selector dispatches to the provider, an outer-only selector
+        # is denied.
+        adapted = next(tool for tool in result if tool.name == KNOWLEDGE)
+        outcome = await adapted.ainvoke({"query": "q", "knowledge_base": "kb-inner"})
+        assert outcome["results"] == ["hit"]
+        with pytest.raises(KnowledgeAccessDenied):
+            await adapted.ainvoke({"query": "q", "knowledge_base": "kb-outer"})
+
+        # The outer binding survives the call: it is still the active binding
+        # and still fail-closed for non-subagent assemblies.
+        binding = tool_adapter_module._PENDING_TOOL_ASSEMBLY.get()
+        assert binding is not None
+        assert binding.knowledge_scope == outer
+        assert binding.fail_closed_on_non_subagent is True
+
+
+@pytest.mark.asyncio
+async def test_assemble_under_lead_binding_adapts_once_and_mounts_local_tools_once(
     env: list,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A workflow node assembly nested inside a bound execution (native task
-    delegation) sees the fail-closed workflow binding: the stock tail drops
-    the knowledge tool and the seam's explicit ``scope_tools`` finds nothing
-    left to adapt — the result is the fail-closed list, never a
-    double-wrapped knowledge tool and never a crash."""
-    definition = _definition()
+    """The canonical-lead trap: a bound knowledge scope plus a bound local-tool
+    pair must not double-process an explicit ``assemble`` call. Without the
+    suspension the stock tail adapted ``knowledge_search`` with the binding's
+    scope and mounted the binding's local tools, and ``assemble`` then wrapped
+    the already-wrapped tool again and mounted its own local pair a second
+    time — duplicate tool names bypassing the stock dedup. With the isolation
+    the request is applied exactly once."""
+    outer = KnowledgeScope.from_bindings({"kb-outer": "dataset-outer"})
+    request_scope = KnowledgeScope.from_bindings({"kb-inner": "dataset-inner"})
+    app_config = _make_app_config()
+    monkeypatch.setattr(deerflow.config, "get_app_config", lambda: app_config)
+    build_calls: list[tuple[Any, Any]] = []
+
+    def fake_build(authorization: Any, executor: Any, *, descriptors: Any = None) -> list[Any]:
+        build_calls.append((authorization, executor))
+        return [SimpleNamespace(name="local.sentinel")]
+
+    monkeypatch.setattr(tool_adapter_module, "build_langchain_local_tools", fake_build)
+
+    with bind_lead_tool_assembly(
+        knowledge_scope=outer,
+        local_authorization="outer-auth",
+        local_tool_executor="outer-executor",
+    ):
+        result = TOOL_ASSEMBLER.assemble(
+            ToolAssemblyRequest(
+                runner_allowed_groups=frozenset({"read"}),
+                knowledge_scope=request_scope,
+                local_authorization="request-auth",
+                local_tool_executor="request-executor",
+                include_mcp=False,
+                app_config=app_config,
+            )
+        )
+        names = [tool.name for tool in result]
+        # No duplicate names: knowledge_search wrapped once, local tools
+        # mounted once — the request's pair, not both.
+        assert names == [READ, KNOWLEDGE, UPLOAD, "local.sentinel"]
+        assert len(names) == len(set(names))
+        # Exactly one adaptation — the request's scope — and one local mount.
+        assert len(env) == 1
+        assert env[0] == request_scope
+        assert build_calls == [("request-auth", "request-executor")]
+        # The outer binding is restored after the call.
+        binding = tool_adapter_module._PENDING_TOOL_ASSEMBLY.get()
+        assert binding is not None and binding.knowledge_scope == outer
+
+
+@pytest.mark.asyncio
+async def test_native_task_delegation_under_workflow_binding_fails_closed(env: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real native ``task`` delegation path: the harness task tool assembles
+    the child tool list through ``deerflow.tools.get_available_tools`` with
+    ``subagent_enabled=False`` — no explicit ``ToolAssemblyRequest``. Under a
+    workflow binding that assembly is fail-closed: the bound scope is replaced
+    by an empty ``KnowledgeScope`` and ``knowledge_search`` is dropped — the
+    exact matrix the former ``WorkflowKnowledgeToolScopes`` provider pinned.
+    ``assemble``'s suspension must not leak into this path: there the binding
+    *is* the child's scope contract."""
+    app_config = _make_app_config()
+    monkeypatch.setattr(deerflow.config, "get_app_config", lambda: app_config)
     scope = KnowledgeScope.from_bindings({"kb-a": "dataset-a"})
-    narrowed = narrow_knowledge_scope(scope, definition.knowledge_resource_ids)
 
-    canonical = _canonical_tool_names(monkeypatch, definition, knowledge_scope=narrowed)
-    before = len(env)
-    nested = await _workflow_tool_names(monkeypatch, definition, knowledge_scope=scope, under_workflow_binding=True)
+    with bind_workflow_tool_scope(scope):
+        tools = deerflow.tools.get_available_tools(
+            groups=["read"],
+            subagent_enabled=False,
+            include_mcp=False,
+            app_config=app_config,
+        )
 
-    assert canonical == STOCK_READ_NAMES
-    assert nested == [READ, UPLOAD]
-    # One fail-closed tail adaptation plus one no-op scope_tools adaptation —
-    # the knowledge tool was dropped by the first, so the second could not
-    # wrap it again.
-    assert len(env) - before == 2
+    assert [tool.name for tool in tools] == [READ, UPLOAD]
+    # Exactly one adaptation — the fail-closed stock tail — with the empty
+    # scope, never the bound one.
+    assert len(env) == 1
+    assert env[0] == KnowledgeScope()
 
 
 @pytest.mark.asyncio
