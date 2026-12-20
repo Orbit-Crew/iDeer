@@ -441,6 +441,7 @@ def decide_action(
     is_staging: bool = False,
     db_exists: bool = True,
     sandbox_bound: bool = False,
+    enforce_grace: bool = True,
 ) -> ViewAction:
     """Decide what may happen to one run-skill-view candidate.
 
@@ -454,6 +455,13 @@ def decide_action(
     3. A view without its run record is an orphan, judged by the orphan grace.
     4. Unknown kinds, unknown statuses and unknown ages skip: only an exact
        terminal status with a known age at or past the grace is removed.
+
+    ``enforce_grace=False`` is reserved for the terminal-event path whose
+    caller has already rechecked the run row and passed the sandbox guard:
+    it drops the terminal/orphan age requirement so a just-finished run can
+    be reclaimed immediately. Classification, the unknown gates, the
+    sandbox-bound gate and the staging grace still apply. The TTL sweeper
+    and every default caller keep ``enforce_grace=True``.
     """
 
     if is_staging:
@@ -463,7 +471,7 @@ def decide_action(
     if sandbox_bound:
         return ViewAction.SKIP_SANDBOX_BOUND
     if not db_exists:
-        if age_seconds is None or age_seconds < settings.orphan_grace_seconds:
+        if enforce_grace and (age_seconds is None or age_seconds < settings.orphan_grace_seconds):
             return ViewAction.SKIP_GRACE
         return ViewAction.REMOVE_ORPHAN
     if kind == CHAT_RUN_KIND:
@@ -478,7 +486,7 @@ def decide_action(
         return ViewAction.SKIP_RECOVERABLE
     if classification is not RunStatusClass.TERMINAL:
         return ViewAction.SKIP_UNKNOWN
-    if age_seconds is None or age_seconds < settings.grace_seconds:
+    if enforce_grace and (age_seconds is None or age_seconds < settings.grace_seconds):
         return ViewAction.SKIP_GRACE
     return ViewAction.REMOVE
 
@@ -617,14 +625,20 @@ class RunSkillViewLifecycle:
         """Reclaim the terminal chat views of one thread before its rows are deleted.
 
         Only chat runs (``operation_kind == "run"``) in a terminal status
-        (``success``/``error``/``timeout``) are removed; ``interrupted`` and
+        (``success``/``error``/``timeout``) are candidates; ``interrupted`` and
         active runs keep their frozen views, and no other thread is touched.
-        ``user_id`` is accepted for signature compatibility and logging but
-        deliberately does not filter rows: thread deletion is already
-        owner-authorized by the caller, and filtering by the deleting user
-        could miss terminal views owned by other users of the same thread.
-        Without a session factory there is no way to enumerate runs, so this
-        is a no-op report and the views stay for the TTL sweeper.
+        Every terminal candidate is first checked against the sandbox binding
+        guard over the full candidate scope set (bare run/thread ids and both
+        canonical scopes, fail-closed); a bound or unreadable scope is skipped
+        rather than removed, so a sandbox still serving or pooling the run's
+        frozen view keeps it. With the default fail-closed guard every
+        terminal candidate is skipped until T3 injects a provider-backed guard.
+        ``user_id`` also feeds the guard query, but it does not filter rows:
+        thread deletion is already owner-authorized by the caller, and
+        filtering by the deleting user could miss terminal views owned by
+        other users of the same thread. Without a session factory there is no
+        way to enumerate runs, so this is a no-op report and the views stay
+        for the TTL sweeper.
         """
 
         if self._session_factory is None:
@@ -641,11 +655,14 @@ class RunSkillViewLifecycle:
         skipped: list[str] = []
         stats = ViewStats()
         for run_id, status in rows:
-            if classify_chat_status(status) is RunStatusClass.TERMINAL:
-                stats = _sum_stats(stats, await asyncio.to_thread(self.discard_prepared, run_id))
-                removed.append(run_id)
-            else:
+            if classify_chat_status(status) is not RunStatusClass.TERMINAL:
                 skipped.append(run_id)
+                continue
+            if self._is_scope_bound(run_id, thread_id, user_id):
+                skipped.append(run_id)
+                continue
+            stats = _sum_stats(stats, await asyncio.to_thread(self.discard_prepared, run_id))
+            removed.append(run_id)
         logger.info(
             "Run skill view cleanup for thread %s (user_id=%s): removed=%d skipped=%d files=%d",
             thread_id,
@@ -664,6 +681,7 @@ class RunSkillViewLifecycle:
         user_id: str | None = None,
         *,
         terminal_at: datetime | None = None,
+        enforce_grace: bool = True,
     ) -> TerminalRunCleanupResult:
         """Terminal-event cleanup seam for one run (call sites land in T3).
 
@@ -674,23 +692,25 @@ class RunSkillViewLifecycle:
 
         - a database recheck re-reads the run row, so a run resumed between
           the event and the cleanup is never deleted;
-        - the sandbox binding guard is consulted for the bare run scope and,
-          for chat runs, the canonical sandbox scope derived from the run's
-          thread (fail-closed on guard errors);
-        - :func:`decide_action` applies the grace thresholds. ``terminal_at``
-          is the only source of the view age: without it (or with a naive
-          timestamp that cannot be aged against the clock) the age is unknown
-          and the candidate conservatively waits (``SKIP_GRACE``). A
+        - the sandbox binding guard is consulted over the full candidate
+          scope set (bare run id, chat thread id when present, and both the
+          workflow and chat canonical sandbox scopes; fail-closed on guard
+          errors);
+        - :func:`decide_action` applies the grace thresholds. With the default
+          ``enforce_grace=True``, ``terminal_at`` is the only source of the
+          view age: without it (or with a naive timestamp that cannot be aged
+          against the clock) the age is unknown and the candidate
+          conservatively waits (``SKIP_GRACE``). Event-path callers pass
+          ``enforce_grace=False`` to reclaim a just-finished run immediately
+          after the DB recheck and guard above; active/recoverable/unknown
+          statuses, bound scopes and resumed rows still skip. A
           ``REMOVE_ORPHAN`` decision reclaims the view too (the run record is
-          already gone, so the view would otherwise leak until the T4 sweep),
-          still gated by the orphan grace and the guard.
-
-        Event-path callers that want immediate cleanup pass a
-        ``terminal_at`` and configure a zero terminal grace; note also that
-        workflow ``failed`` runs must not be routed here by event callers
-        (post-mortem retention is a T3 caller policy — only the T4 TTL
-        sweeper may reclaim them). Per-run locking and atomic rename-to-trash
-        are deferred to T3/T4.
+          already gone, so the view would otherwise leak until the T4 sweep).
+          Workflow ``failed`` runs must not be routed here by event callers
+          (post-mortem retention is a T3 caller policy — only the T4 TTL
+          sweeper may reclaim them); the pure classification still treats
+          ``failed`` as terminal. Per-run locking and atomic rename-to-trash
+          are deferred to T3/T4.
         """
 
         classification = _classify_kind_status(kind, status)
@@ -708,6 +728,7 @@ class RunSkillViewLifecycle:
             settings=self._settings(),
             db_exists=db_exists,
             sandbox_bound=sandbox_bound,
+            enforce_grace=enforce_grace,
         )
         if action in (ViewAction.REMOVE, ViewAction.REMOVE_ORPHAN):
             stats = await asyncio.to_thread(self.discard_prepared, run_id)
@@ -756,11 +777,27 @@ class RunSkillViewLifecycle:
             # clock; an unknown age must never turn into removal.
             return None
 
-    def _is_scope_bound(self, run_id: str, thread_id: str | None, user_id: str | None) -> bool:
-        scopes = [run_id]
+    def _candidate_scopes(self, run_id: str, thread_id: str | None) -> tuple[str, ...]:
+        """Return every sandbox identity that may hold this run's frozen view.
+
+        Chat sandboxes are keyed by ``thread_id`` today, workflow tool nodes
+        by the bare ``run_id`` and the workflow run session by
+        ``canonical_sandbox_scope(run_id, run_id)``; a run-level chat scope
+        ``canonical_sandbox_scope(thread_id, run_id)`` is also checked for
+        providers (and the D1 direction) that key chat sandboxes on the frozen
+        run. Duplicates are collapsed while preserving order.
+        """
+
+        scopes = [run_id, canonical_sandbox_scope(run_id, run_id)]
         if thread_id:
+            scopes.append(thread_id)
             scopes.append(canonical_sandbox_scope(thread_id, run_id))
-        return any(guard_is_bound(self._guard, scope, user_id) for scope in scopes)
+        return tuple(dict.fromkeys(scopes))
+
+    def _is_scope_bound(self, run_id: str, thread_id: str | None, user_id: str | None) -> bool:
+        """Return whether any candidate scope is sandbox-bound (fail-closed)."""
+
+        return any(guard_is_bound(self._guard, scope, user_id) for scope in self._candidate_scopes(run_id, thread_id))
 
     async def sweep(self, *args: Any, **kwargs: Any) -> None:
         """Periodic TTL sweep — planned for T4 (item 10 T4)."""

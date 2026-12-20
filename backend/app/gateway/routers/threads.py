@@ -795,11 +795,15 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         # Reclaim this thread's terminal chat run-skill views *before* the run
         # rows are deleted below: view classification needs the rows. Only
         # terminal (success/error/timeout) views of this exact thread are
-        # removed; interrupted and active runs keep their frozen views and no
-        # other thread is touched. Best-effort like every other step here — a
-        # cleanup failure must not block thread deletion, and any leftover is
-        # reclaimed by the TTL sweeper. Legacy thread IDs skip filesystem
-        # cleanup, so their views are left to the sweeper as well.
+        # candidates; interrupted and active runs keep their frozen views and
+        # no other thread is touched. Every candidate is gated by the
+        # lifecycle's fail-closed sandbox binding guard (the default guard
+        # skips until T3 injects the provider-backed one), so views still
+        # mounted by a live/warm sandbox are never removed here. Best-effort
+        # like every other step here — a cleanup failure must not block thread
+        # deletion, and any leftover is reclaimed by the TTL sweeper. Legacy
+        # thread IDs skip filesystem cleanup, so their views are left to the
+        # sweeper as well.
         try:
             report = await _run_skill_view_lifecycle().cleanup_thread(thread_id, user_id=user_id)
             logger.debug(

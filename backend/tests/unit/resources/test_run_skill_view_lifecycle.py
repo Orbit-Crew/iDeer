@@ -290,6 +290,25 @@ def test_decide_action_zero_grace_removes_immediately() -> None:
     assert decide_action(kind=CHAT_RUN_KIND, status=None, age_seconds=0.0, settings=settings, is_staging=True) is ViewAction.REMOVE_STAGING
 
 
+def test_decide_action_enforce_grace_false_skips_age_but_keeps_safety_gates() -> None:
+    # Event-path immediate cleanup: a just-finished terminal view is removable
+    # without waiting for the global grace, even when the age is unknown.
+    settings = _settings()
+    for age in (None, 0.0, 60.0):
+        assert decide_action(kind=CHAT_RUN_KIND, status="success", age_seconds=age, settings=settings, enforce_grace=False) is ViewAction.REMOVE
+        assert decide_action(kind=WORKFLOW_RUN_KIND, status="completed", age_seconds=age, settings=settings, enforce_grace=False) is ViewAction.REMOVE
+        assert decide_action(kind=CHAT_RUN_KIND, status="success", age_seconds=age, settings=settings, db_exists=False, enforce_grace=False) is ViewAction.REMOVE_ORPHAN
+    # Classification, bound-scope and unknown gates still win.
+    assert decide_action(kind=CHAT_RUN_KIND, status="running", age_seconds=None, settings=settings, enforce_grace=False) is ViewAction.SKIP_ACTIVE
+    assert decide_action(kind=CHAT_RUN_KIND, status="interrupted", age_seconds=None, settings=settings, enforce_grace=False) is ViewAction.SKIP_RECOVERABLE
+    assert decide_action(kind=CHAT_RUN_KIND, status="paused", age_seconds=None, settings=settings, enforce_grace=False) is ViewAction.SKIP_UNKNOWN
+    assert decide_action(kind=CHAT_RUN_KIND, status="success", age_seconds=0.0, settings=settings, sandbox_bound=True, enforce_grace=False) is ViewAction.SKIP_SANDBOX_BOUND
+    # Staging still keeps its own grace.
+    assert decide_action(kind=CHAT_RUN_KIND, status=None, age_seconds=0.0, settings=settings, is_staging=True, enforce_grace=False) is ViewAction.SKIP_GRACE
+    # Default enforce_grace=True keeps the grace requirement.
+    assert decide_action(kind=CHAT_RUN_KIND, status="success", age_seconds=0.0, settings=settings) is ViewAction.SKIP_GRACE
+
+
 # ---------------------------------------------------------------------------
 # Sandbox binding guard (fail-closed default)
 # ---------------------------------------------------------------------------
@@ -537,6 +556,103 @@ async def test_cleanup_thread_unknown_thread_is_empty_report(tmp_path: Path, ses
     assert report.stats == ViewStats()
 
 
+@pytest.mark.asyncio
+async def test_cleanup_thread_unbound_guard_removes_and_queries_all_scopes(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # An unbound guard lets the terminal view go, and the guard is asked about
+    # every sandbox identity that may hold it (bare run/thread ids and both
+    # canonical scopes).
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "thread-1", "success")
+    _make_view(tmp_path, run_id)
+    guard = _RecordingGuard()
+    lifecycle = _lifecycle(tmp_path, session_factory, guard=guard)
+
+    report = await lifecycle.cleanup_thread("thread-1", user_id="user-1")
+
+    assert report.removed_run_ids == (run_id,)
+    assert report.skipped_run_ids == ()
+    assert report.stats.files >= 2
+    assert not view_path(tmp_path, run_id).exists()
+    queried_scopes = {scope for scope, _user in guard.calls}
+    assert queried_scopes == {
+        run_id,
+        "thread-1",
+        canonical_sandbox_scope(run_id, run_id),
+        canonical_sandbox_scope("thread-1", run_id),
+    }
+    assert {user for _scope, user in guard.calls} == {"user-1"}
+
+
+@pytest.mark.asyncio
+async def test_cleanup_thread_skips_terminal_views_bound_to_any_scope(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # A terminal run still bound to a live/warm sandbox must not lose its view,
+    # whichever identity (chat thread id, raw run id, workflow or chat
+    # canonical scope) the sandbox provider reports as bound.
+    scope_builders = (
+        lambda run_id, _thread_id: run_id,
+        lambda _run_id, thread_id: thread_id,
+        lambda run_id, _thread_id: canonical_sandbox_scope(run_id, run_id),
+        lambda run_id, thread_id: canonical_sandbox_scope(thread_id, run_id),
+    )
+    for index, build_scope in enumerate(scope_builders):
+        run_id = str(uuid.uuid4())
+        thread_id = f"thread-bound-{index}"
+        await _seed_run(session_factory, run_id, thread_id, "success")
+        _make_view(tmp_path, run_id)
+        guard = _RecordingGuard(bound_scopes=frozenset({build_scope(run_id, thread_id)}))
+        lifecycle = _lifecycle(tmp_path, session_factory, guard=guard)
+
+        report = await lifecycle.cleanup_thread(thread_id)
+
+        assert report.removed_run_ids == (), index
+        assert report.skipped_run_ids == (run_id,), index
+        assert report.stats == ViewStats(), index
+        assert view_path(tmp_path, run_id).exists(), index
+
+
+@pytest.mark.asyncio
+async def test_cleanup_thread_guard_exception_fails_closed(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "thread-1", "success")
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory, guard=_RecordingGuard(raise_on_call=True))
+
+    report = await lifecycle.cleanup_thread("thread-1")
+
+    assert report.removed_run_ids == ()
+    assert report.skipped_run_ids == (run_id,)
+    assert view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_thread_default_guard_skips_terminal_views(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # Without an injected provider guard the fail-closed default skips every
+    # terminal view; T3 wires the real provider guard.
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "thread-1", "success")
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory, guard=None)
+
+    report = await lifecycle.cleanup_thread("thread-1")
+
+    assert report.removed_run_ids == ()
+    assert report.skipped_run_ids == (run_id,)
+    assert report.stats == ViewStats()
+    assert view_path(tmp_path, run_id).exists()
+
+
 # ---------------------------------------------------------------------------
 # cleanup_terminal_run: terminal-event cleanup seam (skeleton wired for T3)
 # ---------------------------------------------------------------------------
@@ -608,22 +724,62 @@ async def test_cleanup_terminal_run_skips_when_sandbox_bound(
     tmp_path: Path,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    run_id = str(uuid.uuid4())
-    await _seed_run(session_factory, run_id, "thread-1", "success")
-    _make_view(tmp_path, run_id)
-    # Bind the canonical sandbox scope (not the bare run scope) so the guard
-    # is provably consulted for both scopes before the skip is decided.
-    canonical_scope = canonical_sandbox_scope("thread-1", run_id)
-    guard = _RecordingGuard(bound_scopes=frozenset({canonical_scope}))
-    lifecycle = _lifecycle(tmp_path, session_factory, guard=guard)
+    # Chat sandboxes are keyed by thread_id today; the bare run id and the
+    # run-level canonical chat scope may also hold the frozen view. Any bound
+    # candidate scope must skip the cleanup.
+    scope_builders = (
+        lambda run_id, _thread_id: run_id,
+        lambda _run_id, thread_id: thread_id,
+        lambda run_id, thread_id: canonical_sandbox_scope(thread_id, run_id),
+        lambda run_id, _thread_id: canonical_sandbox_scope(run_id, run_id),
+    )
+    for index, build_scope in enumerate(scope_builders):
+        run_id = str(uuid.uuid4())
+        thread_id = f"thread-bound-{index}"
+        await _seed_run(session_factory, run_id, thread_id, "success")
+        _make_view(tmp_path, run_id)
+        bound_scope = build_scope(run_id, thread_id)
+        guard = _RecordingGuard(bound_scopes=frozenset({bound_scope}))
+        lifecycle = _lifecycle(tmp_path, session_factory, guard=guard)
 
-    result = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", terminal_at=_OLD_TERMINAL_AT, user_id="user-1")
+        result = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", terminal_at=_OLD_TERMINAL_AT, user_id="user-1")
 
-    assert result.action is ViewAction.SKIP_SANDBOX_BOUND
-    assert view_path(tmp_path, run_id).exists()
-    queried_scopes = {scope for scope, _user in guard.calls}
-    assert run_id in queried_scopes
-    assert canonical_scope in queried_scopes
+        assert result.action is ViewAction.SKIP_SANDBOX_BOUND, bound_scope
+        assert view_path(tmp_path, run_id).exists(), bound_scope
+        queried_scopes = {scope for scope, _user in guard.calls}
+        assert run_id in queried_scopes, bound_scope
+        assert bound_scope in queried_scopes
+        assert {user for _scope, user in guard.calls} == {"user-1"}
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_skips_when_bare_or_workflow_canonical_scope_bound(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # Workflow tool nodes use the raw run id and the workflow run session uses
+    # canonical_sandbox_scope(run_id, run_id); both must be consulted.
+    scope_builders = (
+        lambda run_id: run_id,
+        lambda run_id: canonical_sandbox_scope(run_id, run_id),
+    )
+    for build_scope in scope_builders:
+        run_id = str(uuid.uuid4())
+        await _seed_workflow_run(session_factory, run_id, "completed")
+        _make_view(tmp_path, run_id)
+        bound_scope = build_scope(run_id)
+        guard = _RecordingGuard(bound_scopes=frozenset({bound_scope}))
+        lifecycle = _lifecycle(tmp_path, session_factory, guard=guard)
+
+        result = await lifecycle.cleanup_terminal_run(run_id, WORKFLOW_RUN_KIND, "completed", terminal_at=_OLD_TERMINAL_AT)
+
+        assert result.action is ViewAction.SKIP_SANDBOX_BOUND, bound_scope
+        assert view_path(tmp_path, run_id).exists(), bound_scope
+        queried_scopes = {scope for scope, _user in guard.calls}
+        assert bound_scope in queried_scopes
+        assert build_scope(run_id) in queried_scopes
+        if bound_scope == canonical_sandbox_scope(run_id, run_id):
+            assert queried_scopes == {run_id, canonical_sandbox_scope(run_id, run_id)}
 
 
 @pytest.mark.asyncio
@@ -754,6 +910,169 @@ async def test_cleanup_terminal_run_naive_terminal_at_is_conservative(
 
     assert result.action is ViewAction.SKIP_GRACE
     assert view_path(tmp_path, run_id).exists()
+
+
+# ---------------------------------------------------------------------------
+# cleanup_terminal_run: enforce_grace=False event-path immediate cleanup
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_enforce_grace_false_removes_immediately(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # With the default 24h grace a just-finished run still waits when grace is
+    # enforced; the event-path flag removes it immediately after the DB
+    # recheck and guard, whether or not a terminal_at age is supplied.
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "thread-1", "success")
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+
+    result = await lifecycle.cleanup_terminal_run(
+        run_id,
+        CHAT_RUN_KIND,
+        "success",
+        terminal_at=_FIXED_NOW,
+        enforce_grace=False,
+    )
+
+    assert result.action is ViewAction.REMOVE
+    assert result.stats.files > 0
+    assert not view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_enforce_grace_false_without_terminal_at_removes(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "thread-1", "error")
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+
+    result = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "error", enforce_grace=False)
+
+    assert result.action is ViewAction.REMOVE
+    assert not view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_enforce_grace_false_missing_row_is_immediate_orphan(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    run_id = str(uuid.uuid4())
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+
+    result = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", enforce_grace=False)
+
+    assert result.action is ViewAction.REMOVE_ORPHAN
+    assert not view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_enforce_grace_false_still_skips_non_terminal(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    active_run = str(uuid.uuid4())
+    recoverable_run = str(uuid.uuid4())
+    unknown_run = str(uuid.uuid4())
+    for run_id, status in ((active_run, "running"), (recoverable_run, "interrupted"), (unknown_run, "paused")):
+        await _seed_run(session_factory, run_id, f"thread-{run_id[:4]}", status)
+        _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+
+    active = await lifecycle.cleanup_terminal_run(active_run, CHAT_RUN_KIND, "running", enforce_grace=False)
+    recoverable = await lifecycle.cleanup_terminal_run(recoverable_run, CHAT_RUN_KIND, "interrupted", enforce_grace=False)
+    unknown = await lifecycle.cleanup_terminal_run(unknown_run, CHAT_RUN_KIND, "paused", enforce_grace=False)
+    wrong_kind = await lifecycle.cleanup_terminal_run(active_run, "subagent", "success", enforce_grace=False)
+
+    assert active.action is ViewAction.SKIP_ACTIVE
+    assert recoverable.action is ViewAction.SKIP_RECOVERABLE
+    assert unknown.action is ViewAction.SKIP_UNKNOWN
+    assert wrong_kind.action is ViewAction.SKIP_UNKNOWN
+    for run_id in (active_run, recoverable_run, unknown_run):
+        assert view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_enforce_grace_false_still_skips_resumed_row(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # The DB recheck wins over the event payload even on the immediate path.
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "thread-1", "running")
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+
+    result = await lifecycle.cleanup_terminal_run(
+        run_id,
+        CHAT_RUN_KIND,
+        "success",
+        terminal_at=_FIXED_NOW,
+        enforce_grace=False,
+    )
+
+    assert result.action is ViewAction.SKIP_ACTIVE
+    assert view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_enforce_grace_false_still_skips_bound_scope(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "thread-1", "success")
+    _make_view(tmp_path, run_id)
+    # Bind the actual chat sandbox identity (thread_id).
+    guard = _RecordingGuard(bound_scopes=frozenset({"thread-1"}))
+    lifecycle = _lifecycle(tmp_path, session_factory, guard=guard)
+
+    result = await lifecycle.cleanup_terminal_run(
+        run_id,
+        CHAT_RUN_KIND,
+        "success",
+        terminal_at=_FIXED_NOW,
+        enforce_grace=False,
+    )
+
+    assert result.action is ViewAction.SKIP_SANDBOX_BOUND
+    assert view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_enforce_grace_false_workflow_terminal_statuses(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # ``failed`` stays terminal in the pure classification table, so the
+    # immediate seam would remove it if called. T3's event path must not call
+    # this seam for workflow ``failed`` runs (post-mortem retention); only the
+    # T4 TTL sweeper may reclaim them after grace.
+    assert classify_workflow_status("failed") is RunStatusClass.TERMINAL
+    for status in ("completed", "cancelled", "failed"):
+        run_id = str(uuid.uuid4())
+        await _seed_workflow_run(session_factory, run_id, status)
+        _make_view(tmp_path, run_id)
+        lifecycle = _lifecycle(tmp_path, session_factory)
+
+        result = await lifecycle.cleanup_terminal_run(
+            run_id,
+            WORKFLOW_RUN_KIND,
+            status,
+            terminal_at=_FIXED_NOW,
+            enforce_grace=False,
+        )
+
+        assert result.action is ViewAction.REMOVE, status
+        assert not view_path(tmp_path, run_id).exists(), status
 
 
 # ---------------------------------------------------------------------------
