@@ -648,6 +648,7 @@ class WorkflowV2Store:
             run.status = status
             run.error = reason_code
             await session.commit()
+            await self._notify_sink(run_id)
             return True
 
     async def append_event(
@@ -784,6 +785,7 @@ class WorkflowV2Store:
             session.add(command)
             task = (await session.execute(select(WorkflowTaskRow).where(WorkflowTaskRow.run_id == run_id))).scalar_one_or_none()
             run = (await session.execute(select(WorkflowV2RunRow).where(WorkflowV2RunRow.run_id == run_id))).scalar_one_or_none()
+            became_cancelled = False
             if task is not None and run is not None:
                 if command_type == "resume" and task.status in {"paused", "failed"}:
                     was_failed = task.status == "failed"
@@ -799,9 +801,14 @@ class WorkflowV2Store:
                 elif command_type == "cancel" and task.status in {"queued", "paused"}:
                     task.status = "cancelled"
                     run.status = "cancelled"
+                    became_cancelled = True
                 elif command_type == "cancel" and task.status == "running":
                     task.cancel_requested = True
             await session.commit()
+            if became_cancelled:
+                # Terminal observer parity with finish_task/consume_cancel_request:
+                # a queued/paused cancel flips the run terminal without a worker.
+                await self._notify_sink(run_id)
             return command
 
     async def latest_command(self, run_id: str, command_type: str) -> WorkflowCommandRow | None:

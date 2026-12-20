@@ -2049,3 +2049,106 @@ def test_chat_canonical_run_warm_pool_isolated_per_run_and_reused_same_run(tmp_p
     (view_a / "custom").mkdir(parents=True)
     workflow_mounts = aio_mod.AioSandboxProvider._get_skills_mounts(workflow_scope, user_id="alice")
     assert workflow_mounts == [(str(view_a), "/mnt/skills", True)]
+
+
+# ── run-skill-view sandbox binding guard query (T3) ──────────────────────────
+
+
+def test_is_thread_bound_detects_active_and_warm_sandbox_identities(tmp_path, monkeypatch):
+    provider, _sandbox, _ = _make_provider_with_active_sandbox(tmp_path, "sbx-bound")
+    provider._thread_sandboxes[("alice", "thread-active")] = "sbx-bound"
+    provider._active_sandbox_identity["sbx-bound"] = ("alice", "thread-active")
+
+    assert provider.is_thread_bound("thread-active", user_id="alice") is True
+    assert provider.is_thread_bound("thread-active") is True
+    # Identity matching is not narrowed by a caller-supplied user hint; a
+    # thread deletion by another user must still see the live binding.
+    assert provider.is_thread_bound("thread-active", user_id="bob") is True
+    assert provider.is_thread_bound("thread-other") is False
+    assert provider.is_thread_bound("") is True
+    assert provider.is_thread_bound(None) is True  # type: ignore[arg-type]
+
+    # release() parks the sandbox in the warm pool with its identity; it stays bound.
+    provider.release("sbx-bound")
+    assert "sbx-bound" in provider._warm_pool
+    assert provider._warm_pool_identity["sbx-bound"] == ("alice", "thread-active")
+    assert provider.is_thread_bound("thread-active") is True
+
+    # Removing the warm-pool entry clears the binding.
+    provider._warm_pool.pop("sbx-bound", None)
+    provider._warm_pool_identity.pop("sbx-bound", None)
+    assert provider.is_thread_bound("thread-active") is False
+
+
+def test_is_thread_bound_matches_deterministic_id_for_teardown_and_inflight(tmp_path, monkeypatch):
+    import importlib
+
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    provider = _make_provider(tmp_path)
+    provider._lock = aio_mod.threading.Lock()
+    provider._sandbox_infos = {}
+    provider._thread_sandboxes = {}
+    provider._warm_pool = {}
+    provider._sandboxes = {}
+    identity = "chat_run_0123456789abcdef0123456789abcdef:thread-chat"
+    sandbox_id = aio_mod.AioSandboxProvider._deterministic_sandbox_id(identity, "alice")
+    assert sandbox_id != aio_mod.AioSandboxProvider._deterministic_sandbox_id("thread-chat", "alice")
+
+    provider._local_teardown.add(sandbox_id)
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+    provider._local_teardown.discard(sandbox_id)
+    assert provider.is_thread_bound(identity, user_id="alice") is False
+
+    provider._acquire_inflight[sandbox_id] = 1
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+    provider._acquire_inflight.clear()
+
+    provider._sandbox_infos[sandbox_id] = object()
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+    provider._sandbox_infos.clear()
+
+    provider._sandboxes[sandbox_id] = object()
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+    provider._sandboxes.pop(sandbox_id)
+    assert provider.is_thread_bound(identity, user_id="alice") is False
+
+
+def test_is_thread_bound_peeks_in_memory_ownership_store(tmp_path, monkeypatch):
+    import importlib
+
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    provider = _make_provider(tmp_path)
+    provider._lock = aio_mod.threading.Lock()
+    provider._sandbox_infos = {}
+    provider._thread_sandboxes = {}
+    provider._warm_pool = {}
+    provider._sandboxes = {}
+    identity = "canonical_run_0123456789abcdef0123456789abcdef_0123456789abcdef"
+    sandbox_id = aio_mod.AioSandboxProvider._deterministic_sandbox_id(identity, "alice")
+    assert provider._ownership.take(sandbox_id) is True
+
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+
+
+def test_is_thread_bound_skips_cross_process_ownership_lookups(tmp_path, monkeypatch):
+    import importlib
+
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    provider = _make_provider(tmp_path)
+    provider._lock = aio_mod.threading.Lock()
+    provider._sandbox_infos = {}
+    provider._thread_sandboxes = {}
+    provider._warm_pool = {}
+    provider._sandboxes = {}
+    calls: list[str] = []
+
+    class _CrossProcessStore:
+        supports_cross_process = True
+
+        def owner(self, sandbox_id):
+            calls.append(sandbox_id)
+            raise AssertionError("must not perform blocking ownership-store IO")
+
+    provider._ownership = _CrossProcessStore()
+    assert provider.is_thread_bound("canonical_run_scope", user_id="alice") is False
+    assert calls == []

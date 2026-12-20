@@ -2124,6 +2124,90 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             return False
         return sandbox_id == expected_id
 
+    def is_thread_bound(self, identity: str, *, user_id: str | None = None) -> bool:
+        """Return whether *identity* still has an active, warm, cached or teardown sandbox.
+
+        Read-only query for run-skill-view reclamation: it inspects only the
+        process-local provider maps under ``_lock`` and never initializes a
+        provider, starts backend work, or performs blocking ownership-store
+        I/O (an in-memory ownership store is peeked; a cross-process store is
+        not called here). The identity match is checked across all users: a
+        caller's user hint may differ from the sandbox owner (e.g. thread
+        deletion) and must not hide a live binding. An invalid identity is
+        treated as bound (fail closed); exceptions propagate to the caller's
+        fail-closed guard.
+        """
+        if not isinstance(identity, str) or not identity:
+            return True
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return self._is_thread_bound_locked(identity, user_id=user_id)
+        with lock:
+            return self._is_thread_bound_locked(identity, user_id=user_id)
+
+    def _is_thread_bound_locked(self, identity: str, *, user_id: str | None = None) -> bool:
+        """Core of :meth:`is_thread_bound`; caller holds ``self._lock`` when present."""
+        thread_sandboxes = getattr(self, "_thread_sandboxes", None)
+        active_identities = getattr(self, "_active_sandbox_identity", None) or {}
+        warm_identities = getattr(self, "_warm_pool_identity", None) or {}
+        sandboxes = getattr(self, "_sandboxes", None) or {}
+        sandbox_infos = getattr(self, "_sandbox_infos", None) or {}
+        warm_pool = getattr(self, "_warm_pool", None) or {}
+        local_teardown = getattr(self, "_local_teardown", None) or set()
+        acquire_inflight = getattr(self, "_acquire_inflight", None) or {}
+
+        def key_matches(key: object) -> bool:
+            return isinstance(key, tuple) and len(key) == 2 and key[1] == identity
+
+        for key in thread_sandboxes or {}:
+            if key_matches(key):
+                return True
+        for identity_map in (active_identities, warm_identities):
+            for key in identity_map.values():
+                if key_matches(key):
+                    return True
+        candidate_users: set[str] = set()
+        if isinstance(user_id, str) and user_id:
+            candidate_users.add(user_id)
+        for key in thread_sandboxes or {}:
+            if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], str):
+                candidate_users.add(key[0])
+        for identity_map in (active_identities, warm_identities):
+            for key in identity_map.values():
+                if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], str):
+                    candidate_users.add(key[0])
+        if not candidate_users:
+            try:
+                candidate_users.add(self._effective_acquire_user_id(None))
+            except Exception:
+                pass
+        candidate_ids: set[str] = set()
+        for candidate_user in candidate_users:
+            candidate_ids.update(self._candidate_sandbox_ids(identity, candidate_user))
+        tracked_ids = set(sandboxes) | set(sandbox_infos) | set(warm_pool) | set(local_teardown) | set(acquire_inflight)
+        if identity in tracked_ids or candidate_ids & tracked_ids:
+            return True
+        ownership = getattr(self, "_ownership", None)
+        if ownership is not None and not getattr(ownership, "supports_cross_process", True):
+            owner = getattr(ownership, "owner", None)
+            if callable(owner):
+                for candidate_id in candidate_ids:
+                    if owner(candidate_id) is not None:
+                        return True
+        return False
+
+    def _candidate_sandbox_ids(self, identity: str, user_id: str) -> set[str]:
+        """Return deterministic sandbox ids *identity* may have been acquired under."""
+        candidate_ids = {self._deterministic_sandbox_id(identity, user_id)}
+        try:
+            skills_container_path = self._configured_skills_container_path()
+        except Exception:
+            skills_container_path = None
+        if skills_container_path is not None:
+            candidate_ids.add(self._policy_scoped_sandbox_id(identity, user_id, skills_container_path))
+            candidate_ids.add(self._custom_root_sandbox_id(identity, user_id, skills_container_path))
+        return candidate_ids
+
     def _acquire_internal(self, thread_id: str | None, *, user_id: str) -> str:
         """Internal sandbox acquisition with two-layer consistency.
 

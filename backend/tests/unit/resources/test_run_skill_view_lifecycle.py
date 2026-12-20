@@ -25,11 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 import app.agentplatform.audit_model  # noqa: F401 - register audit_logs
 import app.agentplatform.rbac_models  # noqa: F401 - register users_ext for audit FK
 import deerflow.persistence.models  # noqa: F401 - register run/workflow tables
-from app.agentplatform.resources.canonical_sandbox import canonical_run_key, canonical_sandbox_scope
+from app.agentplatform.resources.canonical_sandbox import canonical_run_key, canonical_sandbox_scope, chat_canonical_sandbox_scope
 from app.agentplatform.resources.run_skill_views import (
     CHAT_RUN_KIND,
     WORKFLOW_RUN_KIND,
     AlwaysBoundGuard,
+    ProviderSandboxBindingGuard,
     RunSkillViewGcSettings,
     RunSkillViewLifecycle,
     RunStatusClass,
@@ -582,6 +583,7 @@ async def test_cleanup_thread_unbound_guard_removes_and_queries_all_scopes(
         "thread-1",
         canonical_sandbox_scope(run_id, run_id),
         canonical_sandbox_scope("thread-1", run_id),
+        chat_canonical_sandbox_scope("thread-1", run_id),
     }
     assert {user for _scope, user in guard.calls} == {"user-1"}
 
@@ -599,6 +601,7 @@ async def test_cleanup_thread_skips_terminal_views_bound_to_any_scope(
         lambda _run_id, thread_id: thread_id,
         lambda run_id, _thread_id: canonical_sandbox_scope(run_id, run_id),
         lambda run_id, thread_id: canonical_sandbox_scope(thread_id, run_id),
+        lambda run_id, thread_id: chat_canonical_sandbox_scope(thread_id, run_id),
     )
     for index, build_scope in enumerate(scope_builders):
         run_id = str(uuid.uuid4())
@@ -732,6 +735,7 @@ async def test_cleanup_terminal_run_skips_when_sandbox_bound(
         lambda _run_id, thread_id: thread_id,
         lambda run_id, thread_id: canonical_sandbox_scope(thread_id, run_id),
         lambda run_id, _thread_id: canonical_sandbox_scope(run_id, run_id),
+        lambda run_id, thread_id: chat_canonical_sandbox_scope(thread_id, run_id),
     )
     for index, build_scope in enumerate(scope_builders):
         run_id = str(uuid.uuid4())
@@ -1085,3 +1089,318 @@ async def test_sweep_is_not_implemented_until_t4(tmp_path: Path) -> None:
     lifecycle = RunSkillViewLifecycle(base_dir=tmp_path)
     with pytest.raises(NotImplementedError):
         await lifecycle.sweep()
+
+
+# ---------------------------------------------------------------------------
+# T3: provider-backed guard, D1 chat scope, per-run locking and races
+# ---------------------------------------------------------------------------
+
+
+def test_provider_guard_delegates_to_initialized_provider() -> None:
+    calls: list[tuple[str, str | None]] = []
+
+    class _Provider:
+        def is_thread_bound(self, identity: str, *, user_id: str | None = None) -> bool:
+            calls.append((identity, user_id))
+            return identity == "bound-scope"
+
+    guard = ProviderSandboxBindingGuard(provider_getter=lambda: _Provider())
+    assert guard.is_scope_bound("bound-scope", user_id="user-1") is True
+    assert guard.is_scope_bound("free-scope", user_id="user-1") is False
+    assert calls == [("bound-scope", "user-1"), ("free-scope", "user-1")]
+
+
+def test_provider_guard_without_provider_reports_unbound() -> None:
+    assert ProviderSandboxBindingGuard(provider_getter=lambda: None).is_scope_bound("scope") is False
+
+
+def test_provider_guard_unsupported_provider_fails_closed() -> None:
+    guard = ProviderSandboxBindingGuard(provider_getter=lambda: object())
+    assert guard.is_scope_bound("scope") is True
+
+
+def test_provider_guard_exception_propagates_to_fail_closed_guard(caplog: pytest.LogCaptureFixture) -> None:
+    class _BrokenProvider:
+        def is_thread_bound(self, identity: str, *, user_id: str | None = None) -> bool:
+            raise RuntimeError("provider unavailable")
+
+    guard = ProviderSandboxBindingGuard(provider_getter=lambda: _BrokenProvider())
+    with caplog.at_level("WARNING"):
+        assert guard_is_bound(guard, "scope") is True
+    assert any("provider unavailable" in record.getMessage() or "scope" in record.getMessage() for record in caplog.records)
+
+    def _broken_getter():
+        raise RuntimeError("getter unavailable")
+
+    getter_guard = ProviderSandboxBindingGuard(provider_getter=_broken_getter)
+    with caplog.at_level("WARNING"):
+        assert guard_is_bound(getter_guard, "scope") is True
+
+
+@pytest.mark.asyncio
+async def test_cleanup_thread_d1_chat_scope_bound_skips_removal(tmp_path: Path, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    run_id = str(uuid.uuid4())
+    thread_id = "thread-chat"
+    await _seed_run(session_factory, run_id, thread_id, "success")
+    _make_view(tmp_path, run_id)
+    bound = chat_canonical_sandbox_scope(thread_id, run_id)
+    guard = _RecordingGuard(bound_scopes=frozenset({bound}))
+    lifecycle = _lifecycle(tmp_path, session_factory, guard=guard)
+
+    report = await lifecycle.cleanup_thread(thread_id)
+
+    assert report.removed_run_ids == ()
+    assert report.skipped_run_ids == (run_id,)
+    assert view_path(tmp_path, run_id).exists()
+    assert bound in {scope for scope, _user in guard.calls}
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_provider_guard_skips_bound_then_removes_unbound(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    run_id = str(uuid.uuid4())
+    thread_id = "thread-provider"
+    await _seed_run(session_factory, run_id, thread_id, "success")
+    _make_view(tmp_path, run_id)
+    bound_scope = chat_canonical_sandbox_scope(thread_id, run_id)
+    provider_state = {"bound": {bound_scope}}
+
+    class _Provider:
+        def is_thread_bound(self, identity: str, *, user_id: str | None = None) -> bool:
+            return identity in provider_state["bound"]
+
+    lifecycle = _lifecycle(
+        tmp_path,
+        session_factory,
+        guard=ProviderSandboxBindingGuard(provider_getter=lambda: _Provider()),
+    )
+
+    bound = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", user_id="user-1", thread_id=thread_id, enforce_grace=False)
+    assert bound.action is ViewAction.SKIP_SANDBOX_BOUND
+    assert view_path(tmp_path, run_id).exists()
+
+    provider_state["bound"].clear()
+    unbound = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", user_id="user-1", thread_id=thread_id, enforce_grace=False)
+    assert unbound.action is ViewAction.REMOVE
+    assert not view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_skips_when_state_changes_between_rechecks(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """A resume/queued transition landing after the first DB recheck must win.
+
+    A fake session returns a terminal row on the first read and an active row
+    on the second read performed immediately before removal. The view must
+    survive even though the event said success.
+    """
+
+    run_id = str(uuid.uuid4())
+    _make_view(tmp_path, run_id)
+    first_row = ("success", "thread-1", "user-1", "run")
+    second_row = ("running", "thread-1", "user-1", "run")
+
+    class _Result:
+        def __init__(self, row):
+            self._row = row
+
+        def first(self):
+            return self._row
+
+    class _Session:
+        def __init__(self):
+            self._rows = [first_row, second_row]
+            self.execute_calls = 0
+
+        async def execute(self, *_args, **_kwargs):
+            row = self._rows[min(self.execute_calls, len(self._rows) - 1)]
+            self.execute_calls += 1
+            return _Result(row)
+
+    class _SessionCM:
+        def __init__(self, session):
+            self._session = session
+
+        async def __aenter__(self):
+            return self._session
+
+        async def __aexit__(self, *_args):
+            return False
+
+    session = _Session()
+    lifecycle = _lifecycle(
+        tmp_path,
+        lambda: _SessionCM(session),
+        guard=_RecordingGuard(),
+    )
+
+    result = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", enforce_grace=False)
+
+    assert result.action is ViewAction.SKIP_ACTIVE
+    assert session.execute_calls == 2
+    assert view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_concurrent_calls_are_idempotent(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "thread-1", "success")
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+
+    import asyncio
+
+    first, second = await asyncio.gather(
+        lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", enforce_grace=False),
+        lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", enforce_grace=False),
+    )
+
+    assert first.action in (ViewAction.REMOVE, ViewAction.SKIP_ACTIVE)
+    assert second.action in (ViewAction.REMOVE, ViewAction.SKIP_ACTIVE)
+    assert {first.action, second.action} == {ViewAction.REMOVE}
+    assert first.stats.files + second.stats.files > 0
+    assert first.stats.files == 0 or second.stats.files == 0
+    assert not view_path(tmp_path, run_id).exists()
+    assert not any(name.startswith(".trash-") for name in view_root(tmp_path).iterdir())
+
+
+def test_discard_prepared_concurrent_calls_leave_single_winner(tmp_path: Path) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    run_id = str(uuid.uuid4())
+    _make_view(tmp_path, run_id)
+    lifecycle = RunSkillViewLifecycle(base_dir=tmp_path, guard=_RecordingGuard())
+    barrier = threading.Barrier(2)
+
+    def _remove() -> ViewStats:
+        barrier.wait()
+        return lifecycle.discard_prepared(run_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = list(pool.map(lambda _index: _remove(), range(2)))
+
+    assert (first.files > 0) ^ (second.files > 0)
+    assert not view_path(tmp_path, run_id).exists()
+    assert not any(name.startswith(".trash-") for name in view_root(tmp_path).iterdir())
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_workflow_failed_is_removable_only_by_decision(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """The lifecycle seam keeps ``failed`` terminal; T3 event callers skip it."""
+    from app.workflow_worker.entrypoint import _cleanup_terminal_workflow_view
+
+    run_id = str(uuid.uuid4())
+    await _seed_workflow_run(session_factory, run_id, "failed")
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+    run = type("_Run", (), {"run_id": run_id, "status": "failed", "created_by": "user-1"})()
+
+    await _cleanup_terminal_workflow_view(lifecycle, run)
+
+    assert view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "cancelled"])
+async def test_cleanup_terminal_workflow_event_removes_completed_and_cancelled(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+    status: str,
+) -> None:
+    from app.workflow_worker.entrypoint import _cleanup_terminal_workflow_view
+
+    run_id = str(uuid.uuid4())
+    await _seed_workflow_run(session_factory, run_id, status)
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+    run = type("_Run", (), {"run_id": run_id, "status": status, "created_by": "user-1"})()
+
+    await _cleanup_terminal_workflow_view(lifecycle, run)
+
+    assert not view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["paused", "queued", "running", "failed"])
+async def test_cleanup_terminal_workflow_event_keeps_non_reclaimable_statuses(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+    status: str,
+) -> None:
+    from app.workflow_worker.entrypoint import _cleanup_terminal_workflow_view
+
+    run_id = str(uuid.uuid4())
+    await _seed_workflow_run(session_factory, run_id, status)
+    _make_view(tmp_path, run_id)
+    lifecycle = _lifecycle(tmp_path, session_factory)
+    run = type("_Run", (), {"run_id": run_id, "status": status, "created_by": "user-1"})()
+
+    await _cleanup_terminal_workflow_view(lifecycle, run)
+
+    assert view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_uses_real_local_provider_guard_for_d1_chat_scope(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    import threading
+    from collections import OrderedDict
+    from types import SimpleNamespace
+
+    from deerflow.sandbox.local.local_sandbox_provider import LocalSandboxProvider
+
+    run_id = str(uuid.uuid4())
+    thread_id = "thread-d1-provider"
+    await _seed_run(session_factory, run_id, thread_id, "success")
+    _make_view(tmp_path, run_id)
+    chat_scope = chat_canonical_sandbox_scope(thread_id, run_id)
+
+    provider = LocalSandboxProvider.__new__(LocalSandboxProvider)
+    provider._lock = threading.Lock()
+    provider._thread_sandboxes = OrderedDict({("user-1", chat_scope): SimpleNamespace(id=f"local:user-1:{chat_scope}")})
+    lifecycle = _lifecycle(
+        tmp_path,
+        session_factory,
+        guard=ProviderSandboxBindingGuard(provider_getter=lambda: provider),
+    )
+
+    bound = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", user_id="user-1", thread_id=thread_id, enforce_grace=False)
+    assert bound.action is ViewAction.SKIP_SANDBOX_BOUND
+    assert view_path(tmp_path, run_id).exists()
+
+    provider._thread_sandboxes.clear()
+    unbound = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", user_id="user-1", thread_id=thread_id, enforce_grace=False)
+    assert unbound.action is ViewAction.REMOVE
+    assert not view_path(tmp_path, run_id).exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_terminal_run_tolerates_legacy_invalid_thread_id_without_chat_scope(
+    tmp_path: Path,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    run_id = str(uuid.uuid4())
+    await _seed_run(session_factory, run_id, "legacy.thread-1", "success")
+    _make_view(tmp_path, run_id)
+    guard = _RecordingGuard()
+    lifecycle = _lifecycle(tmp_path, session_factory, guard=guard)
+
+    result = await lifecycle.cleanup_terminal_run(run_id, CHAT_RUN_KIND, "success", enforce_grace=False)
+
+    assert result.action is ViewAction.REMOVE
+    assert not view_path(tmp_path, run_id).exists()
+    queried = {scope for scope, _user in guard.calls}
+    assert not any(scope.startswith("chat_run_") for scope in queried)

@@ -328,3 +328,57 @@ class TestSetupPathMappings:
             # Should not include mount with non-existent host path
             container_paths = [m.container_path for m in provider._path_mappings]
             assert "/mnt/data" not in container_paths
+
+
+# ===========================================================================
+# is_thread_bound — run-skill-view guard query (T3)
+# ===========================================================================
+
+
+def test_is_thread_bound_tracks_cached_thread_sandboxes_and_eviction(tmp_path):
+    skills_dir = tmp_path / "skills"
+    skills_dir.mkdir()
+    config = SimpleNamespace(
+        skills=SimpleNamespace(container_path="/mnt/skills", get_skills_path=lambda: skills_dir),
+        sandbox=SimpleNamespace(mounts=None),
+    )
+    lsp_module._singleton = None
+    try:
+        with patch("deerflow.config.get_app_config", return_value=config):
+            provider = LocalSandboxProvider(max_cached_threads=2)
+            with patch.object(provider, "_build_thread_path_mappings", return_value=[]):
+                provider.acquire("thread-a", user_id="user-a")
+                provider.acquire("thread-b", user_id="user-b")
+                assert provider.is_thread_bound("thread-a", user_id="user-a") is True
+                assert provider.is_thread_bound("thread-a") is True
+                # Identity matching is not narrowed by the caller's user hint.
+                assert provider.is_thread_bound("thread-a", user_id="someone-else") is True
+                assert provider.is_thread_bound("thread-missing") is False
+                assert provider.is_thread_bound("") is True
+                assert provider.is_thread_bound(None) is True  # type: ignore[arg-type]
+
+                # release() is a no-op for Local; the cached entry stays bound.
+                sandbox_id = provider.acquire("thread-a", user_id="user-a")
+                provider.release(sandbox_id)
+                assert provider.is_thread_bound("thread-a") is True
+
+                # Re-acquiring thread-a promoted it in LRU order, so adding
+                # thread-c beyond the cap evicts thread-b.
+                provider.acquire("thread-c", user_id="user-c")
+                assert provider.is_thread_bound("thread-a") is True
+                assert provider.is_thread_bound("thread-b") is False
+                assert provider.is_thread_bound("thread-c") is True
+
+            provider.reset()
+            assert provider.is_thread_bound("thread-a") is False
+            assert provider.is_thread_bound("thread-c") is False
+    finally:
+        lsp_module._singleton = None
+
+
+def test_is_thread_bound_detects_local_user_scope_sandbox_id(tmp_path):
+    provider = LocalSandboxProvider()
+    provider._thread_sandboxes[("user-a", "legacy-key")] = SimpleNamespace(id="local:user-a:scope-by-id")
+    assert provider.is_thread_bound("scope-by-id", user_id="user-a") is True
+    assert provider.is_thread_bound("scope-by-id") is True
+    assert provider.is_thread_bound("other-scope") is False

@@ -765,10 +765,14 @@ def _run_skill_view_lifecycle() -> RunSkillViewLifecycle:
     know which views are terminal.
     """
 
-    from app.agentplatform.resources.run_skill_views import RunSkillViewLifecycle
+    from app.agentplatform.resources.run_skill_views import ProviderSandboxBindingGuard, RunSkillViewLifecycle
     from deerflow.persistence.engine import get_session_factory
 
-    return RunSkillViewLifecycle(base_dir=get_paths().base_dir, session_factory=get_session_factory())
+    return RunSkillViewLifecycle(
+        base_dir=get_paths().base_dir,
+        session_factory=get_session_factory(),
+        guard=ProviderSandboxBindingGuard(),
+    )
 
 
 async def _delete_thread_data_with_reservation(thread_id: str, request: Request) -> ThreadDeleteResponse:
@@ -797,9 +801,9 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         # terminal (success/error/timeout) views of this exact thread are
         # candidates; interrupted and active runs keep their frozen views and
         # no other thread is touched. Every candidate is gated by the
-        # lifecycle's fail-closed sandbox binding guard (the default guard
-        # skips until T3 injects the provider-backed one), so views still
-        # mounted by a live/warm sandbox are never removed here. Best-effort
+        # lifecycle's fail-closed, provider-backed sandbox binding guard, so
+        # views still mounted by a live/warm/cached/teardown sandbox (including
+        # D1 Chat canonical scopes) are never removed here. Best-effort
         # like every other step here — a cleanup failure must not block thread
         # deletion, and any leftover is reclaimed by the TTL sweeper. Legacy
         # thread IDs skip filesystem cleanup, so their views are left to the

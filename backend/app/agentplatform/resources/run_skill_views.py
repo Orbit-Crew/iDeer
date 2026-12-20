@@ -32,13 +32,18 @@ import shutil
 import stat
 import uuid
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 
-from app.agentplatform.resources.canonical_sandbox import canonical_run_key, canonical_sandbox_scope
+from app.agentplatform.resources.canonical_sandbox import (
+    canonical_run_key,
+    canonical_sandbox_scope,
+    chat_canonical_sandbox_scope,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -188,14 +193,27 @@ def view_stats(path: str | Path) -> ViewStats:
     return _scan_tree(target)
 
 
+TRASH_ENTRY_PREFIX = ".trash-"
+
+
+def is_trash_name(name: str) -> bool:
+    """Return whether ``name`` is a leftover atomic-rename trash entry."""
+
+    return isinstance(name, str) and name.startswith(TRASH_ENTRY_PREFIX) and len(name) > len(TRASH_ENTRY_PREFIX)
+
+
 def safe_remove_tree(path: str | Path, root: str | Path) -> ViewStats:
     """Remove a view/staging directory tree below ``root`` safely and idempotently.
 
     The target must be strictly inside ``root``, must not be reached through a
     symlink, and must be a real directory tree containing no symlinks or
-    non-regular entries. Only directories are chmodded (0755) before deletion;
-    file modes are untouched so hard links never mutate frozen source inodes.
-    A missing target is treated as already removed and returns zero stats.
+    non-regular entries. Removal first atomically renames the validated target
+    to a unique ``.trash-*`` sibling under ``root`` before chmodding directories
+    (0755) and deleting it: concurrent removers of the same path therefore race
+    on one atomic rename, and only the winner reports the removed stats while
+    the loser sees an already-removed entry. File modes are untouched so hard
+    links never mutate frozen source inodes. A missing target is treated as
+    already removed and returns zero stats.
     """
 
     target = Path(path)
@@ -207,10 +225,23 @@ def safe_remove_tree(path: str | Path, root: str | Path) -> ViewStats:
         return ViewStats()
     if stat.S_ISLNK(target_metadata.st_mode) or not stat.S_ISDIR(target_metadata.st_mode):
         raise ValueError(f"Refusing to remove non-directory run skill view entry: {target}")
-    stats = _scan_tree(target)
-    for dirpath, _dirnames, _filenames in os.walk(target, topdown=True, followlinks=False):
-        os.chmod(dirpath, 0o755)
-    shutil.rmtree(target)
+    try:
+        stats = _scan_tree(target)
+    except FileNotFoundError:
+        return ViewStats()
+    trash_target = root_path / f"{TRASH_ENTRY_PREFIX}{target.name}-{uuid.uuid4().hex}"
+    try:
+        os.rename(target, trash_target)
+    except FileNotFoundError:
+        return ViewStats()
+    try:
+        for dirpath, _dirnames, _filenames in os.walk(trash_target, topdown=True, followlinks=False):
+            os.chmod(dirpath, 0o755)
+        shutil.rmtree(trash_target)
+    except FileNotFoundError:
+        # Another remover observed the same atomic rename boundary first; the
+        # trash entry is either already gone or being removed right now.
+        return ViewStats()
     return stats
 
 
@@ -500,12 +531,50 @@ class SandboxBindingGuard(Protocol):
 class AlwaysBoundGuard:
     """Fail-closed default guard: every scope counts as bound.
 
-    Until T3 injects a real provider-backed guard, no event-driven or
-    background cleanup may assume a scope is unbound.
+    Used whenever no process-local sandbox provider is available; no
+    event-driven or background cleanup may assume a scope is unbound.
     """
 
     def is_scope_bound(self, scope: str, user_id: str | None = None) -> bool:
         return True
+
+
+def _default_provider_getter() -> object | None:
+    """Return the current process's initialized sandbox provider, if any.
+
+    The getter deliberately never initializes a provider: constructing an AIO
+    provider has side effects (backend reconciliation, idle-checker threads)
+    and a not-yet-initialized process cannot hold any in-memory sandbox
+    binding yet.
+    """
+
+    from deerflow.sandbox.sandbox_provider import get_initialized_sandbox_provider
+
+    return get_initialized_sandbox_provider()
+
+
+class ProviderSandboxBindingGuard:
+    """Sandbox binding guard backed by the current process's provider state.
+
+    Calls the provider's read-only ``is_thread_bound(identity, user_id=...)``
+    query. A provider that cannot answer (missing method) is treated as bound
+    (fail closed); any exception from the provider or getter propagates to
+    :func:`guard_is_bound`, which logs and also fails closed. When no provider
+    has been initialized in this process there is no in-process active, warm or
+    cached sandbox to protect, so the scope is reported unbound.
+    """
+
+    def __init__(self, provider_getter: Callable[[], object | None] | None = None) -> None:
+        self._provider_getter = provider_getter or _default_provider_getter
+
+    def is_scope_bound(self, scope: str, user_id: str | None = None) -> bool:
+        provider = self._provider_getter()
+        if provider is None:
+            return False
+        checker = getattr(provider, "is_thread_bound", None)
+        if not callable(checker):
+            return True
+        return bool(checker(scope, user_id=user_id))
 
 
 def guard_is_bound(guard: SandboxBindingGuard | None, scope: str, user_id: str | None = None) -> bool:
@@ -537,6 +606,22 @@ class TerminalRunCleanupResult:
     run_id: str
     action: ViewAction
     stats: ViewStats = ViewStats()
+
+
+def _session_dialect_name(session: Any) -> str:
+    """Return a session's dialect name when inspectable, else an empty string."""
+
+    bind = getattr(session, "bind", None)
+    if bind is None:
+        get_bind = getattr(session, "get_bind", None)
+        if callable(get_bind):
+            try:
+                bind = get_bind()
+            except Exception:
+                bind = None
+    dialect = getattr(bind, "dialect", None)
+    name = getattr(dialect, "name", None)
+    return name if isinstance(name, str) else ""
 
 
 def _sum_stats(left: ViewStats, right: ViewStats) -> ViewStats:
@@ -580,6 +665,10 @@ class RunSkillViewLifecycle:
         self._guard: SandboxBindingGuard | None = guard if guard is not None else AlwaysBoundGuard()
         self._settings_getter = settings_getter
         self._clock: Callable[[], datetime] = clock if clock is not None else (lambda: datetime.now(UTC))
+        # In-process per-run serialization for terminal cleanup; the DB
+        # recheck transaction supplies the cross-process lock on Postgres and
+        # SQLite (see ``_open_terminal_recheck``).
+        self._run_lock_entries: dict[str, list[Any]] = {}
 
     @property
     def base_dir(self) -> Path:
@@ -680,22 +769,30 @@ class RunSkillViewLifecycle:
         status: str | None,
         user_id: str | None = None,
         *,
+        thread_id: str | None = None,
         terminal_at: datetime | None = None,
         enforce_grace: bool = True,
     ) -> TerminalRunCleanupResult:
-        """Terminal-event cleanup seam for one run (call sites land in T3).
+        """Terminal-event cleanup entry for one run.
 
         The passed ``status`` is classified first: active, recoverable and
         unknown statuses skip immediately without touching the database or
-        the guard. Terminal candidates then go through the same fail-closed
-        gates as the TTL sweeper:
+        the guard. Terminal candidates are then serialized per run and through
+        a database transaction lock:
 
-        - a database recheck re-reads the run row, so a run resumed between
-          the event and the cleanup is never deleted;
-        - the sandbox binding guard is consulted over the full candidate
-          scope set (bare run id, chat thread id when present, and both the
-          workflow and chat canonical sandbox scopes; fail-closed on guard
-          errors);
+        - an in-process per-run ``asyncio.Lock`` serializes concurrent cleanups
+          in this lifecycle instance;
+        - the database recheck opens a transaction that holds a row lock
+          (``SELECT ... FOR UPDATE``) on PostgreSQL or a write lock
+          (``BEGIN IMMEDIATE``) on SQLite across the guard, second recheck and
+          atomic removal, so a concurrent resume/status write cannot slip
+          between the check and the delete. The same row is re-read once more
+          immediately before removal (also catching fault-injected/fake
+          sessions); a status that became active/recoverable/unknown skips;
+        - the sandbox binding guard is consulted over the full candidate scope
+          set (bare run id, chat thread id when present, the workflow/chat
+          canonical sandbox scopes, and the D1 ``chat_run_<run>:<thread>``
+          scope; fail-closed on guard errors);
         - :func:`decide_action` applies the grace thresholds. With the default
           ``enforce_grace=True``, ``terminal_at`` is the only source of the
           view age: without it (or with a naive timestamp that cannot be aged
@@ -709,8 +806,7 @@ class RunSkillViewLifecycle:
           Workflow ``failed`` runs must not be routed here by event callers
           (post-mortem retention is a T3 caller policy — only the T4 TTL
           sweeper may reclaim them); the pure classification still treats
-          ``failed`` as terminal. Per-run locking and atomic rename-to-trash
-          are deferred to T3/T4.
+          ``failed`` as terminal.
         """
 
         classification = _classify_kind_status(kind, status)
@@ -718,24 +814,161 @@ class RunSkillViewLifecycle:
             action = _skip_action_for_classification(classification)
             logger.debug("Skipping run skill view cleanup for run %s: %s", run_id, action)
             return TerminalRunCleanupResult(run_id=run_id, action=action)
-        db_exists, effective_status, thread_id = await self._recheck_run(run_id, kind)
+        async with self._run_lock(kind, run_id):
+            return await self._cleanup_terminal_run_locked(
+                run_id,
+                kind,
+                user_id=user_id,
+                thread_id=thread_id,
+                terminal_at=terminal_at,
+                enforce_grace=enforce_grace,
+            )
+
+    async def _cleanup_terminal_run_locked(
+        self,
+        run_id: str,
+        kind: str,
+        *,
+        user_id: str | None,
+        thread_id: str | None,
+        terminal_at: datetime | None,
+        enforce_grace: bool,
+    ) -> TerminalRunCleanupResult:
+        settings = self._settings()
         age_seconds = self._age_seconds(terminal_at)
-        sandbox_bound = self._is_scope_bound(run_id, thread_id, user_id)
-        action = decide_action(
-            kind=kind,
-            status=effective_status,
-            age_seconds=age_seconds,
-            settings=self._settings(),
-            db_exists=db_exists,
-            sandbox_bound=sandbox_bound,
-            enforce_grace=enforce_grace,
-        )
-        if action in (ViewAction.REMOVE, ViewAction.REMOVE_ORPHAN):
-            stats = await asyncio.to_thread(self.discard_prepared, run_id)
-            logger.info("Removed run skill view for terminal run %s (%s): %s", run_id, effective_status, stats)
-            return TerminalRunCleanupResult(run_id=run_id, action=action, stats=stats)
-        logger.debug("Skipping run skill view cleanup for run %s: %s", run_id, action)
-        return TerminalRunCleanupResult(run_id=run_id, action=action)
+        state, session, session_cm = await self._open_locked_recheck(run_id, kind)
+        try:
+            db_exists, effective_status, row_thread_id, row_user_id = state
+            effective_thread_id = row_thread_id or thread_id
+            effective_user_id = row_user_id or user_id
+            sandbox_bound = self._is_scope_bound(run_id, effective_thread_id, effective_user_id)
+            action = decide_action(
+                kind=kind,
+                status=effective_status,
+                age_seconds=age_seconds,
+                settings=settings,
+                db_exists=db_exists,
+                sandbox_bound=sandbox_bound,
+                enforce_grace=enforce_grace,
+            )
+            if action not in (ViewAction.REMOVE, ViewAction.REMOVE_ORPHAN):
+                logger.debug("Skipping run skill view cleanup for run %s: %s", run_id, action)
+                return TerminalRunCleanupResult(run_id=run_id, action=action)
+            # Re-read the row inside the same locked transaction immediately
+            # before the destructive step. On real engines the row/write lock
+            # keeps this stable; on fake sessions injected by tests it proves a
+            # resume that landed after the first recheck still wins.
+            verified = await self._read_run_state(session, run_id, kind) if session is not None else state
+            v_exists, v_status, v_thread_id, v_user_id = verified
+            v_thread_effective = v_thread_id or thread_id
+            if v_thread_effective != effective_thread_id or (v_user_id and v_user_id != effective_user_id):
+                effective_thread_id = v_thread_effective
+                if v_user_id:
+                    effective_user_id = v_user_id
+                sandbox_bound = self._is_scope_bound(run_id, effective_thread_id, effective_user_id)
+            effective_status = v_status
+            action = decide_action(
+                kind=kind,
+                status=v_status,
+                age_seconds=age_seconds,
+                settings=settings,
+                db_exists=v_exists,
+                sandbox_bound=sandbox_bound,
+                enforce_grace=enforce_grace,
+            )
+            if action in (ViewAction.REMOVE, ViewAction.REMOVE_ORPHAN):
+                stats = await asyncio.to_thread(self.discard_prepared, run_id)
+                logger.info("Removed run skill view for terminal run %s (%s): %s", run_id, effective_status, stats)
+                return TerminalRunCleanupResult(run_id=run_id, action=action, stats=stats)
+            logger.debug("Skipping run skill view cleanup for run %s: %s", run_id, action)
+            return TerminalRunCleanupResult(run_id=run_id, action=action)
+        finally:
+            if session_cm is not None:
+                try:
+                    await session_cm.__aexit__(None, None, None)
+                except Exception:
+                    logger.warning("Failed to close run skill view recheck session for run %s (non-fatal)", run_id, exc_info=True)
+
+    @asynccontextmanager
+    async def _run_lock(self, kind: str, run_id: str):
+        """Serialize cleanup of one run inside this lifecycle instance."""
+
+        key = f"{kind}:{run_id}"
+        entry = self._run_lock_entries.get(key)
+        if entry is None:
+            entry = [asyncio.Lock(), 0]
+            self._run_lock_entries[key] = entry
+        entry[1] += 1
+        try:
+            async with entry[0]:
+                yield
+        finally:
+            entry[1] -= 1
+            if entry[1] == 0 and self._run_lock_entries.get(key) is entry:
+                del self._run_lock_entries[key]
+
+    async def _open_locked_recheck(
+        self,
+        run_id: str,
+        kind: str,
+    ) -> tuple[tuple[bool, str | None, str | None, str | None], Any, Any]:
+        """Open a transaction that locks the run row across the cleanup."""
+
+        if self._session_factory is None:
+            return (False, None, None, None), None, None
+        session_cm = self._session_factory()
+        session = await session_cm.__aenter__()
+        try:
+            dialect = _session_dialect_name(session)
+            if dialect == "sqlite":
+                from sqlalchemy import text
+
+                # BEGIN IMMEDIATE takes SQLite's write lock before the recheck,
+                # so a concurrent resume/status write cannot commit between
+                # the recheck and the atomic rename/delete.
+                await session.execute(text("BEGIN IMMEDIATE"))
+            state = await self._read_run_state(session, run_id, kind, for_update=dialect in {"postgresql", "postgres"})
+        except BaseException:
+            try:
+                await session_cm.__aexit__(None, None, None)
+            except Exception:
+                pass
+            raise
+        return state, session, session_cm
+
+    async def _read_run_state(
+        self,
+        session: Any,
+        run_id: str,
+        kind: str,
+        *,
+        for_update: bool = False,
+    ) -> tuple[bool, str | None, str | None, str | None]:
+        """Read one run row; return ``(exists, status, thread_id, user_id)``."""
+
+        from sqlalchemy import select
+
+        if kind == CHAT_RUN_KIND:
+            from deerflow.persistence.run.model import RunRow
+
+            statement = select(RunRow.status, RunRow.thread_id, RunRow.user_id, RunRow.operation_kind).where(RunRow.run_id == run_id)
+        elif kind == WORKFLOW_RUN_KIND:
+            from deerflow.persistence.models.workflow_v2 import WorkflowV2RunRow
+
+            statement = select(WorkflowV2RunRow.status, WorkflowV2RunRow.created_by).where(WorkflowV2RunRow.run_id == run_id)
+        else:
+            return False, None, None, None
+        if for_update:
+            statement = statement.with_for_update()
+        row = (await session.execute(statement)).first()
+        if row is None:
+            return False, None, None, None
+        if kind == CHAT_RUN_KIND:
+            operation_kind = row[3] if len(row) > 3 else "run"
+            if operation_kind is not None and operation_kind != "run":
+                return True, None, row[1], row[2]
+            return True, row[0], row[1], row[2]
+        return True, row[0], None, row[1] if len(row) > 1 else None
 
     async def _recheck_run(self, run_id: str, kind: str) -> tuple[bool, str | None, str | None]:
         """Re-read the run row; return ``(db_exists, status, thread_id)``.
@@ -747,25 +980,9 @@ class RunSkillViewLifecycle:
 
         if self._session_factory is None:
             return False, None, None
-        from sqlalchemy import select
-
-        if kind == CHAT_RUN_KIND:
-            from deerflow.persistence.run.model import RunRow
-
-            statement = select(RunRow.status, RunRow.thread_id).where(RunRow.run_id == run_id)
-        elif kind == WORKFLOW_RUN_KIND:
-            from deerflow.persistence.models.workflow_v2 import WorkflowV2RunRow
-
-            statement = select(WorkflowV2RunRow.status).where(WorkflowV2RunRow.run_id == run_id)
-        else:
-            return False, None, None
         async with self._session_factory() as session:
-            row = (await session.execute(statement)).first()
-        if row is None:
-            return False, None, None
-        if kind == CHAT_RUN_KIND:
-            return True, row[0], row[1]
-        return True, row[0], None
+            db_exists, status, thread_id, _user_id = await self._read_run_state(session, run_id, kind)
+        return db_exists, status, thread_id
 
     def _age_seconds(self, terminal_at: datetime | None) -> float | None:
         if terminal_at is None:
@@ -780,18 +997,25 @@ class RunSkillViewLifecycle:
     def _candidate_scopes(self, run_id: str, thread_id: str | None) -> tuple[str, ...]:
         """Return every sandbox identity that may hold this run's frozen view.
 
-        Chat sandboxes are keyed by ``thread_id`` today, workflow tool nodes
-        by the bare ``run_id`` and the workflow run session by
-        ``canonical_sandbox_scope(run_id, run_id)``; a run-level chat scope
-        ``canonical_sandbox_scope(thread_id, run_id)`` is also checked for
-        providers (and the D1 direction) that key chat sandboxes on the frozen
-        run. Duplicates are collapsed while preserving order.
+        Legacy Chat sandboxes are keyed by ``thread_id``, canonical Chat runs
+        use the D1 ``chat_canonical_sandbox_scope(thread_id, run_id)`` sweep,
+        workflow tool nodes use the bare ``run_id`` and the workflow run
+        session uses ``canonical_sandbox_scope(run_id, run_id)``. The older
+        run-level chat scope ``canonical_sandbox_scope(thread_id, run_id)`` is
+        retained for compatibility. Invalid/legacy thread ids cannot form a
+        chat canonical scope (the D1 resolver never emits one for them) and
+        simply skip that candidate. Duplicates are collapsed while preserving
+        order.
         """
 
         scopes = [run_id, canonical_sandbox_scope(run_id, run_id)]
         if thread_id:
             scopes.append(thread_id)
             scopes.append(canonical_sandbox_scope(thread_id, run_id))
+            try:
+                scopes.append(chat_canonical_sandbox_scope(thread_id, run_id))
+            except ValueError:
+                pass
         return tuple(dict.fromkeys(scopes))
 
     def _is_scope_bound(self, run_id: str, thread_id: str | None, user_id: str | None) -> bool:
