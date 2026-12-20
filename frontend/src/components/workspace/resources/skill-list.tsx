@@ -33,7 +33,7 @@ import {
 } from "@/core/skills";
 
 export function SkillList() {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const { skills, isLoading, refetch } = useSkills();
   const importRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -44,7 +44,7 @@ export function SkillList() {
         (skill) =>
           (!favoritesOnly || skill.is_favorited) &&
           (!query ||
-            `${skill.name} ${skill.description} ${skill.summary ?? ""}`
+            `${skill.name} ${skill.description}`
               .toLowerCase()
               .includes(query.toLowerCase())),
       ),
@@ -180,9 +180,7 @@ export function SkillList() {
                   )}
                 </div>
                 <CardDescription className="type-body mt-2 line-clamp-2 min-h-[3rem]">
-                  {locale === "zh-CN"
-                    ? (skill.summary ?? skill.description)
-                    : skill.description}
+                  {skill.description}
                 </CardDescription>
               </CardHeader>
               <CardFooter className="mt-auto flex items-center justify-between gap-2 pt-3">

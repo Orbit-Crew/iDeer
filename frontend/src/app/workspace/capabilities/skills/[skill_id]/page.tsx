@@ -15,7 +15,6 @@ import {
 import { SkillApplyDialog } from "@/components/workspace/settings/skill-apply-dialog";
 import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb";
 import { useI18n } from "@/core/i18n/hooks";
-import { getResourceSummary } from "@/core/resources/summaries";
 import { exportSkill, useSkill } from "@/core/skills";
 import {
   changeResourceVisibility,
@@ -56,11 +55,7 @@ export default function SkillDetailPage() {
       title={skill.name}
       description={
         locale === "zh-CN"
-          ? (skill.summary ??
-            getResourceSummary(
-              skill.slug,
-              skill.description_zh ?? t.settings.skills.noDescription,
-            ))
+          ? (skill.description_zh ?? t.settings.skills.noDescription)
           : skill.description
       }
       actions={

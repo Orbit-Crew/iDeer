@@ -13,7 +13,6 @@ vi.mock("@/core/agents/hooks", () => ({
         slug: "fault-zeroing",
         name: "故障归零专家",
         description: "Full description",
-        summary: "Short summary",
       },
       {
         slug: "summarize",
@@ -143,7 +142,7 @@ describe("AgentPillBar descriptions", () => {
   const contents = () =>
     screen.getAllByTestId("tooltip-content").map((node) => node.textContent);
 
-  it("prefers the agent summary for the tooltip", () => {
+  it("uses the agent description for the tooltip", () => {
     render(
       <AgentPillBar
         pills={describedPills}
@@ -152,10 +151,10 @@ describe("AgentPillBar descriptions", () => {
       />,
     );
 
-    expect(contents()).toContain("Short summary");
+    expect(contents()).toContain("Full description");
   });
 
-  it("falls back to the description when no summary exists", () => {
+  it("uses the second agent description for another tooltip", () => {
     render(
       <AgentPillBar
         pills={describedPills}

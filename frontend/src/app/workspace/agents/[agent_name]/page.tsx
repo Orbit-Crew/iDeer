@@ -150,7 +150,7 @@ export default function AgentDetailPage() {
         backHref="/workspace/agents"
         icon={<BotIcon className="h-5 w-5" />}
         title={agent.name}
-        description={agent.summary ?? agent.description}
+        description={agent.description}
         actions={
           <>
             <Button asChild>

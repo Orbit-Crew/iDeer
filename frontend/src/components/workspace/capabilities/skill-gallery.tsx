@@ -31,6 +31,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { importSkill, SkillRequestError } from "@/core/skills/api";
 import { useEnableSkill, useSkills } from "@/core/skills/hooks";
@@ -38,7 +39,6 @@ import type { Skill } from "@/core/skills/type";
 import { env } from "@/env";
 
 import { CapabilityCard, CapabilityIcon } from "./capability-card";
-import { presentSkill } from "./skill-presentation";
 
 const SkillExportDialog = dynamic(() => import("./skill-export-dialog"), {
   ssr: false,

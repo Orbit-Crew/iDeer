@@ -340,7 +340,7 @@ export default function AgentChatPage() {
                         </h1>
                       </div>
                       <p className="text-muted-foreground mt-2">
-                        {agent.summary ?? agent.description}
+                        {agent.description}
                       </p>
                       {agent.skills && agent.skills.length > 0 && (
                         <p className="type-body text-muted-foreground mt-3">

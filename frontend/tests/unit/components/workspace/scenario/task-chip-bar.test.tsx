@@ -15,7 +15,6 @@ vi.mock("@/core/skills/hooks", () => ({
         slug: "summarize",
         name: "智能摘要",
         description: "Description text",
-        summary: "Summary text",
       },
       {
         slug: "translate",
@@ -221,7 +220,7 @@ describe("TaskChipBar descriptions", () => {
   const contents = () =>
     screen.getAllByTestId("tooltip-content").map((node) => node.textContent);
 
-  it("zh-CN prefers the skill summary", () => {
+  it("zh-CN uses the presented skill description", () => {
     mockLocaleState.locale = "zh-CN";
     render(
       <TaskChipBar
@@ -231,10 +230,10 @@ describe("TaskChipBar descriptions", () => {
       />,
     );
 
-    expect(contents()).toContain("Summary text");
+    expect(contents()).toContain("Description text");
   });
 
-  it("zh-CN falls back to the description when no summary exists", () => {
+  it("zh-CN falls back to the description for another skill", () => {
     mockLocaleState.locale = "zh-CN";
     render(
       <TaskChipBar
@@ -259,7 +258,6 @@ describe("TaskChipBar descriptions", () => {
 
     const titles = contents();
     expect(titles).toContain("Description text");
-    expect(titles).not.toContain("Summary text");
     mockLocaleState.locale = "zh-CN";
   });
 

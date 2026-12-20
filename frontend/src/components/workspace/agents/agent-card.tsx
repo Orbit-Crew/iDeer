@@ -160,7 +160,7 @@ export function AgentCard({ agent }: AgentCardProps) {
           </div>
           {agent.description && (
             <CardDescription className="type-body mt-2 line-clamp-2">
-              {agent.summary ?? agent.description}
+              {agent.description}
             </CardDescription>
           )}
         </CardHeader>

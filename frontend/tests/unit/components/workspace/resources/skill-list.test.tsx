@@ -9,7 +9,6 @@ const mockSkills = [
     slug: "skill-1",
     name: "skill-1",
     description: "Skill 1 description",
-    summary: "Skill 1 task summary",
   },
   {
     resource_id: "skill-2-id",
@@ -92,9 +91,9 @@ describe("SkillList", () => {
     expect(screen.getByText("skill-2")).toBeInTheDocument();
   });
 
-  test("displays task-oriented summaries", () => {
+  test("displays skill descriptions", () => {
     render(<SkillList />);
-    expect(screen.getByText("Skill 1 task summary")).toBeInTheDocument();
+    expect(screen.getByText("Skill 1 description")).toBeInTheDocument();
     expect(screen.getByText("Skill 2 description")).toBeInTheDocument();
   });
 
@@ -145,7 +144,7 @@ describe("SkillList", () => {
 
   test("clamps card descriptions to two lines while retaining full detail link", () => {
     render(<SkillList />);
-    expect(screen.getByText("Skill 1 task summary")).toHaveClass(
+    expect(screen.getByText("Skill 1 description")).toHaveClass(
       "line-clamp-2",
       "min-h-[3rem]",
     );

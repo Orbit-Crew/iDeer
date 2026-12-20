@@ -59,10 +59,9 @@ describe("skills api", () => {
       expect(result[0]!.name).toBe("test-skill");
       expect(result[0]!.enabled).toBe(true);
       expect(result[0]!.category).toBe("custom");
-      expect(result[0]!.summary).toBe("test-skill");
     });
 
-    test("uses the bundled task summary without changing the source description", async () => {
+    test("keeps the source description without generating a summary", async () => {
       const { fetch: fetcher } = await import("@/core/api/fetcher");
       vi.mocked(fetcher).mockResolvedValueOnce(
         new Response(
@@ -90,7 +89,8 @@ describe("skills api", () => {
       const [skill] = await loadSkills();
 
       expect(skill?.description).toBe("Trigger description");
-      expect(skill?.summary).toContain("Excel");
+      expect(skill?.category).toBe("public");
+      expect(skill).not.toHaveProperty("summary");
     });
 
     test("maps canonical Skills and keeps UUID identity separate from display name", async () => {

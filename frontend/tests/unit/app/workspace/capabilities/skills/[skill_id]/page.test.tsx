@@ -58,7 +58,6 @@ vi.mock("@/core/skills", () => ({
       name: "Demo",
       description: "Demo skill",
       description_zh: "完整的技能简介",
-      summary: "面向用户的短简介",
       category: skillCategory.value,
       license: "MIT",
       enabled: true,
@@ -117,8 +116,7 @@ describe("SkillDetailPage export", () => {
     render(<SkillDetailPage />);
     expect(screen.getByText("Information")).toBeInTheDocument();
     expect(screen.getByText("Description")).toBeInTheDocument();
-    expect(screen.getByText("完整的技能简介")).toBeInTheDocument();
-    expect(screen.getByText("面向用户的短简介")).toBeInTheDocument();
+    expect(screen.getAllByText("完整的技能简介").length).toBeGreaterThan(0);
     expect(screen.getByText("Input materials")).toBeInTheDocument();
     expect(screen.getByText("Output results")).toBeInTheDocument();
     expect(screen.queryByText("License")).not.toBeInTheDocument();
