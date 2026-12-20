@@ -299,6 +299,13 @@ async def prepare_canonical_agent_run(
             definition = await loader.load_agent(run_id, resource_id)
             skill_definitions = await loader.load_agent_skill_definitions(run_id, resource_id, definition=definition)
             skills = [value.skill for value in skill_definitions]
+            # Map the closure-selected preferred Skill to the frozen Skill's
+            # actual display name (frontmatter name, also the run-view alias)
+            # so the prompt hint names a skill present in the frozen prompt.
+            requested_skill_name = next(
+                (value.skill.name for value in skill_definitions if selected_skill_id is not None and value.resource_id == selected_skill_id),
+                None,
+            )
             knowledge_resources = {item.resource.id: item.resource for item in closure if item.resource.type == "knowledge_base"}
             # LIVE/PINNED bindings come from the revision resolved into the
             # closure (frozen at enqueue), never from the mutable draft
@@ -607,6 +614,7 @@ async def prepare_canonical_agent_run(
             local_authorization=local_authorization,
             local_tool_executor=local_tool_executor,
             local_tool_descriptors=local_tool_descriptors if isinstance(local_tool_descriptors, dict) else None,
+            requested_skill_name=requested_skill_name,
         )
         preparation_succeeded = True
         return factory

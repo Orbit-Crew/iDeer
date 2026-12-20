@@ -521,6 +521,7 @@ def build_middlewares(
     authorization_provider=None,
     extensions=None,
     subagent_execution_capacity: int | None = None,
+    skills_override: list[Any] | None = None,
 ):
     """Build the lead-agent middleware chain based on runtime configuration.
 
@@ -552,6 +553,9 @@ def build_middlewares(
             keep advertised and enforced task concurrency aligned after reloads.
         extensions: Loaded extensions whose middleware contributions are merged
             into the final stack. Defaults to the process-wide set.
+        skills_override: Explicit canonical/frozen skill snapshot. When set,
+            skill discovery/activation/policy resolve against these skills
+            instead of the legacy ``SkillStorage`` catalog.
 
     Returns:
         List of middleware instances.
@@ -598,6 +602,7 @@ def build_middlewares(
             app_config=resolved_app_config,
             user_id=user_id,
             slash_source_owner_token=slash_source_owner_token,
+            skills_override=skills_override,
         )
     )
 
@@ -619,6 +624,7 @@ def build_middlewares(
             app_config=resolved_app_config,
             user_id=user_id,
             slash_source_owner_token=slash_source_owner_token,
+            skills_override=skills_override,
         )
     )
 
@@ -1102,7 +1108,8 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             existing = list(existing)
         config["callbacks"] = [*existing, *tracing_callbacks]
 
-    enabled_skills = list(frozen.skills) if frozen is not None and frozen.skills is not None else _load_enabled_available_skills(available_skills, app_config=resolved_app_config, user_id=resolved_user_id)
+    frozen_skills = list(frozen.skills) if frozen is not None and frozen.skills is not None else None
+    enabled_skills = frozen_skills if frozen_skills is not None else _load_enabled_available_skills(available_skills, app_config=resolved_app_config, user_id=resolved_user_id)
 
     # Build skill search setup (deferred skill discovery).
     # Controlled by skills.deferred_discovery — independent from tool_search.enabled.
@@ -1295,6 +1302,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         user_id=resolved_user_id,
         authorization_provider=_authz_provider,
         subagent_execution_capacity=subagent_execution_capacity,
+        skills_override=frozen_skills,
     )
     system_prompt = apply_prompt_template(
         subagent_enabled=subagent_enabled,
@@ -1315,6 +1323,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         soul_override=render_agent_soul_block(frozen.soul) if frozen is not None and frozen.soul else None,
         requested_skill_name=frozen.requested_skill_name if frozen is not None else None,
         memory_enabled=memory_enabled,
+        skills_override=frozen_skills,
     )
     graph = create_agent(
         model=create_chat_model(name=model_name, thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort, app_config=resolved_app_config, attach_tracing=False, model_overrides=agent_model_overrides),

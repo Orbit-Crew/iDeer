@@ -18,6 +18,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage
 
+from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.runtime.events.catalog import (
     MIDDLEWARE_SKILL_ACTIVATION_TAG,
     MIDDLEWARE_SKILL_SECRETS_TAG,
@@ -30,7 +31,11 @@ from deerflow.runtime.secret_context import (
     read_slash_skill_source_path,
     write_slash_skill_source_path,
 )
-from deerflow.skills.slash import parse_slash_skill_reference, resolve_slash_skill
+from deerflow.skills.slash import (
+    build_snapshot_skill_registry,
+    parse_slash_skill_reference,
+    resolve_slash_skill,
+)
 from deerflow.skills.storage import get_or_new_skill_storage, get_or_new_user_skill_storage
 from deerflow.skills.storage.skill_storage import SkillStorage
 from deerflow.skills.types import SKILL_MD_FILE, SecretRequirement, Skill, SkillCategory
@@ -99,6 +104,7 @@ class SkillActivationMiddleware(AgentMiddleware):
         app_config: AppConfig | None = None,
         user_id: str | None = None,
         slash_source_owner_token: str,
+        skills_override: list[Skill] | None = None,
     ) -> None:
         super().__init__()
         if not isinstance(slash_source_owner_token, str) or not slash_source_owner_token:
@@ -107,13 +113,24 @@ class SkillActivationMiddleware(AgentMiddleware):
         self._app_config = app_config
         self._user_id = user_id
         self._slash_source_owner_token = slash_source_owner_token
+        # Canonical/frozen runs supply the run's frozen skill closure directly;
+        # slash activation then never falls back to legacy SkillStorage.
+        self._skills_override = list(skills_override) if skills_override is not None else None
 
     def release_policy_parameters(self) -> dict[str, object]:
-        return {
+        parameters: dict[str, object] = {
             # None means "any enabled, runtime-allowed skill may be activated";
             # a concrete list narrows that to a fixed set.
             "available_skills": sorted(self._available_skills) if self._available_skills is not None else None,
         }
+        if self._skills_override is not None:
+            container_base_path = self._container_base_path()
+            parameters["skills_override"] = sorted([skill.name, skill.get_container_file_path(container_base_path)] for skill in self._skills_override)
+        return parameters
+
+    def _container_base_path(self) -> str:
+        skills_config = getattr(self._app_config, "skills", None)
+        return getattr(skills_config, "container_path", None) or DEFAULT_SKILLS_CONTAINER_PATH
 
     def _storage(self) -> SkillStorage:
         if self._user_id is not None:
@@ -149,12 +166,18 @@ class SkillActivationMiddleware(AgentMiddleware):
         if reference is None:
             return None
 
-        storage = self._storage()
-        skills = storage.load_skills(enabled_only=False)
+        if self._skills_override is not None:
+            skills = list(self._skills_override)
+            container_base_path = self._container_base_path()
+            storage = None
+        else:
+            storage = self._storage()
+            skills = storage.load_skills(enabled_only=False)
+            container_base_path = storage.get_container_root()
         skill = next((candidate for candidate in skills if candidate.name == reference.name), None)
         if skill is None:
             return _ActivationResolution(failure_message=f"Skill `/{reference.name}` is not installed.")
-        if not skill.enabled:
+        if not getattr(skill, "enabled", True):
             return _ActivationResolution(failure_message=f"Skill `/{reference.name}` is installed but disabled. Enable it before using slash activation.")
         if self._available_skills is not None and reference.name not in self._available_skills:
             return _ActivationResolution(failure_message=f"Skill `/{reference.name}` is not available for this agent.")
@@ -163,13 +186,17 @@ class SkillActivationMiddleware(AgentMiddleware):
             text,
             skills,
             available_skills=self._available_skills,
-            container_base_path=storage.get_container_root(),
+            container_base_path=container_base_path,
         )
         if resolved is None:
             return _ActivationResolution(failure_message=f"Skill `/{reference.name}` could not be resolved.")
 
         try:
-            skill_content = self._read_skill_content(resolved.skill.skill_file, storage.get_skills_root_path(), storage=storage)
+            if storage is not None:
+                skill_content = self._read_skill_content(Path(resolved.skill.skill_file), storage.get_skills_root_path(), storage=storage)
+            else:
+                skill_dir = Path(resolved.skill.skill_dir) if getattr(resolved.skill, "skill_dir", None) is not None else Path(resolved.skill.skill_file).parent
+                skill_content = self._read_skill_content(Path(resolved.skill.skill_file), skill_dir)
         except (OSError, ValueError):
             logger.exception("Failed to read slash-activated skill %s", resolved.skill.name)
             return _ActivationResolution(failure_message=f"Skill `/{reference.name}` could not be loaded safely. Please check the skill installation.")
@@ -475,6 +502,11 @@ Follow this skill before choosing a general workflow. Load supporting resources 
         a transient registry read failure mid-run drops the injection for that
         call rather than trusting stale caller-supplied data.
         """
+        if self._skills_override is not None:
+            return build_snapshot_skill_registry(
+                list(self._skills_override),
+                container_base_path=self._container_base_path(),
+            )
         try:
             storage = self._storage()
             skills = storage.load_skills(enabled_only=False)
