@@ -10,6 +10,7 @@ instead of mutable on-disk agent state, and withholds agent self-mutation.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from threading import Lock
 from typing import Any
 
@@ -22,8 +23,39 @@ from agentplatform_extension.local_runtime import (
 )
 
 from deerflow.agents.lead_agent.agent import FrozenAgentInputs, assemble_lead_agent
+from deerflow.skills.types import Skill as DeerflowSkill
+from deerflow.skills.types import SkillCategory
 
 _KNOWLEDGE_TOOL_ASSEMBLY_LOCK = Lock()
+
+
+def _frozen_skill_for_assembly(skill: Any) -> Any:
+    """Adapt a canonical Skill into the harness Skill contract.
+
+    Canonical resource loaders emit the governance-aware ``app`` Skill model,
+    while the harness prompt/middleware/slash code reads ``deerflow`` Skills.
+    Canonical run views materialize every frozen skill under ``custom/<name>``
+    (plus a root ``<name>`` alias), so the adapted skill advertises the D1
+    mount's ``/mnt/skills/custom/<name>/SKILL.md`` path. Objects that already
+    satisfy the harness contract (or test doubles) pass through unchanged.
+    """
+
+    if isinstance(skill, DeerflowSkill):
+        return skill
+    if not all(hasattr(skill, attr) for attr in ("name", "description", "skill_dir", "skill_file")):
+        return skill
+    allowed_tools = getattr(skill, "allowed_tools", None)
+    return DeerflowSkill(
+        name=str(skill.name),
+        description=str(skill.description),
+        license=getattr(skill, "license", None),
+        skill_dir=Path(skill.skill_dir),
+        skill_file=Path(skill.skill_file),
+        relative_path=Path(str(skill.name)),
+        category=SkillCategory.CUSTOM,
+        allowed_tools=tuple(allowed_tools) if allowed_tools is not None else None,
+        enabled=bool(getattr(skill, "enabled", True)),
+    )
 
 
 def build_canonical_agent_factory(
@@ -36,19 +68,23 @@ def build_canonical_agent_factory(
     local_authorization: LocalAuthorization | None = None,
     local_tool_executor: LocalToolExecutor | None = None,
     local_tool_descriptors: Mapping[str, Mapping[str, Any]] | None = None,
+    requested_skill_name: str | None = None,
 ):
     """Return a factory bound to one immutable canonical resource snapshot.
 
     ``local_knowledge_search`` dispatches device-local dataset retrieval
     (#113) to the run's owning device; provider-backed datasets are unchanged.
+    ``requested_skill_name`` is the frozen closure's display name for the
+    Run's preferred Skill, used only as a prompt hint.
     """
 
     frozen = FrozenAgentInputs(
         agent_name=definition.resource_id,
         config=definition.config,
         soul=definition.soul,
-        skills=list(skills),
+        skills=[_frozen_skill_for_assembly(skill) for skill in skills],
         runner_tool_groups=runner_tool_groups,
+        requested_skill_name=requested_skill_name,
         resource={
             "resource_id": definition.resource_id,
             "version": definition.version,

@@ -2235,3 +2235,58 @@ class TestFromConfig:
         result = mw._apply(_make_state(tool_calls=[_bash_call(f"cmd_{hard}")]), runtime)
         assert result is not None
         assert mw.consume_stop_reason("test-run") == "loop_capped"
+
+
+class TestDefaultFrequencyThresholdsForSkillWorkflows:
+    """D2 investigation: the shipped tool-frequency defaults vs a normal skill flow."""
+
+    @staticmethod
+    def _config():
+        from deerflow.config.loop_detection_config import LoopDetectionConfig
+
+        return LoopDetectionConfig()
+
+    def test_data_report_skill_flow_stays_below_default_frequency_warn(self):
+        """A normal data-report skill run uses many distinct bash steps but
+        must stay below the default warn threshold of 30 same-tool calls."""
+        mw = LoopDetectionMiddleware.from_config(self._config())
+        runtime = _make_runtime()
+        steps = [
+            {"name": "read_file", "args": {"path": "/mnt/skills/custom/data-report/SKILL.md"}},
+            {"name": "bash", "args": {"command": 'python "${SKILL_DIR}/scripts/xlsx_reader.py" sales.xlsx --inspect'}},
+            {"name": "read_file", "args": {"path": "/mnt/skills/custom/data-report/references/chart-reference.md"}},
+            {"name": "bash", "args": {"command": 'python "${SKILL_DIR}/scripts/xlsx_reader.py" sales.xlsx --validate-columns 日期 品类 区域 销售额'}},
+            {"name": "bash", "args": {"command": 'python "${SKILL_DIR}/scripts/xlsx_analyze.py" sales.xlsx'}},
+            {"name": "write_file", "args": {"path": "/mnt/user-data/workspace/analyze.py", "content": "v1"}},
+            {"name": "bash", "args": {"command": "python /mnt/user-data/workspace/analyze.py"}},
+            {"name": "bash", "args": {"command": "python /mnt/user-data/workspace/spot_check.py"}},
+            {"name": "write_file", "args": {"path": "/mnt/user-data/workspace/report.html", "content": "template"}},
+            {"name": "bash", "args": {"command": 'python "${SKILL_DIR}/scripts/html_report.py" --embed-echarts /mnt/user-data/workspace/report.html'}},
+            {"name": "bash", "args": {"command": 'python "${SKILL_DIR}/scripts/html_report.py" --validate-html /mnt/user-data/workspace/report.html'}},
+            {"name": "str_replace", "args": {"path": "/mnt/user-data/workspace/report.html", "old_str": "a", "new_str": "b"}},
+            {"name": "bash", "args": {"command": 'python "${SKILL_DIR}/scripts/html_report.py" --validate-html /mnt/user-data/workspace/report.html'}},
+            {"name": "bash", "args": {"command": "cp /mnt/user-data/workspace/report.html /mnt/user-data/outputs/report.html"}},
+        ]
+
+        for index, step in enumerate(steps):
+            call = {"id": f"call_{index}", **step}
+            result = mw._apply(_make_state(tool_calls=[call]), runtime)
+            assert result is None, f"skill step {index} unexpectedly triggered loop detection"
+            assert not mw._pending_warnings.get(_pending_key())
+
+        assert mw.consume_stop_reason("test-run") is None
+
+    def test_default_frequency_warn_boundary_is_thirty_distinct_calls(self):
+        """Document the default boundary: 30 same-tool calls with distinct args
+        queue a warning (not a hard stop); the guard still hard-stops at 50."""
+        mw = LoopDetectionMiddleware.from_config(self._config())
+        runtime = _make_runtime()
+
+        for i in range(29):
+            assert mw._apply(_make_state(tool_calls=[_bash_call(f"step_{i}")]), runtime) is None
+            assert not mw._pending_warnings.get(_pending_key())
+
+        assert mw._apply(_make_state(tool_calls=[_bash_call("step_29")]), runtime) is None
+        queued = mw._pending_warnings.get(_pending_key(), [])
+        assert queued and "bash" in queued[0] and "30" in queued[0]
+        assert mw.consume_stop_reason("test-run") is None
