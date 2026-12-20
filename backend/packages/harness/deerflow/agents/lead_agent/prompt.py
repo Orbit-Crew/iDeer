@@ -894,6 +894,7 @@ def get_skills_prompt_section(
     app_config: AppConfig | None = None,
     user_id: str | None = None,
     skill_names: frozenset[str] | None = None,
+    skills_override: list[Skill] | None = None,
 ) -> str:
     """Generate the skills prompt section.
 
@@ -901,6 +902,13 @@ def get_skills_prompt_section(
     only) so the LLM can discover skills via ``describe_skill``.  When omitted,
     falls back to the legacy full-metadata ``<available_skills>`` rendering for
     backward compatibility.
+
+    *skills_override* is the explicit skill snapshot for canonical/frozen runs
+    (the same closure mounted at ``/mnt/skills``).  It replaces the legacy
+    storage lookup entirely, including disabled-skill discovery, so a frozen
+    Run renders only its own closure even when the deployment's flat skill
+    layout is invisible to ``SkillStorage`` or the host catalog holds unrelated
+    skills.
     """
     if app_config is None:
         try:
@@ -935,14 +943,19 @@ def get_skills_prompt_section(
         )
 
     # ── Legacy full-metadata path — load ALL skills for disabled-skill section
-    if user_id:
-        storage = get_or_new_user_skill_storage(user_id, app_config=app_config)
+    if skills_override is not None:
+        # Canonical/frozen snapshot: never consult SkillStorage. Frozen skills
+        # are enabled by construction and only the closure is visible.
+        skills = [skill for skill in skills_override if getattr(skill, "enabled", True)]
+        disabled_skills: list[Skill] = []
     else:
-        storage = get_or_new_skill_storage(app_config=app_config)
-    all_skills = storage.load_skills(enabled_only=False)
-    disabled_skills = [s for s in all_skills if not s.enabled]
-
-    skills = get_enabled_skills_for_config(app_config, user_id=user_id)
+        if user_id:
+            storage = get_or_new_user_skill_storage(user_id, app_config=app_config)
+        else:
+            storage = get_or_new_skill_storage(app_config=app_config)
+        all_skills = storage.load_skills(enabled_only=False)
+        disabled_skills = [s for s in all_skills if not s.enabled]
+        skills = get_enabled_skills_for_config(app_config, user_id=user_id)
 
     if not skills and not disabled_skills and not skill_evolution_enabled:
         return ""
@@ -1100,6 +1113,7 @@ def apply_prompt_template(
     soul_override: str | None = None,
     requested_skill_name: str | None = None,
     memory_enabled: bool = True,
+    skills_override: list[Skill] | None = None,
 ) -> str:
     # Include subagent section only if enabled (from runtime parameter)
     n = (
@@ -1164,16 +1178,22 @@ def apply_prompt_template(
         app_config=app_config,
         user_id=user_id,
         skill_names=skill_names,
+        skills_override=skills_override,
     )
     # Frozen (canonical resource) runs may pin a preferred skill for this Run.
     # It is a selection hint only: it never widens the frozen closure.
     if requested_skill_name:
+        escaped_requested_skill = html.escape(requested_skill_name, quote=False)
+        if skill_names is not None:
+            requested_load_hint = "Call `describe_skill` with this skill's name to fetch its description and location, then load its SKILL.md with `read_file` when you use it.\n"
+        else:
+            requested_load_hint = "Use `read_file` on the skill's main file located at the path provided in the <available_skills> section when you use it.\n"
         skills_section = (
             skills_section
             + "\n<requested_skill>\n"
-            + f"The user selected **{requested_skill_name}** as the preferred skill for this task. "
+            + f"The user selected **{escaped_requested_skill}** as the preferred skill for this task. "
             + "When this task is relevant to that skill, prefer it and load its SKILL.md before using it.\n"
-            + "Use `read_file` on the skill's main file located at the path provided in the <available_skills> section when you use it.\n"
+            + requested_load_hint
             + "</requested_skill>"
         )
 

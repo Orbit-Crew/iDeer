@@ -44,7 +44,7 @@ from deerflow.integrations.lark_cli import INTEGRATION_ID as LARK_CLI_INTEGRATIO
 from deerflow.integrations.lark_cli import LARK_CLI_SANDBOX_CONFIG_DIR, LARK_CLI_SANDBOX_DATA_DIR, LARK_CLI_SANDBOX_LOCKS_DIR, LARK_CLI_SANDBOX_RUNTIME_DIR, ensure_lark_cli_credential_tree, lark_skills_installed
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.acquire_serialization import AcquireSerializer
-from deerflow.sandbox.identity import derive_sandbox_scope_token
+from deerflow.sandbox.identity import derive_sandbox_scope_token, identity_references_run
 from deerflow.sandbox.sandbox import Sandbox
 from deerflow.sandbox.sandbox_provider import SandboxProvider
 from deerflow.skills.types import SkillCategory
@@ -254,6 +254,18 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if override is not None:
             return override
         return isinstance(self._backend, LocalContainerBackend)
+
+    @property
+    def supports_canonical_run_skill_view(self) -> bool:
+        """Whether this provider can mount a run-frozen skill view root.
+
+        The local Docker backend accepts the frozen ``/mnt/skills`` bind mount;
+        the remote provisioner currently filters that root from its extra
+        mounts, so it keeps the legacy thread projection until it supports the
+        same override.
+        """
+        backend = getattr(self, "_backend", None)
+        return backend is None or isinstance(backend, LocalContainerBackend)
 
     # ── Factory methods ──────────────────────────────────────────────────
 
@@ -858,7 +870,14 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
     @staticmethod
     def _thread_skill_projection_active(thread_id: str, user_id: str) -> bool:
-        return get_paths().thread_skills_view_dir(thread_id, user_id=user_id).exists()
+        if AioSandboxProvider._run_skill_view_scope(thread_id) is not None:
+            # A run-frozen canonical view owns /mnt/skills; the legacy thread
+            # projection must never compete with it.
+            return False
+        try:
+            return get_paths().thread_skills_view_dir(thread_id, user_id=user_id).exists()
+        except ValueError:
+            return False
 
     @staticmethod
     def _policy_scoped_sandbox_id(
@@ -918,9 +937,11 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """Collect all extra mounts for a sandbox (thread-specific + skills)."""
         mounts: list[tuple[str, str, bool]] = []
         skills_container_path = self._configured_skills_container_path()
+        run_scope = self._run_skill_view_scope(thread_id)
 
         if thread_id:
-            mounts.extend(self._get_thread_mounts(thread_id, user_id=user_id))
+            data_thread_id = run_scope[0] if run_scope is not None else thread_id
+            mounts.extend(self._get_thread_mounts(data_thread_id, user_id=user_id))
             logger.info(f"Adding thread mounts for thread {thread_id}: {mounts}")
 
         skills_mounts = self._get_skills_mounts(
@@ -933,7 +954,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             logger.info(f"Adding skills mounts: {skills_mounts}")
 
         effective_user_id = self._effective_acquire_user_id(user_id)
-        canonical_run_view_active = bool(thread_id and RUN_SKILL_VIEW_RESOLVER is not None and RUN_SKILL_VIEW_RESOLVER(thread_id) is not None)
+        canonical_run_view_active = run_scope is not None
         thread_projection_active = (
             bool(
                 thread_id
@@ -972,9 +993,43 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """Return the skills subtree owned by a policy-scoped local sandbox."""
         if not isinstance(self._backend, LocalContainerBackend) or not thread_id:
             return None
-        if not self._thread_skill_projection_active(thread_id, user_id):
+        if not self._thread_skill_projection_active(thread_id, user_id) and self._run_skill_view_scope(thread_id) is None:
             return None
         return self._configured_skills_container_path()
+
+    @staticmethod
+    def _run_skill_view_scope(sandbox_identity: str | None) -> tuple[str, Path] | None:
+        """Return the resolver's ``(data_thread_id, frozen_view)`` when active."""
+        if not sandbox_identity or RUN_SKILL_VIEW_RESOLVER is None:
+            return None
+        return RUN_SKILL_VIEW_RESOLVER(sandbox_identity)
+
+    @classmethod
+    def _data_thread_id_for(cls, sandbox_identity: str) -> str:
+        run_scope = cls._run_skill_view_scope(sandbox_identity)
+        return run_scope[0] if run_scope is not None else sandbox_identity
+
+    @staticmethod
+    def _require_run_skill_view(sandbox_identity: str) -> None:
+        run_scope = AioSandboxProvider._run_skill_view_scope(sandbox_identity)
+        if run_scope is None:
+            return
+        _data_thread_id, frozen_view = run_scope
+        if frozen_view.is_symlink() or not frozen_view.is_dir():
+            raise RuntimeError(f"Canonical Run Skill view is missing: {frozen_view}")
+
+    @staticmethod
+    def _host_mount_source(view: Path) -> str:
+        """Translate a gateway-local base-dir path to the Docker host path."""
+        paths = get_paths()
+        try:
+            relative = view.relative_to(paths.base_dir)
+        except ValueError:
+            return str(view)
+        host_base = paths.host_base_dir
+        if str(host_base) == str(paths.base_dir):
+            return str(view)
+        return join_host_path(str(host_base), *relative.parts)
 
     def _configured_skills_container_path(self) -> str:
         """Return the provider-startup skills root used by IDs and mounts."""
@@ -1055,15 +1110,14 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         paths.
         """
         mounts: list[tuple[str, str, bool]] = []
-        if RUN_SKILL_VIEW_RESOLVER is not None and thread_id:
-            run_scope = RUN_SKILL_VIEW_RESOLVER(thread_id)
-            if run_scope is not None:
-                _run_id, frozen_view = run_scope
-                if not frozen_view.is_dir():
-                    raise RuntimeError(f"Canonical Run Skill view is missing: {frozen_view}")
-                config = get_app_config()
-                container_path = _normalize_skills_container_path(skills_container_path or config.skills.container_path)
-                return [(str(frozen_view), container_path, True)]
+        run_scope = AioSandboxProvider._run_skill_view_scope(thread_id)
+        if run_scope is not None:
+            _data_thread_id, frozen_view = run_scope
+            if frozen_view.is_symlink() or not frozen_view.is_dir():
+                raise RuntimeError(f"Canonical Run Skill view is missing: {frozen_view}")
+            config = get_app_config()
+            container_path = _normalize_skills_container_path(skills_container_path or config.skills.container_path)
+            return [(AioSandboxProvider._host_mount_source(frozen_view), container_path, True)]
         try:
             config = get_app_config()
             container_path = _normalize_skills_container_path(skills_container_path or config.skills.container_path)
@@ -2062,6 +2116,134 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return await self._acquire_internal_async(thread_id, user_id=effective_user_id)
         return await self._acquire_internal_async(thread_id, user_id=effective_user_id)
 
+    def sandbox_matches_identity(self, sandbox_id: str, thread_id: str, *, user_id: str | None = None) -> bool:
+        """Whether *sandbox_id* is the deterministic sandbox for *thread_id*."""
+        try:
+            expected_id = self._sandbox_id_for_thread(thread_id, self._effective_acquire_user_id(user_id))
+        except Exception:
+            return False
+        return sandbox_id == expected_id
+
+    def is_thread_bound(self, identity: str, *, user_id: str | None = None) -> bool:
+        """Return whether *identity* still has an active, warm, cached or teardown sandbox.
+
+        Read-only query for run-skill-view reclamation: it inspects only the
+        process-local provider maps under ``_lock`` and never initializes a
+        provider, starts backend work, or performs blocking ownership-store
+        I/O (an in-memory ownership store is peeked; a cross-process store is
+        not called here). The identity match is checked across all users: a
+        caller's user hint may differ from the sandbox owner (e.g. thread
+        deletion) and must not hide a live binding. An invalid identity is
+        treated as bound (fail closed); exceptions propagate to the caller's
+        fail-closed guard.
+        """
+        if not isinstance(identity, str) or not identity:
+            return True
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return self._is_thread_bound_locked(identity, user_id=user_id)
+        with lock:
+            return self._is_thread_bound_locked(identity, user_id=user_id)
+
+    def _is_thread_bound_locked(self, identity: str, *, user_id: str | None = None) -> bool:
+        """Core of :meth:`is_thread_bound`; caller holds ``self._lock`` when present."""
+        thread_sandboxes = getattr(self, "_thread_sandboxes", None)
+        active_identities = getattr(self, "_active_sandbox_identity", None) or {}
+        warm_identities = getattr(self, "_warm_pool_identity", None) or {}
+        sandboxes = getattr(self, "_sandboxes", None) or {}
+        sandbox_infos = getattr(self, "_sandbox_infos", None) or {}
+        warm_pool = getattr(self, "_warm_pool", None) or {}
+        local_teardown = getattr(self, "_local_teardown", None) or set()
+        acquire_inflight = getattr(self, "_acquire_inflight", None) or {}
+
+        def key_matches(key: object) -> bool:
+            return isinstance(key, tuple) and len(key) == 2 and key[1] == identity
+
+        for key in thread_sandboxes or {}:
+            if key_matches(key):
+                return True
+        for identity_map in (active_identities, warm_identities):
+            for key in identity_map.values():
+                if key_matches(key):
+                    return True
+        candidate_users: set[str] = set()
+        if isinstance(user_id, str) and user_id:
+            candidate_users.add(user_id)
+        for key in thread_sandboxes or {}:
+            if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], str):
+                candidate_users.add(key[0])
+        for identity_map in (active_identities, warm_identities):
+            for key in identity_map.values():
+                if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], str):
+                    candidate_users.add(key[0])
+        if not candidate_users:
+            try:
+                candidate_users.add(self._effective_acquire_user_id(None))
+            except Exception:
+                pass
+        candidate_ids: set[str] = set()
+        for candidate_user in candidate_users:
+            candidate_ids.update(self._candidate_sandbox_ids(identity, candidate_user))
+        tracked_ids = set(sandboxes) | set(sandbox_infos) | set(warm_pool) | set(local_teardown) | set(acquire_inflight)
+        if identity in tracked_ids or candidate_ids & tracked_ids:
+            return True
+        ownership = getattr(self, "_ownership", None)
+        if ownership is not None and not getattr(ownership, "supports_cross_process", True):
+            owner = getattr(ownership, "owner", None)
+            if callable(owner):
+                for candidate_id in candidate_ids:
+                    if owner(candidate_id) is not None:
+                        return True
+        return False
+
+    def is_run_bound(self, run_key: str, *, user_id: str | None = None) -> bool:
+        """Return whether any binding of *run_key* still has an active/warm/cached/teardown sandbox.
+
+        Read-only run-dimension companion to :meth:`is_thread_bound` used for
+        orphan run-skill-view reclamation, where no DB row or thread id remains.
+        It scans in-process identities for the bare canonical run id, Workflow
+        canonical scopes (``canonical_run_<runhex>_*``) and Chat canonical scopes
+        (``chat_run_<runhex>:*``), plus the deterministic-sandbox-id queries for
+        the raw run key. Invalid keys are treated as bound (fail closed);
+        exceptions propagate to the caller's fail-closed guard.
+        """
+        if not isinstance(run_key, str) or not run_key:
+            return True
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return self._is_run_bound_locked(run_key, user_id=user_id)
+        with lock:
+            return self._is_run_bound_locked(run_key, user_id=user_id)
+
+    def _is_run_bound_locked(self, run_key: str, *, user_id: str | None = None) -> bool:
+        """Core of :meth:`is_run_bound`; caller holds ``self._lock`` when present."""
+        thread_sandboxes = getattr(self, "_thread_sandboxes", None) or {}
+        active_identities = getattr(self, "_active_sandbox_identity", None) or {}
+        warm_identities = getattr(self, "_warm_pool_identity", None) or {}
+        identities: set[str] = set()
+        for key in thread_sandboxes:
+            if isinstance(key, tuple) and len(key) == 2 and isinstance(key[1], str):
+                identities.add(key[1])
+        for identity_map in (active_identities, warm_identities):
+            for key in identity_map.values():
+                if isinstance(key, tuple) and len(key) == 2 and isinstance(key[1], str):
+                    identities.add(key[1])
+        candidates = {identity for identity in identities if identity_references_run(identity, run_key)}
+        candidates.add(run_key)
+        return any(self._is_thread_bound_locked(identity, user_id=user_id) for identity in candidates)
+
+    def _candidate_sandbox_ids(self, identity: str, user_id: str) -> set[str]:
+        """Return deterministic sandbox ids *identity* may have been acquired under."""
+        candidate_ids = {self._deterministic_sandbox_id(identity, user_id)}
+        try:
+            skills_container_path = self._configured_skills_container_path()
+        except Exception:
+            skills_container_path = None
+        if skills_container_path is not None:
+            candidate_ids.add(self._policy_scoped_sandbox_id(identity, user_id, skills_container_path))
+            candidate_ids.add(self._custom_root_sandbox_id(identity, user_id, skills_container_path))
+        return candidate_ids
+
     def _acquire_internal(self, thread_id: str | None, *, user_id: str) -> str:
         """Internal sandbox acquisition with two-layer consistency.
 
@@ -2070,7 +2252,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                  sandbox_id is deterministic from thread_id so no shared state file
                  is needed — any process can derive the same container name)
         """
-        self._ensure_skills_projection(user_id)
+        if self._run_skill_view_scope(thread_id) is None:
+            self._ensure_skills_projection(user_id)
+        else:
+            self._require_run_skill_view(thread_id)
         cached_id = self._reuse_in_process_sandbox(thread_id, user_id=user_id)
         if cached_id is not None:
             return cached_id
@@ -2098,7 +2283,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
     async def _acquire_internal_async(self, thread_id: str | None, *, user_id: str) -> str:
         """Async counterpart to ``_acquire_internal``."""
-        await asyncio.to_thread(self._ensure_skills_projection, user_id)
+        if self._run_skill_view_scope(thread_id) is None:
+            await asyncio.to_thread(self._ensure_skills_projection, user_id)
+        else:
+            await asyncio.to_thread(self._require_run_skill_view, thread_id)
         cached_id = await asyncio.to_thread(self._reuse_in_process_sandbox, thread_id, user_id=user_id)
         if cached_id is not None:
             return cached_id
@@ -2129,8 +2317,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """
         paths = get_paths()
         effective_user_id = self._effective_acquire_user_id(user_id)
-        paths.ensure_thread_dirs(thread_id, user_id=effective_user_id)
-        lock_path = paths.thread_dir(thread_id, user_id=effective_user_id) / f"{sandbox_id}.lock"
+        data_thread_id = self._data_thread_id_for(thread_id)
+        paths.ensure_thread_dirs(data_thread_id, user_id=effective_user_id)
+        lock_path = paths.thread_dir(data_thread_id, user_id=effective_user_id) / f"{sandbox_id}.lock"
 
         with open(lock_path, "a", encoding="utf-8") as lock_file:
             locked = False
@@ -2161,8 +2350,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """Async counterpart to ``_discover_or_create_with_lock``."""
         paths = get_paths()
         effective_user_id = self._effective_acquire_user_id(user_id)
-        await asyncio.to_thread(paths.ensure_thread_dirs, thread_id, user_id=effective_user_id)
-        lock_path = paths.thread_dir(thread_id, user_id=effective_user_id) / f"{sandbox_id}.lock"
+        data_thread_id = self._data_thread_id_for(thread_id)
+        await asyncio.to_thread(paths.ensure_thread_dirs, data_thread_id, user_id=effective_user_id)
+        lock_path = paths.thread_dir(data_thread_id, user_id=effective_user_id) / f"{sandbox_id}.lock"
 
         lock_file = await asyncio.to_thread(_open_lock_file, lock_path)
         locked = False
@@ -2269,6 +2459,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """
         effective_user_id = self._effective_acquire_user_id(user_id)
         extra_mounts = self._get_extra_mounts(thread_id, user_id=effective_user_id)
+        data_thread_id = self._data_thread_id_for(thread_id) if thread_id else thread_id
         provision_lark_cli_runtime = self._lark_integration_active(effective_user_id)
         provision_lark_cli_broker = self._lark_broker_active(effective_user_id)
         config_mount_exclusion_root = self._local_config_mount_exclusion_root(
@@ -2289,7 +2480,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if isinstance(self._backend, RemoteSandboxBackend):
             create_kwargs["skills_container_path"] = self._configured_skills_container_path()
         info = self._backend.create(
-            thread_id,
+            data_thread_id,
             sandbox_id,
             extra_mounts=extra_mounts or None,
             user_id=effective_user_id,
@@ -2314,6 +2505,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """Async counterpart to ``_create_sandbox``."""
         effective_user_id = self._effective_acquire_user_id(user_id)
         extra_mounts = await asyncio.to_thread(self._get_extra_mounts, thread_id, user_id=effective_user_id)
+        data_thread_id = await asyncio.to_thread(self._data_thread_id_for, thread_id) if thread_id else thread_id
         provision_lark_cli_runtime = await asyncio.to_thread(self._lark_integration_active, effective_user_id)
         provision_lark_cli_broker = await asyncio.to_thread(self._lark_broker_active, effective_user_id)
         config_mount_exclusion_root = await asyncio.to_thread(
@@ -2336,7 +2528,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             create_kwargs["skills_container_path"] = self._configured_skills_container_path()
         info = await asyncio.to_thread(
             self._backend.create,
-            thread_id,
+            data_thread_id,
             sandbox_id,
             extra_mounts=extra_mounts or None,
             user_id=effective_user_id,

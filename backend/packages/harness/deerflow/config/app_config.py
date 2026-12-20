@@ -161,6 +161,36 @@ class KnowledgeConfig(BaseModel):
     reconciliation_interval_seconds: int = Field(default=0, ge=0, description="Scheduled knowledge reconciliation interval in seconds; 0 disables it.")
 
 
+class RunSkillViewsConfig(BaseModel):
+    """Run-scoped frozen Skill view TTL garbage-collection settings.
+
+    Every value is read from ``get_app_config()`` on each background sweep
+    iteration (hot-reloadable; not registered as startup-only). No dedicated
+    environment variables exist; configure this block in ``config.yaml``.
+    """
+
+    gc_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=("Interval in seconds between background run-skill-view GC sweeps; 0 disables the periodic sweeper. A just-started process runs its first enabled pass after a short initial delay."),
+    )
+    grace_seconds: int = Field(
+        default=86400,
+        ge=0,
+        description=("Grace in seconds after a Chat (success/error/timeout) or Workflow (completed/cancelled/failed) run reaches a terminal status before the TTL sweep may reclaim its frozen Skill view."),
+    )
+    orphan_grace_seconds: int = Field(
+        default=86400,
+        ge=0,
+        description=("Grace in seconds for a run-skill-view directory that has no database run record (orphan views, including the pre-commit window); also bounds a run row that disappears before cleanup."),
+    )
+    staging_grace_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=("Grace in seconds before an abandoned staging directory (``.<run-key>-*``) or a leftover ``.trash-*`` directory may be removed by the TTL sweep."),
+    )
+
+
 def _legacy_config_candidates() -> tuple[Path, ...]:
     """Return source-tree config.yaml locations for monorepo compatibility."""
     backend_dir = Path(__file__).resolve().parents[4]
@@ -210,6 +240,10 @@ class AppConfig(BaseModel):
         ),
     )
     knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig, description="Knowledge revision publishing and reconciliation configuration.")
+    run_skill_views: RunSkillViewsConfig = Field(
+        default_factory=RunSkillViewsConfig,
+        description="Run-scoped frozen Skill view TTL garbage collection configuration (hot-reloadable sweep interval and graces).",
+    )
     token_usage: TokenUsageConfig = Field(default_factory=TokenUsageConfig, description="Token usage tracking configuration")
     token_budget: TokenBudgetConfig = Field(default_factory=TokenBudgetConfig, description="Token Budget tracking and limits configuration.")
     plugins: list[ExtensionSpec] = Field(

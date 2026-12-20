@@ -1641,7 +1641,7 @@ SANDBOX_DOCKERFILE = REPO_ROOT / "docker" / "sandbox" / "Dockerfile"
 DEFAULT_SANDBOX_BASE_IMAGE = "enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0"
 PINNED_RUNTIME_DEPS = (
     "pandas==2.3.3",
-    "numpy==2.4.4",
+    "numpy==2.2.6",
     "openpyxl==3.1.5",
     "python-dateutil==2.9.0.post0",
     "six==1.17.0",
@@ -1850,7 +1850,7 @@ EXPECTED_HOST_WHEEL_PINS = (
     "python-pptx==1.0.2",
     "pillow==12.3.0",
     "pandas==2.3.3",
-    "numpy==2.4.4",
+    "numpy==2.2.6",
     "python-dateutil==2.9.0.post0",
     "six==1.17.0",
     "pytz==2026.6",

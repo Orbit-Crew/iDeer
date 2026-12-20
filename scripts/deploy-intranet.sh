@@ -1289,10 +1289,10 @@ install_skill_wheels() {
     log "installing skill runtime dependencies from offline wheels..."
     if ! run_cmd python3 -m pip install --no-index --find-links "$wheels_dir" \
         duckdb==1.5.2 openpyxl==3.1.5 python-pptx==1.0.2 pillow==12.3.0 \
-        pandas==2.3.3 numpy==2.4.4 python-dateutil==2.9.0.post0 six==1.17.0 \
+        pandas==2.3.3 numpy==2.2.6 python-dateutil==2.9.0.post0 six==1.17.0 \
         pytz==2026.6 tzdata==2026.2; then
         warn "skill runtime wheel install failed; data-analysis/ppt-generation/data-report may be unavailable on the host local path"
-        warn "verify bundled wheels match this machine's architecture and python3 version (>=3.11 for numpy==2.4.4)"
+        warn "verify bundled wheels match this machine's architecture and python3 version (>=3.10 for numpy==2.2.6)"
     fi
 }
 

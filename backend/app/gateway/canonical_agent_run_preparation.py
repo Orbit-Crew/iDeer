@@ -8,6 +8,7 @@ the Run record becomes visible to the worker.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -15,6 +16,8 @@ from fastapi import HTTPException, Request
 
 from app.gateway.authz import _cached_rbac_identity
 from app.gateway.local_knowledge import build_local_knowledge_specs
+
+logger = logging.getLogger(__name__)
 
 
 def _scope_restriction(context: dict[str, Any], key: str) -> set[str] | None:
@@ -140,6 +143,25 @@ def build_frozen_knowledge_bindings(
     return bindings, ready_document_ids, retrieval_profiles, revision_metadata
 
 
+async def _compensate_failed_canonical_preparation(run_id: str) -> None:
+    """Best-effort compensation for a failed canonical Run preparation.
+
+    Discards this run's snapshot rows and prepared run-skill view through the
+    shared services hook, for this ``run_id`` only — other runs' views and
+    frozen source versions are never touched. The hook isolates its own
+    failures; the extra guard here keeps compensation from ever masking the
+    original preparation error (including during ``CancelledError`` unwind,
+    which is not caught and keeps propagating).
+    """
+
+    try:
+        from app.gateway.services import _discard_canonical_run_snapshot
+
+        await _discard_canonical_run_snapshot(run_id)
+    except Exception:
+        logger.warning("Failed to compensate canonical run preparation for run %s (non-fatal)", run_id, exc_info=True)
+
+
 async def prepare_canonical_agent_run(
     resource_id: str,
     request: Request,
@@ -192,6 +214,12 @@ async def prepare_canonical_agent_run(
     session_factory = get_session_factory()
     if session_factory is None:
         raise HTTPException(503, "Resource persistence is unavailable")
+    # Unified compensation: any failure inside the preparation (view creation,
+    # snapshot write, commit or any later step) discards this run's prepared
+    # state before the error is mapped, so a failed preparation never leaves a
+    # snapshot row or a run-skill view behind. The 401/503 checks above happen
+    # before anything is prepared and need no compensation.
+    preparation_succeeded = False
     try:
         async with session_factory() as session:
             # T2: reuse the identity _authenticate already resolved instead of
@@ -271,6 +299,13 @@ async def prepare_canonical_agent_run(
             definition = await loader.load_agent(run_id, resource_id)
             skill_definitions = await loader.load_agent_skill_definitions(run_id, resource_id, definition=definition)
             skills = [value.skill for value in skill_definitions]
+            # Map the closure-selected preferred Skill to the frozen Skill's
+            # actual display name (frontmatter name, also the run-view alias)
+            # so the prompt hint names a skill present in the frozen prompt.
+            requested_skill_name = next(
+                (value.skill.name for value in skill_definitions if selected_skill_id is not None and value.resource_id == selected_skill_id),
+                None,
+            )
             knowledge_resources = {item.resource.id: item.resource for item in closure if item.resource.type == "knowledge_base"}
             # LIVE/PINNED bindings come from the revision resolved into the
             # closure (frozen at enqueue), never from the mutable draft
@@ -565,7 +600,7 @@ async def prepare_canonical_agent_run(
                 return validate_local_search_result(record.result, spec)
 
             local_knowledge_search = search_local_knowledge
-        return build_canonical_agent_factory(
+        factory = build_canonical_agent_factory(
             definition,
             skills,
             runner_tool_groups=actor.tool_groups,
@@ -579,7 +614,10 @@ async def prepare_canonical_agent_run(
             local_authorization=local_authorization,
             local_tool_executor=local_tool_executor,
             local_tool_descriptors=local_tool_descriptors if isinstance(local_tool_descriptors, dict) else None,
+            requested_skill_name=requested_skill_name,
         )
+        preparation_succeeded = True
+        return factory
     except ResourceNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     except ResourcePermissionDenied as exc:
@@ -625,3 +663,6 @@ async def prepare_canonical_agent_run(
         ) from exc
     except (ResourceConflict, ResourceRuntimeError) as exc:
         raise HTTPException(409, str(exc)) from exc
+    finally:
+        if not preparation_succeeded:
+            await _compensate_failed_canonical_preparation(run_id)

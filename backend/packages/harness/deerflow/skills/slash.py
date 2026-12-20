@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import posixpath
 import re
 from dataclasses import dataclass
 
@@ -72,3 +73,23 @@ def resolve_slash_skill(
         remaining_text=reference.remaining_text,
         container_file_path=skill.get_container_file_path(container_base_path),
     )
+
+
+def build_snapshot_skill_registry(
+    skills: list[Skill],
+    *,
+    container_base_path: str = DEFAULT_SKILLS_CONTAINER_PATH,
+) -> dict[str, Skill]:
+    """Index an explicit skill snapshot by normalized container SKILL.md path.
+
+    Canonical run-skill views materialize each frozen skill under both its
+    category alias (``<container_base_path>/custom/<name>/SKILL.md``) and a
+    root alias (``<container_base_path>/<name>/SKILL.md``). Registering both
+    spellings lets slash activation and active-skill tool policy resolve
+    whichever alias a model reads while still matching strictly by path.
+    """
+    registry: dict[str, Skill] = {}
+    for skill in skills:
+        registry[posixpath.normpath(skill.get_container_file_path(container_base_path))] = skill
+        registry[posixpath.normpath(f"{container_base_path}/{skill.name}/SKILL.md")] = skill
+    return registry

@@ -924,19 +924,53 @@ async def _canonical_selection_metadata(
 
 
 async def _discard_canonical_run_snapshot(run_id: str) -> None:
-    """Compensate a prepared snapshot when Run creation is rejected."""
+    """Compensate a prepared snapshot when Run creation is rejected.
+
+    Deletes the run's snapshot rows (when a session factory is configured)
+    and discards the prepared run-skill view plus any of its staging
+    directories. File cleanup runs even without a session factory, and every
+    step is isolated: a compensation failure is logged, never raised, so it
+    cannot mask the original rejection error.
+    """
 
     from sqlalchemy import delete
 
     from app.agentplatform.resource_models import RunResourceSnapshot
     from deerflow.persistence.engine import get_session_factory
 
-    session_factory = get_session_factory()
-    if session_factory is None:
-        return
-    async with session_factory() as session:
-        await session.execute(delete(RunResourceSnapshot).where(RunResourceSnapshot.run_id == run_id))
-        await session.commit()
+    try:
+        session_factory = get_session_factory()
+    except Exception:
+        logger.warning("Failed to resolve session factory while discarding snapshot for run %s (non-fatal)", run_id, exc_info=True)
+        session_factory = None
+    if session_factory is not None:
+        try:
+            async with session_factory() as session:
+                await session.execute(delete(RunResourceSnapshot).where(RunResourceSnapshot.run_id == run_id))
+                await session.commit()
+        except Exception:
+            logger.warning("Failed to discard canonical run snapshot rows for run %s (non-fatal)", run_id, exc_info=True)
+    try:
+        await _discard_prepared_run_skill_view(run_id)
+    except Exception:
+        logger.warning("Failed to discard prepared run skill view for run %s (non-fatal)", run_id, exc_info=True)
+
+
+async def _discard_prepared_run_skill_view(run_id: str) -> None:
+    """Best-effort removal of one run's prepared view and staging directories.
+
+    Immediate compensation never consults the sandbox binding guard: the run
+    is being rejected (or failed preparation), so no sandbox may be serving
+    this view. Removal itself stays confined to the run-skill-views root via
+    :meth:`RunSkillViewLifecycle.discard_prepared` and runs on a worker
+    thread because it is synchronous filesystem work.
+    """
+
+    from app.agentplatform.resources.run_skill_views import RunSkillViewLifecycle
+    from deerflow.config.paths import get_paths
+
+    lifecycle = RunSkillViewLifecycle(base_dir=get_paths().base_dir)
+    await asyncio.to_thread(lifecycle.discard_prepared, run_id)
 
 
 def _clamp_recursion_limit(value: Any, max_limit: int, default_limit: int) -> int:

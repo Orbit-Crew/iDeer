@@ -20,6 +20,7 @@ from app.agentplatform.audit_model import AuditLog
 from app.agentplatform.rbac_models import UserModel
 from app.agentplatform.resource_models import Resource, RunResourceSnapshot
 from app.agentplatform.resources.publisher import ResourcePublisher
+from app.agentplatform.resources.run_skill_views import view_path, view_root
 from app.agentplatform.resources.runtime import CanonicalResourceLoader, ResourceRuntimeError
 from app.agentplatform.resources.service import ResourceAction, ResourceActor, ResourceService
 from app.agentplatform.resources.storage import ResourceStorage
@@ -158,6 +159,100 @@ async def test_prepare_canonical_agent_run_freezes_visible_version_and_hides_pri
 
 
 @pytest.mark.asyncio
+async def test_prepare_compensates_prepared_state_when_factory_build_fails(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A post-commit failure discards this run's snapshot rows and prepared view.
+
+    Unified compensation (item 10 T2): view creation and the snapshot commit
+    succeed, then the factory build raises. The failing run's view, staging
+    directories and committed snapshot rows must not survive, while another
+    run's committed snapshot and prepared view stay untouched. The original
+    (unmapped) error must propagate unchanged.
+    """
+
+    failing_run_id = str(uuid.uuid4())
+    prior_run_id = str(uuid.uuid4())
+    source = tmp_path / "agent-source"
+    source.mkdir()
+    (source / "config.yaml").write_text("name: canonical-agent\n")
+    (source / "SOUL.md").write_text("frozen soul\n")
+    async with session_factory() as session:
+        session.add_all(
+            [
+                UserModel(id="owner", username="owner@test.com", role="user", department_id=None, disabled=False),
+                UserModel(id="runner", username="runner@test.com", role="user", department_id=None, disabled=False),
+            ]
+        )
+        await session.commit()
+        service = ResourceService(session, _actor("owner"))
+        resource = await service.create_resource(
+            resource_type="agent",
+            slug="canonical-agent",
+            display_name="Canonical Agent",
+            storage_kind="filesystem",
+        )
+        await session.commit()
+        publisher = ResourcePublisher(service, ResourceStorage(tmp_path))
+        draft = await publisher.save_filesystem_draft(resource.id, source_dir=source, expected_revision=0)
+        await publisher.publish_filesystem(resource.id, expected_draft_revision=draft.revision, scan_result={})
+        resource.visibility = "public"
+        await session.commit()
+        resource_id = resource.id
+        # A prior run's committed snapshot must survive the failed preparation.
+        session.add(
+            RunResourceSnapshot(
+                id=str(uuid.uuid4()),
+                run_id=prior_run_id,
+                root_resource_id=resource.id,
+                resource_id=resource.id,
+                version=1,
+                content_hash="0" * 64,
+                authz_revision=1,
+            )
+        )
+        await session.commit()
+
+    prior_view = view_path(tmp_path, prior_run_id)
+    prior_view.mkdir(parents=True)
+    (prior_view / "SKILL.md").write_text("# prior run\n")
+
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("app.gateway.audit.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: SimpleNamespace(base_dir=tmp_path))
+    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="runner")))
+
+    observed: dict[str, object] = {}
+
+    def fail_factory_build(*_args: object, **_kwargs: object):
+        # Observation point: the view really exists at failure time (it was
+        # created before the commit), and staging was already replaced
+        # atomically by ``os.replace``.
+        observed["view_existed"] = view_path(tmp_path, failing_run_id).exists()
+        observed["staging_existed"] = any(view_root(tmp_path).glob(f".{failing_run_id}-*"))
+        raise RuntimeError("post-commit boom")
+
+    monkeypatch.setattr("app.agentplatform.runtime_adapter.build_canonical_agent_factory", fail_factory_build)
+
+    with pytest.raises(RuntimeError, match="post-commit boom"):
+        await prepare_canonical_agent_run(resource_id, request, failing_run_id)
+
+    assert observed == {"view_existed": True, "staging_existed": False}
+    # Compensation removed exactly this run's prepared state.
+    assert not view_path(tmp_path, failing_run_id).exists()
+    assert not any(view_root(tmp_path).glob(f".{failing_run_id}-*"))
+    async with session_factory() as session:
+        failed_snapshots = list((await session.execute(select(RunResourceSnapshot).where(RunResourceSnapshot.run_id == failing_run_id))).scalars())
+        prior_snapshots = list((await session.execute(select(RunResourceSnapshot).where(RunResourceSnapshot.run_id == prior_run_id))).scalars())
+    assert failed_snapshots == []
+    assert len(prior_snapshots) == 1
+    # The prior run's prepared view is untouched.
+    assert prior_view.exists()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("capability", ["local.mcp.fs.read_file", "local.files.write"])
 async def test_canonical_mcp_dispatch_nests_tool_arguments_for_local_runtime(
     capability: str,
@@ -289,3 +384,87 @@ async def test_canonical_mcp_dispatch_nests_tool_arguments_for_local_runtime(
     assert evidence is not None
     local_receipts = [item.get("local_execution_receipt") for item in evidence.tool_receipts if item.get("receipt_kind") == "tool"]
     assert any(item and item.get("capability") == capability and item.get("status") == "completed" and item.get("task_id") == "task-1" for item in local_receipts)
+
+
+@pytest.mark.asyncio
+async def test_prepare_canonical_agent_run_maps_preferred_skill_to_requested_skill_name(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D2: the closure-selected preferred Skill reaches FrozenAgentInputs.
+
+    The prompt hint must name the frozen Skill's actual frontmatter name (the
+    run-view alias), not a raw resource id or a mismatched slug, and an
+    unselected run must carry no requested skill.
+    """
+    from app.agentplatform.resource_models import ResourceDependency
+
+    skill_source = tmp_path / "data-report-source"
+    skill_source.mkdir()
+    (skill_source / "SKILL.md").write_text(
+        "---\nname: data-report\ndescription: Render a data report\n---\n\n# Data report\n",
+        encoding="utf-8",
+    )
+    agent_source = tmp_path / "data-analysis-source"
+    agent_source.mkdir()
+    (agent_source / "config.yaml").write_text("name: data-analysis\n", encoding="utf-8")
+    (agent_source / "SOUL.md").write_text("frozen soul\n", encoding="utf-8")
+
+    async with session_factory() as session:
+        session.add_all(
+            [
+                UserModel(id="owner", username="owner@test.com", role="user", department_id=None, disabled=False),
+                UserModel(id="runner", username="runner@test.com", role="user", department_id=None, disabled=False),
+            ]
+        )
+        await session.commit()
+        service = ResourceService(session, _actor("owner"))
+        publisher = ResourcePublisher(service, ResourceStorage(tmp_path))
+        # The slug is the task_entry id used by the UI; the frozen skill name
+        # comes from SKILL.md frontmatter and is what the prompt must show.
+        skill = await service.create_resource(resource_type="skill", slug="report-task", display_name="数据分析报告", storage_kind="filesystem")
+        await session.commit()
+        draft = await publisher.save_filesystem_draft(skill.id, source_dir=skill_source, expected_revision=0)
+        await publisher.publish_filesystem(skill.id, expected_draft_revision=draft.revision, scan_result={})
+        agent = await service.create_resource(resource_type="agent", slug="data-analysis", display_name="Data Analysis", storage_kind="filesystem")
+        await session.commit()
+        draft = await publisher.save_filesystem_draft(agent.id, source_dir=agent_source, expected_revision=0)
+        await publisher.publish_filesystem(agent.id, expected_draft_revision=draft.revision, scan_result={})
+        session.add(ResourceDependency(id=str(uuid.uuid4()), source_resource_id=agent.id, target_resource_id=skill.id))
+        skill.visibility = "public"
+        agent.visibility = "public"
+        await session.commit()
+        agent_id, skill_id = agent.id, skill.id
+
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("app.gateway.audit.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: SimpleNamespace(base_dir=tmp_path))
+    captured: list[dict[str, object]] = []
+
+    def capture_factory(definition, skills, **kwargs):
+        captured.append({"definition": definition, "skills": skills, **kwargs})
+        return lambda *_args, **_kwargs: object()
+
+    monkeypatch.setattr("app.agentplatform.runtime_adapter.build_canonical_agent_factory", capture_factory)
+    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="runner")))
+
+    selected_run = str(uuid.uuid4())
+    await prepare_canonical_agent_run(agent_id, request, selected_run, preferred_skill="report-task", thread_id="thread-1")
+
+    assert captured[-1]["requested_skill_name"] == "data-report"
+    assert [value.name for value in captured[-1]["skills"]] == ["data-report"]
+    async with session_factory() as session:
+        snapshot = (
+            await session.execute(
+                select(RunResourceSnapshot).where(
+                    RunResourceSnapshot.run_id == selected_run,
+                    RunResourceSnapshot.resource_id == skill_id,
+                )
+            )
+        ).scalar_one()
+        assert snapshot.selection_role == "preferred"
+
+    unselected_run = str(uuid.uuid4())
+    await prepare_canonical_agent_run(agent_id, request, unselected_run, thread_id="thread-1")
+    assert captured[-1]["requested_skill_name"] is None

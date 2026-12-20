@@ -326,6 +326,101 @@ async def _mark_latest_startup_recovered_threads_error(
             logger.warning("Failed to mark thread %s as error during run reconciliation", thread_id, exc_info=True)
 
 
+_TERMINAL_CHAT_VIEW_CLEANUP_STATUSES = frozenset({"success", "error", "timeout"})
+
+
+def _enum_value(value: Any) -> Any:
+    """Return a StrEnum's value while leaving plain strings/None unchanged."""
+
+    return getattr(value, "value", value)
+
+
+def _optional_str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _build_run_skill_view_lifecycle(session_factory: Any = None) -> Any:
+    """Build the provider-guarded run-skill-view lifecycle for this process."""
+
+    from app.agentplatform.resources.run_skill_views import ProviderSandboxBindingGuard, RunSkillViewLifecycle, load_run_skill_view_gc_settings
+    from deerflow.config.paths import get_paths
+
+    if session_factory is None:
+        from deerflow.persistence.engine import get_session_factory
+
+        session_factory = get_session_factory()
+    return RunSkillViewLifecycle(
+        base_dir=get_paths().base_dir,
+        session_factory=session_factory,
+        guard=ProviderSandboxBindingGuard(),
+        # Read fresh AppConfig on every sweep/cleanup decision so
+        # run_skill_views.* edits apply without a restart.
+        settings_getter=lambda: load_run_skill_view_gc_settings(get_config),
+    )
+
+
+def _resolve_run_skill_view_lifecycle(app: Any) -> Any:
+    """Return the app-scoped lifecycle, lazily creating/caching one if absent."""
+
+    state = getattr(app, "state", None)
+    existing = getattr(state, "run_skill_view_lifecycle", None) if state is not None else None
+    if existing is not None:
+        return existing
+    lifecycle = _build_run_skill_view_lifecycle()
+    if state is not None:
+        try:
+            setattr(state, "run_skill_view_lifecycle", lifecycle)
+        except Exception:
+            logger.debug("Could not cache run skill view lifecycle on app state", exc_info=True)
+    return lifecycle
+
+
+async def _cleanup_terminal_chat_run_skill_view(app: Any, record: Any) -> None:
+    """Reclaim the frozen view of one terminal Chat run (event/orphan path).
+
+    Only irreversible terminal statuses (``success``/``error``/``timeout``) and
+    ``operation_kind == "run"`` are eligible; ``interrupted`` and active runs
+    keep their views. Cleanup runs with ``enforce_grace=False`` because the
+    event is the terminal signal, while the lifecycle still rechecks the DB
+    row under its lock and consults the fail-closed sandbox guard.
+    """
+
+    status = _enum_value(getattr(record, "status", None))
+    if status not in _TERMINAL_CHAT_VIEW_CLEANUP_STATUSES:
+        return
+    operation_kind = _enum_value(getattr(record, "operation_kind", None))
+    if operation_kind is not None and operation_kind != "run":
+        return
+    run_id = getattr(record, "run_id", None)
+    if not isinstance(run_id, str) or not run_id:
+        return
+    from app.agentplatform.resources.run_skill_views import CHAT_RUN_KIND
+
+    lifecycle = _resolve_run_skill_view_lifecycle(app)
+    await lifecycle.cleanup_terminal_run(
+        run_id,
+        CHAT_RUN_KIND,
+        status,
+        user_id=_optional_str(getattr(record, "user_id", None)),
+        thread_id=_optional_str(getattr(record, "thread_id", None)),
+        enforce_grace=False,
+    )
+
+
+async def _cleanup_terminal_recovered_run_skill_views(app: Any, recovered_runs: list[Any]) -> None:
+    """Best-effort view cleanup for runs terminalized by startup/periodic recovery."""
+
+    for record in recovered_runs:
+        try:
+            await _cleanup_terminal_chat_run_skill_view(app, record)
+        except Exception:
+            logger.warning(
+                "Failed to clean run skill view for recovered run %s (non-fatal)",
+                getattr(record, "run_id", None),
+                exc_info=True,
+            )
+
+
 async def _terminalize_recovered_runs(
     bridge: StreamBridge,
     recovered_runs: list[RunRecord],
@@ -492,6 +587,11 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             # cannot be validated there and are rejected by the middleware.
             app.state.pat_repo = None
 
+        try:
+            app.state.run_skill_view_lifecycle = _build_run_skill_view_lifecycle(sf)
+        except Exception:
+            logger.warning("Failed to initialize run skill view lifecycle (non-fatal)", exc_info=True)
+
         # Evidence readers are available to Gateway-lifetime extension services,
         # so the configured event store must exist before those services start.
         run_events_config = getattr(config, "run_events", None)
@@ -591,6 +691,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
                 cleanup_delay=cleanup_delay,
                 on_cleanup_scheduled=track_recovered_stream_cleanup,
             )
+            await _cleanup_terminal_recovered_run_skill_views(app, recovered_runs)
 
         app.state.run_manager = RunManager(
             store=app.state.run_store,
@@ -610,12 +711,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             before=now_iso(),
             stop_reason=ORPHAN_RECOVERY_STOP_REASON,
         )
-        await _terminalize_recovered_runs(
-            app.state.stream_bridge,
-            recovered_runs,
-            cleanup_delay=cleanup_delay,
-            on_cleanup_scheduled=track_recovered_stream_cleanup,
-        )
+        await terminalize_recovered_runs(recovered_runs)
         await _mark_latest_startup_recovered_threads_error(
             app.state.run_manager,
             app.state.thread_store,
@@ -742,6 +838,40 @@ def get_subagent_batch_service(request: Request):
     return val
 
 
+def _compose_on_run_completed(app: Any) -> Callable[[Any], Any]:
+    """Compose the scheduled-task handler and run-skill-view cleanup, isolated.
+
+    Each callback is awaited independently and its exception is logged: a
+    scheduled-task completion failure must never skip view reclamation, and a
+    view cleanup failure must never break the scheduler hook.
+    """
+
+    state = getattr(app, "state", None)
+    scheduled = getattr(state, "scheduled_task_service", None) if state is not None else None
+    scheduled_handler = getattr(scheduled, "handle_run_completion", None) if scheduled is not None else None
+
+    async def on_run_completed(record: Any) -> None:
+        if callable(scheduled_handler):
+            try:
+                await scheduled_handler(record)
+            except Exception:
+                logger.warning(
+                    "Scheduled task completion handler failed for run %s (non-fatal)",
+                    getattr(record, "run_id", None),
+                    exc_info=True,
+                )
+        try:
+            await _cleanup_terminal_chat_run_skill_view(app, record)
+        except Exception:
+            logger.warning(
+                "Run skill view cleanup failed for run %s (non-fatal)",
+                getattr(record, "run_id", None),
+                exc_info=True,
+            )
+
+    return on_run_completed
+
+
 def get_run_context(request: Request) -> RunContext:
     """Build a :class:`RunContext` from ``app.state`` singletons.
 
@@ -750,7 +880,9 @@ def get_run_context(request: Request) -> RunContext:
     ``models[*].max_tokens``) follow ``config.yaml`` edits; the
     ``event_store`` / ``run_events_config`` pair stays frozen to the snapshot
     captured in :func:`langgraph_runtime` so callers never see a store bound to
-    one backend paired with a config pointing at another.
+    one backend paired with a config pointing at another. ``on_run_completed``
+    composes the scheduled-task completion handler with the terminal
+    run-skill-view cleanup hook, isolating failures on both sides.
     """
     return RunContext(
         checkpointer=get_checkpointer(request),
@@ -763,7 +895,7 @@ def get_run_context(request: Request) -> RunContext:
         mcp_task_repo=getattr(request.app.state, "mcp_task_repo", None),
         app_config=get_config(),
         extensions=getattr(request.app.state, "extensions", None),
-        on_run_completed=getattr(request.app.state, "scheduled_task_service", None).handle_run_completion if getattr(request.app.state, "scheduled_task_service", None) is not None else None,
+        on_run_completed=_compose_on_run_completed(request.app),
     )
 
 

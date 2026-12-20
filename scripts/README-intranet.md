@@ -24,10 +24,10 @@ This produces a self-contained bundle in `dist/intranet/ideer-<version>/` contai
 
 The `wheels/` directory pins the same exact runtime versions baked into the
 custom sandbox image and declared in `resources/skills/data-report/requirements.txt`:
-`pandas==2.3.3`, `numpy==2.4.4`, `openpyxl==3.1.5`,
+`pandas==2.3.3`, `numpy==2.2.6`, `openpyxl==3.1.5`,
 `python-dateutil==2.9.0.post0`, `six==1.17.0`, `pytz==2026.6`,
 `tzdata==2026.2`, `duckdb==1.5.2`, `python-pptx==1.0.2`, `pillow==12.3.0`.
-`numpy==2.4.4` requires Python >=3.11 (set
+`numpy==2.2.6` requires Python >=3.10 (set
 `SKILL_WHEELS_PYTHON_VERSION=3.11` on the build host when the target Python
 differs from the default 3.12). `pandas` must stay on 2.x: pandas 3.x turns
 string columns into `str`, regressing data-report analysis (date/dimension
@@ -303,7 +303,7 @@ growth_rate/spike/trend/cross_dimension analyses disappear, typically from
 pandas 3.x).
 
 Check the image, the running sandbox container, and the host interpreter
-(expected output `2.3.3 2.4.4 3.1.5`):
+(expected output `2.3.3 2.2.6 3.1.5`):
 ```bash
 docker run --rm --entrypoint python ideer-sandbox:<version> -c "import pandas, numpy, openpyxl; print(pandas.__version__, numpy.__version__, openpyxl.__version__)"
 docker ps --filter name=sandbox
@@ -318,7 +318,7 @@ retagged by an incremental bundle (or the wrong tag): load the full bundle
 (`docker load -i ideer-images-<version>.tar`) and run
 `./deploy-intranet.sh prepare` (or `restart`) so `sandbox.image` and
 `IDEER_SANDBOX_IMAGE` point to the new custom image. On the host/local path,
-rerun `prepare` with the pinned wheels (host Python must be >=3.11); an
+rerun `prepare` with the pinned wheels (host Python must be >=3.10); an
 existing pandas 3.x is downgraded by the exact pins. On PEP 668
 externally-managed host Pythons, `pip install` fails with a warning only (the
 script does not add `--break-system-packages`); the default AIO path is

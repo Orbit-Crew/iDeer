@@ -1858,3 +1858,297 @@ def test_deterministic_sandbox_id_matches_shared_identity():
 
     aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
     assert aio_mod.AioSandboxProvider._deterministic_sandbox_id("t-1", "u-1") == derive_sandbox_scope_token(user_id="u-1", thread_id="t-1")
+
+
+# ---------------------------------------------------------------------------
+# D1 / direction A: Chat canonical runs mount the run's frozen skill view
+# ---------------------------------------------------------------------------
+
+
+def _chat_view(base_dir, run_id: str):
+    from app.agentplatform.resources.canonical_sandbox import canonical_run_key
+
+    view = base_dir / "resources" / "run-skill-views" / canonical_run_key(run_id)
+    (view / "data-report" / "scripts").mkdir(parents=True, exist_ok=True)
+    (view / "data-report" / "SKILL.md").write_text("# frozen report\n", encoding="utf-8")
+    (view / "data-report" / "scripts" / "html_report.py").write_text("print('frozen')\n", encoding="utf-8")
+    return view
+
+
+def _chat_paths(monkeypatch, tmp_path, *, base=None, host=None):
+    from deerflow.config import paths as config_paths
+
+    base = base or (tmp_path / "home")
+    base.mkdir(parents=True, exist_ok=True)
+    paths = Paths(base_dir=base)
+    monkeypatch.setattr(config_paths, "_paths", paths)
+    monkeypatch.setenv("DEER_FLOW_HOME", str(base))
+    if host is not None:
+        host.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv("DEER_FLOW_HOST_BASE_DIR", str(host))
+        monkeypatch.setenv("IDEER_HOST_BASE_DIR", str(host))
+    else:
+        monkeypatch.delenv("DEER_FLOW_HOST_BASE_DIR", raising=False)
+        monkeypatch.delenv("IDEER_HOST_BASE_DIR", raising=False)
+    return base, paths
+
+
+def test_chat_canonical_run_mounts_frozen_view_for_real_thread_data(
+    tmp_path,
+    monkeypatch,
+):
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    from app.agentplatform.resources import canonical_sandbox
+
+    base, paths = _chat_paths(monkeypatch, tmp_path)
+    host = tmp_path / "host-home"
+    monkeypatch.setenv("DEER_FLOW_HOST_BASE_DIR", str(host))
+    monkeypatch.setenv("IDEER_HOST_BASE_DIR", str(host))
+    run_id = "6e5c2c4a-9d5f-4d8d-8f7f-2a5c7f5b2f10"
+    _chat_view(base, run_id)
+    scope = canonical_sandbox.chat_canonical_sandbox_scope("thread-chat", run_id)
+
+    monkeypatch.setattr(aio_mod, "get_paths", lambda: paths)
+    monkeypatch.setattr(aio_mod, "get_effective_user_id", lambda: None)
+    monkeypatch.setattr(
+        aio_mod,
+        "get_app_config",
+        lambda: SimpleNamespace(skills=SimpleNamespace(container_path="/mnt/skills")),
+    )
+    monkeypatch.setattr(aio_mod, "RUN_SKILL_VIEW_RESOLVER", canonical_sandbox._resolve_run_skill_view)
+
+    provider = _make_provider(tmp_path)
+    provider._config = {"replicas": 3, "skills_container_path": "/mnt/skills", "idle_timeout": 600}
+    provider._backend = object.__new__(aio_mod.LocalContainerBackend)
+    monkeypatch.setattr(provider, "_get_lark_cli_runtime_mounts", lambda **kwargs: [])
+
+    mounts = {container_path: (host_path, read_only) for host_path, container_path, read_only in provider._get_extra_mounts(scope, user_id="alice")}
+
+    expected_view_host = join_host_path(str(host), "resources", "run-skill-views", canonical_sandbox.canonical_run_key(run_id))
+    assert mounts["/mnt/skills"] == (expected_view_host, True)
+    assert "/mnt/skills/public" not in mounts
+    assert "/mnt/skills/custom" not in mounts
+    assert "/mnt/skills/integrations" not in mounts
+    assert mounts["/mnt/user-data/workspace"] == (
+        join_host_path(str(host), "users", "alice", "threads", "thread-chat", "user-data", "workspace"),
+        False,
+    )
+    assert mounts["/mnt/user-data/uploads"] == (
+        join_host_path(str(host), "users", "alice", "threads", "thread-chat", "user-data", "uploads"),
+        False,
+    )
+    assert mounts["/mnt/user-data/outputs"] == (
+        join_host_path(str(host), "users", "alice", "threads", "thread-chat", "user-data", "outputs"),
+        False,
+    )
+    assert mounts["/mnt/acp-workspace"] == (
+        join_host_path(str(host), "users", "alice", "threads", "thread-chat", "acp-workspace"),
+        True,
+    )
+    assert canonical_sandbox.chat_canonical_sandbox_scope("thread-chat", run_id) not in mounts["/mnt/user-data/workspace"][0]
+    assert provider._local_config_mount_exclusion_root(scope, user_id="alice") == "/mnt/skills"
+    assert provider._sandbox_id_for_thread(scope, "alice") == provider._sandbox_id_for_thread(scope, "alice")
+    assert provider._sandbox_id_for_thread(scope, "alice") != provider._sandbox_id_for_thread("thread-chat", "alice")
+    assert provider.supports_canonical_run_skill_view is True
+    assert provider.sandbox_matches_identity(provider._sandbox_id_for_thread(scope, "alice"), scope, user_id="alice") is True
+    assert provider.sandbox_matches_identity(provider._sandbox_id_for_thread(scope, "alice"), "thread-chat", user_id="alice") is False
+    remote_provider = _make_provider(tmp_path)
+    remote_provider._backend = aio_mod.RemoteSandboxBackend("http://provisioner:8002")
+    assert remote_provider.supports_canonical_run_skill_view is False
+
+
+def test_chat_canonical_run_mounts_fail_closed_for_missing_or_symlinked_view(tmp_path, monkeypatch):
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    from app.agentplatform.resources import canonical_sandbox
+
+    base, paths = _chat_paths(monkeypatch, tmp_path)
+    run_id = "7f6d3d5b-af60-4fae-9a83-3b6d8a6c3a21"
+    scope = canonical_sandbox.chat_canonical_sandbox_scope("thread-chat", run_id)
+    monkeypatch.setattr(aio_mod, "get_paths", lambda: paths)
+    monkeypatch.setattr(aio_mod, "get_effective_user_id", lambda: None)
+    monkeypatch.setattr(
+        aio_mod,
+        "get_app_config",
+        lambda: SimpleNamespace(skills=SimpleNamespace(container_path="/mnt/skills")),
+    )
+    monkeypatch.setattr(aio_mod, "RUN_SKILL_VIEW_RESOLVER", canonical_sandbox._resolve_run_skill_view)
+
+    with pytest.raises(RuntimeError, match="Canonical Run Skill view is missing"):
+        aio_mod.AioSandboxProvider._get_skills_mounts(scope, user_id="alice")
+
+    target = base / "orphan-target"
+    (target / "data-report").mkdir(parents=True)
+    view = base / "resources" / "run-skill-views" / canonical_sandbox.canonical_run_key(run_id)
+    view.parent.mkdir(parents=True, exist_ok=True)
+    view.symlink_to(target, target_is_directory=True)
+    with pytest.raises(RuntimeError, match="Canonical Run Skill view is missing"):
+        aio_mod.AioSandboxProvider._get_skills_mounts(scope, user_id="alice")
+
+
+def test_chat_canonical_run_warm_pool_isolated_per_run_and_reused_same_run(tmp_path, monkeypatch):
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    from app.agentplatform.resources import canonical_sandbox
+
+    provider, create_calls, _ = _make_tenant_isolation_provider(tmp_path, monkeypatch)
+    provider._config = {"replicas": 3, "skills_container_path": "/mnt/skills", "idle_timeout": 600}
+    base, paths = _chat_paths(monkeypatch, tmp_path)
+    run_a = "8a7e4e6c-b071-4bbf-8b94-4c7e9b7d4b32"
+    run_b = "9b8f5f7d-c182-4cc0-9ca5-5d8f0c8e5c43"
+    view_a = _chat_view(base, run_a)
+    view_b = _chat_view(base, run_b)
+    (view_b / "data-report" / "SKILL.md").write_text("# frozen beta\n", encoding="utf-8")
+    scope_a = canonical_sandbox.chat_canonical_sandbox_scope("thread-chat", run_a)
+    scope_b = canonical_sandbox.chat_canonical_sandbox_scope("thread-chat", run_b)
+
+    monkeypatch.setattr(aio_mod, "get_paths", lambda: paths)
+    monkeypatch.setattr(
+        aio_mod,
+        "get_app_config",
+        lambda: SimpleNamespace(skills=SimpleNamespace(container_path="/mnt/skills")),
+    )
+    monkeypatch.setattr(aio_mod, "RUN_SKILL_VIEW_RESOLVER", canonical_sandbox._resolve_run_skill_view)
+    monkeypatch.setattr(aio_mod.AioSandboxProvider, "_lark_integration_active", staticmethod(lambda user_id=None: False))
+    monkeypatch.setattr(aio_mod.AioSandboxProvider, "_lark_broker_active", staticmethod(lambda user_id=None: False))
+    monkeypatch.setattr(aio_mod, "get_effective_user_id", lambda: None)
+
+    sandbox_a = provider.acquire(scope_a, user_id="alice")
+    assert create_calls[-1][0] == "thread-chat"
+    assert create_calls[-1][1] == provider._sandbox_id_for_thread(scope_a, "alice")
+    provider.release(sandbox_a)
+    assert sandbox_a in provider._warm_pool
+    assert provider._warm_pool_identity[sandbox_a] == ("alice", scope_a)
+
+    sandbox_b = provider.acquire(scope_b, user_id="alice")
+    assert sandbox_b != sandbox_a
+    assert len(create_calls) == 2
+    # Run A's warm container is not reclaimed for Run B.
+    assert sandbox_a in provider._warm_pool
+    assert provider._warm_pool_identity[sandbox_a] == ("alice", scope_a)
+    assert provider._sandbox_infos[sandbox_b].sandbox_url != provider._warm_pool[sandbox_a][0].sandbox_url
+
+    # Retrying the same run reclaims its own warm container without cold start.
+    provider.release(sandbox_b)
+    reacquired_a = provider.acquire(scope_a, user_id="alice")
+    assert reacquired_a == sandbox_a
+    assert len(create_calls) == 2
+    assert reacquired_a not in provider._warm_pool
+    assert provider._sandboxes[reacquired_a] is not None
+
+    # Missing frozen view fails closed instead of reclaiming the warm entry.
+    provider.release(reacquired_a)
+    import shutil
+
+    shutil.rmtree(view_a)
+    with pytest.raises(RuntimeError, match="Canonical Run Skill view is missing"):
+        provider.acquire(scope_a, user_id="alice")
+    assert len(create_calls) == 2
+
+    # Workflow canonical scope keeps its existing workspace mapping.
+    workflow_scope = canonical_sandbox.canonical_sandbox_scope("thread-wf", run_a)
+    # Workflow scope resolves to (scope, view); a fresh view keeps it usable.
+    (view_a / "custom").mkdir(parents=True)
+    workflow_mounts = aio_mod.AioSandboxProvider._get_skills_mounts(workflow_scope, user_id="alice")
+    assert workflow_mounts == [(str(view_a), "/mnt/skills", True)]
+
+
+# ── run-skill-view sandbox binding guard query (T3) ──────────────────────────
+
+
+def test_is_thread_bound_detects_active_and_warm_sandbox_identities(tmp_path, monkeypatch):
+    provider, _sandbox, _ = _make_provider_with_active_sandbox(tmp_path, "sbx-bound")
+    provider._thread_sandboxes[("alice", "thread-active")] = "sbx-bound"
+    provider._active_sandbox_identity["sbx-bound"] = ("alice", "thread-active")
+
+    assert provider.is_thread_bound("thread-active", user_id="alice") is True
+    assert provider.is_thread_bound("thread-active") is True
+    # Identity matching is not narrowed by a caller-supplied user hint; a
+    # thread deletion by another user must still see the live binding.
+    assert provider.is_thread_bound("thread-active", user_id="bob") is True
+    assert provider.is_thread_bound("thread-other") is False
+    assert provider.is_thread_bound("") is True
+    assert provider.is_thread_bound(None) is True  # type: ignore[arg-type]
+
+    # release() parks the sandbox in the warm pool with its identity; it stays bound.
+    provider.release("sbx-bound")
+    assert "sbx-bound" in provider._warm_pool
+    assert provider._warm_pool_identity["sbx-bound"] == ("alice", "thread-active")
+    assert provider.is_thread_bound("thread-active") is True
+
+    # Removing the warm-pool entry clears the binding.
+    provider._warm_pool.pop("sbx-bound", None)
+    provider._warm_pool_identity.pop("sbx-bound", None)
+    assert provider.is_thread_bound("thread-active") is False
+
+
+def test_is_thread_bound_matches_deterministic_id_for_teardown_and_inflight(tmp_path, monkeypatch):
+    import importlib
+
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    provider = _make_provider(tmp_path)
+    provider._lock = aio_mod.threading.Lock()
+    provider._sandbox_infos = {}
+    provider._thread_sandboxes = {}
+    provider._warm_pool = {}
+    provider._sandboxes = {}
+    identity = "chat_run_0123456789abcdef0123456789abcdef:thread-chat"
+    sandbox_id = aio_mod.AioSandboxProvider._deterministic_sandbox_id(identity, "alice")
+    assert sandbox_id != aio_mod.AioSandboxProvider._deterministic_sandbox_id("thread-chat", "alice")
+
+    provider._local_teardown.add(sandbox_id)
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+    provider._local_teardown.discard(sandbox_id)
+    assert provider.is_thread_bound(identity, user_id="alice") is False
+
+    provider._acquire_inflight[sandbox_id] = 1
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+    provider._acquire_inflight.clear()
+
+    provider._sandbox_infos[sandbox_id] = object()
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+    provider._sandbox_infos.clear()
+
+    provider._sandboxes[sandbox_id] = object()
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+    provider._sandboxes.pop(sandbox_id)
+    assert provider.is_thread_bound(identity, user_id="alice") is False
+
+
+def test_is_thread_bound_peeks_in_memory_ownership_store(tmp_path, monkeypatch):
+    import importlib
+
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    provider = _make_provider(tmp_path)
+    provider._lock = aio_mod.threading.Lock()
+    provider._sandbox_infos = {}
+    provider._thread_sandboxes = {}
+    provider._warm_pool = {}
+    provider._sandboxes = {}
+    identity = "canonical_run_0123456789abcdef0123456789abcdef_0123456789abcdef"
+    sandbox_id = aio_mod.AioSandboxProvider._deterministic_sandbox_id(identity, "alice")
+    assert provider._ownership.take(sandbox_id) is True
+
+    assert provider.is_thread_bound(identity, user_id="alice") is True
+
+
+def test_is_thread_bound_skips_cross_process_ownership_lookups(tmp_path, monkeypatch):
+    import importlib
+
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    provider = _make_provider(tmp_path)
+    provider._lock = aio_mod.threading.Lock()
+    provider._sandbox_infos = {}
+    provider._thread_sandboxes = {}
+    provider._warm_pool = {}
+    provider._sandboxes = {}
+    calls: list[str] = []
+
+    class _CrossProcessStore:
+        supports_cross_process = True
+
+        def owner(self, sandbox_id):
+            calls.append(sandbox_id)
+            raise AssertionError("must not perform blocking ownership-store IO")
+
+    provider._ownership = _CrossProcessStore()
+    assert provider.is_thread_bound("canonical_run_scope", user_id="alice") is False
+    assert calls == []

@@ -1047,3 +1047,184 @@ def test_wrap_tool_call_preserves_existing_command_fields_when_merging() -> None
     assert result.graph == "parent"
     assert result.goto == "next_node"
     assert result.resume == "resume-token"
+
+
+# ---------------------------------------------------------------------------
+# D1 / direction A: Chat canonical run sandbox identity
+# ---------------------------------------------------------------------------
+
+
+class _CanonicalViewProvider(_SyncProvider):
+    supports_agent_skill_isolation = True
+    supports_canonical_run_skill_view = True
+
+    def acquire(self, thread_id: str | None = None, *, user_id: str | None = None) -> str:
+        self.thread_ids.append(thread_id)
+        self.user_ids.append(user_id)
+        return f"sandbox:{thread_id}"
+
+
+class _AsyncCanonicalViewProvider(_AsyncOnlyProvider):
+    supports_agent_skill_isolation = True
+    supports_canonical_run_skill_view = True
+
+
+def _install_chat_identity_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    from deerflow.sandbox import identity as sandbox_identity
+
+    monkeypatch.setattr(
+        sandbox_identity,
+        "RUN_SANDBOX_IDENTITY_RESOLVER",
+        lambda thread_id, run_id: f"chat_run_scope_{thread_id}_{run_id}" if run_id else None,
+    )
+
+
+def test_canonical_chat_run_acquires_with_run_scope_and_skips_legacy_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _CanonicalViewProvider()
+    middleware = SandboxMiddleware(lazy_init=True, available_skills={"data-report"})
+
+    def _unexpected_projection(*_args, **_kwargs):
+        raise AssertionError("canonical Chat run must not build the legacy thread projection")
+
+    monkeypatch.setattr(middleware, "_prepare_agent_skill_projection", _unexpected_projection)
+    _install_chat_identity_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        result = middleware.before_agent(
+            {},
+            Runtime(context={"thread_id": "thread-chat", "run_id": "run-1", "user_id": "alice"}),
+        )
+    finally:
+        reset_sandbox_provider()
+
+    scope = "chat_run_scope_thread-chat_run-1"
+    assert result == {"sandbox": {"sandbox_id": f"sandbox:{scope}"}}
+    assert provider.thread_ids == [scope]
+    assert provider.user_ids == ["alice"]
+
+
+def test_canonical_chat_run_replaces_checkpointed_sandbox_between_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _CanonicalViewProvider()
+    middleware = SandboxMiddleware(lazy_init=True, available_skills=None)
+    monkeypatch.setattr(middleware, "_prepare_agent_skill_projection", lambda *_args, **_kwargs: None)
+    _install_chat_identity_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        first = middleware.before_agent(
+            {},
+            Runtime(context={"thread_id": "thread-chat", "run_id": "run-a", "user_id": "alice"}),
+        )
+        assert first == {"sandbox": {"sandbox_id": "sandbox:chat_run_scope_thread-chat_run-a"}}
+        persisted = {"sandbox": first["sandbox"]}
+        second = middleware.before_agent(
+            persisted,
+            Runtime(context={"thread_id": "thread-chat", "run_id": "run-b", "user_id": "alice"}),
+        )
+        assert isinstance(second["sandbox"], Overwrite)
+        assert second["sandbox"].value == {"sandbox_id": "sandbox:chat_run_scope_thread-chat_run-b"}
+        # Retrying/continuing the same run keeps its own sandbox identity.
+        retried = middleware.before_agent(
+            {"sandbox": second["sandbox"].value},
+            Runtime(context={"thread_id": "thread-chat", "run_id": "run-b", "user_id": "alice"}),
+        )
+    finally:
+        reset_sandbox_provider()
+
+    assert retried is None
+    assert provider.thread_ids == [
+        "chat_run_scope_thread-chat_run-a",
+        "chat_run_scope_thread-chat_run-b",
+        "chat_run_scope_thread-chat_run-b",
+    ]
+
+
+@pytest.mark.anyio
+async def test_canonical_chat_run_async_acquires_with_run_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _AsyncCanonicalViewProvider()
+    middleware = SandboxMiddleware(lazy_init=True, available_skills={"data-report"})
+    monkeypatch.setattr(middleware, "_prepare_agent_skill_projection", lambda *_args, **_kwargs: None)
+    _install_chat_identity_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        result = await middleware.abefore_agent(
+            {},
+            Runtime(context={"thread_id": "thread-chat", "run_id": "run-async", "user_id": "alice"}),
+        )
+    finally:
+        reset_sandbox_provider()
+
+    scope = "chat_run_scope_thread-chat_run-async"
+    assert result == {"sandbox": {"sandbox_id": "async-sandbox"}}
+    assert provider.thread_ids == [scope]
+    assert provider.user_ids == ["alice"]
+
+
+def test_canonical_chat_run_fails_closed_when_provider_cannot_isolate_skills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _SyncProvider()
+    provider.supports_canonical_run_skill_view = True
+    middleware = SandboxMiddleware(lazy_init=True, available_skills={"data-report"})
+    _install_chat_identity_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        with pytest.raises(SandboxRuntimeError, match="cannot enforce per-Agent skill filesystem isolation"):
+            middleware.before_agent(
+                {},
+                Runtime(context={"thread_id": "thread-chat", "run_id": "run-1", "user_id": "alice"}),
+            )
+    finally:
+        reset_sandbox_provider()
+
+    assert provider.thread_ids == []
+
+
+def test_canonical_chat_subagent_remains_lazy_without_rebuilding_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _CanonicalViewProvider()
+    middleware = SandboxMiddleware(
+        lazy_init=True,
+        available_skills={"bootstrap"},
+        owns_agent_skill_projection=False,
+    )
+
+    def _unexpected_projection(*_args, **_kwargs):
+        raise AssertionError("subagent must not rebuild the shared skill projection")
+
+    monkeypatch.setattr(middleware, "_prepare_agent_skill_projection", _unexpected_projection)
+    _install_chat_identity_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        result = middleware.before_agent(
+            {},
+            Runtime(context={"thread_id": "thread-chat", "run_id": "run-1", "user_id": "alice"}),
+        )
+    finally:
+        reset_sandbox_provider()
+
+    assert result is None
+    assert provider.thread_ids == []
+
+
+def test_non_canonical_provider_ignores_chat_scope_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = _SyncProvider()
+    middleware = SandboxMiddleware(lazy_init=False)
+    _install_chat_identity_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        result = middleware.before_agent(
+            {},
+            Runtime(context={"thread_id": "thread-raw", "run_id": "run-1", "user_id": "alice"}),
+        )
+    finally:
+        reset_sandbox_provider()
+
+    assert result == {"sandbox": {"sandbox_id": "sync-sandbox"}}
+    assert provider.thread_ids == ["thread-raw"]

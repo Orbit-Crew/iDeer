@@ -15,6 +15,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Overwrite
 
+from app.agentplatform.resources.run_skill_views import ThreadViewCleanupReport
 from app.gateway import services as gateway_services
 from app.gateway.routers import thread_runs, threads
 from deerflow.config.paths import Paths
@@ -436,6 +437,96 @@ def test_delete_thread_route_closes_browser_session(tmp_path):
 
     assert response.status_code == 200
     manager.close_session.assert_awaited_once_with("thread-browser")
+
+
+def test_delete_thread_route_reclaims_run_skill_views_before_run_rows(tmp_path):
+    """DELETE /api/threads/{id} reclaims the thread's terminal chat run-skill
+    views *before* the run rows are deleted: view classification needs the
+    rows, and the cleanup must not outlive the reservation."""
+    from deerflow.runtime.user_context import get_effective_user_id
+
+    paths = Paths(tmp_path)
+    expected_user_id = get_effective_user_id()
+    calls: list[str] = []
+    captured_user_ids: list[object] = []
+
+    async def _cleanup(thread_id, user_id=None):
+        calls.append("cleanup_views")
+        captured_user_ids.append(user_id)
+        return ThreadViewCleanupReport(thread_id=thread_id)
+
+    async def _delete_runs(thread_id, user_id=None):
+        calls.append("delete_run_rows")
+
+    app = make_authed_test_app()
+    app.state.run_manager = _ThreadTestRunManager()
+    app.state.run_store = SimpleNamespace(delete_by_thread=_delete_runs)
+    app.include_router(threads.router)
+
+    lifecycle = SimpleNamespace(cleanup_thread=_cleanup)
+    with (
+        patch("app.gateway.routers.threads.get_paths", return_value=paths),
+        patch("app.gateway.routers.threads._run_skill_view_lifecycle", return_value=lifecycle),
+    ):
+        with TestClient(app) as client:
+            response = client.delete("/api/threads/thread-route")
+
+    assert response.status_code == 200
+    assert calls == ["cleanup_views", "delete_run_rows"]
+    assert captured_user_ids == [expected_user_id]
+
+
+def test_delete_thread_route_survives_run_skill_view_cleanup_failure(tmp_path):
+    """A run-skill-view cleanup failure is best-effort: the thread deletion
+    still succeeds and the filesystem cleanup still runs."""
+    from deerflow.runtime.user_context import get_effective_user_id
+
+    paths = Paths(tmp_path)
+    user_id = get_effective_user_id()
+    thread_dir = paths.thread_dir("thread-fail", user_id=user_id)
+    work_dir = paths.sandbox_work_dir("thread-fail", user_id=user_id)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    (work_dir / "notes.txt").write_text("hello", encoding="utf-8")
+
+    app = make_authed_test_app()
+    app.state.run_manager = _ThreadTestRunManager()
+    app.include_router(threads.router)
+
+    lifecycle = SimpleNamespace(cleanup_thread=AsyncMock(side_effect=RuntimeError("database unavailable")))
+    with (
+        patch("app.gateway.routers.threads.get_paths", return_value=paths),
+        patch("app.gateway.routers.threads._run_skill_view_lifecycle", return_value=lifecycle),
+    ):
+        with TestClient(app) as client:
+            response = client.delete("/api/threads/thread-fail")
+
+    assert response.status_code == 200
+    lifecycle.cleanup_thread.assert_awaited_once()
+    assert not thread_dir.exists()
+
+
+def test_delete_thread_route_skips_run_skill_view_cleanup_for_legacy_id(tmp_path):
+    """Legacy thread IDs skip local filesystem cleanup, so their run-skill
+    views are left to the TTL sweeper instead of being interpolated into
+    cleanup here."""
+    paths = Paths(tmp_path)
+
+    app = make_authed_test_app()
+    app.state.run_manager = _ThreadTestRunManager()
+    app.state.thread_store.get = AsyncMock(return_value=SimpleNamespace(thread_id="legacy.thread-1"))
+    app.include_router(threads.router)
+
+    lifecycle = SimpleNamespace(cleanup_thread=AsyncMock())
+    with (
+        patch("app.gateway.routers.threads.get_paths", return_value=paths),
+        patch("app.gateway.routers.threads._run_skill_view_lifecycle", return_value=lifecycle),
+    ):
+        with TestClient(app) as client:
+            response = client.delete("/api/threads/legacy.thread-1")
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    lifecycle.cleanup_thread.assert_not_awaited()
 
 
 def _persistence_cleanup_app(tmp_path, *, run_store, event_store, feedback_repo):
@@ -4730,3 +4821,58 @@ def test_patch_thread_returns_iso_and_advances_updated_at() -> None:
     # sort lexicographically by time when the format is consistent).
     assert body["updated_at"] > body["created_at"]
     assert body["metadata"] == {"k": "v1"}
+
+
+@pytest.mark.asyncio
+async def test_threads_lifecycle_uses_provider_guard_for_chat_canonical_scope(tmp_path, monkeypatch):
+    """T3: thread cleanup's lifecycle is wired to the real provider-backed guard."""
+    import os
+    import uuid
+    from types import SimpleNamespace as _SimpleNamespace
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    import app.agentplatform.audit_model  # noqa: F401
+    import app.agentplatform.rbac_models  # noqa: F401
+    import deerflow.persistence.models  # noqa: F401
+    from app.agentplatform.resources.canonical_sandbox import chat_canonical_sandbox_scope
+    from app.agentplatform.resources.run_skill_views import view_path
+    from deerflow.persistence.base import Base
+    from deerflow.persistence.run.model import RunRow
+    from deerflow.sandbox import sandbox_provider
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'threads-guard.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    run_id = str(uuid.uuid4())
+    thread_id = "thread-real-guard"
+    async with session_factory() as db:
+        db.add(RunRow(run_id=run_id, thread_id=thread_id, status="success", user_id="user-1"))
+        await db.commit()
+
+    view = view_path(tmp_path, run_id)
+    (view / "custom").mkdir(parents=True)
+    (view / "SKILL.md").write_text("# frozen\n", encoding="utf-8")
+    os.chmod(view / "SKILL.md", 0o444)
+    os.chmod(view / "custom", 0o555)
+    os.chmod(view, 0o555)
+
+    bound_scope = chat_canonical_sandbox_scope(thread_id, run_id)
+    state = {"bound": True}
+    provider = _SimpleNamespace(is_thread_bound=lambda identity, user_id=None: state["bound"] and identity == bound_scope)
+    monkeypatch.setattr(sandbox_provider, "get_initialized_sandbox_provider", lambda: provider)
+    monkeypatch.setattr(threads, "get_paths", lambda: Paths(tmp_path))
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session_factory)
+
+    lifecycle = threads._run_skill_view_lifecycle()
+    bound_report = await lifecycle.cleanup_thread(thread_id)
+    assert bound_report.removed_run_ids == ()
+    assert bound_report.skipped_run_ids == (run_id,)
+    assert view.exists()
+
+    state["bound"] = False
+    unbound_report = await lifecycle.cleanup_thread(thread_id)
+    assert unbound_report.removed_run_ids == (run_id,)
+    assert not view.exists()
+    await engine.dispose()

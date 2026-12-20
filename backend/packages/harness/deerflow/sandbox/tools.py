@@ -1518,6 +1518,55 @@ def _resolve_runtime_thread_id(runtime: Runtime) -> str | None:
     return thread_id
 
 
+def _resolve_run_sandbox_identity_for(thread_id: str, run_id: str, provider) -> str:
+    from deerflow.sandbox import identity as sandbox_identity
+
+    return sandbox_identity.resolve_run_sandbox_identity(thread_id, run_id, provider=provider)
+
+
+def _resolve_runtime_sandbox_identity(runtime: Runtime, provider) -> str | None:
+    """Resolve the sandbox identity used for acquire/reuse/lease keys.
+
+    Ordinary threads keep the raw ``thread_id``; canonical Chat runs resolve
+    to their run-scoped identity when the embedder and provider support a
+    frozen skill view.
+    """
+    thread_id = _resolve_runtime_thread_id(runtime)
+    if thread_id is None:
+        return None
+    run_id = runtime.context.get("run_id") if runtime.context else None
+    if not isinstance(run_id, str) or not run_id:
+        return thread_id
+    return _resolve_run_sandbox_identity_for(thread_id, run_id, provider)
+
+
+async def _resolve_runtime_sandbox_identity_async(runtime: Runtime, provider) -> str | None:
+    """Async counterpart keeping embedder hook filesystem checks off-loop."""
+    thread_id = _resolve_runtime_thread_id(runtime)
+    if thread_id is None:
+        return None
+    run_id = runtime.context.get("run_id") if runtime.context else None
+    if not isinstance(run_id, str) or not run_id:
+        return thread_id
+    return await asyncio.to_thread(_resolve_run_sandbox_identity_for, thread_id, run_id, provider)
+
+
+def _sandbox_matches_runtime_identity(
+    provider,
+    sandbox_id: str,
+    sandbox_identity: str,
+    *,
+    user_id: str,
+) -> bool:
+    matcher = getattr(provider, "sandbox_matches_identity", None)
+    if matcher is None:
+        return True
+    try:
+        return bool(matcher(sandbox_id, sandbox_identity, user_id=user_id))
+    except Exception:
+        return False
+
+
 def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
     """Ensure sandbox is initialized, acquiring lazily if needed.
 
@@ -1561,38 +1610,54 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
         if sandbox_id is not None:
             provider = get_sandbox_provider()
             owner_id = sandbox_lease_owner(runtime.context)
-            thread_id = _resolve_runtime_thread_id(runtime)
-            if owner_id is not None and thread_id is not None:
+            user_id = resolve_runtime_user_id(runtime)
+            raw_thread_id = _resolve_runtime_thread_id(runtime)
+            sandbox_identity = _resolve_runtime_sandbox_identity(runtime, provider)
+            reusable = (
+                sandbox_identity is None
+                or raw_thread_id is None
+                or sandbox_identity == raw_thread_id
+                or _sandbox_matches_runtime_identity(
+                    provider,
+                    sandbox_id,
+                    sandbox_identity,
+                    user_id=user_id,
+                )
+            )
+            if reusable and owner_id is not None and sandbox_identity is not None:
                 sandbox_id = get_sandbox_lease_manager(provider).reuse_or_acquire(
                     owner_id,
                     sandbox_id,
-                    thread_id=thread_id,
-                    user_id=resolve_runtime_user_id(runtime),
+                    thread_id=sandbox_identity,
+                    user_id=user_id,
                     release_on_last=not fork_restored,
                 )
                 if not fork_restored:
                     runtime.state["sandbox"] = {"sandbox_id": sandbox_id}
-            sandbox = provider.get(sandbox_id)
-            if sandbox is not None:
-                if runtime.context is not None:
-                    runtime.context["sandbox_id"] = sandbox_id  # Ensure sandbox_id is in context for releasing in after_agent
-                return sandbox
+            elif not reusable:
+                sandbox_id = None
+            if sandbox_id is not None:
+                sandbox = provider.get(sandbox_id)
+                if sandbox is not None:
+                    if runtime.context is not None:
+                        runtime.context["sandbox_id"] = sandbox_id  # Ensure sandbox_id is in context for releasing in after_agent
+                    return sandbox
             # Sandbox was released, fall through to acquire new one
 
     # Lazy acquisition: get thread_id and acquire sandbox
-    thread_id = _resolve_runtime_thread_id(runtime)
-    if thread_id is None:
+    provider = get_sandbox_provider()
+    sandbox_identity = _resolve_runtime_sandbox_identity(runtime, provider)
+    if sandbox_identity is None:
         raise SandboxRuntimeError("Thread ID not available in runtime context")
 
-    provider = get_sandbox_provider()
     user_id = resolve_runtime_user_id(runtime)
     owner_id = sandbox_lease_owner(runtime.context)
     if owner_id is None:
-        sandbox_id = provider.acquire(thread_id, user_id=user_id)
+        sandbox_id = provider.acquire(sandbox_identity, user_id=user_id)
     else:
         sandbox_id = get_sandbox_lease_manager(provider).acquire(
             owner_id,
-            thread_id,
+            sandbox_identity,
             user_id=user_id,
         )
 
@@ -1639,36 +1704,52 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
         if sandbox_id is not None:
             provider = get_sandbox_provider()
             owner_id = sandbox_lease_owner(runtime.context)
-            thread_id = _resolve_runtime_thread_id(runtime)
-            if owner_id is not None and thread_id is not None:
+            user_id = resolve_runtime_user_id(runtime)
+            raw_thread_id = _resolve_runtime_thread_id(runtime)
+            sandbox_identity = await _resolve_runtime_sandbox_identity_async(runtime, provider)
+            reusable = (
+                sandbox_identity is None
+                or raw_thread_id is None
+                or sandbox_identity == raw_thread_id
+                or _sandbox_matches_runtime_identity(
+                    provider,
+                    sandbox_id,
+                    sandbox_identity,
+                    user_id=user_id,
+                )
+            )
+            if reusable and owner_id is not None and sandbox_identity is not None:
                 sandbox_id = await get_sandbox_lease_manager(provider).reuse_or_acquire_async(
                     owner_id,
                     sandbox_id,
-                    thread_id=thread_id,
-                    user_id=resolve_runtime_user_id(runtime),
+                    thread_id=sandbox_identity,
+                    user_id=user_id,
                     release_on_last=not fork_restored,
                 )
                 if not fork_restored:
                     runtime.state["sandbox"] = {"sandbox_id": sandbox_id}
-            sandbox = provider.get(sandbox_id)
-            if sandbox is not None:
-                if runtime.context is not None:
-                    runtime.context["sandbox_id"] = sandbox_id
-                return sandbox
-
-    thread_id = _resolve_runtime_thread_id(runtime)
-    if thread_id is None:
-        raise SandboxRuntimeError("Thread ID not available in runtime context")
+            elif not reusable:
+                sandbox_id = None
+            if sandbox_id is not None:
+                sandbox = provider.get(sandbox_id)
+                if sandbox is not None:
+                    if runtime.context is not None:
+                        runtime.context["sandbox_id"] = sandbox_id
+                    return sandbox
 
     provider = get_sandbox_provider()
+    sandbox_identity = await _resolve_runtime_sandbox_identity_async(runtime, provider)
+    if sandbox_identity is None:
+        raise SandboxRuntimeError("Thread ID not available in runtime context")
+
     user_id = resolve_runtime_user_id(runtime)
     owner_id = sandbox_lease_owner(runtime.context)
     if owner_id is None:
-        sandbox_id = await provider.acquire_async(thread_id, user_id=user_id)
+        sandbox_id = await provider.acquire_async(sandbox_identity, user_id=user_id)
     else:
         sandbox_id = await get_sandbox_lease_manager(provider).acquire_async(
             owner_id,
-            thread_id,
+            sandbox_identity,
             user_id=user_id,
         )
 

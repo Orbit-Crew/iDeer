@@ -6,9 +6,16 @@ import asyncio
 import logging
 import os
 from functools import partial
+from typing import Any
 
 from app.agentplatform.resources.canonical_sandbox import (
     canonical_sandbox_scope,
+)
+from app.agentplatform.resources.run_skill_views import (
+    SWEEP_SCOPE_WORKFLOW,
+    cancel_task_bounded,
+    load_run_skill_view_gc_settings,
+    run_skill_view_gc_loop,
 )
 from app.agentplatform.workflow_runtime import (
     RunRecordWriter,
@@ -28,29 +35,65 @@ from .run_session import execute
 
 logger = logging.getLogger(__name__)
 
+_WORKFLOW_CLEANUP_TERMINAL_STATUSES = frozenset({"completed", "cancelled"})
+_WORKERS_SOFT_LIMIT = 4096
 
-async def run_worker() -> None:
-    config = get_app_config()
-    if config.database.backend == "memory":
-        raise RuntimeError("workflow-worker requires a durable database backend")
-    await init_engine_from_config(config.database)
-    sf = get_session_factory()
-    if sf is None:
-        raise RuntimeError("workflow-worker could not initialize persistence")
-    store = WorkflowV2Store(sf)
+
+def build_run_skill_view_lifecycle(session_factory: Any) -> Any:
+    """Build the provider-guarded lifecycle owned by this worker process."""
+
+    from app.agentplatform.resources.run_skill_views import ProviderSandboxBindingGuard, RunSkillViewLifecycle
+    from deerflow.config.paths import get_paths
+
+    return RunSkillViewLifecycle(
+        base_dir=get_paths().base_dir,
+        session_factory=session_factory,
+        guard=ProviderSandboxBindingGuard(),
+        settings_getter=lambda: load_run_skill_view_gc_settings(get_app_config),
+    )
+
+
+async def _cleanup_terminal_workflow_view(lifecycle: Any, run: Any) -> None:
+    """Best-effort view cleanup for a completed/cancelled workflow run.
+
+    ``failed`` is intentionally excluded: a failed workflow run may still be
+    resumed, so its view stays until the T4 TTL sweeper reclaims it after the
+    grace period (with its own DB recheck and lock). ``paused``/``queued``/
+    ``running`` are not terminal and keep their views.
+    """
+
+    status = getattr(run, "status", None)
+    if status not in _WORKFLOW_CLEANUP_TERMINAL_STATUSES:
+        return
+    run_id = getattr(run, "run_id", None)
+    if not isinstance(run_id, str) or not run_id:
+        return
+    from app.agentplatform.resources.run_skill_views import WORKFLOW_RUN_KIND
+
+    created_by = getattr(run, "created_by", None)
+    try:
+        await lifecycle.cleanup_terminal_run(
+            run_id,
+            WORKFLOW_RUN_KIND,
+            status,
+            user_id=str(created_by) if created_by is not None else None,
+            enforce_grace=False,
+        )
+    except Exception:
+        logger.warning("Failed to clean run skill view for workflow run %s (non-fatal)", run_id, exc_info=True)
+
+
+def build_record_sink(store: WorkflowV2Store, lifecycle: Any) -> Any:
+    """Build the store event sink that mirrors run records and reclaims views."""
+
     writers: dict[str, RunRecordWriter] = {}
-    # 03-L8: entries only pop on terminal events, so runs that never reach one
-    # (worker crash aside) would grow the map without bound. The soft limit
-    # evicts the oldest writers FIFO — a subsequent event for an evicted run
-    # simply reopens a writer.
-    writers_soft_limit = 4096
 
-    async def record_sink(run, event) -> None:
+    async def record_sink(run: Any, event: Any) -> None:
         writer = writers.get(run.run_id)
         if writer is None:
-            if len(writers) >= writers_soft_limit:
-                for stale_run_id in list(writers)[: len(writers) - writers_soft_limit + 1]:
-                    logger.warning("evicting workflow writer for non-terminal run %s (soft limit %d)", stale_run_id, writers_soft_limit)
+            if len(writers) >= _WORKERS_SOFT_LIMIT:
+                for stale_run_id in list(writers)[: len(writers) - _WORKERS_SOFT_LIMIT + 1]:
+                    logger.warning("evicting workflow writer for non-terminal run %s (soft limit %d)", stale_run_id, _WORKERS_SOFT_LIMIT)
                     writers.pop(stale_run_id, None)
             writer = RunRecordWriter(
                 make_host_resolver(
@@ -64,11 +107,37 @@ async def run_worker() -> None:
         if event is not None:
             await writer.on_event(event)
         if run.status in {"completed", "failed", "cancelled"}:
-            await writer.finalize(store, run)
-            writers.pop(run.run_id, None)
+            try:
+                await writer.finalize(store, run)
+            finally:
+                writers.pop(run.run_id, None)
+                if run.status in _WORKFLOW_CLEANUP_TERMINAL_STATUSES:
+                    await _cleanup_terminal_workflow_view(lifecycle, run)
 
-    store.event_sink = record_sink
+    return record_sink
 
+
+async def run_worker() -> None:
+    config = get_app_config()
+    if config.database.backend == "memory":
+        raise RuntimeError("workflow-worker requires a durable database backend")
+    await init_engine_from_config(config.database)
+    sf = get_session_factory()
+    if sf is None:
+        raise RuntimeError("workflow-worker could not initialize persistence")
+    store = WorkflowV2Store(sf)
+    lifecycle = build_run_skill_view_lifecycle(sf)
+    store.event_sink = build_record_sink(store, lifecycle)
+
+    # Periodic TTL fallback for Workflow run views (the workflow-worker process
+    # owns the provider guard for workflow sandboxes; the Gateway skips them).
+    sweep_task = asyncio.create_task(
+        run_skill_view_gc_loop(
+            scope=SWEEP_SCOPE_WORKFLOW,
+            lifecycle_provider=lambda: lifecycle,
+            config_getter=get_app_config,
+        )
+    )
     try:
         runtime = config.workflow_runtime
         # Default to a per-process id: two workers on one machine must never
@@ -82,6 +151,7 @@ async def run_worker() -> None:
             max_attempts=runtime.max_attempts,
         ).run_forever()
     finally:
+        await cancel_task_bounded(sweep_task, label="Workflow run skill view GC loop")
         await close_engine()
 
 

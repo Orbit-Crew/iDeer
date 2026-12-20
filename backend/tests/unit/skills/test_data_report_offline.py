@@ -530,7 +530,7 @@ def test_requirements_pin_pandas_2_and_actual_imports() -> None:
     analyses disappear), so the skill declares exact pins for what it imports."""
     active = _active_requirements()
 
-    assert set(active) == {"pandas==2.3.3", "openpyxl==3.1.5", "numpy==2.4.4"}
+    assert set(active) == {"pandas==2.3.3", "openpyxl==3.1.5", "numpy==2.2.6"}
     assert not any(re.match(r"^(defusedxml|lxml)\b", line) for line in active)
     assert not any(line.startswith("pandas") and line != "pandas==2.3.3" for line in active)
     assert not any(re.match(r"^pandas\s*(>=|~=|>|\^)", line) for line in active), "pandas must not allow 3.x"

@@ -17,7 +17,9 @@ from langchain_core.messages import ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 
+from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.runtime.secret_context import SKILL_TOOL_POLICY_DECISION_CONTEXT_KEY, read_slash_skill_source_path
+from deerflow.skills.slash import build_snapshot_skill_registry
 from deerflow.skills.storage import get_or_new_skill_storage, get_or_new_user_skill_storage
 from deerflow.skills.tool_policy import ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES, allowed_tool_names_for_skills
 from deerflow.skills.types import Skill
@@ -56,6 +58,7 @@ class SkillToolPolicyMiddleware(AgentMiddleware[AgentState]):
         app_config: AppConfig | None = None,
         user_id: str | None = None,
         slash_source_owner_token: str,
+        skills_override: list[Skill] | None = None,
     ) -> None:
         super().__init__()
         if not isinstance(slash_source_owner_token, str) or not slash_source_owner_token:
@@ -65,6 +68,10 @@ class SkillToolPolicyMiddleware(AgentMiddleware[AgentState]):
         self._user_id = user_id
         self._slash_source_owner_token = slash_source_owner_token
         self._decision_owner_token = secrets.token_urlsafe(24)
+        # Canonical/frozen runs supply the run's frozen skill closure directly,
+        # so active-skill path resolution never falls back to legacy storage
+        # (which would fail closed and strip every business tool).
+        self._skills_override = list(skills_override) if skills_override is not None else None
 
     def _storage(self) -> SkillStorage:
         if self._user_id is not None:
@@ -72,6 +79,10 @@ class SkillToolPolicyMiddleware(AgentMiddleware[AgentState]):
         if self._app_config is not None:
             return get_or_new_skill_storage(app_config=self._app_config)
         return get_or_new_skill_storage()
+
+    def _container_base_path(self) -> str:
+        skills_config = getattr(self._app_config, "skills", None)
+        return getattr(skills_config, "container_path", None) or DEFAULT_SKILLS_CONTAINER_PATH
 
     def _active_policy(self, request: ModelRequest | ToolCallRequest) -> _PolicySignature:
         context = getattr(getattr(request, "runtime", None), "context", None)
@@ -104,17 +115,23 @@ class SkillToolPolicyMiddleware(AgentMiddleware[AgentState]):
         if not paths:
             return [], False
 
-        try:
-            storage = self._storage()
-            skills = storage.load_skills(enabled_only=False)
-            container_root = storage.get_container_root()
-        except Exception:
-            logger.exception("Failed to load active skills for allowed-tools policy")
-            # A real active reference exists but cannot be authorized. Signal a
-            # policy failure so callers retain only framework-safe tools.
-            return [], True
+        if self._skills_override is not None:
+            registry = build_snapshot_skill_registry(
+                list(self._skills_override),
+                container_base_path=self._container_base_path(),
+            )
+        else:
+            try:
+                storage = self._storage()
+                skills = storage.load_skills(enabled_only=False)
+                container_root = storage.get_container_root()
+            except Exception:
+                logger.exception("Failed to load active skills for allowed-tools policy")
+                # A real active reference exists but cannot be authorized. Signal a
+                # policy failure so callers retain only framework-safe tools.
+                return [], True
+            registry = {posixpath.normpath(skill.get_container_file_path(container_root)): skill for skill in skills}
 
-        registry = {posixpath.normpath(skill.get_container_file_path(container_root)): skill for skill in skills}
         active: list[Skill] = []
         seen: set[str] = set()
         for path in paths:
@@ -122,7 +139,7 @@ class SkillToolPolicyMiddleware(AgentMiddleware[AgentState]):
             if skill is None:
                 logger.warning("Active skill path could not be resolved for allowed-tools policy: %s", path)
                 continue
-            if not skill.enabled:
+            if not getattr(skill, "enabled", True):
                 logger.warning("Active skill is disabled for allowed-tools policy: %s", path)
                 continue
             if self._available_skills is not None and skill.name not in self._available_skills:

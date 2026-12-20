@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
+from deerflow.sandbox.identity import identity_references_run
 from deerflow.sandbox.local.local_sandbox import LocalSandbox, PathMapping
 from deerflow.sandbox.sandbox import Sandbox
 from deerflow.sandbox.sandbox_provider import SandboxProvider
@@ -83,6 +84,7 @@ class LocalSandboxProvider(SandboxProvider):
 
     uses_thread_data_mounts = True
     needs_upload_permission_adjustment = False
+    supports_canonical_run_skill_view = True
 
     @property
     def supports_agent_skill_isolation(self) -> bool:
@@ -310,6 +312,76 @@ class LocalSandboxProvider(SandboxProvider):
     def _sandbox_id_for_thread(thread_id: str, user_id: str) -> str:
         return f"local:{user_id}:{thread_id}"
 
+    def sandbox_matches_identity(self, sandbox_id: str, thread_id: str, *, user_id: str | None = None) -> bool:
+        """Whether *sandbox_id* belongs to the requested sandbox identity."""
+        effective_user_id = self._effective_acquire_user_id(user_id)
+        return sandbox_id == self._sandbox_id_for_thread(thread_id, effective_user_id)
+
+    def is_thread_bound(self, identity: str, *, user_id: str | None = None) -> bool:
+        """Return whether *identity* is still present in this provider's cache.
+
+        Local sandboxes are retained by their LRU cache (``release`` is a
+        no-op), so a cached entry counts as bound until eviction or
+        ``reset()``/``shutdown()``. Read-only: the cache is inspected under
+        the provider lock without touching ``_agent_written_paths`` or LRU
+        order. The identity match is checked across all users because the
+        caller's user hint may not be the cache owner; an invalid identity is
+        treated as bound (fail closed).
+        """
+        if not isinstance(identity, str) or not identity:
+            return True
+        thread_sandboxes = getattr(self, "_thread_sandboxes", None)
+        if thread_sandboxes is None:
+            return True
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return self._is_thread_bound_locked(identity, thread_sandboxes)
+        with lock:
+            return self._is_thread_bound_locked(identity, thread_sandboxes)
+
+    @staticmethod
+    def _is_thread_bound_locked(identity: str, thread_sandboxes) -> bool:
+        for (key_user_id, key_thread_id), cached in thread_sandboxes.items():
+            if key_thread_id == identity:
+                return True
+            sandbox_id = getattr(cached, "id", None)
+            if isinstance(sandbox_id, str) and sandbox_id == f"local:{key_user_id}:{identity}":
+                return True
+        return False
+
+    def is_run_bound(self, run_key: str, *, user_id: str | None = None) -> bool:
+        """Return whether a cached sandbox still references canonical run *run_key*.
+
+        Read-only run-dimension companion to :meth:`is_thread_bound` used for
+        orphan run-skill-view reclamation (no DB row/thread id left). It matches
+        cached thread identities whose bare id, Workflow canonical scope or
+        Chat canonical scope embeds *run_key*; the LRU cache retains Local
+        sandboxes until eviction/``reset()``, so cached entries count as bound.
+        Invalid keys and a missing cache fail closed (bound).
+        """
+        if not isinstance(run_key, str) or not run_key:
+            return True
+        thread_sandboxes = getattr(self, "_thread_sandboxes", None)
+        if thread_sandboxes is None:
+            return True
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return self._is_run_bound_locked(run_key, thread_sandboxes)
+        with lock:
+            return self._is_run_bound_locked(run_key, thread_sandboxes)
+
+    @staticmethod
+    def _is_run_bound_locked(run_key: str, thread_sandboxes) -> bool:
+        for (_key_user_id, key_thread_id), cached in thread_sandboxes.items():
+            if isinstance(key_thread_id, str) and identity_references_run(key_thread_id, run_key):
+                return True
+            sandbox_id = getattr(cached, "id", None)
+            if isinstance(sandbox_id, str):
+                parsed = LocalSandboxProvider._key_from_sandbox_id(sandbox_id)
+                if parsed is not None and identity_references_run(parsed[1], run_key):
+                    return True
+        return False
+
     @staticmethod
     def _key_from_sandbox_id(sandbox_id: str) -> tuple[str, str] | None:
         if not sandbox_id.startswith("local:"):
@@ -385,8 +457,8 @@ class LocalSandboxProvider(SandboxProvider):
         if forced_skills_view is not None:
             # Fail closed, outside the guarded block below: a canonical run
             # without its frozen skill view must not fall back to the live
-            # per-thread projection.
-            if not forced_skills_view.is_dir():
+            # per-thread projection. Symlinked views are rejected as well.
+            if forced_skills_view.is_symlink() or not forced_skills_view.is_dir():
                 raise RuntimeError(f"Canonical Run Skill view is missing: {forced_skills_view}")
             skills_container_path = get_app_config().skills.container_path
             mappings.append(
@@ -497,30 +569,40 @@ class LocalSandboxProvider(SandboxProvider):
                 return self._generic_sandbox.id
 
         effective_user_id = self._effective_acquire_user_id(user_id)
-        # Runs on every acquire, including cache hits, to self-heal drift —
-        # cheap (~3-4 ms metadata walk) when the manifest is fresh. If another
-        # worker mutated this user's skills since the last check, this
-        # triggers a full rebuild (~400 ms measured locally) under the
-        # cross-process projection lock, serializing concurrent acquires and
-        # mutations for that user. Acceptable for an editing-frequency event.
-        skill_projection = self._ensure_skills_projection(
-            effective_user_id,
-            thread_id=thread_id,
-        )
+        run_scope = RUN_SKILL_VIEW_RESOLVER(thread_id) if RUN_SKILL_VIEW_RESOLVER is not None else None
+        if run_scope is not None:
+            # A run-scoped canonical view owns the whole /mnt/skills subtree:
+            # skip the legacy filesystem projection and strip any configured
+            # mounts beneath the skills root so they cannot overlay the frozen
+            # closure. The resolver maps Chat scopes back to the real thread
+            # for user-data mappings (Workflow keeps its canonical scope).
+            skill_projection = None
+            policy_scoped = True
+        else:
+            # Runs on every acquire, including cache hits, to self-heal drift —
+            # cheap (~3-4 ms metadata walk) when the manifest is fresh. If another
+            # worker mutated this user's skills since the last check, this
+            # triggers a full rebuild (~400 ms measured locally) under the
+            # cross-process projection lock, serializing concurrent acquires and
+            # mutations for that user. Acceptable for an editing-frequency event.
+            skill_projection = self._ensure_skills_projection(
+                effective_user_id,
+                thread_id=thread_id,
+            )
+            from deerflow.config.paths import get_paths
+
+            policy_scoped = bool(
+                skill_projection is not None
+                and skill_projection.public.parent
+                == get_paths().thread_skills_view_dir(
+                    thread_id,
+                    user_id=effective_user_id,
+                )
+            )
         key = self._thread_key(thread_id, effective_user_id)
 
         # ``_build_thread_path_mappings`` touches the filesystem
         # (``ensure_thread_dirs``); release the lock during I/O.
-        from deerflow.config.paths import get_paths
-
-        policy_scoped = bool(
-            skill_projection is not None
-            and skill_projection.public.parent
-            == get_paths().thread_skills_view_dir(
-                thread_id,
-                user_id=effective_user_id,
-            )
-        )
         new_mappings = self._without_managed_skill_mappings(
             list(self._path_mappings),
             policy_scoped=policy_scoped,

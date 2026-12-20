@@ -495,6 +495,31 @@ async def _knowledge_reconciliation_loop() -> None:
             logger.exception("Knowledge reconciliation pass failed (non-fatal)")
 
 
+async def _run_skill_view_gc_loop(app: FastAPI) -> None:
+    """Periodic fallback TTL sweep for run-skill-view directories in Gateway.
+
+    The Gateway partition owns terminal Chat run views, DB-less orphan views,
+    abandoned staging directories and leftover trash entries; workflow run
+    views belong to the workflow-worker process. Interval and graces are
+    re-read from ``get_app_config()`` on every pass (``0`` disables the sweep).
+    """
+
+    from app.agentplatform.resources.run_skill_views import SWEEP_SCOPE_GATEWAY, run_skill_view_gc_loop
+    from app.gateway.deps import _resolve_run_skill_view_lifecycle
+
+    await run_skill_view_gc_loop(
+        scope=SWEEP_SCOPE_GATEWAY,
+        lifecycle_provider=lambda: _resolve_run_skill_view_lifecycle(app),
+        config_getter=get_app_config,
+    )
+
+
+async def _stop_run_skill_view_gc_task(task: asyncio.Task[None]) -> None:
+    from app.agentplatform.resources.run_skill_views import cancel_task_bounded
+
+    await cancel_task_bounded(task, label="Run skill view GC loop", timeout=_SHUTDOWN_HOOK_TIMEOUT_SECONDS)
+
+
 async def _run_startup_trash_sweep(app: FastAPI, startup_config) -> None:
     """One trash retention sweep at gateway startup (Phase-2 spec §8.3).
 
@@ -793,9 +818,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Disabled unless knowledge.reconciliation_interval_seconds > 0.
         reconciliation_task = asyncio.create_task(_knowledge_reconciliation_loop())
 
+        # Periodic TTL fallback GC for run-skill-view directories (chat runs,
+        # orphans, staging/trash); keyed off run_skill_views.gc_interval_seconds
+        # hot-reloaded each iteration (0 disables).
+        run_skill_view_gc_task = asyncio.create_task(_run_skill_view_gc_loop(app))
+        app.state.run_skill_view_gc_task = run_skill_view_gc_task
+
         yield
 
         reconciliation_task.cancel()
+        await _stop_run_skill_view_gc_task(run_skill_view_gc_task)
         await _shutdown_startup_trash_sweep(app)
         try:
             await reconciliation_task

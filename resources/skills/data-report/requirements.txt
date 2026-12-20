@@ -7,7 +7,7 @@ pandas==2.3.3
 # openpyxl: xlsx_reader.py 读取工作簿（合并单元格/公式/格式审计）。
 openpyxl==3.1.5
 # numpy: xlsx_analyze.py 直接 import，同时也是 pandas 的依赖。
-numpy==2.4.4
+numpy==2.2.6
 # 传递依赖（由 pandas 引入；离线打包在 WHEEL_RECIPE/Dockerfile 中固定）：
 # python-dateutil==2.9.0.post0, six==1.17.0, pytz==2026.6, tzdata==2026.2
 # 未使用的 defusedxml/lxml 已移除：data-report 脚本不 import 它们

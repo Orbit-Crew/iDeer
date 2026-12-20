@@ -341,7 +341,7 @@ WHEEL_PY_VERSION="${SKILL_WHEELS_PYTHON_VERSION:-3.12}"
 # resources/skills/data-report/requirements.txt (pandas must stay on 2.x).
 SKILL_WHEEL_PINS=(
     pandas==2.3.3
-    numpy==2.4.4
+    numpy==2.2.6
     openpyxl==3.1.5
     python-dateutil==2.9.0.post0
     six==1.17.0
