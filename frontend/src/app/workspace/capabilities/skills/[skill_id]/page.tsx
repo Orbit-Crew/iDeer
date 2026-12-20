@@ -14,6 +14,7 @@ import {
 } from "@/components/workspace/resources/resource-detail-layout";
 import { SkillApplyDialog } from "@/components/workspace/settings/skill-apply-dialog";
 import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb";
+import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { exportSkill, useSkill } from "@/core/skills";
 import {
@@ -35,6 +36,8 @@ export default function SkillDetailPage() {
       </div>
     );
   const invocation = skill.slug ?? skill.name;
+  const presentation = presentSkill(skill, locale);
+  const SkillIcon = presentation.icon ?? Code2Icon;
   const download = async () => {
     try {
       const url = URL.createObjectURL(await exportSkill(skill.resource_id!));
@@ -51,13 +54,9 @@ export default function SkillDetailPage() {
     <ResourceDetailLayout
       breadcrumb={<WorkspaceBreadcrumb skill={skill} />}
       backHref="/workspace/capabilities/skills"
-      icon={<Code2Icon className="h-5 w-5" />}
-      title={skill.name}
-      description={
-        locale === "zh-CN"
-          ? (skill.description_zh ?? t.settings.skills.noDescription)
-          : skill.description
-      }
+      icon={<SkillIcon className="h-5 w-5" />}
+      title={presentation.title}
+      description={presentation.description || t.settings.skills.noDescription}
       actions={
         <>
           <Button asChild>
@@ -91,14 +90,6 @@ export default function SkillDetailPage() {
     >
       <ResourceDetailCard title={t.settings.skills.information}>
         <dl>
-          <ResourceDetailRow
-            label={t.settings.skills.descriptionLabel}
-            value={
-              locale === "zh-CN"
-                ? (skill.description_zh ?? t.settings.skills.noDescription)
-                : skill.description
-            }
-          />
           <ResourceDetailRow
             label={t.settings.skills.usage}
             value={`/${invocation}`}

@@ -23,6 +23,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  capabilitySearchText,
+  presentSkill,
+} from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   archiveSkill,
@@ -33,22 +37,27 @@ import {
 } from "@/core/skills";
 
 export function SkillList() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { skills, isLoading, refetch } = useSkills();
   const importRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const visibleSkills = useMemo(
     () =>
-      skills.filter(
-        (skill) =>
-          (!favoritesOnly || skill.is_favorited) &&
-          (!query ||
-            `${skill.name} ${skill.description}`
-              .toLowerCase()
-              .includes(query.toLowerCase())),
-      ),
-    [favoritesOnly, query, skills],
+      skills
+        .map((skill) => ({
+          skill,
+          presentation: presentSkill(skill, locale),
+        }))
+        .filter(
+          ({ skill, presentation }) =>
+            (!favoritesOnly || skill.is_favorited) &&
+            (!query ||
+              capabilitySearchText(presentation, [skill.name, skill.slug])
+                .toLowerCase()
+                .includes(query.toLowerCase())),
+        ),
+    [favoritesOnly, locale, query, skills],
   );
 
   async function handleImport(file?: File) {
@@ -138,9 +147,10 @@ export function SkillList() {
         </Button>
       </div>
       <div className="workbench-resource-grid grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {visibleSkills.map((skill) => {
+        {visibleSkills.map(({ skill, presentation }) => {
           const identity = skill.resource_id ?? skill.slug ?? skill.name;
           const invocation = skill.slug ?? skill.name;
+          const SkillIcon = presentation.icon ?? Code2Icon;
           return (
             <Card
               key={identity}
@@ -150,14 +160,14 @@ export function SkillList() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="bg-primary/10 text-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
-                      <Code2Icon className="h-5 w-5" />
+                      <SkillIcon className="h-5 w-5" />
                     </div>
                     <CardTitle className="type-body truncate">
                       <Link
                         href={`/workspace/capabilities/skills/${encodeURIComponent(identity)}`}
                         className="hover:underline"
                       >
-                        {skill.name}
+                        {presentation.title}
                       </Link>
                     </CardTitle>
                   </div>
@@ -180,7 +190,7 @@ export function SkillList() {
                   )}
                 </div>
                 <CardDescription className="type-body mt-2 line-clamp-2 min-h-[3rem]">
-                  {skill.description}
+                  {presentation.description}
                 </CardDescription>
               </CardHeader>
               <CardFooter className="mt-auto flex items-center justify-between gap-2 pt-3">

@@ -2,7 +2,38 @@ import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
-const mockLocaleState = vi.hoisted(() => ({ locale: "zh-CN" }));
+const mockLocaleState = vi.hoisted(() => ({
+  locale: "zh-CN" as "zh-CN" | "en-US",
+  skills: [] as Array<Record<string, unknown>>,
+}));
+
+const defaultSkills = [
+  {
+    slug: "deep-research",
+    name: "深度研究",
+    description: "Raw deep research description",
+    category: "public",
+  },
+  {
+    slug: "translate",
+    name: "翻译润色",
+    description: "Translate description",
+    category: "public",
+  },
+  {
+    slug: "en-fallback",
+    name: "英文回退",
+    description: "",
+    description_zh: "中文回退",
+    category: "public",
+  },
+  {
+    slug: "blank-skill",
+    name: "空白技能",
+    description: "   ",
+    category: "public",
+  },
+];
 
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({ t: {}, locale: mockLocaleState.locale }),
@@ -10,18 +41,7 @@ vi.mock("@/core/i18n/hooks", () => ({
 
 vi.mock("@/core/skills/hooks", () => ({
   useSkills: () => ({
-    skills: [
-      {
-        slug: "summarize",
-        name: "智能摘要",
-        description: "Description text",
-      },
-      {
-        slug: "translate",
-        name: "翻译润色",
-        description: "Translate description",
-      },
-    ],
+    skills: mockLocaleState.skills,
   }),
 }));
 
@@ -47,6 +67,12 @@ afterEach(() => {
   cleanup();
 });
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockLocaleState.locale = "zh-CN";
+  mockLocaleState.skills = defaultSkills.map((skill) => ({ ...skill }));
+});
+
 const chips: TaskChip[] = [
   {
     taskId: "task-1",
@@ -69,10 +95,6 @@ const chips: TaskChip[] = [
 ];
 
 describe("TaskChipBar", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
   it("chips=[] → returns null", () => {
     const { container } = render(
       <TaskChipBar chips={[]} selectedTaskId={null} onSelect={vi.fn()} />,
@@ -198,15 +220,21 @@ describe("TaskChipBar", () => {
 describe("TaskChipBar descriptions", () => {
   const describedChips: TaskChip[] = [
     {
-      taskId: "task-summary",
-      label: "文档摘要",
-      skillName: "summarize",
+      taskId: "task-deep-research",
+      label: "深度研究",
+      skillName: "deep-research",
       promptTemplate: "tpl",
     },
     {
       taskId: "task-translate",
       label: "翻译润色",
       skillName: "translate",
+      promptTemplate: "tpl",
+    },
+    {
+      taskId: "task-en-fallback",
+      label: "英文回退",
+      skillName: "en-fallback",
       promptTemplate: "tpl",
     },
     {
@@ -220,34 +248,8 @@ describe("TaskChipBar descriptions", () => {
   const contents = () =>
     screen.getAllByTestId("tooltip-content").map((node) => node.textContent);
 
-  it("zh-CN uses the presented skill description", () => {
+  it("zh-CN uses curated descriptions and falls back to description_zh", () => {
     mockLocaleState.locale = "zh-CN";
-    render(
-      <TaskChipBar
-        chips={describedChips}
-        selectedTaskId={null}
-        onSelect={vi.fn()}
-      />,
-    );
-
-    expect(contents()).toContain("Description text");
-  });
-
-  it("zh-CN falls back to the description for another skill", () => {
-    mockLocaleState.locale = "zh-CN";
-    render(
-      <TaskChipBar
-        chips={describedChips}
-        selectedTaskId={null}
-        onSelect={vi.fn()}
-      />,
-    );
-
-    expect(contents()).toContain("Translate description");
-  });
-
-  it("non-zh locale uses the description", () => {
-    mockLocaleState.locale = "en-US";
     render(
       <TaskChipBar
         chips={describedChips}
@@ -257,8 +259,72 @@ describe("TaskChipBar descriptions", () => {
     );
 
     const titles = contents();
-    expect(titles).toContain("Description text");
+    expect(titles).toEqual([
+      "围绕一个问题开展多角度联网研究，整理高可信来源和证据链。",
+      "翻译并润色多语言文本，保持术语、格式、占位符和语气稳定。",
+      "中文回退",
+    ]);
+    expect(titles).not.toContain("Raw deep research description");
+    expect(titles).not.toContain("Translate description");
+    expect(screen.getAllByTestId("tooltip")).toHaveLength(3);
+  });
+
+  it("en-US uses source descriptions and falls back to description_zh", () => {
+    mockLocaleState.locale = "en-US";
+    render(
+      <TaskChipBar
+        chips={describedChips}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toEqual([
+      "Raw deep research description",
+      "Translate description",
+      "中文回退",
+    ]);
+  });
+
+  it("does not apply curated descriptions to non-public skills", () => {
     mockLocaleState.locale = "zh-CN";
+    mockLocaleState.skills = [
+      {
+        slug: "deep-research",
+        name: "自定义深度研究",
+        description: "Custom raw description",
+        category: "custom",
+      },
+    ];
+    render(
+      <TaskChipBar
+        chips={[describedChips[0]!]}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toEqual(["Custom raw description"]);
+  });
+
+  it("renders no tooltip for blank descriptions", () => {
+    render(
+      <TaskChipBar
+        chips={[
+          {
+            taskId: "task-blank",
+            label: "空白技能",
+            skillName: "blank-skill",
+            promptTemplate: "tpl",
+          },
+        ]}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: "空白技能" })).toBeInTheDocument();
+    expect(screen.queryAllByTestId("tooltip")).toHaveLength(0);
   });
 
   it("renders unmatched skills with no tooltip", () => {
@@ -271,7 +337,7 @@ describe("TaskChipBar descriptions", () => {
       />,
     );
 
-    expect(screen.getAllByTestId("tooltip")).toHaveLength(2);
+    expect(screen.getAllByTestId("tooltip")).toHaveLength(3);
     expect(screen.getByRole("tab", { name: "未知技能" })).toBeInTheDocument();
   });
 });
