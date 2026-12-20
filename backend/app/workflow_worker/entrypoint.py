@@ -11,6 +11,12 @@ from typing import Any
 from app.agentplatform.resources.canonical_sandbox import (
     canonical_sandbox_scope,
 )
+from app.agentplatform.resources.run_skill_views import (
+    SWEEP_SCOPE_WORKFLOW,
+    cancel_task_bounded,
+    load_run_skill_view_gc_settings,
+    run_skill_view_gc_loop,
+)
 from app.agentplatform.workflow_runtime import (
     RunRecordWriter,
     WorkflowV2Store,
@@ -43,6 +49,7 @@ def build_run_skill_view_lifecycle(session_factory: Any) -> Any:
         base_dir=get_paths().base_dir,
         session_factory=session_factory,
         guard=ProviderSandboxBindingGuard(),
+        settings_getter=lambda: load_run_skill_view_gc_settings(get_app_config),
     )
 
 
@@ -122,6 +129,15 @@ async def run_worker() -> None:
     lifecycle = build_run_skill_view_lifecycle(sf)
     store.event_sink = build_record_sink(store, lifecycle)
 
+    # Periodic TTL fallback for Workflow run views (the workflow-worker process
+    # owns the provider guard for workflow sandboxes; the Gateway skips them).
+    sweep_task = asyncio.create_task(
+        run_skill_view_gc_loop(
+            scope=SWEEP_SCOPE_WORKFLOW,
+            lifecycle_provider=lambda: lifecycle,
+            config_getter=get_app_config,
+        )
+    )
     try:
         runtime = config.workflow_runtime
         # Default to a per-process id: two workers on one machine must never
@@ -135,6 +151,7 @@ async def run_worker() -> None:
             max_attempts=runtime.max_attempts,
         ).run_forever()
     finally:
+        await cancel_task_bounded(sweep_task, label="Workflow run skill view GC loop")
         await close_engine()
 
 

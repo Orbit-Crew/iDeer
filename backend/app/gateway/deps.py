@@ -342,7 +342,7 @@ def _optional_str(value: Any) -> str | None:
 def _build_run_skill_view_lifecycle(session_factory: Any = None) -> Any:
     """Build the provider-guarded run-skill-view lifecycle for this process."""
 
-    from app.agentplatform.resources.run_skill_views import ProviderSandboxBindingGuard, RunSkillViewLifecycle
+    from app.agentplatform.resources.run_skill_views import ProviderSandboxBindingGuard, RunSkillViewLifecycle, load_run_skill_view_gc_settings
     from deerflow.config.paths import get_paths
 
     if session_factory is None:
@@ -353,6 +353,9 @@ def _build_run_skill_view_lifecycle(session_factory: Any = None) -> Any:
         base_dir=get_paths().base_dir,
         session_factory=session_factory,
         guard=ProviderSandboxBindingGuard(),
+        # Read fresh AppConfig on every sweep/cleanup decision so
+        # run_skill_views.* edits apply without a restart.
+        settings_getter=lambda: load_run_skill_view_gc_settings(get_config),
     )
 
 

@@ -85,6 +85,100 @@ M4 gate remains disabled by default until an evaluation engine provides
 matching evidence. `reconciliation_interval_seconds` enables scheduled
 provider reconciliation; `0` disables the scheduler.
 
+### Run-scoped Skill view garbage collection
+
+Frozen Skill views live under `resources/run-skill-views/<run-key>/` and are
+reclaimed immediately when a run reaches an irreversible terminal status (or
+when its thread is deleted), subject to the sandbox binding guard. The periodic
+sweep is the fallback for missed events and leftovers:
+
+```yaml
+run_skill_views:
+  gc_interval_seconds: 3600     # 0 disables the periodic sweeper
+  grace_seconds: 86400          # terminal run view grace (24h)
+  orphan_grace_seconds: 86400   # view without a DB run record (24h)
+  staging_grace_seconds: 3600   # abandoned staging / trash entries (1h)
+```
+
+Every value is read through the hot configuration loader (`get_app_config()`)
+on each sweep iteration, so `config.yaml` edits apply without restarting the
+Gateway or workflow-worker. `gc_interval_seconds: 0`
+disables the periodic loop (the loop keeps polling for a later re-enable); the
+first enabled pass runs after a short delay (30 seconds, or the interval when
+shorter) and later passes wait the configured interval. There are no dedicated
+environment variables, no new database tables or migrations, and no HTTP
+trigger.
+
+- **Partitions.** The Gateway sweeps terminal Chat run views (`success`,
+  `error`, `timeout`), DB-less orphan views, abandoned staging directories
+  (`.<run-key>-*`) and leftover `.trash-*` directories. The workflow-worker
+  sweeps terminal Workflow run views (`completed`, `cancelled`, and `failed`
+  only after `grace_seconds`, leaving the resume window intact). Each process
+  skips the other partition's run views; the Gateway never deletes a Workflow
+  view and the workflow-worker never deletes a Chat view, orphan, staging or
+  trash entry. `pending`/`running`/`queued` and recoverable
+  `interrupted`/`paused` statuses are never reclaimed by the sweep.
+- **Age source.** Terminal-run age uses the database row's `updated_at`
+  (`created_at` fallback; UTC; SQLite's timezone-naive datetimes are treated as
+  UTC). Orphan, staging and trash age uses the directory mtime. Missing or
+  unparseable times are unknown and wait. Non-UUID directory names and
+  unmatched UUID5 keys (from legacy non-UUID run ids) are skipped and counted,
+  never deleted. A memory-backend deployment has no DB session, so view
+  directories are skipped unless an event hook already cleaned them; staging
+  and trash are still reclaimed.
+- **Safety.** DB-backed reclaim rechecks the row under a per-run lock and
+  database row/write lock, re-applies the decision table, and consults the
+  sandbox binding guard (Chat thread/run canonical scopes and Workflow scopes,
+  fail-closed on guard errors). Orphan reclaim rechecks that the DB has no
+  chat/workflow row, consults the provider's read-only run-dimension binding
+  query (raw run id, Workflow canonical scopes and `chat_run_<runhex>:*` Chat
+  canonical scopes), and rechecks the directory before an atomic rename into
+  `.trash-*`. Every removal only chmods directories (0755) before deleting; it
+  never chmods view files, so hard-linked frozen source files keep their mode
+  and the source versions under `resources/skills/<uuid>/versions/*` are never
+  touched.
+- **Single-flight.** Overlapping sweeps in one process are skipped
+  (`lock_busy`). On PostgreSQL, the whole pass also holds a non-blocking
+  session advisory lock and releases it on exit:
+
+  ```sql
+  SELECT pg_try_advisory_lock(hashtext('ideer.run_skill_view_gc'));
+  ```
+
+  SQLite relies on the process-local lock plus atomic-rename idempotence. Lock
+  failures skip the pass without raising or leaking the lock/session.
+- **Space accounting and hard links.** Reports and logs expose both
+  `apparent_bytes` (logical file sizes in removed views) and `reclaimed_bytes`
+  (only files with `st_nlink == 1`). View files are hard links to the frozen
+  Skill version when possible, so removing a view normally frees directory
+  entries but no data blocks; actual data blocks are released only when the
+  frozen source version itself is purged by retention. Deployments that fell
+  back to regular copies count their bytes in `reclaimed_bytes`.
+- **Bound-sandbox delays.** `sandbox.idle_timeout: 0` keeps released AIO
+  containers warm indefinitely, and the Local provider's LRU cache has no idle
+  expiry. Those bindings count as bound, so their views are deliberately kept
+  until the sandbox is destroyed/evicted or the process restarts; safety takes
+  priority over prompt disk reclamation. Cross-process sandbox ownership is not
+  visible in memory: use `sandbox.ownership.type: redis` for multi-instance or
+  shared AIO deployments so peer guard queries and teardown leases coordinate.
+  Orphan views are reclaimed by the Gateway process, whose guard only sees
+  Gateway-process bindings; a Workflow orphan still bound by a live
+  workflow-worker sandbox can therefore be reclaimed after
+  `orphan_grace_seconds` (the event path remains the primary window, and the
+  worker's terminal events clean completed/cancelled views in-process).
+- **Observability.** A sweep that removed anything or recorded an error logs
+  one `INFO` summary (`Run skill view sweep (scope=...): scanned=... removed=...
+  ... skipped={...} errors=... files=... dirs=... apparent_bytes=...
+  reclaimed_bytes=... elapsed_ms=...`); an idle sweep logs at `DEBUG` with
+  `removed=0`. A failing entry logs a `WARNING` with its key/reason and does
+  not abort the rest of the pass. To inspect manually, lower
+  `run_skill_views.gc_interval_seconds` and read the summary logs, or invoke
+  `RunSkillViewLifecycle.sweep("gateway" | "workflow")` from a one-off process
+  built like `app.workflow_worker.entrypoint.build_run_skill_view_lifecycle`.
+  A fresh process has no in-process sandbox provider state, so stop the
+  Gateway/workflow-worker (or expect the guard to see no bindings) before
+  running a manual sweep on live hosts.
+
 ### Recursion Limits
 
 Gateway runs use the top-level `recursion_limit` as their LangGraph super-step

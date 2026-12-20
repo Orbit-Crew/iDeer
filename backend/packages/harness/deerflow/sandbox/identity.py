@@ -77,3 +77,27 @@ def derive_sandbox_scope_token(*, user_id: str, thread_id: str) -> str:
 def is_sandbox_scope_token(value: object) -> bool:
     """Validate token shape only; a truncated hash is not reversible."""
     return isinstance(value, str) and _TOKEN_RE.fullmatch(value) is not None
+
+
+def identity_references_run(identity: object, run_key: object) -> bool:
+    """Return whether a sandbox *identity* embeds the canonical run key.
+
+    Read-only helper for run-dimension orphan view guards: matches the bare
+    run id as well as the app-registered Workflow canonical scope
+    (``canonical_run_<runhex>_<digest>``) and Chat canonical scope
+    (``chat_run_<runhex>:<thread>``) shapes. Comparison is case-insensitive
+    against *run_key* with hyphens removed for the canonical scope prefixes;
+    malformed inputs return ``False``.
+    """
+    if not isinstance(identity, str) or not isinstance(run_key, str):
+        return False
+    lowered_identity = identity.strip().lower()
+    lowered_key = run_key.strip().lower()
+    if not lowered_identity or not lowered_key:
+        return False
+    if lowered_identity == lowered_key:
+        return True
+    hex_key = lowered_key.replace("-", "")
+    if not hex_key:
+        return False
+    return lowered_identity.startswith(f"canonical_run_{hex_key}_") or lowered_identity.startswith(f"chat_run_{hex_key}:")

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
+from deerflow.sandbox.identity import identity_references_run
 from deerflow.sandbox.local.local_sandbox import LocalSandbox, PathMapping
 from deerflow.sandbox.sandbox import Sandbox
 from deerflow.sandbox.sandbox_provider import SandboxProvider
@@ -346,6 +347,39 @@ class LocalSandboxProvider(SandboxProvider):
             sandbox_id = getattr(cached, "id", None)
             if isinstance(sandbox_id, str) and sandbox_id == f"local:{key_user_id}:{identity}":
                 return True
+        return False
+
+    def is_run_bound(self, run_key: str, *, user_id: str | None = None) -> bool:
+        """Return whether a cached sandbox still references canonical run *run_key*.
+
+        Read-only run-dimension companion to :meth:`is_thread_bound` used for
+        orphan run-skill-view reclamation (no DB row/thread id left). It matches
+        cached thread identities whose bare id, Workflow canonical scope or
+        Chat canonical scope embeds *run_key*; the LRU cache retains Local
+        sandboxes until eviction/``reset()``, so cached entries count as bound.
+        Invalid keys and a missing cache fail closed (bound).
+        """
+        if not isinstance(run_key, str) or not run_key:
+            return True
+        thread_sandboxes = getattr(self, "_thread_sandboxes", None)
+        if thread_sandboxes is None:
+            return True
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return self._is_run_bound_locked(run_key, thread_sandboxes)
+        with lock:
+            return self._is_run_bound_locked(run_key, thread_sandboxes)
+
+    @staticmethod
+    def _is_run_bound_locked(run_key: str, thread_sandboxes) -> bool:
+        for (_key_user_id, key_thread_id), cached in thread_sandboxes.items():
+            if isinstance(key_thread_id, str) and identity_references_run(key_thread_id, run_key):
+                return True
+            sandbox_id = getattr(cached, "id", None)
+            if isinstance(sandbox_id, str):
+                parsed = LocalSandboxProvider._key_from_sandbox_id(sandbox_id)
+                if parsed is not None and identity_references_run(parsed[1], run_key):
+                    return True
         return False
 
     @staticmethod

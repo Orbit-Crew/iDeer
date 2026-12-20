@@ -1080,15 +1080,20 @@ async def test_cleanup_terminal_run_enforce_grace_false_workflow_terminal_status
 
 
 # ---------------------------------------------------------------------------
-# sweep: T4 placeholder
+# sweep: T4 implemented in test_run_skill_view_gc.py
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_sweep_is_not_implemented_until_t4(tmp_path: Path) -> None:
+async def test_sweep_missing_view_root_is_empty_report(tmp_path: Path) -> None:
     lifecycle = RunSkillViewLifecycle(base_dir=tmp_path)
-    with pytest.raises(NotImplementedError):
-        await lifecycle.sweep()
+    report = await lifecycle.sweep()
+    assert report.scope == "gateway"
+    assert report.scanned == 0
+    assert report.removed == 0
+    assert report.errors == 0
+    assert report.skipped == {}
+    assert report.lock_acquired is True
 
 
 # ---------------------------------------------------------------------------

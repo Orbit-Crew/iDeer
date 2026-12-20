@@ -277,6 +277,11 @@ authorization:
 workflow_runtime:
   upload_max_file_size: 104857600
   upload_max_total_size: 209715200
+run_skill_views:
+  gc_interval_seconds: 3600
+  grace_seconds: 86400
+  orphan_grace_seconds: 86400
+  staging_grace_seconds: 3600
 extensions:
   middlewares:
     # Surfaces the server-expanded code-evidence package summary (fault-zeroing
