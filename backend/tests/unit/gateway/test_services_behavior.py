@@ -1172,3 +1172,149 @@ class TestSSEConsumer:
             frames.append(frame)
 
         assert subscribe_calls[0]["last_event_id"] == "evt-42"
+
+
+# ---------------------------------------------------------------------------
+# _discard_canonical_run_snapshot: snapshot rows + prepared view compensation
+# (item 10 T2 — immediate compensation must clean files even without a
+# session factory, and must never raise over the original rejection error)
+# ---------------------------------------------------------------------------
+
+
+def _make_prepared_view(base_dir, run_id: str):
+    """Create a prepared run-skill view plus one staging directory for it."""
+
+    from app.agentplatform.resources.run_skill_views import view_path, view_root
+
+    view = view_path(base_dir, run_id)
+    (view / "custom").mkdir(parents=True)
+    (view / "custom" / "SKILL.md").write_text("# frozen\n")
+    staging = view_root(base_dir) / f".{run_id}-abcd1234"
+    staging.mkdir()
+    (staging / "partial").write_text("partial\n")
+    return view, staging
+
+
+class TestDiscardCanonicalRunSnapshot:
+    @pytest.mark.asyncio
+    async def test_discard_cleans_view_and_staging_without_session_factory(self, tmp_path):
+        """File-only deployments (no session factory) still reclaim prepared files."""
+
+        from app.gateway.services import _discard_canonical_run_snapshot
+
+        run_id = str(uuid.uuid4())
+        view, staging = _make_prepared_view(tmp_path, run_id)
+
+        with (
+            patch("deerflow.config.paths.get_paths", return_value=SimpleNamespace(base_dir=tmp_path)),
+            patch("deerflow.persistence.engine.get_session_factory", return_value=None),
+        ):
+            await _discard_canonical_run_snapshot(run_id)
+
+        assert not view.exists()
+        assert not staging.exists()
+
+    @pytest.mark.asyncio
+    async def test_discard_deletes_only_this_runs_snapshot_rows_and_files(self, tmp_path):
+        """With a session factory, this run's snapshot rows and files go; others stay."""
+
+        from sqlalchemy import select
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        import app.agentplatform.audit_model  # noqa: F401 - register audit_logs
+        import app.agentplatform.rbac_models  # noqa: F401 - register users_ext for audit FK
+        import deerflow.persistence.models  # noqa: F401 - register persistence tables
+        from app.agentplatform.resource_models import RunResourceSnapshot
+        from app.gateway.services import _discard_canonical_run_snapshot
+        from deerflow.persistence.base import Base
+
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'snapshots.db'}")
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        run_id = str(uuid.uuid4())
+        other_run_id = str(uuid.uuid4())
+        async with session_factory() as session:
+            session.add_all(
+                [
+                    RunResourceSnapshot(
+                        id=str(uuid.uuid4()),
+                        run_id=run_id,
+                        root_resource_id="res-root",
+                        resource_id="res-1",
+                        version=1,
+                        content_hash="h" * 64,
+                        authz_revision=1,
+                    ),
+                    RunResourceSnapshot(
+                        id=str(uuid.uuid4()),
+                        run_id=other_run_id,
+                        root_resource_id="res-root",
+                        resource_id="res-2",
+                        version=1,
+                        content_hash="h" * 64,
+                        authz_revision=1,
+                    ),
+                ]
+            )
+            await session.commit()
+        view, staging = _make_prepared_view(tmp_path, run_id)
+        other_view, other_staging = _make_prepared_view(tmp_path, other_run_id)
+
+        try:
+            with (
+                patch("deerflow.config.paths.get_paths", return_value=SimpleNamespace(base_dir=tmp_path)),
+                patch("deerflow.persistence.engine.get_session_factory", return_value=session_factory),
+            ):
+                await _discard_canonical_run_snapshot(run_id)
+
+            async with session_factory() as session:
+                remaining = sorted((await session.execute(select(RunResourceSnapshot.run_id))).scalars())
+            assert remaining == [other_run_id]
+            assert not view.exists()
+            assert not staging.exists()
+            assert other_view.exists()
+            assert other_staging.exists()
+        finally:
+            await engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_discard_still_cleans_files_when_snapshot_delete_fails(self, tmp_path):
+        """A database failure is logged; prepared files are still reclaimed."""
+
+        from app.gateway.services import _discard_canonical_run_snapshot
+
+        class _BrokenSessionFactory:
+            def __call__(self):
+                raise RuntimeError("database unavailable")
+
+        run_id = str(uuid.uuid4())
+        view, staging = _make_prepared_view(tmp_path, run_id)
+
+        with (
+            patch("deerflow.config.paths.get_paths", return_value=SimpleNamespace(base_dir=tmp_path)),
+            patch("deerflow.persistence.engine.get_session_factory", return_value=_BrokenSessionFactory()),
+        ):
+            await _discard_canonical_run_snapshot(run_id)  # must not raise
+
+        assert not view.exists()
+        assert not staging.exists()
+
+    @pytest.mark.asyncio
+    async def test_discard_isolates_file_cleanup_failure(self, tmp_path):
+        """A broken paths lookup is logged, never raised (must not mask the original error)."""
+
+        from app.gateway.services import _discard_canonical_run_snapshot
+
+        run_id = str(uuid.uuid4())
+        view, staging = _make_prepared_view(tmp_path, run_id)
+
+        with (
+            patch("deerflow.config.paths.get_paths", side_effect=RuntimeError("paths unavailable")),
+            patch("deerflow.persistence.engine.get_session_factory", return_value=None),
+        ):
+            await _discard_canonical_run_snapshot(run_id)  # must not raise
+
+        # The view stays for the TTL sweeper when cleanup itself fails.
+        assert view.exists()
+        assert staging.exists()

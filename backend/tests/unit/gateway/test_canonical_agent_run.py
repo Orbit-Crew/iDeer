@@ -20,6 +20,7 @@ from app.agentplatform.audit_model import AuditLog
 from app.agentplatform.rbac_models import UserModel
 from app.agentplatform.resource_models import Resource, RunResourceSnapshot
 from app.agentplatform.resources.publisher import ResourcePublisher
+from app.agentplatform.resources.run_skill_views import view_path, view_root
 from app.agentplatform.resources.runtime import CanonicalResourceLoader, ResourceRuntimeError
 from app.agentplatform.resources.service import ResourceAction, ResourceActor, ResourceService
 from app.agentplatform.resources.storage import ResourceStorage
@@ -155,6 +156,100 @@ async def test_prepare_canonical_agent_run_freezes_visible_version_and_hides_pri
     async with session_factory() as session:
         hidden = list((await session.execute(select(RunResourceSnapshot).where(RunResourceSnapshot.run_id == hidden_run_id))).scalars())
         assert hidden == []
+
+
+@pytest.mark.asyncio
+async def test_prepare_compensates_prepared_state_when_factory_build_fails(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A post-commit failure discards this run's snapshot rows and prepared view.
+
+    Unified compensation (item 10 T2): view creation and the snapshot commit
+    succeed, then the factory build raises. The failing run's view, staging
+    directories and committed snapshot rows must not survive, while another
+    run's committed snapshot and prepared view stay untouched. The original
+    (unmapped) error must propagate unchanged.
+    """
+
+    failing_run_id = str(uuid.uuid4())
+    prior_run_id = str(uuid.uuid4())
+    source = tmp_path / "agent-source"
+    source.mkdir()
+    (source / "config.yaml").write_text("name: canonical-agent\n")
+    (source / "SOUL.md").write_text("frozen soul\n")
+    async with session_factory() as session:
+        session.add_all(
+            [
+                UserModel(id="owner", username="owner@test.com", role="user", department_id=None, disabled=False),
+                UserModel(id="runner", username="runner@test.com", role="user", department_id=None, disabled=False),
+            ]
+        )
+        await session.commit()
+        service = ResourceService(session, _actor("owner"))
+        resource = await service.create_resource(
+            resource_type="agent",
+            slug="canonical-agent",
+            display_name="Canonical Agent",
+            storage_kind="filesystem",
+        )
+        await session.commit()
+        publisher = ResourcePublisher(service, ResourceStorage(tmp_path))
+        draft = await publisher.save_filesystem_draft(resource.id, source_dir=source, expected_revision=0)
+        await publisher.publish_filesystem(resource.id, expected_draft_revision=draft.revision, scan_result={})
+        resource.visibility = "public"
+        await session.commit()
+        resource_id = resource.id
+        # A prior run's committed snapshot must survive the failed preparation.
+        session.add(
+            RunResourceSnapshot(
+                id=str(uuid.uuid4()),
+                run_id=prior_run_id,
+                root_resource_id=resource.id,
+                resource_id=resource.id,
+                version=1,
+                content_hash="0" * 64,
+                authz_revision=1,
+            )
+        )
+        await session.commit()
+
+    prior_view = view_path(tmp_path, prior_run_id)
+    prior_view.mkdir(parents=True)
+    (prior_view / "SKILL.md").write_text("# prior run\n")
+
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("app.gateway.audit.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: SimpleNamespace(base_dir=tmp_path))
+    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="runner")))
+
+    observed: dict[str, object] = {}
+
+    def fail_factory_build(*_args: object, **_kwargs: object):
+        # Observation point: the view really exists at failure time (it was
+        # created before the commit), and staging was already replaced
+        # atomically by ``os.replace``.
+        observed["view_existed"] = view_path(tmp_path, failing_run_id).exists()
+        observed["staging_existed"] = any(view_root(tmp_path).glob(f".{failing_run_id}-*"))
+        raise RuntimeError("post-commit boom")
+
+    monkeypatch.setattr("app.agentplatform.runtime_adapter.build_canonical_agent_factory", fail_factory_build)
+
+    with pytest.raises(RuntimeError, match="post-commit boom"):
+        await prepare_canonical_agent_run(resource_id, request, failing_run_id)
+
+    assert observed == {"view_existed": True, "staging_existed": False}
+    # Compensation removed exactly this run's prepared state.
+    assert not view_path(tmp_path, failing_run_id).exists()
+    assert not any(view_root(tmp_path).glob(f".{failing_run_id}-*"))
+    async with session_factory() as session:
+        failed_snapshots = list((await session.execute(select(RunResourceSnapshot).where(RunResourceSnapshot.run_id == failing_run_id))).scalars())
+        prior_snapshots = list((await session.execute(select(RunResourceSnapshot).where(RunResourceSnapshot.run_id == prior_run_id))).scalars())
+    assert failed_snapshots == []
+    assert len(prior_snapshots) == 1
+    # The prior run's prepared view is untouched.
+    assert prior_view.exists()
 
 
 @pytest.mark.asyncio
