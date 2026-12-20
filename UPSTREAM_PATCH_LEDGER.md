@@ -786,6 +786,16 @@
 - **移除条件**: 上游为系统提示词提供产品身份配置项，或把 `<role>` 默认值改为
   可配置身份时，迁移到该配置并删除此补丁。
 
+### PATCH-047: Chat canonical run 冻结技能视图挂载（方向 A）
+
+- **文件**: `backend/packages/harness/deerflow/sandbox/identity.py`、`backend/packages/harness/deerflow/sandbox/middleware.py`（新增差异）；共享 `backend/packages/harness/deerflow/sandbox/tools.py`、`backend/packages/harness/deerflow/sandbox/local/local_sandbox_provider.py`、`backend/packages/harness/deerflow/community/aio_sandbox/aio_sandbox_provider.py`。
+- **修改**: 新增中立运行期沙箱身份钩子 `RUN_SANDBOX_IDENTITY_RESOLVER` / `resolve_run_sandbox_identity`：仅当 embedder 已注册且 provider 声明支持 `supports_canonical_run_skill_view` 时，把 `(thread_id, runtime.context.run_id)` 解析为该 run 的 Chat canonical sandbox scope；middleware 与 lazy tool acquisition 使用同一身份，canonical Chat owner 跳过 legacy thread skill projection、eager acquire 并替换 checkpointed 旧 sandbox，subagent 保持继承/懒加载；tools 在冻结身份下复用 checkpointed sandbox 前通过 provider `sandbox_matches_identity` 校验，避免跨 run 误用。Local provider 对 run scope 跳过 legacy 投影、屏蔽 skills root 下静态/配置挂载、将 `/mnt/skills` 只读映射到 frozen view、user-data 映射回真实 thread 目录，并增加 `sandbox_matches_identity`；AIO provider 同语义解析 `(data_thread_id, frozen_view)`，将 `/mnt/skills` 根挂载转换为 host base 路径、抑制 user/integration skill 覆盖、在 acquire 复用/暖池前校验 frozen view 存在且非 symlink，并增加 `sandbox_matches_identity` 与 local-backend-only `supports_canonical_run_skill_view`。视图缺失/symlink fail-closed，保留 Workflow `canonical_run_*` 与 legacy Chat 原路径。
+- **原因**: 内网 canonical-only 部署 `resources/skills` 为扁平挂载，legacy SkillStorage 分类发现 0 个技能，Chat canonical run 的 thread skills_view 投影为空导致沙箱 `/mnt/skills` 为空；Chat 以 thread id 为 identity 时 resolver 不识别 canonical view。方向 A 让 Chat canonical run 挂载与 Workflow 同一份 `create_run_skill_view` 冻结字节，同时保留真实 thread `/mnt/user-data` 跨轮连续性。
+- **上游替代方案**: 上游没有 canonical run frozen skill view/mount resolver 概念，也没有 run 身份→sandbox mount 的 pre-acquire hook；在 app 层复制 provider 挂载逻辑会绕过 harness 生命周期。保留中立 hook 注入，依赖方向仍为 app→harness。
+- **测试**: `cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_canonical_sandbox.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/gateway/test_harness_boundary.py tests/integration/api/test_canonical_run_skill_projection_e2e.py -q`（待最终复跑填充）+ 更大套件与 ruff/文档/补丁门禁。
+- **Owner**: canonical-run / sandbox 域维护者
+- **移除条件**: 上游提供等价 run-scoped sandbox identity/mount resolver 或 run-snapshot projection 契约并被采纳时，与 PATCH-012/021 同步移除。
+
 ## Enforcement
 
 每次收敛提交前重跑对照命令并更新本台账；存在未登记差异即门禁失败。
@@ -836,13 +846,13 @@ workflow explicitly installs ripgrep and does not declare Nginx.
 {
   "schema_version": 1,
   "upstream_baseline": "345f08be00c8a9495079b732a39b46aa9af1584e",
-  "file_budget": 85,
+  "file_budget": 86,
   "budget_basis": {
-    "code_files": 51,
+    "code_files": 52,
     "document_files": 34,
     "previous_code_files": 49,
     "previous_document_files": 34,
-    "amendment": "Issue #91 registers PATCH-042 (13 harness AGENTS.md guidance files whose test-path references were repointed to the layered layout by the #85 reference sweep, 222925341; the mirrored CLAUDE.md files stay on PATCH-035) and PATCH-043 (skills/slash.py and subagents/acceptance_checks.py comment/docstring path repoints from the same sweep, no executable semantic change): 46+2 code files = 48, 21+13 documents = 34, total 67->82. The sweep missed both registrations and the document-policy fingerprint refresh, which kept every develop PR red (#88/#90 failure set); see the 2026-10-16 inspection row for issue 91. Re-anchor (2026-10-17, PR #86): the branch merged develop at 16a84139d, so previous_code_files/previous_document_files re-anchor to that base's allocation 48/34 — no reallocation against the re-anchored base; the #91 amendment above remains the originating record for the 67->82 growth. Issue #176 registers PATCH-044 for persistence/scheduled_tasks/sql.py: the existing owner-scoped lookup now includes historical execution threads. Against develop 00105be2e the allocation grows from 48/34 to 49/34, total 82 to 83; previous allocation remains 48/34. This candidate registers PATCH-045 for models/dify_app_provider.py (new Dify-style app service API chat model adapter, mounted via the factory `use:` reflection seam with no core runtime change). Against develop b3366ee3c the allocation grows from 49/34 to 50/34, total 83 to 84; previous allocation remains 49/34. This candidate registers PATCH-046 for agents/lead_agent/prompt.py: the <role> line's product identity becomes a keyword parameter defaulting to iDeer while agent_name keeps its SOUL/self-update/memory semantics. The allocation grows from 50/34 to 51/34, total 84 to 85; previous allocation remains 49/34."
+    "amendment": "Issue #91 registers PATCH-042 (13 harness AGENTS.md guidance files whose test-path references were repointed to the layered layout by the #85 reference sweep, 222925341; the mirrored CLAUDE.md files stay on PATCH-035) and PATCH-043 (skills/slash.py and subagents/acceptance_checks.py comment/docstring path repoints from the same sweep, no executable semantic change): 46+2 code files = 48, 21+13 documents = 34, total 67->82. The sweep missed both registrations and the document-policy fingerprint refresh, which kept every develop PR red (#88/#90 failure set); see the 2026-10-16 inspection row for issue 91. Re-anchor (2026-10-17, PR #86): the branch merged develop at 16a84139d, so previous_code_files/previous_document_files re-anchor to that base's allocation 48/34 — no reallocation against the re-anchored base; the #91 amendment above remains the originating record for the 67->82 growth. Issue #176 registers PATCH-044 for persistence/scheduled_tasks/sql.py: the existing owner-scoped lookup now includes historical execution threads. Against develop 00105be2e the allocation grows from 48/34 to 49/34, total 82 to 83; previous allocation remains 48/34. This candidate registers PATCH-045 for models/dify_app_provider.py (new Dify-style app service API chat model adapter, mounted via the factory `use:` reflection seam with no core runtime change). Against develop b3366ee3c the allocation grows from 49/34 to 50/34, total 83 to 84; previous allocation remains 49/34. This candidate registers PATCH-046 for agents/lead_agent/prompt.py: the <role> line's product identity becomes a keyword parameter defaulting to iDeer while agent_name keeps its SOUL/self-update/memory semantics. The allocation grows from 50/34 to 51/34, total 84 to 85; previous allocation remains 49/34. D1 (2026-12-20) registers PATCH-047 for Chat canonical run frozen skill view mounting: new sandbox/identity.py and sandbox/middleware.py plus shared edits in sandbox/tools.py, sandbox/local/local_sandbox_provider.py and community/aio_sandbox/aio_sandbox_provider.py add a neutral run sandbox identity seam and mount the run-frozen run-skill-view for canonical Chat runs while keeping real thread user-data and workflow behavior; the allocation grows from 51/34 to 52/34, total 85 to 86; previous allocation remains 49/34."
   },
   "patches": [
     {
@@ -954,8 +964,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/sandbox/local/local_sandbox_provider.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_canonical_sandbox.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/gateway/test_harness_boundary.py tests/integration/api/test_canonical_run_skill_projection_e2e.py -q",
+        "result": "309 passed (focused canonical/sandbox/middleware/tools/e2e run, 2026-12-20); backend-blocking-io lane 146 passed (TEST_LANE_DURATION 36s, status=0); ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+      }
     },
     {
       "id": "PATCH-013",
@@ -1000,8 +1014,8 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/gateway/test_code_analysis.py tests/unit/agentplatform/test_analyze_code_evidence_tool.py tests/test_sandbox_tools_security.py tests/unit/resources/test_canonical_sandbox.py tests/integration/workflows/test_v2_run_record.py -q",
-        "result": "213 passed (candidate incorporating develop cf10c6136)"
+        "command": "cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_canonical_sandbox.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/gateway/test_harness_boundary.py tests/integration/api/test_canonical_run_skill_projection_e2e.py -q",
+        "result": "309 passed (focused canonical/sandbox/middleware/tools/e2e run, 2026-12-20); backend-blocking-io lane 146 passed (TEST_LANE_DURATION 36s, status=0); ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
       }
     },
     {
@@ -1033,8 +1047,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/community/aio_sandbox/aio_sandbox_provider.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_canonical_sandbox.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/gateway/test_harness_boundary.py tests/integration/api/test_canonical_run_skill_projection_e2e.py -q",
+        "result": "309 passed (focused canonical/sandbox/middleware/tools/e2e run, 2026-12-20); backend-blocking-io lane 146 passed (TEST_LANE_DURATION 36s, status=0); ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+      }
     },
     {
       "id": "PATCH-022",
@@ -1318,6 +1336,22 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/gateway/test_lead_agent_edge_cases.py tests/unit/gateway/test_lead_agent_prompt.py tests/unit/gateway/test_lead_agent_prompt_additional_edge_cases.py -q && make test",
         "result": "100 lead-agent prompt tests pass (identity role line, product_identity override, placeholder preservation). backend-standard lane 2026-12-12: 27248 passed, 237 skipped; the two environment-dependent flakes (feishu event-loop timing; lark-broker proxy returning 502 on the loopback connection) touch no file this patch modifies."
+      }
+    },
+    {
+      "id": "PATCH-047",
+      "paths": [
+        "backend/packages/harness/deerflow/sandbox/identity.py",
+        "backend/packages/harness/deerflow/sandbox/middleware.py",
+        "backend/packages/harness/deerflow/sandbox/tools.py",
+        "backend/packages/harness/deerflow/sandbox/local/local_sandbox_provider.py",
+        "backend/packages/harness/deerflow/community/aio_sandbox/aio_sandbox_provider.py"
+      ],
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_canonical_sandbox.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/gateway/test_harness_boundary.py tests/integration/api/test_canonical_run_skill_projection_e2e.py -q",
+        "result": "309 passed (focused canonical/sandbox/middleware/tools/e2e run, 2026-12-20); backend-blocking-io lane 146 passed (TEST_LANE_DURATION 36s, status=0); ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
       }
     }
   ]

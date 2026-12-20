@@ -16,11 +16,47 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
 
 SANDBOX_ID_VERSION = 1
 
 _TOKEN_HEX_LEN = 16
 _TOKEN_RE = re.compile(r"[0-9a-f]{16}")
+
+# Optional embedder hook for run-scoped sandbox identities (AgentPlatform
+# canonical Chat runs).  Given a runtime ``thread_id`` and the worker-owned
+# ``run_id`` it returns a sandbox identity string whose frozen skill view must
+# be mounted for this run, or ``None`` to keep the ordinary thread identity.
+# The harness has no run-snapshot concept of its own, so the hook keeps the
+# dependency direction neutral; ``None`` when no embedder is installed.
+RUN_SANDBOX_IDENTITY_RESOLVER: Callable[[str, str | None], str | None] | None = None
+
+
+def resolve_run_sandbox_identity(
+    thread_id: str,
+    run_id: str | None,
+    *,
+    provider: object | None = None,
+) -> str:
+    """Resolve the sandbox identity for one agent execution.
+
+    Defaults to ``thread_id`` for ordinary runs, legacy/embedded callers and
+    providers that cannot mount a run-frozen skill view.  When the embedder
+    installed a resolver (and the active provider advertises support), the
+    returned identity is passed to sandbox acquire/reuse exactly like a
+    workflow canonical scope; the embedder's provider resolver maps it back to
+    the real thread for user-data mounts and to the run's frozen view for the
+    skills root.
+    """
+
+    if not thread_id or not run_id or RUN_SANDBOX_IDENTITY_RESOLVER is None:
+        return thread_id
+    resolved = RUN_SANDBOX_IDENTITY_RESOLVER(thread_id, run_id)
+    if not isinstance(resolved, str) or not resolved:
+        return thread_id
+    if provider is not None and getattr(provider, "supports_canonical_run_skill_view", False) is not True:
+        return thread_id
+    return resolved
 
 
 def derive_sandbox_scope_token(*, user_id: str, thread_id: str) -> str:

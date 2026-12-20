@@ -255,6 +255,18 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             return override
         return isinstance(self._backend, LocalContainerBackend)
 
+    @property
+    def supports_canonical_run_skill_view(self) -> bool:
+        """Whether this provider can mount a run-frozen skill view root.
+
+        The local Docker backend accepts the frozen ``/mnt/skills`` bind mount;
+        the remote provisioner currently filters that root from its extra
+        mounts, so it keeps the legacy thread projection until it supports the
+        same override.
+        """
+        backend = getattr(self, "_backend", None)
+        return backend is None or isinstance(backend, LocalContainerBackend)
+
     # ── Factory methods ──────────────────────────────────────────────────
 
     def _create_backend(self) -> SandboxBackend:
@@ -858,7 +870,14 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
     @staticmethod
     def _thread_skill_projection_active(thread_id: str, user_id: str) -> bool:
-        return get_paths().thread_skills_view_dir(thread_id, user_id=user_id).exists()
+        if AioSandboxProvider._run_skill_view_scope(thread_id) is not None:
+            # A run-frozen canonical view owns /mnt/skills; the legacy thread
+            # projection must never compete with it.
+            return False
+        try:
+            return get_paths().thread_skills_view_dir(thread_id, user_id=user_id).exists()
+        except ValueError:
+            return False
 
     @staticmethod
     def _policy_scoped_sandbox_id(
@@ -918,9 +937,11 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """Collect all extra mounts for a sandbox (thread-specific + skills)."""
         mounts: list[tuple[str, str, bool]] = []
         skills_container_path = self._configured_skills_container_path()
+        run_scope = self._run_skill_view_scope(thread_id)
 
         if thread_id:
-            mounts.extend(self._get_thread_mounts(thread_id, user_id=user_id))
+            data_thread_id = run_scope[0] if run_scope is not None else thread_id
+            mounts.extend(self._get_thread_mounts(data_thread_id, user_id=user_id))
             logger.info(f"Adding thread mounts for thread {thread_id}: {mounts}")
 
         skills_mounts = self._get_skills_mounts(
@@ -933,7 +954,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             logger.info(f"Adding skills mounts: {skills_mounts}")
 
         effective_user_id = self._effective_acquire_user_id(user_id)
-        canonical_run_view_active = bool(thread_id and RUN_SKILL_VIEW_RESOLVER is not None and RUN_SKILL_VIEW_RESOLVER(thread_id) is not None)
+        canonical_run_view_active = run_scope is not None
         thread_projection_active = (
             bool(
                 thread_id
@@ -972,9 +993,43 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """Return the skills subtree owned by a policy-scoped local sandbox."""
         if not isinstance(self._backend, LocalContainerBackend) or not thread_id:
             return None
-        if not self._thread_skill_projection_active(thread_id, user_id):
+        if not self._thread_skill_projection_active(thread_id, user_id) and self._run_skill_view_scope(thread_id) is None:
             return None
         return self._configured_skills_container_path()
+
+    @staticmethod
+    def _run_skill_view_scope(sandbox_identity: str | None) -> tuple[str, Path] | None:
+        """Return the resolver's ``(data_thread_id, frozen_view)`` when active."""
+        if not sandbox_identity or RUN_SKILL_VIEW_RESOLVER is None:
+            return None
+        return RUN_SKILL_VIEW_RESOLVER(sandbox_identity)
+
+    @classmethod
+    def _data_thread_id_for(cls, sandbox_identity: str) -> str:
+        run_scope = cls._run_skill_view_scope(sandbox_identity)
+        return run_scope[0] if run_scope is not None else sandbox_identity
+
+    @staticmethod
+    def _require_run_skill_view(sandbox_identity: str) -> None:
+        run_scope = AioSandboxProvider._run_skill_view_scope(sandbox_identity)
+        if run_scope is None:
+            return
+        _data_thread_id, frozen_view = run_scope
+        if frozen_view.is_symlink() or not frozen_view.is_dir():
+            raise RuntimeError(f"Canonical Run Skill view is missing: {frozen_view}")
+
+    @staticmethod
+    def _host_mount_source(view: Path) -> str:
+        """Translate a gateway-local base-dir path to the Docker host path."""
+        paths = get_paths()
+        try:
+            relative = view.relative_to(paths.base_dir)
+        except ValueError:
+            return str(view)
+        host_base = paths.host_base_dir
+        if str(host_base) == str(paths.base_dir):
+            return str(view)
+        return join_host_path(str(host_base), *relative.parts)
 
     def _configured_skills_container_path(self) -> str:
         """Return the provider-startup skills root used by IDs and mounts."""
@@ -1055,15 +1110,14 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         paths.
         """
         mounts: list[tuple[str, str, bool]] = []
-        if RUN_SKILL_VIEW_RESOLVER is not None and thread_id:
-            run_scope = RUN_SKILL_VIEW_RESOLVER(thread_id)
-            if run_scope is not None:
-                _run_id, frozen_view = run_scope
-                if not frozen_view.is_dir():
-                    raise RuntimeError(f"Canonical Run Skill view is missing: {frozen_view}")
-                config = get_app_config()
-                container_path = _normalize_skills_container_path(skills_container_path or config.skills.container_path)
-                return [(str(frozen_view), container_path, True)]
+        run_scope = AioSandboxProvider._run_skill_view_scope(thread_id)
+        if run_scope is not None:
+            _data_thread_id, frozen_view = run_scope
+            if frozen_view.is_symlink() or not frozen_view.is_dir():
+                raise RuntimeError(f"Canonical Run Skill view is missing: {frozen_view}")
+            config = get_app_config()
+            container_path = _normalize_skills_container_path(skills_container_path or config.skills.container_path)
+            return [(AioSandboxProvider._host_mount_source(frozen_view), container_path, True)]
         try:
             config = get_app_config()
             container_path = _normalize_skills_container_path(skills_container_path or config.skills.container_path)
@@ -2062,6 +2116,14 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return await self._acquire_internal_async(thread_id, user_id=effective_user_id)
         return await self._acquire_internal_async(thread_id, user_id=effective_user_id)
 
+    def sandbox_matches_identity(self, sandbox_id: str, thread_id: str, *, user_id: str | None = None) -> bool:
+        """Whether *sandbox_id* is the deterministic sandbox for *thread_id*."""
+        try:
+            expected_id = self._sandbox_id_for_thread(thread_id, self._effective_acquire_user_id(user_id))
+        except Exception:
+            return False
+        return sandbox_id == expected_id
+
     def _acquire_internal(self, thread_id: str | None, *, user_id: str) -> str:
         """Internal sandbox acquisition with two-layer consistency.
 
@@ -2070,7 +2132,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                  sandbox_id is deterministic from thread_id so no shared state file
                  is needed — any process can derive the same container name)
         """
-        self._ensure_skills_projection(user_id)
+        if self._run_skill_view_scope(thread_id) is None:
+            self._ensure_skills_projection(user_id)
+        else:
+            self._require_run_skill_view(thread_id)
         cached_id = self._reuse_in_process_sandbox(thread_id, user_id=user_id)
         if cached_id is not None:
             return cached_id
@@ -2098,7 +2163,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
     async def _acquire_internal_async(self, thread_id: str | None, *, user_id: str) -> str:
         """Async counterpart to ``_acquire_internal``."""
-        await asyncio.to_thread(self._ensure_skills_projection, user_id)
+        if self._run_skill_view_scope(thread_id) is None:
+            await asyncio.to_thread(self._ensure_skills_projection, user_id)
+        else:
+            await asyncio.to_thread(self._require_run_skill_view, thread_id)
         cached_id = await asyncio.to_thread(self._reuse_in_process_sandbox, thread_id, user_id=user_id)
         if cached_id is not None:
             return cached_id
@@ -2129,8 +2197,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """
         paths = get_paths()
         effective_user_id = self._effective_acquire_user_id(user_id)
-        paths.ensure_thread_dirs(thread_id, user_id=effective_user_id)
-        lock_path = paths.thread_dir(thread_id, user_id=effective_user_id) / f"{sandbox_id}.lock"
+        data_thread_id = self._data_thread_id_for(thread_id)
+        paths.ensure_thread_dirs(data_thread_id, user_id=effective_user_id)
+        lock_path = paths.thread_dir(data_thread_id, user_id=effective_user_id) / f"{sandbox_id}.lock"
 
         with open(lock_path, "a", encoding="utf-8") as lock_file:
             locked = False
@@ -2161,8 +2230,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """Async counterpart to ``_discover_or_create_with_lock``."""
         paths = get_paths()
         effective_user_id = self._effective_acquire_user_id(user_id)
-        await asyncio.to_thread(paths.ensure_thread_dirs, thread_id, user_id=effective_user_id)
-        lock_path = paths.thread_dir(thread_id, user_id=effective_user_id) / f"{sandbox_id}.lock"
+        data_thread_id = self._data_thread_id_for(thread_id)
+        await asyncio.to_thread(paths.ensure_thread_dirs, data_thread_id, user_id=effective_user_id)
+        lock_path = paths.thread_dir(data_thread_id, user_id=effective_user_id) / f"{sandbox_id}.lock"
 
         lock_file = await asyncio.to_thread(_open_lock_file, lock_path)
         locked = False
@@ -2269,6 +2339,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """
         effective_user_id = self._effective_acquire_user_id(user_id)
         extra_mounts = self._get_extra_mounts(thread_id, user_id=effective_user_id)
+        data_thread_id = self._data_thread_id_for(thread_id) if thread_id else thread_id
         provision_lark_cli_runtime = self._lark_integration_active(effective_user_id)
         provision_lark_cli_broker = self._lark_broker_active(effective_user_id)
         config_mount_exclusion_root = self._local_config_mount_exclusion_root(
@@ -2289,7 +2360,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if isinstance(self._backend, RemoteSandboxBackend):
             create_kwargs["skills_container_path"] = self._configured_skills_container_path()
         info = self._backend.create(
-            thread_id,
+            data_thread_id,
             sandbox_id,
             extra_mounts=extra_mounts or None,
             user_id=effective_user_id,
@@ -2314,6 +2385,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """Async counterpart to ``_create_sandbox``."""
         effective_user_id = self._effective_acquire_user_id(user_id)
         extra_mounts = await asyncio.to_thread(self._get_extra_mounts, thread_id, user_id=effective_user_id)
+        data_thread_id = await asyncio.to_thread(self._data_thread_id_for, thread_id) if thread_id else thread_id
         provision_lark_cli_runtime = await asyncio.to_thread(self._lark_integration_active, effective_user_id)
         provision_lark_cli_broker = await asyncio.to_thread(self._lark_broker_active, effective_user_id)
         config_mount_exclusion_root = await asyncio.to_thread(
@@ -2336,7 +2408,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             create_kwargs["skills_container_path"] = self._configured_skills_container_path()
         info = await asyncio.to_thread(
             self._backend.create,
-            thread_id,
+            data_thread_id,
             sandbox_id,
             extra_mounts=extra_mounts or None,
             user_id=effective_user_id,
