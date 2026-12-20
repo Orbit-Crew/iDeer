@@ -17,7 +17,7 @@ import logging
 import shutil
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from langgraph.checkpoint.base import empty_checkpoint
@@ -75,6 +75,9 @@ from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.utils.file_io import run_file_io
 from deerflow.utils.thread_id import ThreadId, resolve_thread_id, validate_thread_id
 from deerflow.utils.time import coerce_iso, now_iso
+
+if TYPE_CHECKING:
+    from app.agentplatform.resources.run_skill_views import RunSkillViewLifecycle
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/threads", tags=["threads"])
@@ -752,6 +755,22 @@ def _event_delete_owner_kwargs(delete_by_thread: Any, user_id: str) -> dict[str,
     return {}
 
 
+def _run_skill_view_lifecycle() -> RunSkillViewLifecycle:
+    """Build the run-skill-view lifecycle for thread-deletion reclamation.
+
+    ``get_paths`` is resolved at call time through the module attribute so
+    callers (and tests) can point it at another base directory; the session
+    factory comes from the persistence engine. Without a session factory the
+    lifecycle degrades to a no-op report: reclamation needs the run rows to
+    know which views are terminal.
+    """
+
+    from app.agentplatform.resources.run_skill_views import RunSkillViewLifecycle
+    from deerflow.persistence.engine import get_session_factory
+
+    return RunSkillViewLifecycle(base_dir=get_paths().base_dir, session_factory=get_session_factory())
+
+
 async def _delete_thread_data_with_reservation(thread_id: str, request: Request) -> ThreadDeleteResponse:
     """Delete a thread while its durable exclusive reservation is held."""
     from app.gateway.deps import get_thread_store
@@ -773,6 +792,29 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         )
     else:
         response = _delete_thread_data(thread_id, user_id=user_id)
+        # Reclaim this thread's terminal chat run-skill views *before* the run
+        # rows are deleted below: view classification needs the rows. Only
+        # terminal (success/error/timeout) views of this exact thread are
+        # candidates; interrupted and active runs keep their frozen views and
+        # no other thread is touched. Every candidate is gated by the
+        # lifecycle's fail-closed sandbox binding guard (the default guard
+        # skips until T3 injects the provider-backed one), so views still
+        # mounted by a live/warm sandbox are never removed here. Best-effort
+        # like every other step here — a cleanup failure must not block thread
+        # deletion, and any leftover is reclaimed by the TTL sweeper. Legacy
+        # thread IDs skip filesystem cleanup, so their views are left to the
+        # sweeper as well.
+        try:
+            report = await _run_skill_view_lifecycle().cleanup_thread(thread_id, user_id=user_id)
+            logger.debug(
+                "Run skill view cleanup for thread %s: removed=%d skipped=%d files=%d",
+                sanitize_log_param(thread_id),
+                len(report.removed_run_ids),
+                len(report.skipped_run_ids),
+                report.stats.files,
+            )
+        except Exception:
+            logger.debug("Could not clean run skill views for thread %s (not critical)", sanitize_log_param(thread_id))
 
     # Remove checkpoints (best-effort)
     checkpointer = getattr(request.app.state, "checkpointer", None)
