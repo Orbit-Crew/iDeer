@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   exportAgent: vi.fn(),
   toastError: vi.fn(),
+  locale: "zh-CN" as "zh-CN" | "en-US",
 }));
 
 vi.mock("next/navigation", () => ({
@@ -36,6 +37,7 @@ vi.mock("@/components/workspace/resources/visibility-impact-panel", () => ({
 }));
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
+    locale: mocks.locale,
     t: {
       common: { loading: "Loading", cancel: "Cancel", edit: "Edit" },
       resources: { experts: "Experts" },
@@ -90,10 +92,14 @@ vi.mock("@/core/i18n/hooks", () => ({
 
 import AgentDetailPage from "@/app/workspace/agents/[agent_name]/page";
 
+const CURATED_DESCRIPTION =
+  "根据资料建立故障树、评估底事件和证据链，生成可审查的归零报告。";
+
 const agent = {
   resource_id: "agent-1",
   slug: "fault-zeroing",
-  name: "故障归零专家",
+  name: "fault-zeroing",
+  display_name: "故障归零专家",
   description: "基于证据构建故障报告",
   model: "gpt-4",
   tool_groups: ["file:read"],
@@ -106,12 +112,16 @@ const agent = {
 describe("AgentDetailPage unified resource detail", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.locale = "zh-CN";
     mocks.useAgent.mockReturnValue({ agent, isLoading: false, error: null });
   });
 
   test("renders the shared resource identity and localized actions", () => {
     render(<AgentDetailPage />);
     expect(screen.getByText("故障归零专家")).toBeInTheDocument();
+    expect(screen.queryByText("fault-zeroing")).not.toBeInTheDocument();
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText("基于证据构建故障报告")).not.toBeInTheDocument();
     expect(screen.queryByText("Experts")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Chat" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
@@ -144,6 +154,27 @@ describe("AgentDetailPage unified resource detail", () => {
     ).not.toBeInTheDocument();
     // Export only needs read access, so it remains available.
     expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
+  });
+
+  test("does not shadow a custom agent when can_modify is true", () => {
+    mocks.useAgent.mockReturnValue({
+      agent: { ...agent, can_modify: true },
+      isLoading: false,
+      error: null,
+    });
+    render(<AgentDetailPage />);
+
+    expect(screen.getByText("基于证据构建故障报告")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+  });
+
+  test("falls back to the source description for en-US", () => {
+    mocks.locale = "en-US";
+    render(<AgentDetailPage />);
+
+    expect(screen.getByText("故障归零专家")).toBeInTheDocument();
+    expect(screen.getByText("基于证据构建故障报告")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
   });
 
   test("uses the canonical resource id for export", async () => {

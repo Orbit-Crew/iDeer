@@ -16,10 +16,14 @@ import { Input } from "@/components/ui/input";
 import { AgentCard } from "@/components/workspace/agents/agent-card";
 import { useAgents } from "@/core/agents";
 import { importAgent } from "@/core/agents/api";
+import {
+  capabilitySearchText,
+  presentAgent,
+} from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 
 export function AgentList() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { agents, isLoading, refetch } = useAgents();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
@@ -30,11 +34,14 @@ export function AgentList() {
         (agent) =>
           (!favoritesOnly || agent.is_favorited) &&
           (!search.trim() ||
-            `${agent.name} ${agent.description ?? ""}`
+            capabilitySearchText(presentAgent(agent, locale), [
+              agent.name,
+              agent.slug,
+            ])
               .toLowerCase()
               .includes(search.toLowerCase())),
       ),
-    [agents, favoritesOnly, search],
+    [agents, favoritesOnly, locale, search],
   );
 
   async function handleImport(event: React.ChangeEvent<HTMLInputElement>) {

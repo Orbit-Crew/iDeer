@@ -316,6 +316,7 @@ export function InputBox({
     const matches = matchSkills(
       {
         skills: offerable,
+        locale,
         builtins: builtinSlashCommands,
         limit: MAX_SKILL_SUGGESTIONS,
       },
@@ -331,7 +332,13 @@ export function InputBox({
     return selectedSlashSkill
       ? matches.filter(({ kind }) => kind === "skill")
       : matches;
-  }, [builtinSlashCommands, offerable, selectedSlashSkill, slashSkillQuery]);
+  }, [
+    builtinSlashCommands,
+    locale,
+    offerable,
+    selectedSlashSkill,
+    slashSkillQuery,
+  ]);
   // A selected skill does not close the catalog: `/` reopens it so a skill can
   // be found by browsing and swapped without first clearing the chip.
   const showSkillSuggestions =
@@ -478,6 +485,7 @@ export function InputBox({
     setTextInput,
     selectedSlashSkill,
     setSelectedSlashSkill,
+    locale,
     offerable,
     initialValue,
     skillsLoading,
@@ -557,6 +565,7 @@ export function InputBox({
     abortVoiceInput,
     resetHistoryBrowse,
     scheduleDraftSave,
+    locale,
     offerable,
     slashSkillQuery,
     skillSuggestions,
@@ -1029,6 +1038,7 @@ export function InputBox({
             <SkillPicker
               skills={skills}
               allowedSkillNames={allowedSkillNames}
+              locale={locale}
               query=""
               activeIndex={skillPickerIndex}
               title={t.inputBox.skill}

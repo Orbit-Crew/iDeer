@@ -1,5 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { describe, expect, test, vi } from "vitest";
 
+import { SkillPicker } from "@/components/workspace/slash-overlay";
 import { getSlashAtCursor } from "@/components/workspace/slash-suggestions";
 import { matchSkills } from "@/core/skills/selection";
 import type { Skill } from "@/core/skills/type";
@@ -48,17 +51,17 @@ describe("Phase 3: slash overlay integration", () => {
 
   describe("skill filtering with activeIndex", () => {
     test("filters skills by query", () => {
-      const result = matchSkills({ skills: SKILLS }, "res");
+      const result = matchSkills({ skills: SKILLS, locale: "en-US" }, "res");
       expect(result.map((s) => s.name)).toEqual(["research"]);
     });
 
     test("returns multiple matches for broad query", () => {
-      const result = matchSkills({ skills: SKILLS }, "e");
+      const result = matchSkills({ skills: SKILLS, locale: "en-US" }, "e");
       expect(result.length).toBeGreaterThan(1);
     });
 
     test("activeIndex wraps around", () => {
-      const result = matchSkills({ skills: SKILLS }, "");
+      const result = matchSkills({ skills: SKILLS, locale: "en-US" }, "");
       const total = result.length;
       const wrappedIndex = (total + 1) % total;
       expect(wrappedIndex).toBe(1);
@@ -141,5 +144,70 @@ describe("Phase 3: slash overlay integration", () => {
       const result = `${before}/${skillName} ${after}`;
       expect(result).toBe("please /research  now");
     });
+  });
+});
+
+describe("SkillPicker presentation", () => {
+  const canonicalSkill: Skill = {
+    name: "学术论文评审",
+    slug: "academic-paper-review",
+    description: "Raw trigger description",
+    category: "public",
+    license: "",
+    enabled: true,
+    editable: true,
+  };
+  const CURATED_DESCRIPTION =
+    "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。";
+
+  function renderPicker(
+    overrides: Partial<Parameters<typeof SkillPicker>[0]> = {},
+  ) {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    render(
+      createElement(SkillPicker, {
+        skills: [canonicalSkill],
+        locale: "zh-CN",
+        query: "",
+        activeIndex: 0,
+        onSelect,
+        onClose,
+        ...overrides,
+      }),
+    );
+    return { onSelect, onClose };
+  }
+
+  test("renders presented description while keeping the raw name and option testid", () => {
+    const { onSelect } = renderPicker();
+
+    expect(screen.getByText("学术论文评审")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文审阅")).not.toBeInTheDocument();
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(
+      screen.queryByText("Raw trigger description"),
+    ).not.toBeInTheDocument();
+
+    const option = screen.getByTestId("slash-option-学术论文评审");
+    fireEvent.mouseDown(option);
+    expect(onSelect).toHaveBeenCalledWith({
+      name: "学术论文评审",
+      description: CURATED_DESCRIPTION,
+      kind: "skill",
+    });
+  });
+
+  test("matches presented copy", () => {
+    const { onClose } = renderPicker({ query: "审阅" });
+    expect(screen.getByTestId("slash-option-学术论文评审")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("does not match the replaced raw description", () => {
+    renderPicker({ query: "Raw trigger" });
+    expect(
+      screen.queryByTestId("slash-option-学术论文评审"),
+    ).not.toBeInTheDocument();
   });
 });

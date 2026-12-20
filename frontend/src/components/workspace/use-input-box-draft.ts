@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import type { TextInputContext } from "@/components/ai-elements/prompt-input";
+import type { Locale } from "@/core/i18n";
 import {
   clearSelection,
   fromDraft,
@@ -39,6 +40,7 @@ export function useComposerDraftPersistence({
   setTextInput,
   selectedSlashSkill,
   setSelectedSlashSkill,
+  locale,
   offerable,
   initialValue,
   skillsLoading,
@@ -54,6 +56,7 @@ export function useComposerDraftPersistence({
   setTextInput: TextInputContext["setInput"];
   selectedSlashSkill: SkillSelection;
   setSelectedSlashSkill: (selection: SkillSelection) => void;
+  locale: Locale;
   offerable: Skill[];
   initialValue: string | undefined;
   skillsLoading: boolean;
@@ -203,6 +206,7 @@ export function useComposerDraftPersistence({
     const restored = fromDraft(savedDraft.skillName, {
       text: savedDraft.text,
       skills: offerable,
+      locale,
     });
     setTextInput(restored.text);
     setSelectedSlashSkill(restored.selected);
@@ -211,6 +215,7 @@ export function useComposerDraftPersistence({
     draftKey,
     hydratedDraftKey,
     initialValue,
+    locale,
     offerable,
     setSelectedSlashSkill,
     setTextInput,

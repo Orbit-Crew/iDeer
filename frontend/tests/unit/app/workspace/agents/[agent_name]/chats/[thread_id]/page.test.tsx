@@ -25,6 +25,10 @@ const { mockUseAgent, mockUseThreadChat, mockUseThreadPage } = vi.hoisted(
   }),
 );
 
+const i18nState = vi.hoisted(() => ({
+  locale: "zh-CN" as "zh-CN" | "en-US",
+}));
+
 let lastInputBoxProps: any = {};
 let lastMessageListProps: any = {};
 let tokenUsageEnabledFlag = false;
@@ -78,6 +82,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
+    locale: i18nState.locale,
     t: {
       common: {
         loading: "Loading...",
@@ -279,6 +284,7 @@ describe("AgentChatPage", () => {
     lastMessageListProps = {};
     tokenUsageEnabledFlag = false;
     agentNameParam = "test-agent";
+    i18nState.locale = "zh-CN";
     mockStopFn.mockReset();
     mockSendMessage.mockReset().mockReturnValue(Promise.resolve());
     mockSetThreadId.mockReset();
@@ -398,6 +404,101 @@ describe("AgentChatPage", () => {
     mockUseAgent.mockReturnValue({ agent: null });
     renderPage();
     expect(screen.getByText("test-agent")).toBeInTheDocument();
+  });
+
+  test("renders the welcome title and curated description via presentAgent", () => {
+    i18nState.locale = "zh-CN";
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: {
+        slug: "fault-zeroing",
+        name: "fault-zeroing",
+        display_name: "故障归零专家",
+        description: "Raw agent description",
+      },
+    });
+
+    renderPage();
+
+    expect(
+      screen.getByRole("heading", { name: "故障归零专家" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "根据资料建立故障树、评估底事件和证据链，生成可审查的归零报告。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Raw agent description")).not.toBeInTheDocument();
+  });
+
+  test("renders the source description for en-US welcome copy", () => {
+    i18nState.locale = "en-US";
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: {
+        slug: "fault-zeroing",
+        name: "fault-zeroing",
+        display_name: "故障归零专家",
+        description: "Raw agent description",
+      },
+    });
+
+    renderPage();
+
+    expect(
+      screen.getByRole("heading", { name: "故障归零专家" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Raw agent description")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "根据资料建立故障树、评估底事件和证据链，生成可审查的归零报告。",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  test("falls back to the route agent_name when the presented title is empty", () => {
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: {
+        slug: "",
+        name: "",
+        display_name: "   ",
+        description: "Some description",
+      },
+    });
+
+    renderPage();
+
+    expect(
+      screen.getByRole("heading", { name: "test-agent" }),
+    ).toBeInTheDocument();
   });
 
   test("renders the hook's welcome layout on a new thread", () => {

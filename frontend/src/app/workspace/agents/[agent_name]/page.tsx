@@ -39,6 +39,7 @@ import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb
 import { useAgent } from "@/core/agents";
 import { exportAgent } from "@/core/agents/api";
 import { resolveAgentBadges } from "@/core/agents/badges";
+import { presentAgent } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSkills } from "@/core/skills";
 import { pathOfThread } from "@/core/threads/utils";
@@ -49,7 +50,7 @@ import {
 import { classifyVisibilityChange } from "@/core/visibility-applications/options";
 
 export default function AgentDetailPage() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const router = useRouter();
   const { agent_name: agentName } = useParams<{ agent_name: string }>();
   const { agent, isLoading, error } = useAgent(agentName);
@@ -78,6 +79,7 @@ export default function AgentDetailPage() {
       </div>
     );
 
+  const presentation = presentAgent(agent, locale);
   const resourceId = agent.resource_id ?? agentName;
   const chatIdentity = agent.slug ?? agent.name;
   const badges = resolveAgentBadges(agent, skills, t.agents.toolGroupLabels);
@@ -149,8 +151,8 @@ export default function AgentDetailPage() {
         breadcrumb={<WorkspaceBreadcrumb agent={agent} />}
         backHref="/workspace/agents"
         icon={<BotIcon className="h-5 w-5" />}
-        title={agent.name}
-        description={agent.description}
+        title={presentation.title}
+        description={presentation.description}
         actions={
           <>
             <Button asChild>

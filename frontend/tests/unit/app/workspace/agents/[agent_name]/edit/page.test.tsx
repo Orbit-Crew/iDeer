@@ -29,9 +29,13 @@ vi.mock("sonner", () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }));
 
+const i18nState = vi.hoisted(() => ({
+  locale: "en-US" as "en-US" | "zh-CN",
+}));
+
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
-    locale: "en-US",
+    locale: i18nState.locale,
     t: {
       agents: {
         backToGallery: "Back to Gallery",
@@ -161,31 +165,36 @@ vi.mock("@/core/subagents", () => ({
   useSubagents: vi.fn(() => ({ subagents: subagentsMocks.subagents })),
 }));
 
+const skillsState = vi.hoisted(() => {
+  const defaults = (): Array<Record<string, unknown>> => [
+    {
+      name: "web-search",
+      description: "Search the web",
+      category: "general",
+      license: "MIT",
+      enabled: true,
+    },
+    {
+      name: "code-review",
+      description: "Review code for issues",
+      category: "dev",
+      license: "MIT",
+      enabled: true,
+    },
+    {
+      name: "no-desc-skill",
+      description: "",
+      category: "misc",
+      license: "MIT",
+      enabled: true,
+    },
+  ];
+  return { defaults, skills: defaults() };
+});
+
 vi.mock("@/core/skills/hooks", () => ({
   useSkills: vi.fn(() => ({
-    skills: [
-      {
-        name: "web-search",
-        description: "Search the web",
-        category: "general",
-        license: "MIT",
-        enabled: true,
-      },
-      {
-        name: "code-review",
-        description: "Review code for issues",
-        category: "dev",
-        license: "MIT",
-        enabled: true,
-      },
-      {
-        name: "no-desc-skill",
-        description: "",
-        category: "misc",
-        license: "MIT",
-        enabled: true,
-      },
-    ],
+    skills: skillsState.skills,
     isLoading: false,
     error: null,
   })),
@@ -326,6 +335,9 @@ beforeEach(() => {
   resourceMocks.listKnowledgeBases.mockReset().mockResolvedValue([]);
   resourceMocks.getResourceDependencies.mockReset().mockResolvedValue([]);
   resourceMocks.listResourceVersions.mockReset().mockResolvedValue([]);
+
+  i18nState.locale = "en-US";
+  skillsState.skills = skillsState.defaults();
 
   // Reset agent state to defaults
   agentState.agent = { ...DEFAULT_AGENT };
@@ -917,6 +929,35 @@ describe("AgentEditPage", () => {
       render(<AgentEditPage />);
       expect(screen.getByText("Search the web")).toBeInTheDocument();
       expect(screen.getByText("Review code for issues")).toBeInTheDocument();
+    });
+
+    test("renders presented skill title and description for zh-CN while keeping identity", () => {
+      i18nState.locale = "zh-CN";
+      skillsState.skills = [
+        {
+          resource_id: "skill-academic",
+          slug: "academic-paper-review",
+          name: "学术论文评审",
+          description: "Raw description",
+          category: "public",
+          license: "MIT",
+          enabled: true,
+          editable: true,
+        },
+      ];
+
+      render(<AgentEditPage />);
+
+      expect(screen.getByText("学术论文审阅")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Raw description")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("checkbox", { name: /学术论文审阅/ }),
+      ).toBeInTheDocument();
     });
 
     test("does not render description div for skill with empty description", () => {

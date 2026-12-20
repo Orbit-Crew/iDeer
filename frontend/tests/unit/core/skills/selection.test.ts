@@ -85,13 +85,14 @@ describe("matchSkills", () => {
 
   it("matches by name or description, case-insensitively", () => {
     expect(
-      matchSkills({ skills: CATALOG }, "research reports").map(
+      matchSkills({ skills: CATALOG, locale: "en-US" }, "research reports").map(
         (suggestion) => suggestion.name,
       ),
     ).toEqual(["consulting-analysis"]);
-    const upper = matchSkills({ skills: CATALOG }, "RESEARCH").map(
-      (suggestion) => suggestion.name,
-    );
+    const upper = matchSkills(
+      { skills: CATALOG, locale: "en-US" },
+      "RESEARCH",
+    ).map((suggestion) => suggestion.name);
     expect(upper[0]).toBe("research");
     expect(upper).toContain("consulting-analysis");
   });
@@ -101,24 +102,33 @@ describe("matchSkills", () => {
     // matched names only; it now shares the overlay's name-or-description rule.
     expect(
       matchSkills(
-        { skills: [makeSkill("summarizer", { description: "deep research" })] },
+        {
+          skills: [makeSkill("summarizer", { description: "deep research" })],
+          locale: "en-US",
+        },
         "research",
       ).map((suggestion) => suggestion.name),
     ).toEqual(["summarizer"]);
   });
 
   it("returns every enabled skill for an empty query", () => {
-    expect(matchSkills({ skills: CATALOG }, "")).toHaveLength(5);
+    expect(matchSkills({ skills: CATALOG, locale: "en-US" }, "")).toHaveLength(
+      5,
+    );
   });
 
   it("excludes disabled skills", () => {
-    expect(matchSkills({ skills: CATALOG }, "research-pro")).toEqual([]);
+    expect(
+      matchSkills({ skills: CATALOG, locale: "en-US" }, "research-pro"),
+    ).toEqual([]);
   });
 
   it("ranks startsWith matches ahead of substring matches, stable otherwise", () => {
     const skills = [makeSkill("my-research"), makeSkill("research")];
     expect(
-      matchSkills({ skills }, "research").map((suggestion) => suggestion.name),
+      matchSkills({ skills, locale: "en-US" }, "research").map(
+        (suggestion) => suggestion.name,
+      ),
     ).toEqual(["research", "my-research"]);
   });
 
@@ -126,7 +136,9 @@ describe("matchSkills", () => {
     for (const reserved of RESERVED_SLASH_SKILL_NAMES) {
       const skills = [makeSkill(reserved), makeSkill(`${reserved}-helper`)];
       expect(
-        matchSkills({ skills }, reserved).map((suggestion) => suggestion.name),
+        matchSkills({ skills, locale: "en-US" }, reserved).map(
+          (suggestion) => suggestion.name,
+        ),
       ).toEqual([`${reserved}-helper`]);
     }
   });
@@ -134,7 +146,10 @@ describe("matchSkills", () => {
   it("reserves extra names (the composer's builtin commands) on top of the contract", () => {
     const skills = [makeSkill("goal"), makeSkill("goal-helper")];
 
-    const result = matchSkills({ skills, builtins }, "goal", ["goal", "new"]);
+    const result = matchSkills({ skills, builtins, locale: "en-US" }, "goal", [
+      "goal",
+      "new",
+    ]);
 
     expect(
       result.map((suggestion) => `${suggestion.kind}:${suggestion.name}`),
@@ -143,11 +158,13 @@ describe("matchSkills", () => {
 
   it("offers only builtin commands when the catalog is empty (denied role)", () => {
     expect(
-      matchSkills({ skills: [], builtins }, "").map(
+      matchSkills({ skills: [], builtins, locale: "en-US" }, "").map(
         (suggestion) => suggestion.name,
       ),
     ).toEqual(["goal", "new"]);
-    expect(matchSkills({ skills: [], builtins }, "deep")).toEqual([]);
+    expect(
+      matchSkills({ skills: [], builtins, locale: "en-US" }, "deep"),
+    ).toEqual([]);
   });
 
   it("matches builtin commands by name or description and lists them after skills", () => {
@@ -157,6 +174,7 @@ describe("matchSkills", () => {
           makeSkill("goal-helper", { description: "tracks the active goal" }),
         ],
         builtins,
+        locale: "en-US",
       },
       "active goal",
     );
@@ -172,12 +190,16 @@ describe("matchSkills", () => {
       makeSkill(`skill-${i}`),
     );
 
-    expect(matchSkills({ skills, builtins, limit: 6 }, "")).toHaveLength(6);
-    expect(matchSkills({ skills }, "")).toHaveLength(10);
+    expect(
+      matchSkills({ skills, builtins, limit: 6, locale: "en-US" }, ""),
+    ).toHaveLength(6);
+    expect(matchSkills({ skills, locale: "en-US" }, "")).toHaveLength(10);
   });
 
   it("returns an empty list when nothing matches", () => {
-    expect(matchSkills({ skills: CATALOG }, "zzzzz")).toEqual([]);
+    expect(matchSkills({ skills: CATALOG, locale: "en-US" }, "zzzzz")).toEqual(
+      [],
+    );
   });
 });
 
@@ -209,7 +231,9 @@ describe("fromDraft", () => {
   it("restores the chip when the saved skill is enabled and offerable", () => {
     const skills = [makeSkill("research", { description: "Research a topic" })];
 
-    expect(fromDraft("research", { text: "topic", skills })).toEqual({
+    expect(
+      fromDraft("research", { text: "topic", skills, locale: "en-US" }),
+    ).toEqual({
       text: "topic",
       selected: { name: "research", description: "Research a topic" },
     });
@@ -220,6 +244,7 @@ describe("fromDraft", () => {
       fromDraft("data-analysis", {
         text: "Analyze the latest results",
         skills: [],
+        locale: "en-US",
       }),
     ).toEqual({
       text: "/data-analysis Analyze the latest results",
@@ -228,14 +253,22 @@ describe("fromDraft", () => {
   });
 
   it("folds without a separating space when the draft text is empty", () => {
-    expect(fromDraft("data-analysis", { text: "", skills: [] })).toEqual({
+    expect(
+      fromDraft("data-analysis", {
+        text: "",
+        skills: [],
+        locale: "en-US",
+      }),
+    ).toEqual({
       text: "/data-analysis",
       selected: null,
     });
   });
 
   it("passes through a draft without a skill", () => {
-    expect(fromDraft(null, { text: "hello", skills: [] })).toEqual({
+    expect(
+      fromDraft(null, { text: "hello", skills: [], locale: "en-US" }),
+    ).toEqual({
       text: "hello",
       selected: null,
     });
@@ -244,9 +277,157 @@ describe("fromDraft", () => {
   it("degrades a saved skill that is offerable but disabled", () => {
     const skills = [makeSkill("research", { enabled: false })];
 
-    expect(fromDraft("research", { text: "topic", skills })).toEqual({
+    expect(
+      fromDraft("research", { text: "topic", skills, locale: "en-US" }),
+    ).toEqual({
       text: "/research topic",
       selected: null,
+    });
+  });
+});
+
+describe("presentation-aware matching and selection", () => {
+  const deepResearch = makeSkill("深度研究", {
+    slug: "deep-research",
+    description: "Raw trigger description",
+    description_zh: "原始中文简介",
+    category: "public",
+  });
+  const customSkill = makeSkill("我的深度技能", {
+    slug: "deep-research",
+    description: "Custom trigger text",
+    category: "custom",
+  });
+
+  it("describes matches with presented copy while keeping the raw name identity", () => {
+    const results = matchSkills(
+      { skills: [deepResearch], locale: "zh-CN" },
+      "证据链",
+    );
+
+    expect(results).toEqual([
+      {
+        name: "深度研究",
+        description: "围绕一个问题开展多角度联网研究，整理高可信来源和证据链。",
+        kind: "skill",
+      },
+    ]);
+    expect(results[0]?.name).toBe(deepResearch.name);
+    expect(submitTextFor("summarize this", results[0]?.name ?? null)).toBe(
+      "/深度研究 summarize this",
+    );
+  });
+
+  it("matches presented title and identity but not the replaced source description", () => {
+    const scope = { skills: [deepResearch], locale: "zh-CN" as const };
+
+    expect(matchSkills(scope, "深度研究").map((s) => s.name)).toEqual([
+      "深度研究",
+    ]);
+    expect(matchSkills(scope, "deep-research").map((s) => s.name)).toEqual([
+      "深度研究",
+    ]);
+    expect(matchSkills(scope, "Raw trigger")).toEqual([]);
+    expect(matchSkills(scope, "原始中文简介")).toEqual([]);
+  });
+
+  it("matches a curated title that differs from the raw skill name", () => {
+    const paperReview = makeSkill("学术论文评审", {
+      slug: "academic-paper-review",
+      description: "Raw trigger description",
+      category: "public",
+    });
+
+    const results = matchSkills(
+      { skills: [paperReview], locale: "zh-CN" },
+      "审阅",
+    );
+    expect(results.map((suggestion) => suggestion.name)).toEqual([
+      "学术论文评审",
+    ]);
+    expect(results[0]?.description).toBe(
+      "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。",
+    );
+    expect(
+      matchSkills({ skills: [paperReview], locale: "en-US" }, "审阅"),
+    ).toEqual([]);
+  });
+
+  it("falls back to the source description for en-US and ignores zh-CN curated copy", () => {
+    const scope = { skills: [deepResearch], locale: "en-US" as const };
+
+    expect(matchSkills(scope, "Raw trigger").map((s) => s.name)).toEqual([
+      "深度研究",
+    ]);
+    expect(matchSkills(scope, "证据链")).toEqual([]);
+    expect(
+      matchSkills(scope, "深度研究").map(
+        (suggestion) => suggestion.description,
+      ),
+    ).toEqual(["Raw trigger description"]);
+  });
+
+  it("does not apply curated copy to non-public skills", () => {
+    expect(
+      matchSkills({ skills: [customSkill], locale: "zh-CN" }, "Custom"),
+    ).toEqual([
+      {
+        name: "我的深度技能",
+        description: "Custom trigger text",
+        kind: "skill",
+      },
+    ]);
+    expect(
+      matchSkills({ skills: [customSkill], locale: "zh-CN" }, "证据链"),
+    ).toEqual([]);
+  });
+
+  it("keeps prefix ranking and catalog order with presented copy", () => {
+    const skills = [
+      makeSkill("my-research", { description: "Deep dive research" }),
+      makeSkill("research", { description: "Deep dive research" }),
+    ];
+
+    expect(
+      matchSkills({ skills, locale: "en-US" }, "research").map((s) => s.name),
+    ).toEqual(["research", "my-research"]);
+  });
+
+  it("restores a draft chip with the presented description and raw name", () => {
+    const skills = [
+      makeSkill("学术论文评审", {
+        slug: "academic-paper-review",
+        description: "Raw description",
+        category: "public",
+      }),
+    ];
+
+    expect(
+      fromDraft("学术论文评审", { text: "review", skills, locale: "zh-CN" }),
+    ).toEqual({
+      text: "review",
+      selected: {
+        name: "学术论文评审",
+        description:
+          "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。",
+      },
+    });
+  });
+
+  it("uses the source description for en-US drafts", () => {
+    const skills = [
+      makeSkill("学术论文评审", {
+        slug: "academic-paper-review",
+        description: "Raw description",
+        category: "public",
+      }),
+    ];
+
+    expect(
+      fromDraft("学术论文评审", { text: "review", skills, locale: "en-US" }),
+    ).toEqual({
+      text: "review",
+      selected: { name: "学术论文评审", description: "Raw description" },
     });
   });
 });

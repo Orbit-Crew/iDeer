@@ -2,24 +2,47 @@ import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
+type MockAgent = {
+  slug: string;
+  name: string;
+  display_name?: string | null;
+  description?: string;
+  can_modify?: boolean;
+};
+
+const state = vi.hoisted(() => ({
+  locale: "zh-CN" as "zh-CN" | "en-US",
+  agents: [] as MockAgent[],
+}));
+
+const defaultAgents: MockAgent[] = [
+  {
+    slug: "fault-zeroing",
+    name: "fault-zeroing",
+    display_name: "故障归零专家",
+    description: "Full description",
+    can_modify: false,
+  },
+  {
+    slug: "summarize",
+    name: "summarize",
+    display_name: "智能摘要专家",
+    description: "Description only",
+  },
+];
+
+const FAULT_ZEROING_CURATED =
+  "根据资料建立故障树、评估底事件和证据链，生成可审查的归零报告。";
+const SUMMARIZE_CURATED =
+  "把长文档或对话压缩成重点、结论、行动项和便于复查的结构化摘要。";
+
 vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ t: {} }),
+  useI18n: () => ({ locale: state.locale, t: {} }),
 }));
 
 vi.mock("@/core/agents/hooks", () => ({
   useAgents: () => ({
-    agents: [
-      {
-        slug: "fault-zeroing",
-        name: "故障归零专家",
-        description: "Full description",
-      },
-      {
-        slug: "summarize",
-        name: "智能摘要专家",
-        description: "Description only",
-      },
-    ],
+    agents: state.agents,
   }),
 }));
 
@@ -54,6 +77,8 @@ const pills: AgentPill[] = [
 describe("AgentPillBar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    state.locale = "zh-CN";
+    state.agents = defaultAgents.map((agent) => ({ ...agent }));
   });
 
   it("pills=[] → returns null", () => {
@@ -142,7 +167,30 @@ describe("AgentPillBar descriptions", () => {
   const contents = () =>
     screen.getAllByTestId("tooltip-content").map((node) => node.textContent);
 
-  it("uses the agent description for the tooltip", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.locale = "zh-CN";
+    state.agents = defaultAgents.map((agent) => ({ ...agent }));
+  });
+
+  it("uses curated zh-CN copy for the tooltip while keeping the pill label", () => {
+    render(
+      <AgentPillBar
+        pills={describedPills}
+        selectedSlug={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toEqual([FAULT_ZEROING_CURATED, SUMMARIZE_CURATED]);
+    expect(screen.queryByText("Full description")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "故障归零" })).toBeInTheDocument();
+  });
+
+  it("does not shadow a custom agent when can_modify is true", () => {
+    state.agents = defaultAgents.map((agent, index) =>
+      index === 0 ? { ...agent, can_modify: true } : { ...agent },
+    );
     render(
       <AgentPillBar
         pills={describedPills}
@@ -152,9 +200,11 @@ describe("AgentPillBar descriptions", () => {
     );
 
     expect(contents()).toContain("Full description");
+    expect(contents()).not.toContain(FAULT_ZEROING_CURATED);
   });
 
-  it("uses the second agent description for another tooltip", () => {
+  it("falls back to the agent description for en-US", () => {
+    state.locale = "en-US";
     render(
       <AgentPillBar
         pills={describedPills}
@@ -163,7 +213,7 @@ describe("AgentPillBar descriptions", () => {
       />,
     );
 
-    expect(contents()).toContain("Description only");
+    expect(contents()).toEqual(["Full description", "Description only"]);
   });
 
   it("renders unmatched agents with no tooltip", () => {
@@ -177,5 +227,28 @@ describe("AgentPillBar descriptions", () => {
 
     expect(screen.getAllByTestId("tooltip")).toHaveLength(2);
     expect(screen.getByRole("tab", { name: "未知专家" })).toBeInTheDocument();
+  });
+
+  it("renders no tooltip when the presented description is blank", () => {
+    state.locale = "en-US";
+    state.agents = [
+      {
+        slug: "blank-agent",
+        name: "blank-agent",
+        display_name: "空白专家",
+        description: "   ",
+        can_modify: true,
+      },
+    ];
+    render(
+      <AgentPillBar
+        pills={[{ agentSlug: "blank-agent", label: "空白专家" }]}
+        selectedSlug={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "空白专家" })).toBeInTheDocument();
   });
 });

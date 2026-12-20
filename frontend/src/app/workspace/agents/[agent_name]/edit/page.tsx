@@ -45,6 +45,7 @@ import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb
 import { useAgent, useUpdateAgent } from "@/core/agents";
 import type { ReasoningEffort, UpdateAgentRequest } from "@/core/agents";
 import { TOOL_GROUP_IDS } from "@/core/agents/badges";
+import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { useModels } from "@/core/models/hooks";
 import {
@@ -61,7 +62,7 @@ const SELECT_CLASS =
   "border-input bg-background ring-offset-background placeholder:text-muted-foreground focus:ring-ring type-body flex h-10 w-full rounded-md border px-3 py-2 file:border-0 file:bg-transparent file:font-medium focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function AgentEditPage() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const router = useRouter();
   const { agent_name } = useParams<{ agent_name: string }>();
   const { agent, isLoading: isLoadingAgent } = useAgent(agent_name);
@@ -660,35 +661,38 @@ export default function AgentEditPage() {
           <div className="space-y-2">
             <Label>Skills</Label>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {skills.map((skill) => (
-                <label
-                  key={skill.resource_id ?? skill.name}
-                  className="hover:bg-accent flex cursor-pointer items-center gap-2 rounded-md border p-3 transition-colors"
-                >
-                  <input
-                    type="checkbox"
-                    checked={
-                      formData.skills?.includes(
-                        skill.resource_id ?? skill.name,
-                      ) ?? false
-                    }
-                    onChange={() =>
-                      toggleSkill(skill.resource_id ?? skill.name)
-                    }
-                    className="h-4 w-4 rounded border-gray-300"
-                  />
-                  <div className="min-w-0">
-                    <div className="type-body truncate font-medium">
-                      {skill.name}
-                    </div>
-                    {skill.description && (
-                      <div className="text-muted-foreground type-body truncate">
-                        {skill.description}
+              {skills.map((skill) => {
+                const presentation = presentSkill(skill, locale);
+                return (
+                  <label
+                    key={skill.resource_id ?? skill.name}
+                    className="hover:bg-accent flex cursor-pointer items-center gap-2 rounded-md border p-3 transition-colors"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={
+                        formData.skills?.includes(
+                          skill.resource_id ?? skill.name,
+                        ) ?? false
+                      }
+                      onChange={() =>
+                        toggleSkill(skill.resource_id ?? skill.name)
+                      }
+                      className="h-4 w-4 rounded border-gray-300"
+                    />
+                    <div className="min-w-0">
+                      <div className="type-body truncate font-medium">
+                        {presentation.title}
                       </div>
-                    )}
-                  </div>
-                </label>
-              ))}
+                      {presentation.description && (
+                        <div className="text-muted-foreground type-body truncate">
+                          {presentation.description}
+                        </div>
+                      )}
+                    </div>
+                  </label>
+                );
+              })}
             </div>
           </div>
 

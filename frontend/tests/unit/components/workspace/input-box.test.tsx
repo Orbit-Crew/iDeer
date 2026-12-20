@@ -1906,6 +1906,7 @@ describe("InputBox", () => {
       render(
         <SlashOverlay
           skills={[skill]}
+          locale="en-US"
           query=""
           activeIndex={0}
           onSelect={vi.fn()}
