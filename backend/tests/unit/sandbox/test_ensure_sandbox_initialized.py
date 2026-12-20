@@ -553,3 +553,153 @@ async def test_cancelled_async_tool_drains_worker_before_execution_lease_cleanup
         allow_worker.set()
         await asyncio.to_thread(worker_finished.wait, 2)
         reset_sandbox_provider()
+
+
+# ---------------------------------------------------------------------------
+# D1 / direction A: lazy tool acquisition uses the chat canonical scope
+# ---------------------------------------------------------------------------
+
+
+class _ScopedIdentityProvider(SandboxProvider):
+    supports_canonical_run_skill_view = True
+
+    def __init__(self) -> None:
+        self.acquired: list[str | None] = []
+        self.sandboxes = {
+            "sandbox:old-scope": _StubSandbox("sandbox:old-scope"),
+            "sandbox:new-scope": _StubSandbox("sandbox:new-scope"),
+        }
+
+    def acquire(self, thread_id: str | None = None, *, user_id: str | None = None) -> str:
+        self.acquired.append(thread_id)
+        sandbox_id = f"sandbox:{thread_id}"
+        self.sandboxes.setdefault(sandbox_id, _StubSandbox(sandbox_id))
+        return sandbox_id
+
+    async def acquire_async(self, thread_id: str | None = None, *, user_id: str | None = None) -> str:
+        self.acquired.append(thread_id)
+        sandbox_id = f"sandbox:{thread_id}"
+        self.sandboxes.setdefault(sandbox_id, _StubSandbox(sandbox_id))
+        return sandbox_id
+
+    def get(self, sandbox_id: str) -> Sandbox | None:
+        return self.sandboxes.get(sandbox_id)
+
+    def release(self, sandbox_id: str) -> None:
+        return None
+
+    def sandbox_matches_identity(self, sandbox_id: str, thread_id: str, *, user_id: str | None = None) -> bool:
+        del user_id
+        return sandbox_id == f"sandbox:{thread_id}"
+
+
+def _install_scope_hook(monkeypatch) -> None:
+    from deerflow.sandbox import identity as sandbox_identity
+
+    monkeypatch.setattr(
+        sandbox_identity,
+        "RUN_SANDBOX_IDENTITY_RESOLVER",
+        lambda thread_id, run_id: f"scope:{thread_id}:{run_id}",
+    )
+
+
+def test_lazy_tool_acquisition_uses_chat_canonical_scope(monkeypatch) -> None:
+    provider = _ScopedIdentityProvider()
+    _install_scope_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        runtime = _make_runtime({})
+        runtime.context.update({"thread_id": "thread-chat", "run_id": "run-1", "user_id": "alice"})
+        sandbox = ensure_sandbox_initialized(runtime)
+    finally:
+        reset_sandbox_provider()
+
+    assert sandbox is provider.sandboxes["sandbox:scope:thread-chat:run-1"]
+    assert provider.acquired == ["scope:thread-chat:run-1"]
+    assert runtime.state["sandbox"] == {"sandbox_id": "sandbox:scope:thread-chat:run-1"}
+
+
+@pytest.mark.anyio
+async def test_lazy_async_tool_acquisition_uses_chat_canonical_scope(monkeypatch) -> None:
+    provider = _ScopedIdentityProvider()
+    _install_scope_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        runtime = _make_runtime({})
+        runtime.context.update({"thread_id": "thread-chat", "run_id": "run-1", "user_id": "alice"})
+        sandbox = await ensure_sandbox_initialized_async(runtime)
+    finally:
+        reset_sandbox_provider()
+
+    assert sandbox is provider.sandboxes["sandbox:scope:thread-chat:run-1"]
+    assert provider.acquired == ["scope:thread-chat:run-1"]
+
+
+def test_lazy_tool_acquisition_rejects_checkpointed_sandbox_from_other_run(monkeypatch) -> None:
+    provider = _ScopedIdentityProvider()
+    _install_scope_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        runtime = _make_runtime({"sandbox": {"sandbox_id": "sandbox:old-scope"}})
+        runtime.context.update(
+            {
+                "thread_id": "thread-chat",
+                "run_id": "run-1",
+                "user_id": "alice",
+                SANDBOX_LEASE_OWNER_CONTEXT_KEY: "owner-chat",
+            }
+        )
+        sandbox = ensure_sandbox_initialized(runtime)
+    finally:
+        reset_sandbox_provider()
+
+    assert sandbox is provider.sandboxes["sandbox:scope:thread-chat:run-1"]
+    assert provider.acquired == ["scope:thread-chat:run-1"]
+    assert runtime.state["sandbox"] == {"sandbox_id": "sandbox:scope:thread-chat:run-1"}
+
+
+@pytest.mark.anyio
+async def test_lazy_async_tool_acquisition_rejects_checkpointed_sandbox_from_other_run(monkeypatch) -> None:
+    provider = _ScopedIdentityProvider()
+    _install_scope_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        runtime = _make_runtime({"sandbox": {"sandbox_id": "sandbox:old-scope"}})
+        runtime.context.update(
+            {
+                "thread_id": "thread-chat",
+                "run_id": "run-1",
+                "user_id": "alice",
+                SANDBOX_LEASE_OWNER_CONTEXT_KEY: "owner-chat-async",
+            }
+        )
+        sandbox = await ensure_sandbox_initialized_async(runtime)
+    finally:
+        reset_sandbox_provider()
+
+    assert sandbox is provider.sandboxes["sandbox:scope:thread-chat:run-1"]
+    assert provider.acquired == ["scope:thread-chat:run-1"]
+    assert runtime.state["sandbox"] == {"sandbox_id": "sandbox:scope:thread-chat:run-1"}
+
+
+def test_same_run_reuses_identity_matched_checkpointed_sandbox(monkeypatch) -> None:
+    provider = _ScopedIdentityProvider()
+    provider.sandboxes["sandbox:scope:thread-chat:run-1"] = _StubSandbox("sandbox:scope:thread-chat:run-1")
+    _install_scope_hook(monkeypatch)
+    set_sandbox_provider(provider)
+    try:
+        runtime = _make_runtime({"sandbox": {"sandbox_id": "sandbox:scope:thread-chat:run-1"}})
+        runtime.context.update(
+            {
+                "thread_id": "thread-chat",
+                "run_id": "run-1",
+                "user_id": "alice",
+                SANDBOX_LEASE_OWNER_CONTEXT_KEY: "owner-same-run",
+            }
+        )
+        sandbox = ensure_sandbox_initialized(runtime)
+    finally:
+        reset_sandbox_provider()
+
+    assert sandbox is provider.sandboxes["sandbox:scope:thread-chat:run-1"]
+    assert provider.acquired == []

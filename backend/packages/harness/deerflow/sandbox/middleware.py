@@ -123,6 +123,32 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         if projection is not None and not provider.supports_agent_skill_isolation:
             raise SandboxRuntimeError(f"Sandbox provider {provider.__class__.__name__} cannot enforce per-Agent skill filesystem isolation")
 
+    @staticmethod
+    def _resolve_sandbox_identity(thread_id: str, runtime: Runtime) -> str:
+        """Resolve a run-scoped sandbox identity when the embedder and provider support one."""
+        context = runtime.context if isinstance(runtime.context, dict) else None
+        run_id = context.get("run_id") if context is not None else None
+        if not isinstance(run_id, str) or not run_id:
+            return thread_id
+        from deerflow.sandbox import identity as sandbox_identity
+
+        if sandbox_identity.RUN_SANDBOX_IDENTITY_RESOLVER is None:
+            return thread_id
+        resolved = sandbox_identity.RUN_SANDBOX_IDENTITY_RESOLVER(thread_id, run_id)
+        if not isinstance(resolved, str) or not resolved:
+            return thread_id
+        # Only initialize the provider for a run that actually resolved to a
+        # run-scoped view; ordinary lazy runs keep avoiding provider setup.
+        provider = get_sandbox_provider()
+        if getattr(provider, "supports_canonical_run_skill_view", False) is not True:
+            return thread_id
+        return resolved
+
+    @staticmethod
+    def _require_frozen_view_support(provider) -> None:
+        if not provider.supports_agent_skill_isolation:
+            raise SandboxRuntimeError(f"Sandbox provider {provider.__class__.__name__} cannot enforce per-Agent skill filesystem isolation")
+
     def _acquire_sandbox(
         self,
         thread_id: str,
@@ -230,13 +256,24 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             return super().before_agent(state, runtime)
         self._apply_network_policy_response(state, runtime)
         user_id = resolve_runtime_user_id(runtime)
-        projection = self._prepare_agent_skill_projection(thread_id, user_id=user_id)
+        sandbox_identity = self._resolve_sandbox_identity(thread_id, runtime)
+        frozen_scope = sandbox_identity != thread_id
+        owns_frozen_scope = frozen_scope and self._owns_agent_skill_projection
+        if frozen_scope:
+            # A canonical run's frozen skill view replaces the managed thread
+            # projection entirely; never build or consult the legacy view.
+            projection = None
+            if owns_frozen_scope:
+                self._require_frozen_view_support(get_sandbox_provider())
+        else:
+            projection = self._prepare_agent_skill_projection(thread_id, user_id=user_id)
         owner_id = ensure_sandbox_lease_owner(runtime.context)
 
         # Preserve lazy initialization for threads that use the shared view.
-        # A policy-scoped view is acquired eagerly so an old shared-view
-        # sandbox cannot survive into this run through checkpoint state.
-        if self._lazy_init and projection is None:
+        # A policy-scoped view (or a run-frozen canonical view) is acquired
+        # eagerly so an old shared-view sandbox cannot survive into this run
+        # through checkpoint state.
+        if self._lazy_init and projection is None and not owns_frozen_scope:
             # Bind the execution lease only when a sandbox-backed tool actually
             # touches the persisted sandbox. Runs that only answer or return a
             # terminal Command must not leave an unused owner behind when the
@@ -244,7 +281,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             return super().before_agent(state, runtime)
 
         existing_sandbox_id = self._read_sandbox_id_from_state(state)
-        if existing_sandbox_id is None or projection is not None:
+        if existing_sandbox_id is None or projection is not None or owns_frozen_scope:
             # Phase 3: enforce sandbox:execute authorization before acquiring
             # (eager path). On deny, skip the eager acquisition instead of
             # raising: an exception here is outside any tool call, so it would
@@ -259,7 +296,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                     app_config=safe_app_config(),
                 )
             except SandboxAuthorizationError:
-                if projection is not None:
+                if projection is not None or owns_frozen_scope:
                     # An explicit skill policy cannot leave a checkpointed,
                     # previously shared sandbox reusable by downstream tools.
                     # Abort this run before the model can reach that state.
@@ -269,7 +306,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             provider = get_sandbox_provider()
             self._require_projection_support(provider, projection)
             sandbox_id = self._acquire_sandbox(
-                thread_id,
+                sandbox_identity,
                 user_id=user_id,
                 owner_id=owner_id,
             )
@@ -279,7 +316,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                 if projection is not None:
                     provider.sync_agent_skills(
                         sandbox_id,
-                        thread_id=thread_id,
+                        thread_id=sandbox_identity,
                         user_id=user_id,
                         projection=projection,
                     )
@@ -301,7 +338,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             return {"sandbox": {"sandbox_id": sandbox_id}}
         retained_id = self._retain_existing_sandbox(
             state,
-            thread_id=thread_id,
+            thread_id=sandbox_identity,
             user_id=user_id,
             owner_id=owner_id,
         )
@@ -350,18 +387,26 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             return await super().abefore_agent(state, runtime)
         await asyncio.to_thread(self._apply_network_policy_response, state, runtime)
         user_id = resolve_runtime_user_id(runtime)
-        projection = await asyncio.to_thread(
-            self._prepare_agent_skill_projection,
-            thread_id,
-            user_id=user_id,
-        )
+        sandbox_identity = await asyncio.to_thread(self._resolve_sandbox_identity, thread_id, runtime)
+        frozen_scope = sandbox_identity != thread_id
+        owns_frozen_scope = frozen_scope and self._owns_agent_skill_projection
+        if frozen_scope:
+            projection = None
+            if owns_frozen_scope:
+                await asyncio.to_thread(self._require_frozen_view_support, get_sandbox_provider())
+        else:
+            projection = await asyncio.to_thread(
+                self._prepare_agent_skill_projection,
+                thread_id,
+                user_id=user_id,
+            )
         owner_id = ensure_sandbox_lease_owner(runtime.context)
 
-        if self._lazy_init and projection is None:
+        if self._lazy_init and projection is None and not owns_frozen_scope:
             return await super().abefore_agent(state, runtime)
 
         existing_sandbox_id = self._read_sandbox_id_from_state(state)
-        if existing_sandbox_id is None or projection is not None:
+        if existing_sandbox_id is None or projection is not None or owns_frozen_scope:
             # Phase 3: enforce sandbox:execute authorization before acquiring
             # (eager path, async counterpart of the gate in before_agent). On
             # deny, shared-view runs skip and defer to the lazy tool gate;
@@ -372,14 +417,14 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                     app_config=await safe_app_config_async(),
                 )
             except SandboxAuthorizationError:
-                if projection is not None:
+                if projection is not None or owns_frozen_scope:
                     raise
                 logger.info("Sandbox execution denied for this role; skipping eager sandbox acquisition (thread_id=%s)", thread_id)
                 return None
             provider = get_sandbox_provider()
             self._require_projection_support(provider, projection)
             sandbox_id = await self._acquire_sandbox_async(
-                thread_id,
+                sandbox_identity,
                 user_id=user_id,
                 owner_id=owner_id,
             )
@@ -389,7 +434,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                 if projection is not None:
                     await provider.sync_agent_skills_async(
                         sandbox_id,
-                        thread_id=thread_id,
+                        thread_id=sandbox_identity,
                         user_id=user_id,
                         projection=projection,
                     )
@@ -411,7 +456,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             return {"sandbox": {"sandbox_id": sandbox_id}}
         retained_id = await self._retain_existing_sandbox_async(
             state,
-            thread_id=thread_id,
+            thread_id=sandbox_identity,
             user_id=user_id,
             owner_id=owner_id,
         )
