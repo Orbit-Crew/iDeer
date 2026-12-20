@@ -519,10 +519,17 @@ def test_skill_md_documents_bash_budget_and_script_batching() -> None:
     and avoid reading html_report.py source via sed/grep."""
     skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
 
-    assert "read_file" in skill_md and "write_file" in skill_md
-    assert "sed" in skill_md and "cat >>" in skill_md
-    assert "html_report.py" in skill_md
-    assert "present_files" in skill_md
+    # Structured file tools preferred over bash sed/grep/cat >>
+    assert "优先用 `read_file` / `write_file` / `str_replace`" in skill_md
+    assert "不要用 `bash` 反复 `sed` / `grep` / `cat >>`" in skill_md
+    # Script batching into analysis_data.json + single HTML generator to outputs
+    assert "analysis_data.json" in skill_md
+    assert "合并进一个分析脚本写出 `analysis_data.json`" in skill_md
+    assert "用一个生成脚本读取 `analysis_data.json` 直接生成 `/mnt/user-data/outputs/" in skill_md
+    # Negative polarity: forbid reading html_report.py source via sed/grep
+    assert "不要逐段 `sed`/`grep` 翻读 `html_report.py` 源码" in skill_md
+    # Explicit present_files delivery after validation passes
+    assert "校验通过后, 调用一次 `present_files` 交付 `/mnt/user-data/outputs/" in skill_md
 
 
 # ── Runtime dependency pins ─────────────────────────────────────────────

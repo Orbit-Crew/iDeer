@@ -12,6 +12,7 @@ import sys
 import tarfile
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -2109,3 +2110,110 @@ def test_prepare_dry_run_does_not_install_skill_wheels(tmp_path: Path):
     assert proc.returncode == 0, proc.stderr
     assert "[dry-run] python3 -m pip install --no-index --find-links" in proc.stdout
     assert not pip_log.exists()
+
+
+def test_prepare_patches_loop_detection_bash_override_idempotently_on_upgrade(tmp_path: Path):
+    """Existing intranet deployments upgrading via prepare/up must receive the
+    calibrated bash 45/65 tool_freq_overrides when absent, while keeping all
+    other existing config values intact and remaining idempotent across reruns."""
+    bundle_root = _make_bundle(tmp_path)
+    runtime_dir = bundle_root / "runtime"
+    runtime_dir.mkdir(parents=True)
+    config_file = runtime_dir / "config.yaml"
+    config_file.write_text(
+        "models:\n"
+        "  - name: custom-intranet-llm\n"
+        "    use: langchain_openai:ChatOpenAI\n"
+        "    model: qwen3-32b\n"
+        "loop_detection:\n"
+        "  enabled: true\n"
+        "  warn_threshold: 4\n"
+        "  hard_limit: 6\n"
+        "  window_size: 20\n"
+        "  max_tracked_threads: 100\n"
+        "  tool_freq_warn: 30\n"
+        "  tool_freq_hard_limit: 50\n"
+        "# trailing section comment\n"
+        "safety_finish_reason:\n"
+        "  enabled: true\n",
+        encoding="utf-8",
+    )
+    env = _env_with_fake_docker(tmp_path)
+
+    first = _run_deploy(bundle_root, "prepare", env=env)
+    assert first.returncode == 0, first.stderr
+
+    patched_text = config_file.read_text(encoding="utf-8")
+    parsed = yaml.safe_load(patched_text)
+    assert parsed["models"][0]["name"] == "custom-intranet-llm"
+    assert parsed["loop_detection"]["warn_threshold"] == 4
+    assert parsed["loop_detection"]["hard_limit"] == 6
+    assert parsed["loop_detection"]["tool_freq_warn"] == 30
+    assert parsed["loop_detection"]["tool_freq_hard_limit"] == 50
+    assert parsed["loop_detection"]["tool_freq_overrides"] == {"bash": {"warn": 45, "hard_limit": 65}}
+    assert parsed["safety_finish_reason"] == {"enabled": True}
+    assert "# trailing section comment" in patched_text
+
+    # Re-running prepare must be strictly idempotent (no duplicate block).
+    second = _run_deploy(bundle_root, "prepare", env=env)
+    assert second.returncode == 0, second.stderr
+    assert config_file.read_text(encoding="utf-8") == patched_text
+
+
+@pytest.mark.parametrize(
+    ("existing_overrides_yaml", "expected_overrides"),
+    [
+        (
+            "  tool_freq_overrides:\n    bash:\n      warn: 70\n      hard_limit: 90\n",
+            {"bash": {"warn": 70, "hard_limit": 90}},
+        ),
+        (
+            "  tool_freq_overrides: {}\n",
+            {},
+        ),
+    ],
+)
+def test_prepare_preserves_operator_loop_detection_overrides_on_upgrade(
+    tmp_path: Path,
+    existing_overrides_yaml: str,
+    expected_overrides: dict,
+):
+    """When an existing runtime/config.yaml already declares tool_freq_overrides,
+    prepare must leave the operator's setting untouched."""
+    bundle_root = _make_bundle(tmp_path)
+    runtime_dir = bundle_root / "runtime"
+    runtime_dir.mkdir(parents=True)
+    config_file = runtime_dir / "config.yaml"
+    original = f"models: []\nloop_detection:\n  enabled: true\n  tool_freq_warn: 30\n  tool_freq_hard_limit: 50\n{existing_overrides_yaml}safety_finish_reason:\n  enabled: true\n"
+    config_file.write_text(original, encoding="utf-8")
+    env = _env_with_fake_docker(tmp_path)
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert config_file.read_text(encoding="utf-8") == original
+    assert yaml.safe_load(original)["loop_detection"]["tool_freq_overrides"] == expected_overrides
+
+
+def test_prepare_dry_run_does_not_patch_loop_detection_override(tmp_path: Path):
+    bundle_root = _make_bundle(tmp_path)
+    env = _env_with_fake_docker(tmp_path)
+    # Seed a realistic prior install first, then replace config.yaml with a
+    # legacy config lacking tool_freq_overrides so --dry-run tests the upgrade path.
+    seed = _run_deploy(bundle_root, "prepare", env=env)
+    assert seed.returncode == 0, seed.stderr
+
+    config_file = bundle_root / "runtime" / "config.yaml"
+    original = "models: []\nloop_detection:\n  enabled: true\n  tool_freq_warn: 30\n  tool_freq_hard_limit: 50\n"
+    config_file.write_text(original, encoding="utf-8")
+
+    proc = _run_deploy(bundle_root, "--dry-run", "prepare", env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "[dry-run]" in proc.stdout and "tool_freq_overrides" in proc.stdout
+    assert config_file.read_text(encoding="utf-8") == original
+
+
+def test_readme_intranet_documents_loop_detection_bash_override_upgrade_patch():
+    readme = (REPO_ROOT / "scripts" / "README-intranet.md").read_text(encoding="utf-8")
+
+    assert "tool_freq_overrides" in readme
+    assert "45" in readme and "65" in readme

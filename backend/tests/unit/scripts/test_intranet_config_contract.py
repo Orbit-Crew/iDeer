@@ -38,11 +38,12 @@ def test_intranet_config_loop_detection_gives_bash_override_below_recursion_ceil
     assert ld.enabled is True
     assert ld.tool_freq_warn == 30
     assert ld.tool_freq_hard_limit == 50
-    assert "bash" in ld.tool_freq_overrides
+    assert set(ld.tool_freq_overrides) == {"bash"}
 
     bash_override = ld.tool_freq_overrides["bash"]
     assert bash_override.warn == 45
     assert bash_override.hard_limit == 65
+    assert app_config.max_recursion_limit == 1000
     assert bash_override.hard_limit < 82  # hard-stops before 1000-superstep lead recursion ceiling
 
     mw = LoopDetectionMiddleware.from_config(ld)

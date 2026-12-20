@@ -437,6 +437,72 @@ patch_officecli_mount() {
     run_cmd sed -i "s|host_path: ${current}|host_path: ${bundled_bin}|" "$config"
 }
 
+# Ensure existing intranet deployments upgrading in place receive the
+# calibrated bash per-tool frequency override (warn: 45, hard_limit: 65,
+# strictly below the ~82-turn lead-agent recursion_limit=1000 ceiling) when
+# their runtime/config.yaml has a loop_detection block without an active
+# tool_freq_overrides entry.  Idempotent: no-ops if loop_detection is absent
+# or if tool_freq_overrides is already configured (preserving operator values).
+patch_loop_detection_bash_override() {
+    local config="$RUNTIME_DIR/config.yaml"
+    [ -f "$config" ] || return 0
+
+    local needs_patch
+    needs_patch="$(awk '
+        /^loop_detection:[[:space:]]*(#.*)?$/ { in_ld = 1; found_ld = 1; next }
+        in_ld && /^[^[:space:]#]/ { in_ld = 0 }
+        in_ld && /^[[:space:]]+tool_freq_overrides:/ { has_overrides = 1 }
+        END { print (found_ld && !has_overrides) ? "1" : "0" }
+    ' "$config")"
+    [ "$needs_patch" = "1" ] || return 0
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "[dry-run] patch loop_detection.tool_freq_overrides.bash (warn: 45, hard_limit: 65) in $config"
+        return 0
+    fi
+
+    log "patching loop_detection.tool_freq_overrides.bash (45/65) in $config ..."
+    local tmp_file="${config}.tmp.$$"
+    awk '
+        function emit_override(pad) {
+            print pad "tool_freq_overrides:"
+            print pad "  bash:"
+            print pad "    warn: 45"
+            print pad "    hard_limit: 65"
+        }
+        { lines[NR] = $0 }
+        END {
+            in_ld = 0
+            insert_after = 0
+            indent = "  "
+            for (i = 1; i <= NR; i++) {
+                line = lines[i]
+                if (line ~ /^loop_detection:[[:space:]]*(#.*)?$/) {
+                    in_ld = 1
+                    insert_after = i
+                    continue
+                }
+                if (in_ld && line ~ /^[^[:space:]#]/) {
+                    in_ld = 0
+                }
+                if (in_ld && line ~ /^[[:space:]]+[^[:space:]#]/) {
+                    insert_after = i
+                    match(line, /^[[:space:]]+/)
+                    if (RLENGTH > 0) {
+                        indent = substr(line, 1, RLENGTH)
+                    }
+                }
+            }
+            for (i = 1; i <= NR; i++) {
+                print lines[i]
+                if (i == insert_after) {
+                    emit_override(indent)
+                }
+            }
+        }
+    ' "$config" > "$tmp_file" && mv "$tmp_file" "$config"
+}
+
 # When the sandbox image is bundled with the bundle (ideer-sandbox:<version>)
 # and the seeded runtime config still references a placeholder or an older
 # bundled tag, rewrite sandbox.image to the bundled tag so the AIO sandbox can
@@ -753,6 +819,7 @@ seed_runtime() {
     seed_config
     patch_agents_api_enabled
     patch_officecli_mount
+    patch_loop_detection_bash_override
     seed_file "$RUNTIME_DIR/.env" "$SOURCE_DIR/.env.example"
     seed_file "$RUNTIME_DIR/frontend.env" "$SOURCE_DIR/frontend/.env.example"
     # Default-agent identity and capability brief for this deployment. The

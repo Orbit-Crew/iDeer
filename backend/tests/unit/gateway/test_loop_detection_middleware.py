@@ -2532,3 +2532,14 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
         assert "30/50" in warning
         assert "minimal remaining build and validation steps" in warning
         assert "do not repeat this tool call" not in warning
+
+        # Calls 31-49 stay below the hard limit without forcing a stop.
+        for i in range(30, 49):
+            assert mw._apply(_make_state(tool_calls=[_bash_call(f"step_{i}")]), runtime) is None
+        assert mw.consume_stop_reason("test-run") is None
+
+        # The 50th distinct bash call still triggers the Layer-2 hard stop.
+        stopped = mw._apply(_make_state(tool_calls=[_bash_call("step_49")]), runtime)
+        assert stopped is not None
+        assert "FORCED STOP" in stopped["messages"][0].content
+        assert mw.consume_stop_reason("test-run") == "loop_capped"
