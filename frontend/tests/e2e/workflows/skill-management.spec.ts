@@ -3,10 +3,17 @@ import { expect, test } from "@playwright/test";
 
 import { mockLangGraphAPI } from "../utils/mock-api";
 
+const DEEP_RESEARCH_DESCRIPTION = "Multi-angle web research methodology";
+
 const MOCK_SKILLS = [
   {
     name: "deep-research",
-    description: "Multi-angle web research methodology",
+    slug: "deep-research",
+    // Canonical bundled shape: Chinese display name, English slug. The
+    // default Playwright locale is en-US, so source copy stays visible and
+    // slug-keyed curated copy is ignored.
+    display_name: "深度研究",
+    description: DEEP_RESEARCH_DESCRIPTION,
     category: "public" as const,
     license: "requires_internet",
     enabled: true,
@@ -41,14 +48,19 @@ async function mockPublishedSkills(page: Page) {
         resource: {
           id,
           slug: name,
-          display_name: name,
+          display_name: custom ? name : "深度研究",
           owner_id: "e2e-user",
           visibility: custom ? "private" : "public",
           scope_department_id: null,
           system_owned: false,
           can_modify: custom,
         },
-        content: { name, description: `${name} description` },
+        content: {
+          name,
+          description: custom
+            ? "A custom skill created by the user"
+            : DEEP_RESEARCH_DESCRIPTION,
+        },
         skill_md: `# ${name}`,
         version: { version: 1 },
       }),
@@ -68,9 +80,7 @@ test.describe("Skill management", () => {
     await expect(page).toHaveURL(/\/workspace\/capabilities\/skills$/, {
       timeout: 30_000,
     });
-    await expect(
-      page.getByRole("link", { name: "deep-research" }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "深度研究" })).toBeVisible();
     await expect(
       page.getByRole("link", { name: "my-custom-skill" }),
     ).toBeVisible();
@@ -98,7 +108,7 @@ test.describe("Skill management", () => {
   }) => {
     mockLangGraphAPI(page, { skills: [MOCK_SKILLS[0]!] });
     await page.goto("/workspace/capabilities/skills");
-    const detailLink = page.getByRole("link", { name: "deep-research" });
+    const detailLink = page.getByRole("link", { name: "深度研究" });
     await expect(detailLink).toHaveAttribute(
       "href",
       /\/workspace\/capabilities\/skills\//,
@@ -134,9 +144,15 @@ test.describe("Skill management", () => {
       "/workspace/capabilities/skills/00000000-0000-0000-0000-eep-research",
       { waitUntil: "domcontentloaded", timeout: 60_000 },
     );
+    await expect(page.getByRole("heading", { name: "深度研究" })).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "deep-research" }),
-    ).toBeVisible();
+      page.getByText(DEEP_RESEARCH_DESCRIPTION, { exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      page.getByText(
+        "围绕一个问题开展多角度联网研究，整理高可信来源和证据链。",
+      ),
+    ).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /apply visibility/i }),
     ).toHaveCount(0);
