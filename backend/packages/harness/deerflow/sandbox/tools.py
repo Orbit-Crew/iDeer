@@ -1518,6 +1518,12 @@ def _resolve_runtime_thread_id(runtime: Runtime) -> str | None:
     return thread_id
 
 
+def _resolve_run_sandbox_identity_for(thread_id: str, run_id: str, provider) -> str:
+    from deerflow.sandbox import identity as sandbox_identity
+
+    return sandbox_identity.resolve_run_sandbox_identity(thread_id, run_id, provider=provider)
+
+
 def _resolve_runtime_sandbox_identity(runtime: Runtime, provider) -> str | None:
     """Resolve the sandbox identity used for acquire/reuse/lease keys.
 
@@ -1531,9 +1537,18 @@ def _resolve_runtime_sandbox_identity(runtime: Runtime, provider) -> str | None:
     run_id = runtime.context.get("run_id") if runtime.context else None
     if not isinstance(run_id, str) or not run_id:
         return thread_id
-    from deerflow.sandbox import identity as sandbox_identity
+    return _resolve_run_sandbox_identity_for(thread_id, run_id, provider)
 
-    return sandbox_identity.resolve_run_sandbox_identity(thread_id, run_id, provider=provider)
+
+async def _resolve_runtime_sandbox_identity_async(runtime: Runtime, provider) -> str | None:
+    """Async counterpart keeping embedder hook filesystem checks off-loop."""
+    thread_id = _resolve_runtime_thread_id(runtime)
+    if thread_id is None:
+        return None
+    run_id = runtime.context.get("run_id") if runtime.context else None
+    if not isinstance(run_id, str) or not run_id:
+        return thread_id
+    return await asyncio.to_thread(_resolve_run_sandbox_identity_for, thread_id, run_id, provider)
 
 
 def _sandbox_matches_runtime_identity(
@@ -1691,7 +1706,7 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
             owner_id = sandbox_lease_owner(runtime.context)
             user_id = resolve_runtime_user_id(runtime)
             raw_thread_id = _resolve_runtime_thread_id(runtime)
-            sandbox_identity = _resolve_runtime_sandbox_identity(runtime, provider)
+            sandbox_identity = await _resolve_runtime_sandbox_identity_async(runtime, provider)
             reusable = (
                 sandbox_identity is None
                 or raw_thread_id is None
@@ -1723,7 +1738,7 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
                     return sandbox
 
     provider = get_sandbox_provider()
-    sandbox_identity = _resolve_runtime_sandbox_identity(runtime, provider)
+    sandbox_identity = await _resolve_runtime_sandbox_identity_async(runtime, provider)
     if sandbox_identity is None:
         raise SandboxRuntimeError("Thread ID not available in runtime context")
 

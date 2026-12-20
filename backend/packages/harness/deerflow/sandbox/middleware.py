@@ -149,6 +149,10 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         if not provider.supports_agent_skill_isolation:
             raise SandboxRuntimeError(f"Sandbox provider {provider.__class__.__name__} cannot enforce per-Agent skill filesystem isolation")
 
+    @staticmethod
+    def _check_frozen_view_support() -> None:
+        SandboxMiddleware._require_frozen_view_support(get_sandbox_provider())
+
     def _acquire_sandbox(
         self,
         thread_id: str,
@@ -264,7 +268,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             # projection entirely; never build or consult the legacy view.
             projection = None
             if owns_frozen_scope:
-                self._require_frozen_view_support(get_sandbox_provider())
+                self._check_frozen_view_support()
         else:
             projection = self._prepare_agent_skill_projection(thread_id, user_id=user_id)
         owner_id = ensure_sandbox_lease_owner(runtime.context)
@@ -393,7 +397,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         if frozen_scope:
             projection = None
             if owns_frozen_scope:
-                await asyncio.to_thread(self._require_frozen_view_support, get_sandbox_provider())
+                await asyncio.to_thread(self._check_frozen_view_support)
         else:
             projection = await asyncio.to_thread(
                 self._prepare_agent_skill_projection,
