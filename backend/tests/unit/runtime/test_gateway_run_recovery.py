@@ -331,3 +331,58 @@ async def test_sqlite_runtime_does_not_mark_thread_error_when_newer_run_is_succe
     assert thread_store.status_updates == []
     assert stream_bridge.publish_end_calls == ["old-running"]
     assert stream_bridge.cleanup_calls == [("old-running", 60.0)]
+
+
+@pytest.mark.anyio
+async def test_startup_recovery_triggers_run_skill_view_cleanup(tmp_path, monkeypatch):
+    """Startup orphan recovery terminalizes runs as error and reclaims their views."""
+    from app.agentplatform.resources.run_skill_views import RunSkillViewLifecycle, view_path
+
+    run_id = "run-recovered-view"
+    view = view_path(tmp_path, run_id)
+    (view / "custom").mkdir(parents=True)
+    (view / "SKILL.md").write_text("# frozen\n", encoding="utf-8")
+
+    class _UnboundGuard:
+        def is_scope_bound(self, scope: str, user_id: str | None = None) -> bool:
+            return False
+
+    lifecycle = RunSkillViewLifecycle(base_dir=tmp_path, session_factory=None, guard=_UnboundGuard())
+    monkeypatch.setattr(gateway_deps, "_build_run_skill_view_lifecycle", lambda session_factory=None: lifecycle)
+
+    app = FastAPI()
+    config = SimpleNamespace(
+        database=SimpleNamespace(backend="sqlite", checkpoint_channel_mode="full", checkpoint_delta=SimpleNamespace(snapshot_frequency=10)),
+        run_events=SimpleNamespace(backend="memory"),
+        stream_bridge=SimpleNamespace(recovered_stream_cleanup_delay_seconds=60.0),
+    )
+    thread_store = _FakeThreadStore()
+    stream_bridge = _FakeStreamBridge(existing_streams={run_id})
+    _FakeRunManager.instances.clear()
+    recovered = SimpleNamespace(run_id=run_id, thread_id="thread-recovered", status="error", user_id="user-1")
+    _FakeRunManager.recovered_runs = [recovered]
+    _FakeRunManager.latest_by_thread = {}
+
+    async def fake_init_engine_from_config(_database):
+        return None
+
+    async def fake_close_engine():
+        return None
+
+    monkeypatch.setattr(engine_module, "init_engine_from_config", fake_init_engine_from_config)
+    monkeypatch.setattr(engine_module, "get_session_factory", lambda: None)
+    monkeypatch.setattr(engine_module, "close_engine", fake_close_engine)
+    monkeypatch.setattr(runtime_module, "make_stream_bridge", lambda _config: _fake_context(stream_bridge))
+    monkeypatch.setattr(checkpointer_module, "make_checkpointer", lambda _config: _fake_context(object()))
+    monkeypatch.setattr(runtime_module, "make_store", lambda _config: _fake_context(object()))
+    monkeypatch.setattr(thread_meta_module, "make_thread_store", lambda _sf, _store: thread_store)
+    monkeypatch.setattr(event_store_module, "make_run_event_store", lambda _config: object())
+    monkeypatch.setattr(gateway_deps, "RunManager", _FakeRunManager)
+
+    try:
+        async with gateway_deps.langgraph_runtime(app, config):
+            pass
+    finally:
+        _FakeRunManager.recovered_runs = [SimpleNamespace(run_id="run-1", thread_id="thread-1")]
+
+    assert not view.exists()

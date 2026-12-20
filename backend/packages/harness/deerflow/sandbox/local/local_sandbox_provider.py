@@ -316,6 +316,38 @@ class LocalSandboxProvider(SandboxProvider):
         effective_user_id = self._effective_acquire_user_id(user_id)
         return sandbox_id == self._sandbox_id_for_thread(thread_id, effective_user_id)
 
+    def is_thread_bound(self, identity: str, *, user_id: str | None = None) -> bool:
+        """Return whether *identity* is still present in this provider's cache.
+
+        Local sandboxes are retained by their LRU cache (``release`` is a
+        no-op), so a cached entry counts as bound until eviction or
+        ``reset()``/``shutdown()``. Read-only: the cache is inspected under
+        the provider lock without touching ``_agent_written_paths`` or LRU
+        order. The identity match is checked across all users because the
+        caller's user hint may not be the cache owner; an invalid identity is
+        treated as bound (fail closed).
+        """
+        if not isinstance(identity, str) or not identity:
+            return True
+        thread_sandboxes = getattr(self, "_thread_sandboxes", None)
+        if thread_sandboxes is None:
+            return True
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return self._is_thread_bound_locked(identity, thread_sandboxes)
+        with lock:
+            return self._is_thread_bound_locked(identity, thread_sandboxes)
+
+    @staticmethod
+    def _is_thread_bound_locked(identity: str, thread_sandboxes) -> bool:
+        for (key_user_id, key_thread_id), cached in thread_sandboxes.items():
+            if key_thread_id == identity:
+                return True
+            sandbox_id = getattr(cached, "id", None)
+            if isinstance(sandbox_id, str) and sandbox_id == f"local:{key_user_id}:{identity}":
+                return True
+        return False
+
     @staticmethod
     def _key_from_sandbox_id(sandbox_id: str) -> tuple[str, str] | None:
         if not sandbox_id.startswith("local:"):

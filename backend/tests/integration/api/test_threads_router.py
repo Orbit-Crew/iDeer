@@ -4821,3 +4821,58 @@ def test_patch_thread_returns_iso_and_advances_updated_at() -> None:
     # sort lexicographically by time when the format is consistent).
     assert body["updated_at"] > body["created_at"]
     assert body["metadata"] == {"k": "v1"}
+
+
+@pytest.mark.asyncio
+async def test_threads_lifecycle_uses_provider_guard_for_chat_canonical_scope(tmp_path, monkeypatch):
+    """T3: thread cleanup's lifecycle is wired to the real provider-backed guard."""
+    import os
+    import uuid
+    from types import SimpleNamespace as _SimpleNamespace
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    import app.agentplatform.audit_model  # noqa: F401
+    import app.agentplatform.rbac_models  # noqa: F401
+    import deerflow.persistence.models  # noqa: F401
+    from app.agentplatform.resources.canonical_sandbox import chat_canonical_sandbox_scope
+    from app.agentplatform.resources.run_skill_views import view_path
+    from deerflow.persistence.base import Base
+    from deerflow.persistence.run.model import RunRow
+    from deerflow.sandbox import sandbox_provider
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'threads-guard.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    run_id = str(uuid.uuid4())
+    thread_id = "thread-real-guard"
+    async with session_factory() as db:
+        db.add(RunRow(run_id=run_id, thread_id=thread_id, status="success", user_id="user-1"))
+        await db.commit()
+
+    view = view_path(tmp_path, run_id)
+    (view / "custom").mkdir(parents=True)
+    (view / "SKILL.md").write_text("# frozen\n", encoding="utf-8")
+    os.chmod(view / "SKILL.md", 0o444)
+    os.chmod(view / "custom", 0o555)
+    os.chmod(view, 0o555)
+
+    bound_scope = chat_canonical_sandbox_scope(thread_id, run_id)
+    state = {"bound": True}
+    provider = _SimpleNamespace(is_thread_bound=lambda identity, user_id=None: state["bound"] and identity == bound_scope)
+    monkeypatch.setattr(sandbox_provider, "get_initialized_sandbox_provider", lambda: provider)
+    monkeypatch.setattr(threads, "get_paths", lambda: Paths(tmp_path))
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session_factory)
+
+    lifecycle = threads._run_skill_view_lifecycle()
+    bound_report = await lifecycle.cleanup_thread(thread_id)
+    assert bound_report.removed_run_ids == ()
+    assert bound_report.skipped_run_ids == (run_id,)
+    assert view.exists()
+
+    state["bound"] = False
+    unbound_report = await lifecycle.cleanup_thread(thread_id)
+    assert unbound_report.removed_run_ids == (run_id,)
+    assert not view.exists()
+    await engine.dispose()
