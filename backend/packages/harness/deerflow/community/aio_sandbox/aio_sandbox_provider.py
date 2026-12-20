@@ -44,7 +44,7 @@ from deerflow.integrations.lark_cli import INTEGRATION_ID as LARK_CLI_INTEGRATIO
 from deerflow.integrations.lark_cli import LARK_CLI_SANDBOX_CONFIG_DIR, LARK_CLI_SANDBOX_DATA_DIR, LARK_CLI_SANDBOX_LOCKS_DIR, LARK_CLI_SANDBOX_RUNTIME_DIR, ensure_lark_cli_credential_tree, lark_skills_installed
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.acquire_serialization import AcquireSerializer
-from deerflow.sandbox.identity import derive_sandbox_scope_token
+from deerflow.sandbox.identity import derive_sandbox_scope_token, identity_references_run
 from deerflow.sandbox.sandbox import Sandbox
 from deerflow.sandbox.sandbox_provider import SandboxProvider
 from deerflow.skills.types import SkillCategory
@@ -2195,6 +2195,42 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     if owner(candidate_id) is not None:
                         return True
         return False
+
+    def is_run_bound(self, run_key: str, *, user_id: str | None = None) -> bool:
+        """Return whether any binding of *run_key* still has an active/warm/cached/teardown sandbox.
+
+        Read-only run-dimension companion to :meth:`is_thread_bound` used for
+        orphan run-skill-view reclamation, where no DB row or thread id remains.
+        It scans in-process identities for the bare canonical run id, Workflow
+        canonical scopes (``canonical_run_<runhex>_*``) and Chat canonical scopes
+        (``chat_run_<runhex>:*``), plus the deterministic-sandbox-id queries for
+        the raw run key. Invalid keys are treated as bound (fail closed);
+        exceptions propagate to the caller's fail-closed guard.
+        """
+        if not isinstance(run_key, str) or not run_key:
+            return True
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return self._is_run_bound_locked(run_key, user_id=user_id)
+        with lock:
+            return self._is_run_bound_locked(run_key, user_id=user_id)
+
+    def _is_run_bound_locked(self, run_key: str, *, user_id: str | None = None) -> bool:
+        """Core of :meth:`is_run_bound`; caller holds ``self._lock`` when present."""
+        thread_sandboxes = getattr(self, "_thread_sandboxes", None) or {}
+        active_identities = getattr(self, "_active_sandbox_identity", None) or {}
+        warm_identities = getattr(self, "_warm_pool_identity", None) or {}
+        identities: set[str] = set()
+        for key in thread_sandboxes:
+            if isinstance(key, tuple) and len(key) == 2 and isinstance(key[1], str):
+                identities.add(key[1])
+        for identity_map in (active_identities, warm_identities):
+            for key in identity_map.values():
+                if isinstance(key, tuple) and len(key) == 2 and isinstance(key[1], str):
+                    identities.add(key[1])
+        candidates = {identity for identity in identities if identity_references_run(identity, run_key)}
+        candidates.add(run_key)
+        return any(self._is_thread_bound_locked(identity, user_id=user_id) for identity in candidates)
 
     def _candidate_sandbox_ids(self, identity: str, user_id: str) -> set[str]:
         """Return deterministic sandbox ids *identity* may have been acquired under."""

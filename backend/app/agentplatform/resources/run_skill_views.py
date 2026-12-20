@@ -13,12 +13,13 @@ permissions. Only directories are made read-only or writable during creation
 and removal.
 
 This module is also the single owner of the run-skill-view **lifecycle** (item
-10 T2): the pure status classification / decision table, the fail-closed
-sandbox binding guard protocol, and :class:`RunSkillViewLifecycle` which wires
+10 T2/T4): the pure status classification / decision table, the fail-closed
+sandbox binding guard protocol, :class:`RunSkillViewLifecycle` which wires
 immediate compensation (``discard_prepared``), thread-deletion reclamation
-(``cleanup_thread``) and the terminal-event cleanup seam (``cleanup_terminal_run``)
-onto the safe file primitives above. The periodic TTL sweeper (``sweep``) is
-planned for T4.
+(``cleanup_thread``), the terminal-event cleanup seam
+(``cleanup_terminal_run``) and the periodic TTL ``sweep`` (terminal grace,
+DB-less orphans, staging/trash, single-flight locking and structured reports)
+onto the safe file primitives above.
 """
 
 from __future__ import annotations
@@ -30,10 +31,11 @@ import os
 import re
 import shutil
 import stat
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -456,11 +458,64 @@ class ViewAction(StrEnum):
 
 @dataclass(frozen=True)
 class RunSkillViewGcSettings:
-    """Grace thresholds for run-skill-view reclamation (defaults per item 10)."""
+    """TTL GC thresholds for run-skill-view reclamation (defaults per item 10).
 
+    Values match :class:`deerflow.config.app_config.RunSkillViewsConfig`
+    defaults; callers inject a getter backed by ``get_app_config()`` so each
+    sweep reads a fresh hot-reloaded section.
+    """
+
+    gc_interval_seconds: float = 3600.0
     grace_seconds: float = 86400.0
     orphan_grace_seconds: float = 86400.0
     staging_grace_seconds: float = 3600.0
+
+
+def settings_from_app_config(config: Any) -> RunSkillViewGcSettings:
+    """Build lifecycle settings from a hot-loaded ``AppConfig``.
+
+    Missing or malformed ``run_skill_views`` values fall back to the
+    conservative defaults (24h terminal/orphan grace, 1h staging grace, 1h
+    interval) instead of raising from a background cleanup path.
+    """
+
+    defaults = RunSkillViewGcSettings()
+    section = getattr(config, "run_skill_views", None)
+    if section is None:
+        return defaults
+
+    def _seconds(name: str, default: float) -> float:
+        raw = getattr(section, name, default)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            return default
+        return max(0.0, float(raw))
+
+    return RunSkillViewGcSettings(
+        gc_interval_seconds=_seconds("gc_interval_seconds", defaults.gc_interval_seconds),
+        grace_seconds=_seconds("grace_seconds", defaults.grace_seconds),
+        orphan_grace_seconds=_seconds("orphan_grace_seconds", defaults.orphan_grace_seconds),
+        staging_grace_seconds=_seconds("staging_grace_seconds", defaults.staging_grace_seconds),
+    )
+
+
+def load_run_skill_view_gc_settings(config_getter: Callable[[], Any] | None = None) -> RunSkillViewGcSettings:
+    """Load settings through ``config_getter`` (default ``get_app_config``).
+
+    A config read failure is non-fatal for background cleanup and falls back
+    to the default thresholds.
+    """
+
+    try:
+        if config_getter is None:
+            from deerflow.config import get_app_config
+
+            config = get_app_config()
+        else:
+            config = config_getter()
+    except Exception:
+        logger.warning("Could not read run_skill_views config; using default GC settings (non-fatal)", exc_info=True)
+        return RunSkillViewGcSettings()
+    return settings_from_app_config(config)
 
 
 def decide_action(
@@ -576,6 +631,29 @@ class ProviderSandboxBindingGuard:
             return True
         return bool(checker(scope, user_id=user_id))
 
+    def is_run_bound(self, run_key: str, *, user_id: str | None = None) -> bool:
+        """Yes if provider binds this run key (orphan view; no DB/thread identity).
+
+        Delegates to the provider's read-only ``is_run_bound`` query (which
+        scans in-process active/warm/cached/teardown identities for raw run ids,
+        Workflow canonical scopes and D1 Chat canonical scopes). A provider
+        that exists but cannot answer the run-dimension query fails closed
+        (treated as bound); with no initialized provider there is no
+        in-process binding to protect. When the provider answers unbound the
+        computable per-scope queries (raw run key and workflow canonical
+        scope) are also consulted so deterministic sandbox ids are covered.
+        """
+
+        provider = self._provider_getter()
+        if provider is None:
+            return False
+        checker = getattr(provider, "is_run_bound", None)
+        if not callable(checker):
+            return True
+        if bool(checker(run_key, user_id=user_id)):
+            return True
+        return any(self.is_scope_bound(scope, user_id=user_id) for scope in dict.fromkeys((run_key, canonical_sandbox_scope(run_key, run_key))))
+
 
 def guard_is_bound(guard: SandboxBindingGuard | None, scope: str, user_id: str | None = None) -> bool:
     """Ask ``guard`` whether ``scope`` is bound, failing closed on any doubt."""
@@ -587,6 +665,28 @@ def guard_is_bound(guard: SandboxBindingGuard | None, scope: str, user_id: str |
     except Exception:
         logger.warning("Sandbox binding guard failed for scope %s; treating scope as bound (fail-closed)", scope, exc_info=True)
         return True
+
+
+def guard_run_is_bound(guard: SandboxBindingGuard | None, run_key: str, user_id: str | None = None) -> bool:
+    """Ask ``guard`` whether any binding references canonical run key *run_key*.
+
+    Used for orphan views, which have no DB row or thread id. A guard that
+    offers ``is_run_bound`` is used directly; guards implementing only the
+    per-scope query are consulted for the computable scopes (bare run key and
+    workflow canonical scope). Missing guards and exceptions fail closed.
+    """
+
+    if guard is None:
+        return True
+    checker = getattr(guard, "is_run_bound", None)
+    if callable(checker):
+        try:
+            return bool(checker(run_key, user_id=user_id))
+        except Exception:
+            logger.warning("Sandbox run-binding guard failed for run key %s; treating run as bound (fail-closed)", run_key, exc_info=True)
+            return True
+    scopes = tuple(dict.fromkeys((run_key, canonical_sandbox_scope(run_key, run_key))))
+    return any(guard_is_bound(guard, scope, user_id) for scope in scopes)
 
 
 @dataclass(frozen=True)
@@ -606,6 +706,246 @@ class TerminalRunCleanupResult:
     run_id: str
     action: ViewAction
     stats: ViewStats = ViewStats()
+
+
+SWEEP_SCOPE_GATEWAY = "gateway"
+SWEEP_SCOPE_WORKFLOW = "workflow"
+SWEEP_ADVISORY_LOCK_KEY = "ideer.run_skill_view_gc"
+_SWEEP_INITIAL_DELAY_SECONDS = 30.0
+_SWEEP_DISABLED_POLL_SECONDS = 60.0
+_BULK_QUERY_CHUNK_SIZE = 400
+
+
+class RunSkillViewSweepScope(StrEnum):
+    """Process partition owning one periodic run-skill-view sweep."""
+
+    GATEWAY = SWEEP_SCOPE_GATEWAY
+    WORKFLOW = SWEEP_SCOPE_WORKFLOW
+
+
+@dataclass(frozen=True)
+class RunSkillViewSweepReport:
+    """Structured outcome of one :meth:`RunSkillViewLifecycle.sweep` pass.
+
+    ``removed`` is the total number of removed directories (``removed_views`` +
+    ``removed_orphans`` + ``removed_staging`` + ``removed_trash``). ``skipped``
+    maps each skip reason to its count. ``files``/``dirs``/``apparent_bytes``
+    and ``reclaimed_bytes`` aggregate only actually removed trees;
+    ``reclaimed_bytes`` counts bytes of files whose ``st_nlink == 1`` (hard
+    links to frozen Skill sources free no data blocks when unlinked).
+    """
+
+    scope: str
+    scanned: int = 0
+    removed: int = 0
+    removed_views: int = 0
+    removed_orphans: int = 0
+    removed_staging: int = 0
+    removed_trash: int = 0
+    skipped: Mapping[str, int] = field(default_factory=dict)
+    errors: int = 0
+    files: int = 0
+    dirs: int = 0
+    apparent_bytes: int = 0
+    reclaimed_bytes: int = 0
+    elapsed_ms: float = 0.0
+    lock_acquired: bool = True
+
+    def skipped_count(self, reason: str) -> int:
+        return int(self.skipped.get(reason, 0))
+
+
+_ENTRY_VIEW = "view"
+_ENTRY_STAGING = "staging"
+_ENTRY_TRASH = "trash"
+_ENTRY_OTHER = "other"
+_ENTRY_SYMLINK = "symlink"
+_ENTRY_NOT_DIRECTORY = "not_directory"
+
+
+@dataclass(frozen=True)
+class _ScannedViewEntry:
+    name: str
+    path: Path
+    kind: str
+    age_seconds: float | None
+    inode: int | None = None
+    uuid_version: int | None = None
+
+
+@dataclass(frozen=True)
+class _ChatRunState:
+    status: object
+    thread_id: object
+    user_id: object
+    operation_kind: object
+    updated_at: object
+    created_at: object
+
+
+@dataclass(frozen=True)
+class _WorkflowRunState:
+    status: object
+    user_id: object
+    updated_at: object
+    created_at: object
+
+
+@dataclass(frozen=True)
+class _DbViewState:
+    chat: _ChatRunState | None = None
+    workflow: _WorkflowRunState | None = None
+
+
+@dataclass
+class _SweepAccumulator:
+    scanned: int = 0
+    removed_views: int = 0
+    removed_orphans: int = 0
+    removed_staging: int = 0
+    removed_trash: int = 0
+    errors: int = 0
+    files: int = 0
+    dirs: int = 0
+    apparent_bytes: int = 0
+    reclaimed_bytes: int = 0
+    skipped: dict[str, int] = field(default_factory=dict)
+
+    def skip(self, reason: str) -> None:
+        self.skipped[reason] = self.skipped.get(reason, 0) + 1
+
+    def add_stats(self, stats: ViewStats) -> None:
+        self.files += stats.files
+        self.dirs += stats.dirs
+        self.apparent_bytes += stats.apparent_bytes
+        self.reclaimed_bytes += stats.reclaimed_bytes
+
+
+def _coerce_utc_datetime(value: Any) -> datetime | None:
+    """Normalize a DB/clock datetime to UTC; tz-naive values are treated as UTC.
+
+    SQLite returns naive datetimes for ``DateTime(timezone=True)`` columns while
+    the ORM writes UTC; treating naive values as UTC keeps the TTL sweep usable
+    on SQLite. Unparseable/missing values stay ``None`` (unknown age waits).
+    """
+
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        try:
+            return value.astimezone(UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        return _coerce_utc_datetime(parsed)
+    return None
+
+
+def _skip_reason_for_action(action: ViewAction) -> str:
+    if action is ViewAction.SKIP_ACTIVE:
+        return "active"
+    if action is ViewAction.SKIP_RECOVERABLE:
+        return "recoverable"
+    if action is ViewAction.SKIP_GRACE:
+        return "grace"
+    if action is ViewAction.SKIP_SANDBOX_BOUND:
+        return "sandbox_bound"
+    if action is ViewAction.SKIP_UNKNOWN:
+        return "unknown"
+    return "other"
+
+
+def _scan_view_root(root: Path, now_ts: float) -> tuple[list[_ScannedViewEntry], list[tuple[str, str]]]:
+    """List ``root`` entries without deleting anything (runs off the event loop)."""
+
+    entries: list[_ScannedViewEntry] = []
+    failures: list[tuple[str, str]] = []
+    try:
+        root_metadata = root.lstat()
+    except FileNotFoundError:
+        return entries, failures
+    except OSError as exc:
+        return entries, [(str(root.name or root), f"view root stat failed: {exc}")]
+    if stat.S_ISLNK(root_metadata.st_mode):
+        return entries, [(str(root.name or root), "view root is a symlink; refusing to scan")]
+    if not stat.S_ISDIR(root_metadata.st_mode):
+        return entries, [(str(root.name or root), "view root is not a directory; refusing to scan")]
+    try:
+        paths = sorted(root.iterdir(), key=lambda path: path.name)
+    except FileNotFoundError:
+        return entries, failures
+    except OSError as exc:
+        return entries, [(str(root.name or root), f"view root listing failed: {exc}")]
+
+    for path in paths:
+        name = path.name
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            failures.append((name, f"lstat failed: {exc}"))
+            continue
+        if stat.S_ISLNK(metadata.st_mode):
+            entries.append(_ScannedViewEntry(name=name, path=path, kind=_ENTRY_SYMLINK, age_seconds=None, inode=metadata.st_ino))
+            continue
+        if not stat.S_ISDIR(metadata.st_mode):
+            entries.append(_ScannedViewEntry(name=name, path=path, kind=_ENTRY_NOT_DIRECTORY, age_seconds=None, inode=metadata.st_ino))
+            continue
+        if is_trash_name(name):
+            kind = _ENTRY_TRASH
+        elif is_staging_name(name):
+            kind = _ENTRY_STAGING
+        elif is_view_entry_name(name):
+            kind = _ENTRY_VIEW
+        else:
+            kind = _ENTRY_OTHER
+        uuid_version = None
+        if kind == _ENTRY_VIEW:
+            try:
+                uuid_version = uuid.UUID(name).version
+            except ValueError:
+                uuid_version = None
+        entries.append(
+            _ScannedViewEntry(
+                name=name,
+                path=path,
+                kind=kind,
+                age_seconds=now_ts - metadata.st_mtime,
+                inode=metadata.st_ino,
+                uuid_version=uuid_version,
+            )
+        )
+    return entries, failures
+
+
+def _recheck_directory_entry(path: Path, now_ts: float) -> tuple[bool, bool, int | None, float | None]:
+    """Re-stat one orphan candidate immediately before removal (off-loop)."""
+
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False, False, None, None
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        return True, False, metadata.st_ino, None
+    return True, True, metadata.st_ino, now_ts - metadata.st_mtime
+
+
+def _chunks(values: Sequence[str], size: int) -> list[list[str]]:
+    return [list(values[index : index + size]) for index in range(0, len(values), size)]
+
+
+async def _close_session_quietly(session_cm: Any, label: str) -> None:
+    if session_cm is None:
+        return
+    try:
+        await session_cm.__aexit__(None, None, None)
+    except Exception:
+        logger.warning("%s close failed (non-fatal)", label, exc_info=True)
 
 
 def _session_dialect_name(session: Any) -> str:
@@ -669,6 +1009,9 @@ class RunSkillViewLifecycle:
         # recheck transaction supplies the cross-process lock on Postgres and
         # SQLite (see ``_open_terminal_recheck``).
         self._run_lock_entries: dict[str, list[Any]] = {}
+        # Process-local single-flight guard for periodic sweeps; Postgres
+        # deployments additionally hold a session advisory lock.
+        self._sweep_lock = asyncio.Lock()
 
     @property
     def base_dir(self) -> Path:
@@ -772,6 +1115,7 @@ class RunSkillViewLifecycle:
         thread_id: str | None = None,
         terminal_at: datetime | None = None,
         enforce_grace: bool = True,
+        now: datetime | None = None,
     ) -> TerminalRunCleanupResult:
         """Terminal-event cleanup entry for one run.
 
@@ -822,6 +1166,7 @@ class RunSkillViewLifecycle:
                 thread_id=thread_id,
                 terminal_at=terminal_at,
                 enforce_grace=enforce_grace,
+                now=now,
             )
 
     async def _cleanup_terminal_run_locked(
@@ -833,9 +1178,10 @@ class RunSkillViewLifecycle:
         thread_id: str | None,
         terminal_at: datetime | None,
         enforce_grace: bool,
+        now: datetime | None = None,
     ) -> TerminalRunCleanupResult:
         settings = self._settings()
-        age_seconds = self._age_seconds(terminal_at)
+        age_seconds = self._age_seconds(terminal_at, now)
         state, session, session_cm = await self._open_locked_recheck(run_id, kind)
         try:
             db_exists, effective_status, row_thread_id, row_user_id = state
@@ -984,11 +1330,12 @@ class RunSkillViewLifecycle:
             db_exists, status, thread_id, _user_id = await self._read_run_state(session, run_id, kind)
         return db_exists, status, thread_id
 
-    def _age_seconds(self, terminal_at: datetime | None) -> float | None:
+    def _age_seconds(self, terminal_at: datetime | None, reference_now: datetime | None = None) -> float | None:
         if terminal_at is None:
             return None
+        reference = reference_now if reference_now is not None else self._clock()
         try:
-            return (self._clock() - terminal_at).total_seconds()
+            return (reference - terminal_at).total_seconds()
         except TypeError:
             # A naive terminal_at cannot be aged against a timezone-aware
             # clock; an unknown age must never turn into removal.
@@ -1023,10 +1370,466 @@ class RunSkillViewLifecycle:
 
         return any(guard_is_bound(self._guard, scope, user_id) for scope in self._candidate_scopes(run_id, thread_id))
 
-    async def sweep(self, *args: Any, **kwargs: Any) -> None:
-        """Periodic TTL sweep — planned for T4 (item 10 T4)."""
+    async def sweep(
+        self,
+        scope: str | RunSkillViewSweepScope = RunSkillViewSweepScope.GATEWAY,
+        *,
+        now: datetime | None = None,
+    ) -> RunSkillViewSweepReport:
+        """Scan, plan and apply one TTL sweep pass for a process partition.
 
-        raise NotImplementedError("Run skill view TTL sweep is planned for T4")
+        ``gateway`` reclaims terminal Chat run views, DB-less orphan views,
+        abandoned staging directories and leftover trash entries; ``workflow``
+        reclaims terminal Workflow run views (including ``failed`` only once
+        past the terminal grace) and skips everything else. Each partition
+        skips the other partition's run views, so the gateway never deletes a
+        workflow view and the workflow-worker never deletes a chat view or an
+        orphan/staging/trash entry.
+
+        Single-flight: an in-process ``asyncio.Lock`` skips overlapping passes
+        (``skipped["lock_busy"]``); PostgreSQL deployments also take a
+        non-blocking session advisory lock
+        (``pg_try_advisory_lock(hashtext('ideer.run_skill_view_gc'))``) held for
+        the whole pass and released in ``finally``. SQLite relies on the
+        process-local lock plus the atomic-rename removal primitive.
+
+        Terminal-run age is the DB row's ``updated_at`` (``created_at``
+        fallback); orphan/staging/trash age is the directory mtime. Missing or
+        unparseable times are unknown and wait conservatively. Without a
+        session factory (memory database), view directories are skipped
+        (fail-closed, ``skipped["no_session"]``) while staging/trash entries
+        are still reclaimed. Every entry is isolated: a failure is counted in
+        ``errors`` and logged with its key and reason without aborting the
+        pass.
+        """
+
+        started = time.monotonic()
+        scope_value = RunSkillViewSweepScope(scope)
+        settings = self._settings()
+        now_dt = _coerce_utc_datetime(now) if now is not None else _coerce_utc_datetime(self._clock())
+        if now_dt is None:
+            now_dt = datetime.now(UTC)
+        acc = _SweepAccumulator()
+        lock_acquired = True
+
+        def finish() -> RunSkillViewSweepReport:
+            report = RunSkillViewSweepReport(
+                scope=scope_value.value,
+                scanned=acc.scanned,
+                removed=acc.removed_views + acc.removed_orphans + acc.removed_staging + acc.removed_trash,
+                removed_views=acc.removed_views,
+                removed_orphans=acc.removed_orphans,
+                removed_staging=acc.removed_staging,
+                removed_trash=acc.removed_trash,
+                skipped=dict(acc.skipped),
+                errors=acc.errors,
+                files=acc.files,
+                dirs=acc.dirs,
+                apparent_bytes=acc.apparent_bytes,
+                reclaimed_bytes=acc.reclaimed_bytes,
+                elapsed_ms=(time.monotonic() - started) * 1000.0,
+                lock_acquired=lock_acquired,
+            )
+            self._log_sweep_report(report)
+            return report
+
+        if self._sweep_lock.locked():
+            acc.skip("lock_busy")
+            lock_acquired = False
+            return finish()
+        await self._sweep_lock.acquire()
+        lock_session_cm: Any = None
+        lock_session: Any = None
+        pg_lock_held = False
+        try:
+            if self._session_factory is not None:
+                try:
+                    lock_session_cm = self._session_factory()
+                    try:
+                        lock_session = await lock_session_cm.__aenter__()
+                    except BaseException:
+                        lock_session_cm = None
+                        raise
+                    dialect = _session_dialect_name(lock_session)
+                except Exception:
+                    logger.warning("Run skill view sweep could not open a DB session for single-flight locking (non-fatal)", exc_info=True)
+                    lock_session_cm = None
+                    lock_session = None
+                    acc.errors += 1
+                    acc.skip("lock_error")
+                    lock_acquired = False
+                    return finish()
+                if dialect in {"postgresql", "postgres"}:
+                    try:
+                        from sqlalchemy import text
+
+                        outcome = await lock_session.execute(
+                            text("SELECT pg_try_advisory_lock(hashtext(:lock_key))"),
+                            {"lock_key": SWEEP_ADVISORY_LOCK_KEY},
+                        )
+                        pg_lock_held = bool(outcome.scalar())
+                    except Exception:
+                        logger.warning("Run skill view sweep failed to acquire Postgres advisory lock (non-fatal)", exc_info=True)
+                        acc.errors += 1
+                        acc.skip("lock_error")
+                        lock_acquired = False
+                        return finish()
+                    if not pg_lock_held:
+                        acc.skip("lock_busy")
+                        lock_acquired = False
+                        return finish()
+                else:
+                    # SQLite / unknown dialect: the process-local lock is the
+                    # single-flight guard; no cross-process session is held.
+                    await _close_session_quietly(lock_session_cm, "Run skill view sweep lock session")
+                    lock_session_cm = None
+                    lock_session = None
+
+            await self._sweep_locked(scope_value, now_dt, settings, acc)
+            return finish()
+        finally:
+            if pg_lock_held and lock_session is not None:
+                try:
+                    from sqlalchemy import text
+
+                    await lock_session.execute(
+                        text("SELECT pg_advisory_unlock(hashtext(:lock_key))"),
+                        {"lock_key": SWEEP_ADVISORY_LOCK_KEY},
+                    )
+                except Exception:
+                    logger.warning("Run skill view sweep failed to release Postgres advisory lock (non-fatal)", exc_info=True)
+            if lock_session_cm is not None:
+                await _close_session_quietly(lock_session_cm, "Run skill view sweep lock session")
+            self._sweep_lock.release()
+
+    def _log_sweep_report(self, report: RunSkillViewSweepReport) -> None:
+        if report.removed or report.errors:
+            logger.info(
+                "Run skill view sweep (scope=%s): scanned=%d removed=%d (views=%d orphans=%d staging=%d trash=%d) skipped=%s errors=%d files=%d dirs=%d apparent_bytes=%d reclaimed_bytes=%d elapsed_ms=%.1f",
+                report.scope,
+                report.scanned,
+                report.removed,
+                report.removed_views,
+                report.removed_orphans,
+                report.removed_staging,
+                report.removed_trash,
+                dict(report.skipped),
+                report.errors,
+                report.files,
+                report.dirs,
+                report.apparent_bytes,
+                report.reclaimed_bytes,
+                report.elapsed_ms,
+            )
+        else:
+            logger.debug(
+                "Run skill view sweep (scope=%s): scanned=%d removed=0 skipped=%s errors=0 elapsed_ms=%.1f",
+                report.scope,
+                report.scanned,
+                dict(report.skipped),
+                report.elapsed_ms,
+            )
+
+    async def _sweep_locked(
+        self,
+        scope: RunSkillViewSweepScope,
+        now_dt: datetime,
+        settings: RunSkillViewGcSettings,
+        acc: _SweepAccumulator,
+    ) -> None:
+        root = self.views_root
+        now_ts = now_dt.timestamp()
+        entries, failures = await asyncio.to_thread(_scan_view_root, root, now_ts)
+        acc.scanned = len(entries)
+        for key, reason in failures:
+            acc.errors += 1
+            logger.warning("Run skill view sweep scan failed for %s: %s", key, reason)
+        if not entries:
+            return
+
+        view_entries: list[_ScannedViewEntry] = []
+        for entry in entries:
+            if entry.kind == _ENTRY_VIEW:
+                view_entries.append(entry)
+            elif entry.kind in (_ENTRY_STAGING, _ENTRY_TRASH):
+                if scope is RunSkillViewSweepScope.WORKFLOW:
+                    acc.skip("other_partition")
+                    continue
+                await self._sweep_staging_or_trash_entry(entry, settings, acc)
+            elif entry.kind == _ENTRY_SYMLINK:
+                acc.skip("symlink")
+            elif entry.kind == _ENTRY_NOT_DIRECTORY:
+                acc.skip("not_directory")
+            else:
+                acc.skip("non_uuid")
+        if not view_entries:
+            return
+        if self._session_factory is None:
+            for _entry in view_entries:
+                acc.skip("no_session")
+            return
+        try:
+            states = await self._load_run_states([entry.name for entry in view_entries])
+        except Exception:
+            logger.warning("Run skill view sweep failed to load run states; skipping %d view directories (non-fatal)", len(view_entries), exc_info=True)
+            acc.errors += 1
+            for _entry in view_entries:
+                acc.skip("db_error")
+            return
+        for entry in view_entries:
+            try:
+                await self._sweep_view_entry(entry, scope, states.get(entry.name), settings, now_dt, acc)
+            except Exception as exc:
+                acc.errors += 1
+                logger.warning("Run skill view sweep failed for entry %s: %s", entry.name, exc, exc_info=True)
+
+    async def _sweep_staging_or_trash_entry(
+        self,
+        entry: _ScannedViewEntry,
+        settings: RunSkillViewGcSettings,
+        acc: _SweepAccumulator,
+    ) -> None:
+        action = decide_action(
+            kind=None,
+            status=None,
+            age_seconds=entry.age_seconds,
+            settings=settings,
+            is_staging=True,
+        )
+        if action is not ViewAction.REMOVE_STAGING:
+            acc.skip(_skip_reason_for_action(action))
+            return
+        try:
+            stats = await asyncio.to_thread(safe_remove_tree, entry.path, self.views_root)
+        except Exception as exc:
+            acc.errors += 1
+            logger.warning("Run skill view sweep failed to remove %s entry %s: %s", entry.kind, entry.name, exc, exc_info=True)
+            return
+        if not (stats.files or stats.dirs):
+            acc.skip("vanished")
+            return
+        if entry.kind == _ENTRY_TRASH:
+            acc.removed_trash += 1
+        else:
+            acc.removed_staging += 1
+        acc.add_stats(stats)
+        logger.debug("Run skill view sweep removed %s entry %s: %s", entry.kind, entry.name, stats)
+
+    async def _sweep_view_entry(
+        self,
+        entry: _ScannedViewEntry,
+        scope: RunSkillViewSweepScope,
+        state: _DbViewState | None,
+        settings: RunSkillViewGcSettings,
+        now_dt: datetime,
+        acc: _SweepAccumulator,
+    ) -> None:
+        if state is None or (state.chat is None and state.workflow is None):
+            await self._sweep_orphan_view_entry(entry, scope, settings, now_dt, acc)
+            return
+
+        if scope is RunSkillViewSweepScope.GATEWAY:
+            if state.workflow is not None:
+                # Workflow views are owned by the workflow-worker process; the
+                # gateway must never delete them even when terminal.
+                acc.skip("other_partition")
+                return
+            chat = state.chat
+            if chat is None or chat.operation_kind not in (None, "run"):
+                acc.skip("unknown")
+                return
+            kind = CHAT_RUN_KIND
+            status = chat.status
+            user_id = chat.user_id if isinstance(chat.user_id, str) else None
+            thread_id = chat.thread_id if isinstance(chat.thread_id, str) else None
+            terminal_at = _coerce_utc_datetime(chat.updated_at) or _coerce_utc_datetime(chat.created_at)
+        else:
+            if state.chat is not None:
+                acc.skip("other_partition")
+                return
+            workflow = state.workflow
+            if workflow is None:
+                acc.skip("unknown")
+                return
+            kind = WORKFLOW_RUN_KIND
+            status = workflow.status
+            user_id = workflow.user_id if isinstance(workflow.user_id, str) else None
+            thread_id = None
+            terminal_at = _coerce_utc_datetime(workflow.updated_at) or _coerce_utc_datetime(workflow.created_at)
+
+        age_seconds = (now_dt - terminal_at).total_seconds() if terminal_at is not None else None
+        action = decide_action(
+            kind=kind,
+            status=status if isinstance(status, str) else None,
+            age_seconds=age_seconds,
+            settings=settings,
+            db_exists=True,
+            sandbox_bound=False,
+            enforce_grace=True,
+        )
+        if action is not ViewAction.REMOVE:
+            acc.skip(_skip_reason_for_action(action))
+            return
+
+        result = await self.cleanup_terminal_run(
+            entry.name,
+            kind,
+            status if isinstance(status, str) else None,
+            user_id=user_id,
+            thread_id=thread_id,
+            terminal_at=terminal_at,
+            enforce_grace=True,
+            now=now_dt,
+        )
+        if result.action in (ViewAction.REMOVE, ViewAction.REMOVE_ORPHAN):
+            if not (result.stats.files or result.stats.dirs):
+                acc.skip("vanished")
+                return
+            if result.action is ViewAction.REMOVE_ORPHAN:
+                acc.removed_orphans += 1
+            else:
+                acc.removed_views += 1
+            acc.add_stats(result.stats)
+            return
+        acc.skip(_skip_reason_for_action(result.action))
+
+    async def _sweep_orphan_view_entry(
+        self,
+        entry: _ScannedViewEntry,
+        scope: RunSkillViewSweepScope,
+        settings: RunSkillViewGcSettings,
+        now_dt: datetime,
+        acc: _SweepAccumulator,
+    ) -> None:
+        if scope is not RunSkillViewSweepScope.GATEWAY:
+            acc.skip("other_partition")
+            return
+        if entry.uuid_version == 5:
+            # A non-UUID run id maps to a one-way UUID5 key; an unmatched v5
+            # directory cannot be proven DB-less, so never remove it.
+            acc.skip("legacy_key")
+            return
+        action = decide_action(
+            kind=None,
+            status=None,
+            age_seconds=entry.age_seconds,
+            settings=settings,
+            db_exists=False,
+            sandbox_bound=False,
+            enforce_grace=True,
+        )
+        if action is not ViewAction.REMOVE_ORPHAN:
+            acc.skip(_skip_reason_for_action(action))
+            return
+        if guard_run_is_bound(self._guard, entry.name):
+            acc.skip("sandbox_bound")
+            return
+        async with self._run_lock("orphan", entry.name):
+            if not await self._run_identity_absent(entry.name):
+                acc.skip("db_present")
+                return
+            now_ts = now_dt.timestamp()
+            fresh_exists, fresh_is_dir, fresh_inode, fresh_age = await asyncio.to_thread(_recheck_directory_entry, entry.path, now_ts)
+            if not fresh_exists:
+                acc.skip("vanished")
+                return
+            if not fresh_is_dir or fresh_inode != entry.inode:
+                acc.skip("replaced")
+                return
+            if fresh_age is None or fresh_age < settings.orphan_grace_seconds:
+                acc.skip("grace")
+                return
+            if guard_run_is_bound(self._guard, entry.name):
+                acc.skip("sandbox_bound")
+                return
+            try:
+                stats = await asyncio.to_thread(safe_remove_tree, entry.path, self.views_root)
+            except Exception as exc:
+                acc.errors += 1
+                logger.warning("Run skill view sweep failed to remove orphan view %s: %s", entry.name, exc, exc_info=True)
+                return
+            if not (stats.files or stats.dirs):
+                acc.skip("vanished")
+                return
+            acc.removed_orphans += 1
+            acc.add_stats(stats)
+            logger.debug("Run skill view sweep removed orphan view %s: %s", entry.name, stats)
+
+    async def _run_identity_absent(self, run_key: str) -> bool:
+        """Re-verify that no chat/workflow run row exists for ``run_key``."""
+
+        if self._session_factory is None:
+            return False
+        try:
+            from sqlalchemy import select
+
+            from deerflow.persistence.models.workflow_v2 import WorkflowV2RunRow
+            from deerflow.persistence.run.model import RunRow
+
+            async with self._session_factory() as session:
+                chat = (await session.execute(select(RunRow.run_id).where(RunRow.run_id == run_key))).first()
+                if chat is not None:
+                    return False
+                workflow = (await session.execute(select(WorkflowV2RunRow.run_id).where(WorkflowV2RunRow.run_id == run_key))).first()
+                return workflow is None
+        except Exception:
+            logger.warning("Run skill view sweep orphan recheck failed for %s; treating as present (fail-closed)", run_key, exc_info=True)
+            return False
+
+    async def _load_run_states(self, keys: Sequence[str]) -> dict[str, _DbViewState]:
+        """Bulk-load chat and workflow run rows for the scanned view keys."""
+
+        if self._session_factory is None:
+            return {}
+        unique = sorted(set(keys))
+        if not unique:
+            return {}
+        from sqlalchemy import select
+
+        from deerflow.persistence.models.workflow_v2 import WorkflowV2RunRow
+        from deerflow.persistence.run.model import RunRow
+
+        chat_rows: dict[str, _ChatRunState] = {}
+        workflow_rows: dict[str, _WorkflowRunState] = {}
+        async with self._session_factory() as session:
+            for chunk in _chunks(unique, _BULK_QUERY_CHUNK_SIZE):
+                chat_result = await session.execute(
+                    select(
+                        RunRow.run_id,
+                        RunRow.status,
+                        RunRow.thread_id,
+                        RunRow.user_id,
+                        RunRow.operation_kind,
+                        RunRow.updated_at,
+                        RunRow.created_at,
+                    ).where(RunRow.run_id.in_(chunk))
+                )
+                for run_id, status, thread_id, user_id, operation_kind, updated_at, created_at in chat_result.all():
+                    chat_rows[run_id] = _ChatRunState(
+                        status=status,
+                        thread_id=thread_id,
+                        user_id=user_id,
+                        operation_kind=operation_kind,
+                        updated_at=updated_at,
+                        created_at=created_at,
+                    )
+                workflow_result = await session.execute(
+                    select(
+                        WorkflowV2RunRow.run_id,
+                        WorkflowV2RunRow.status,
+                        WorkflowV2RunRow.created_by,
+                        WorkflowV2RunRow.updated_at,
+                        WorkflowV2RunRow.created_at,
+                    ).where(WorkflowV2RunRow.run_id.in_(chunk))
+                )
+                for run_id, status, created_by, updated_at, created_at in workflow_result.all():
+                    workflow_rows[run_id] = _WorkflowRunState(
+                        status=status,
+                        user_id=created_by,
+                        updated_at=updated_at,
+                        created_at=created_at,
+                    )
+        return {key: _DbViewState(chat=chat_rows.get(key), workflow=workflow_rows.get(key)) for key in (set(chat_rows) | set(workflow_rows))}
 
 
 def _classify_kind_status(kind: str | None, status: object) -> RunStatusClass:
@@ -1035,3 +1838,88 @@ def _classify_kind_status(kind: str | None, status: object) -> RunStatusClass:
     if kind == WORKFLOW_RUN_KIND:
         return classify_workflow_status(status)
     return RunStatusClass.UNKNOWN
+
+
+def _read_app_config() -> Any:
+    from deerflow.config import get_app_config
+
+    return get_app_config()
+
+
+async def run_skill_view_gc_loop(
+    *,
+    scope: str | RunSkillViewSweepScope,
+    lifecycle_provider: Callable[[], RunSkillViewLifecycle | None],
+    config_getter: Callable[[], Any] | None = None,
+    initial_delay_seconds: float = _SWEEP_INITIAL_DELAY_SECONDS,
+    disabled_poll_seconds: float = _SWEEP_DISABLED_POLL_SECONDS,
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+) -> None:
+    """Run the periodic TTL sweep loop for one process partition.
+
+    Every iteration reads ``run_skill_views.gc_interval_seconds`` through
+    ``config_getter`` (default ``get_app_config``), so ``config.yaml`` edits
+    apply without a restart: ``0`` disables the periodic sweep and the loop
+    polls every ``disabled_poll_seconds``. The first enabled pass runs after
+    ``min(initial_delay_seconds, interval)`` so a freshly started process does
+    not wait a full interval; later passes wait the configured interval. Sweep
+    exceptions are logged with ``logger.exception`` and never terminate the
+    loop; cancellation propagates so shutdown can await the task.
+    """
+
+    scope_value = RunSkillViewSweepScope(scope)
+    first_pass = True
+    while True:
+        try:
+            config = config_getter() if config_getter is not None else _read_app_config()
+            interval = settings_from_app_config(config).gc_interval_seconds
+        except Exception:
+            logger.warning("Run skill view GC loop could not read config; skipping pass (non-fatal)", exc_info=True)
+            interval = 0.0
+        if interval <= 0:
+            await sleep(disabled_poll_seconds)
+            continue
+        delay = min(initial_delay_seconds, interval) if first_pass else interval
+        first_pass = False
+        await sleep(delay)
+        try:
+            lifecycle = lifecycle_provider()
+            if lifecycle is None:
+                logger.debug("Run skill view GC loop has no lifecycle (scope=%s); skipping pass", scope_value.value)
+                continue
+            await lifecycle.sweep(scope_value)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Run skill view GC sweep failed (scope=%s, non-fatal)", scope_value.value)
+
+
+def _consume_background_task(task: asyncio.Task[Any], label: str) -> None:
+    if task.cancelled():
+        return
+    try:
+        error = task.exception()
+    except asyncio.CancelledError:
+        return
+    if error is not None:
+        logger.warning("%s ended with an unexpected error: %s", label, error)
+
+
+async def cancel_task_bounded(task: asyncio.Task[Any], *, label: str, timeout: float = 5.0) -> None:
+    """Cancel *task* and wait at most *timeout* seconds for it to stop.
+
+    A task that finishes within the budget has its outcome consumed; one that
+    overruns is left running (and its eventual exception consumed) with a
+    warning so shutdown stays bounded.
+    """
+
+    if task.done():
+        _consume_background_task(task, label)
+        return
+    task.cancel()
+    done, _pending = await asyncio.wait({task}, timeout=max(0.0, timeout))
+    if task in done:
+        _consume_background_task(task, label)
+        return
+    logger.warning("%s did not stop within %.1fs during shutdown; continuing", label, timeout)
+    task.add_done_callback(lambda finished: _consume_background_task(finished, label))

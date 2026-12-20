@@ -765,13 +765,14 @@ def _run_skill_view_lifecycle() -> RunSkillViewLifecycle:
     know which views are terminal.
     """
 
-    from app.agentplatform.resources.run_skill_views import ProviderSandboxBindingGuard, RunSkillViewLifecycle
+    from app.agentplatform.resources.run_skill_views import ProviderSandboxBindingGuard, RunSkillViewLifecycle, load_run_skill_view_gc_settings
     from deerflow.persistence.engine import get_session_factory
 
     return RunSkillViewLifecycle(
         base_dir=get_paths().base_dir,
         session_factory=get_session_factory(),
         guard=ProviderSandboxBindingGuard(),
+        settings_getter=load_run_skill_view_gc_settings,
     )
 
 

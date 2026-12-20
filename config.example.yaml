@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 45
+config_version: 46
 
 # Optional per-model request pacing (inside a models[] entry):
 # request_admission:
@@ -3141,7 +3141,7 @@ authorization:
 # AgentPlatform Enterprise Configuration
 # ============================================================================
 # The keys below are AgentPlatform product additions on top of the DeerFlow
-# runtime schema (config_version 45). They live in their own namespace or are
+# runtime schema (config_version 46). They live in their own namespace or are
 # explicit additions to upstream blocks and are read by the AgentPlatform
 # gateway / extension layer.
 
@@ -3160,3 +3160,17 @@ plugins:
 workflow_runtime:
   upload_max_file_size: 104857600   # 100 MiB per workflow attachment
   upload_max_total_size: 209715200  # 200 MiB per run
+
+# Run-scoped frozen Skill view TTL garbage collection.
+# Views live under resources/run-skill-views/<run-key>/; terminal-run cleanup
+# runs on completion events and thread deletion, with this periodic sweep as
+# the fallback for missed events, DB-less orphan views, abandoned staging
+# directories (.<run-key>-*) and leftover .trash-* entries. Every value is read
+# on each sweep iteration, so config.yaml edits apply without a Gateway or
+# workflow-worker restart (the first enabled pass runs after a short initial
+# delay). Graces are seconds; 0 reclaims as soon as eligible.
+run_skill_views:
+  gc_interval_seconds: 3600     # 0 disables the periodic sweeper
+  grace_seconds: 86400          # terminal run view grace (24h)
+  orphan_grace_seconds: 86400   # view without a DB run record (24h)
+  staging_grace_seconds: 3600   # abandoned staging / trash entries (1h)
