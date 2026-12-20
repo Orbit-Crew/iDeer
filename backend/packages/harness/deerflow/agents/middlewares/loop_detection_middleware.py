@@ -216,10 +216,31 @@ def _hash_tool_calls(tool_calls: list[dict]) -> str:
     return hashlib.md5(blob.encode()).hexdigest()[:12]
 
 
-_WARNING_MSG = "[LOOP DETECTED] You are repeating the same tool calls. Stop calling tools and produce your final answer now. If you cannot complete the task, summarize what you accomplished so far."
+# Delivery close-out stays allowed after a warning: the platform contract marks a
+# run as failed when this run produced output files but no present_files call
+# covered them. Warnings therefore stop new work instead of blanket-forbidding
+# all tool calls, and explicitly require one final present_files delivery call.
+_DELIVERY_CLOSING_GUIDANCE = (
+    "Before your final answer, if this run created or modified files under "
+    "`/mnt/user-data/outputs` and has not yet presented them with `present_files`, "
+    "call `present_files` once to deliver them — that delivery call is allowed and "
+    "required even after this warning."
+)
+
+_WARNING_MSG = (
+    "[LOOP DETECTED] You are repeating the same tool calls. Stop starting new work "
+    "and do not repeat these calls. "
+    f"{_DELIVERY_CLOSING_GUIDANCE} "
+    "Then produce your final answer now. If you cannot complete the task, summarize "
+    "what you accomplished so far."
+)
 
 _TOOL_FREQ_WARNING_MSG = (
-    "[LOOP DETECTED] You have called {tool_name} {count} times without producing a final answer. Stop calling tools and produce your final answer now. If you cannot complete the task, summarize what you accomplished so far."
+    "[LOOP DETECTED] You have called {tool_name} {count} times without producing a "
+    "final answer. Stop starting new work and do not repeat this tool call. "
+    f"{_DELIVERY_CLOSING_GUIDANCE} "
+    "Then produce your final answer now. If you cannot complete the task, summarize "
+    "what you accomplished so far."
 )
 
 _HARD_STOP_MSG = "[FORCED STOP] Repeated tool calls exceeded the safety limit. Producing final answer with results collected so far."
