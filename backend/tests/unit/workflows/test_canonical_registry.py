@@ -81,7 +81,7 @@ async def test_canonical_registry_uses_uuid_and_frozen_runner_tool_groups(
     monkeypatch.setattr(
         deerflow.tools.tools,
         "get_available_tools",
-        lambda groups=None, app_config=None: [tool for tool in tools if groups is None or tool.group in groups],
+        lambda groups=None, app_config=None, **_kwargs: [tool for tool in tools if groups is None or tool.group in groups],
     )
     run = SimpleNamespace(
         run_id="run-1",
@@ -213,7 +213,7 @@ async def test_canonical_registry_translates_agent_skill_uuids_on_the_adapted_de
     monkeypatch.setattr(
         deerflow.tools.tools,
         "get_available_tools",
-        lambda groups=None, app_config=None: [tool for tool in tools if groups is None or tool.group in groups],
+        lambda groups=None, app_config=None, **_kwargs: [tool for tool in tools if groups is None or tool.group in groups],
     )
     run = SimpleNamespace(
         run_id="run-1",

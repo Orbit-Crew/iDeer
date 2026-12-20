@@ -31,6 +31,7 @@ from langchain_core.tools import tool
 from langgraph.types import Command
 from sqlalchemy import select
 
+from app.agentplatform.tool_adapter import install_tool_scopes
 from deerflow.config.agents_config import SOUL_FILENAME, validate_agent_name
 from deerflow.persistence.engine import get_session_factory
 from deerflow.runtime.user_context import resolve_runtime_user_id
@@ -252,7 +253,7 @@ _provider = CanonicalBuiltinToolOverrides()
 
 
 def install() -> None:
-    """Publish the canonical ``setup_agent`` to the host.
+    """Publish the canonical ``setup_agent`` and the tool-scope seam to the host.
 
     Idempotent and re-armable: registers the module's single
     ``CanonicalBuiltinToolOverrides`` instance through the harness extension
@@ -262,8 +263,14 @@ def install() -> None:
     creation) can call this; a different provider already holding the seam is
     refused. The catalog session seam lives on this module's
     ``get_session_factory`` namespace (read lazily at call time).
+
+    Also publishes the ``ToolAssembler`` process default through
+    :func:`install_tool_scopes` (candidate #5, ticket T2): the gateway
+    composition is the canonical registration point for the tool-scope seam,
+    and the workflow executor bridge re-registers the identical singleton.
     """
     from deerflow.extensions import set_default_builtin_tool_overrides
 
     set_default_builtin_tool_overrides(_provider, owner="agentplatform:agent_bootstrap")
-    logger.debug("agent_bootstrap: canonical setup_agent registered via builtin tool seam")
+    install_tool_scopes()
+    logger.debug("agent_bootstrap: canonical setup_agent and tool scopes registered via extension seams")

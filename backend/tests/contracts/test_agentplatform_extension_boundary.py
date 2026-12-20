@@ -21,6 +21,7 @@ from agentplatform_extension.evidence import (
 from agentplatform_extension.network_policy import NetworkPolicy
 from deerflow_extension_api import ExtensionData, RunEvidenceEnvelope, TaskInfo, TaskOutcome
 
+from app.agentplatform.tool_adapter import TOOL_ASSEMBLER, install_tool_scopes
 from deerflow.extensions import (
     get_loaded_extensions,
     reset_default_extension_seams,
@@ -494,6 +495,42 @@ def test_process_default_seam_registration_refuses_a_second_owner() -> None:
         reset_default_extension_seams()
 
 
+def test_install_tool_scopes_registers_the_assembler_idempotently() -> None:
+    """Candidate #5 (ticket T2): the composition publishes the single
+    ``TOOL_ASSEMBLER`` through the tool-scope seam; every install call
+    re-registers the identical object, and a cleared process default re-arms
+    on the next composition call (the regression that stranded the process on
+    the stock assembly when an earlier test reset the seams)."""
+    reset_default_extension_seams()
+    try:
+        install_tool_scopes()
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
+
+        install_tool_scopes()  # same-object re-registration is a no-op
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
+
+        reset_default_extension_seams()  # simulate unbalanced test hygiene
+        assert resolve_tool_scopes(None) is None
+
+        install_tool_scopes()  # next composition re-arms the seam
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
+    finally:
+        reset_default_extension_seams()
+
+
+def test_install_tool_scopes_refuses_a_foreign_provider() -> None:
+    """The tool-scope seam is a single-provider registration: a foreign
+    provider cannot displace the published ``TOOL_ASSEMBLER``."""
+    reset_default_extension_seams()
+    try:
+        install_tool_scopes()
+        with pytest.raises(ValueError, match="single-provider"):
+            set_default_tool_scopes(_RecordingScopes("foreign"), owner="other:install")
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
+    finally:
+        reset_default_extension_seams()
+
+
 def test_importing_the_enterprise_composition_rewrites_no_upstream_binding() -> None:
     """The #64 contract terminal state, #55-style subprocess probe.
 
@@ -517,7 +554,9 @@ def test_importing_the_enterprise_composition_rewrites_no_upstream_binding() -> 
             "assert executor_module.create_agent is langchain_create_agent, 'executor binding rewritten'",
             "assert builtins_module.setup_agent is tool_module.setup_agent, 'builtins re-export rewritten'",
             "assert not hasattr(tool_module, 'get_session_factory'), 'attribute leaked onto the upstream module'",
-            "assert resolve_tool_scopes(None) is not None, 'tool-scope provider missing'",
+            "assert type(resolve_tool_scopes(None)).__name__ == 'ToolAssembler', 'tool-scope provider missing'",
+            "import app.agentplatform.tool_adapter as tool_adapter_module",
+            "assert resolve_tool_scopes(None) is tool_adapter_module.TOOL_ASSEMBLER, 'composition must publish the ToolAssembler singleton'",
             "assert resolve_subagent_middlewares(None) is not None, 'middleware provider missing'",
             "assert resolve_builtin_tool_overrides(None) is not None, 'builtin override provider missing'",
         ]

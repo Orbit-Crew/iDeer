@@ -5,28 +5,30 @@ the only Gateway-facing seam that bridges a frozen canonical Agent closure
 (UUID / version / hash) into the DeerFlow lead assembly via
 ``FrozenAgentInputs`` — the assembly builds the graph from that frozen closure
 instead of mutable on-disk agent state, and withholds agent self-mutation.
+
+The per-Run knowledge scope and local-tool pair travel through the
+``ToolAssembler`` seam's ``bind_lead_tool_assembly`` ContextVar binding: the
+registered provider applies them at the tail of the stock tool assembly.  No
+module attribute is rewritten and no process-wide lock serializes concurrent
+canonical assemblies (candidate #5, spec §5).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from threading import Lock
 from typing import Any
 
-from agentplatform_extension.knowledge.runtime_adapter import adapt_knowledge_tools
 from agentplatform_extension.knowledge.scope import KnowledgeScope
 from agentplatform_extension.local_runtime import (
     LocalAuthorization,
     LocalToolExecutor,
-    build_langchain_local_tools,
 )
 
+from app.agentplatform.tool_adapter import bind_lead_tool_assembly
 from deerflow.agents.lead_agent.agent import FrozenAgentInputs, assemble_lead_agent
 from deerflow.skills.types import Skill as DeerflowSkill
 from deerflow.skills.types import SkillCategory
-
-_KNOWLEDGE_TOOL_ASSEMBLY_LOCK = Lock()
 
 
 def _frozen_skill_for_assembly(skill: Any) -> Any:
@@ -94,36 +96,23 @@ def build_canonical_agent_factory(
     )
 
     def factory(config: Any, app_config: Any = None):
-        if knowledge_scope is None and local_tool_executor is None:
+        # Bind only when something must be applied: a knowledge scope, or a
+        # complete local-tool pair (authorization *and* executor — a partial
+        # pair mounts nothing).  The binding wraps the whole assembly call so
+        # the provider sees it at the stock assembly tail; ContextVar
+        # propagation across the ``run_assembly`` thread-pool hop is
+        # guaranteed by its explicit ``contextvars.copy_context()``.
+        needs_binding = knowledge_scope is not None or (local_tool_executor is not None and local_authorization is not None)
+        if not needs_binding:
             return assemble_lead_agent(config, app_config=app_config, frozen=frozen).graph
-        # The upstream assembly resolves tools before compiling the graph. A
-        # short-lived module-level seam lets the extension replace only the
-        # knowledge tool at that point, without changing the DeerFlow fork.
-        import deerflow.tools as deerflow_tools
-
-        with _KNOWLEDGE_TOOL_ASSEMBLY_LOCK:
-            original = deerflow_tools.get_available_tools
-
-            def scoped_tools(*args: Any, **kwargs: Any) -> list[Any]:
-                tools = original(*args, **kwargs)
-                if knowledge_scope is not None:
-                    tools = adapt_knowledge_tools(tools, knowledge_scope, local_search=local_knowledge_search)
-                if local_tool_executor is not None and local_authorization is not None:
-                    tools = [
-                        *tools,
-                        *build_langchain_local_tools(
-                            local_authorization,
-                            local_tool_executor,
-                            descriptors=local_tool_descriptors,
-                        ),
-                    ]
-                return tools
-
-            deerflow_tools.get_available_tools = scoped_tools
-            try:
-                return assemble_lead_agent(config, app_config=app_config, frozen=frozen).graph
-            finally:
-                deerflow_tools.get_available_tools = original
+        with bind_lead_tool_assembly(
+            knowledge_scope=knowledge_scope,
+            local_knowledge_search=local_knowledge_search,
+            local_authorization=local_authorization,
+            local_tool_executor=local_tool_executor,
+            local_tool_descriptors=local_tool_descriptors,
+        ):
+            return assemble_lead_agent(config, app_config=app_config, frozen=frozen).graph
 
     factory.knowledge_scope = knowledge_scope.model_mapping() if knowledge_scope is not None else None
     return factory

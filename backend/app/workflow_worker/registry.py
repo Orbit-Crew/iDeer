@@ -13,22 +13,22 @@ async def build_canonical_registry(run: Any, config: Any, session_factory: Any, 
 
     from app.agentplatform.resource_models import Resource, RunResourceSnapshot
     from app.agentplatform.resource_runtime import CanonicalResourceLoader
+    from app.agentplatform.tool_adapter import TOOL_ASSEMBLER, ToolAssemblyRequest
     from app.agentplatform.workflow_runtime import (
         ActionAdapterRegistry,
         _CanonicalAgentAdapter,
         _ToolAdapter,
     )
-    from deerflow.tools.tools import get_available_tools
 
     if session_factory is None:
         raise RuntimeError("canonical workflow run requires catalog persistence")
     raw_groups = run.runner_tool_groups
     allowed_groups = frozenset(raw_groups) if raw_groups is not None else None
     registry = ActionAdapterRegistry()
-    for tool in get_available_tools(
-        groups=sorted(allowed_groups) if allowed_groups is not None else None,
-        app_config=config,
-    ):
+    # The tool table is assembled through the ToolAssembler seam: with no
+    # declared groups the request reduces to the runner's allowed groups
+    # (``effective_tool_groups``), the same filter the stock factory applied.
+    for tool in TOOL_ASSEMBLER.assemble(ToolAssemblyRequest(runner_allowed_groups=allowed_groups, app_config=config)):
         registry.register("tool", tool.name, _ToolAdapter(tool, user_id=run.created_by))
 
     async with session_factory() as session:

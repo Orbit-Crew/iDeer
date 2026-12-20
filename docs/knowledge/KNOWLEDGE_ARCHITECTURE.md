@@ -62,7 +62,7 @@ verified-against: worktree docs/agent-doc-disclosure @ e7a3d3677
 - 注入路径（票 04，已落地）：M1 验证过的部署级静态 `knowledge_search.datasets` allowlist（`community/ragflow/tools.py:234 _resolve_datasets`，fail-closed）保留为**最外层交集**；扩展包在工具装配/调用链注入 run-scoped dataset allowlist 作为内层交集，最终生效集合 = `Deployment Allowlist ∩ Resource Scope ∩ Caller Permission`。
 - 检索时二次强制：请求涉及的 dataset 不在 scope → `KNOWLEDGE_ACCESS_DENIED`（与空结果 `No relevant content found.` 严格区分）；模型只见 logical KB 选择器（现状工具已是 `query` 单参，票 04 决定是否扩 logical selector 参数），永不接触 raw dataset ID（基线不变量 12）。
 
-**红线**：不改 `harness/deerflow`（M2 收尾约束"零 diff"，知识方案 §94——总方案 M2 卡明确登记）；注入只能经企业接缝 `backend/app/agentplatform/tool_adapter.py` / `runtime_adapter.py` / 扩展包装配，不得修改 `community/ragflow/*`。
+**红线**：不改 `harness/deerflow`（M2 收尾约束"零 diff"，知识方案 §94——总方案 M2 卡明确登记）；注入只能经企业接缝 `backend/app/agentplatform/tool_adapter.py`（ToolAssembler 接缝：`ToolScopeAdapter` 单 provider + 每 Run `ContextVar` 绑定）/ `runtime_adapter.py` / 扩展包装配，不得修改 `community/ragflow/*`。
 
 ## 4. 层 2：DeerFlow 运行时 + Knowledge Provider
 
@@ -70,7 +70,7 @@ verified-against: worktree docs/agent-doc-disclosure @ e7a3d3677
 
 **落点**：
 
-- 运行时：`backend/packages/harness/deerflow/community/ragflow/`——`tools.py`（`knowledge_search_tool`，query-only，:435-440）、`client.py`（`RAGFlowClient`，retrieval-only）、`formatting.py`（`format_retrieval_result`，dataset ID 只映射为名称）。工具注册经 config `tools:` 列表 + `deerflow/tools/tools.py get_available_tools`，企业可见性/授权在 `app/agentplatform/tool_adapter.py` 装配后追加。
+- 运行时：`backend/packages/harness/deerflow/community/ragflow/`——`tools.py`（`knowledge_search_tool`，query-only，:435-440）、`client.py`（`RAGFlowClient`，retrieval-only）、`formatting.py`（`format_retrieval_result`，dataset ID 只映射为名称）。工具注册经 config `tools:` 列表 + `deerflow/tools/tools.py get_available_tools`，企业可见性/授权在 `app/agentplatform/tool_adapter.py` 的 ToolAssembler 接缝装配后追加（knowledge scope 原位适配与本地工具按每 Run 绑定挂载）。
 - Provider：RAGFlow，部署形态 `docker/docker-compose-knowledge-dev.yaml`（dev profile）+ `docker/ragflow/bootstrap.sh`（smoke dataset `ideer-knowledge-smoke`、`RAGFLOW_API_KEY` 产出，M1 交接物清单见 `IMPLEMENTATION_INVENTORY.md` §8，历史记录）。连接配置真源是部署侧 `knowledge_search` 工具配置组（`config.example.yaml` 的注释示例项，2026-10-04 核对位于 :826 起；另有 LightRAG 备选项，启用值在未跟踪 `config.yaml`）——票 02 的 KB 绑定**沿用此配置源**，不出现第二份连接配置。
 - 未来管理写操作（M3 上传/解析）由层 1 的 Provider 封装调用，必须复用/包装 `RAGFlowClient` 共享 base_url/认证/timeout/错误映射/脱敏，禁止另写不一致的第二套 HTTP client（知识方案 §18）。
 

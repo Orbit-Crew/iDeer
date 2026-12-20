@@ -1,10 +1,11 @@
 """Contract tests for the workflow executor bridge seams (#64, 02-M6).
 
-The bridge publishes two enterprise contracts — knowledge tool-scope
-adaptation at tool assembly and workflow file-scope middlewares at subagent
-agent assembly — as single-provider registrations through the harness
-extension seams (contract batches 1-2 removed both import-time module
-rewrites; upstream modules stay stock).
+The bridge publishes two enterprise contracts — tool-scope adaptation at tool
+assembly (the ``ToolAssembler`` process default, candidate #5 ticket T2) and
+workflow file-scope middlewares at subagent agent assembly — as
+single-provider registrations through the harness extension seams (contract
+batches 1-2 removed both import-time module rewrites; upstream modules stay
+stock).
 
 These tests pin (a) the registry-only install state for both seams, (b) the
 scoped behavior matrix the seams must uphold, and (c) the seam's
@@ -24,9 +25,9 @@ from agentplatform_extension.knowledge.scope import KnowledgeScope
 
 import deerflow.tools
 import deerflow.tools.tools
+from app.agentplatform.tool_adapter import TOOL_ASSEMBLER, bind_workflow_tool_scope, install_tool_scopes
 from app.agentplatform.workflows.v2 import executor_bridge
 from app.agentplatform.workflows.v2.executor_bridge import (
-    WorkflowKnowledgeToolScopes,
     WorkflowMiddlewareSource,
     WorkflowSubagentConfig,
     WorkflowSubagentExecutor,
@@ -36,7 +37,6 @@ from deerflow.extensions import (
     resolve_subagent_middlewares,
     resolve_tool_scopes,
     set_default_subagent_middlewares,
-    set_default_tool_scopes,
 )
 
 _BACKEND_DIR = Path(__file__).resolve().parents[3]
@@ -70,7 +70,7 @@ def test_tool_scope_track_is_registry_only_at_import() -> None:
             "import app.agentplatform.workflows.v2.executor_bridge",
             "from deerflow.extensions import resolve_tool_scopes",
             "assert deerflow.tools.get_available_tools is deerflow.tools.tools.get_available_tools, 'package binding rewritten'",
-            "assert type(resolve_tool_scopes(None)).__name__ == 'WorkflowKnowledgeToolScopes', 'tool-scope provider missing'",
+            "assert type(resolve_tool_scopes(None)).__name__ == 'ToolAssembler', 'tool-scope provider missing'",
         ]
     )
     result = _run_probe(probe)
@@ -91,7 +91,7 @@ def test_middleware_track_is_registry_only_at_import() -> None:
             "from deerflow.extensions import resolve_subagent_middlewares, resolve_tool_scopes",
             "assert executor_module.create_agent is langchain_create_agent, 'executor binding rewritten'",
             "assert type(resolve_subagent_middlewares(None)).__name__ == 'WorkflowMiddlewareSource', 'middleware provider missing'",
-            "assert type(resolve_tool_scopes(None)).__name__ == 'WorkflowKnowledgeToolScopes', 'tool-scope provider missing'",
+            "assert type(resolve_tool_scopes(None)).__name__ == 'ToolAssembler', 'tool-scope provider missing'",
         ]
     )
     result = _run_probe(probe)
@@ -168,12 +168,11 @@ def test_registry_seam_scoping_matrix(monkeypatch: pytest.MonkeyPatch, stock_sea
     wrapper: same tool names, same adaptation decisions per scenario."""
     _scoped_loader(monkeypatch)
 
-    token = executor_bridge._PENDING_KNOWLEDGE_SCOPE.set(scope)
     try:
-        set_default_tool_scopes(WorkflowKnowledgeToolScopes(), owner="test:seam_contract")
-        registry_result = deerflow.tools.tools.get_available_tools(subagent_enabled=subagent_enabled, include_mcp=False, include_upload_tool=False)
+        with bind_workflow_tool_scope(scope):
+            install_tool_scopes()
+            registry_result = deerflow.tools.tools.get_available_tools(subagent_enabled=subagent_enabled, include_mcp=False, include_upload_tool=False)
     finally:
-        executor_bridge._PENDING_KNOWLEDGE_SCOPE.reset(token)
         reset_default_extension_seams()
 
     # The fail-closed matrix pins the shared behavior (both historical tracks).
@@ -191,11 +190,8 @@ def test_stock_behavior_without_provider(monkeypatch: pytest.MonkeyPatch, stock_
     """Without a registered provider the seam must be a pure passthrough even
     while a workflow scope is pending."""
     _scoped_loader(monkeypatch)
-    token = executor_bridge._PENDING_KNOWLEDGE_SCOPE.set(_SCOPE)
-    try:
+    with bind_workflow_tool_scope(_SCOPE):
         result = deerflow.tools.tools.get_available_tools(subagent_enabled=False, include_mcp=False, include_upload_tool=False)
-    finally:
-        executor_bridge._PENDING_KNOWLEDGE_SCOPE.reset(token)
     assert _names(result) == ["knowledge_search", "write_file"]
 
 
@@ -226,10 +222,10 @@ def test_bridge_surface_and_provider_resolution() -> None:
     assert config.file_access == {"read": ["/in"]}
 
     reset_default_extension_seams()
-    set_default_tool_scopes(WorkflowKnowledgeToolScopes(), owner="test:seam_contract")
+    install_tool_scopes()
     set_default_subagent_middlewares(WorkflowMiddlewareSource(), owner="test:seam_contract")
     try:
-        assert resolve_tool_scopes(None) is not None
+        assert resolve_tool_scopes(None) is TOOL_ASSEMBLER
         assert resolve_subagent_middlewares(None) is not None
     finally:
         reset_default_extension_seams()
