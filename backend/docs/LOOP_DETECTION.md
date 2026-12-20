@@ -4,8 +4,8 @@ kind: reference
 status: current
 owner: repository maintainers
 scope: loop detection middleware run-scoped state and decision-ordering invariants
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ 3cd547c26
+last-verified: 2026-12-20
+verified-against: worktree d3-loop-delivery @ 09095dc82
 ---
 
 # Loop detection lifecycle
@@ -32,6 +32,17 @@ covers abnormal exits. The compatibility-named
 `max_tracked_threads` limit bounds run scopes, and `reset(thread_id)` clears
 every retained run scope for that thread.
 
+## Warning guidance
+
+Warnings stop new work without forbidding the delivery close-out. When this
+run created or modified files under `/mnt/user-data/outputs` and has not
+presented them yet, the injected warning tells the model to call
+`present_files` once before its final answer and states that this delivery
+call is allowed and required even after the warning. This keeps the platform
+delivery contract (the worker marks a run as failed when produced outputs are
+unpresented) compatible with the loop guard without exempting `present_files`
+from counting, weakening thresholds, or bypassing worker validation.
+
 ## Decision ordering
 
 Loop decisions are severity-first across both detection layers: a warning
@@ -44,5 +55,6 @@ model tool-call order remains selected for compatibility; later calls are
 still counted and can warn in a later batch. A frequency warning whose burst
 decays within the batch must not leave a stale suppression mark.
 
-`backend/tests/test_loop_detection_middleware.py` covers mixed-tool batches,
-window decay, overrides, and sync/async compiled-graph execution.
+`backend/tests/unit/gateway/test_loop_detection_middleware.py` covers
+mixed-tool batches, warning guidance, window decay, overrides, and sync/async
+compiled-graph execution.

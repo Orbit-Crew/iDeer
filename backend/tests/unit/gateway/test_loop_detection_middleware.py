@@ -349,6 +349,42 @@ class TestLoopDetection:
         assert sent[2].name == "loop_warning"
         assert "LOOP DETECTED" in sent[2].content
 
+    def test_identical_call_warning_requires_present_files_delivery_in_model_message(self):
+        """The warning must stop new work without forbidding the present_files
+        close-out the platform delivery contract requires."""
+        mw = LoopDetectionMiddleware(warn_threshold=2, hard_limit=4)
+        runtime = _make_runtime()
+        call = [_bash_call("ls")]
+        mw._apply(_make_state(tool_calls=call), runtime)
+        assert mw._apply(_make_state(tool_calls=call), runtime) is None
+
+        request = _make_request([AIMessage(content="hi")], runtime)
+        captured, handler = _capture_handler()
+        mw.wrap_model_call(request, handler)
+
+        warning = captured[0].messages[-1]
+        assert isinstance(warning, HumanMessage)
+        assert warning.name == "loop_warning"
+        assert "present_files" in warning.content
+        assert "/mnt/user-data/outputs" in warning.content
+        assert "allowed and required even after this warning" in warning.content
+        assert "Stop calling tools" not in warning.content
+
+    def test_present_files_call_after_identical_call_warning_is_not_stopped(self):
+        mw = LoopDetectionMiddleware(warn_threshold=2, hard_limit=3, tool_freq_warn=100, tool_freq_hard_limit=200)
+        runtime = _make_runtime()
+        call = [_bash_call("ls")]
+        mw._apply(_make_state(tool_calls=call), runtime)
+        mw._apply(_make_state(tool_calls=call), runtime)
+        assert mw._pending_warnings[_pending_key()]
+
+        present_call = [{"name": "present_files", "id": "call_present", "args": {"filepaths": ["/mnt/user-data/outputs/report.html"]}}]
+        result = mw._apply(_make_state(tool_calls=present_call), runtime)
+
+        assert result is None
+        assert mw.consume_stop_reason("test-run") is None
+        assert mw._pending_warnings[_pending_key()]
+
     def test_warn_queue_drained_after_injection(self):
         """A queued warning must be emitted exactly once per detection event."""
         mw = LoopDetectionMiddleware(warn_threshold=3, hard_limit=10)
@@ -1488,6 +1524,56 @@ class TestLoopDetectionAgentGraphIntegration:
         assert mw._pending_warnings == {}
         assert mw._pending_warning_touch_order == OrderedDict()
 
+    def test_tool_frequency_warning_allows_present_files_delivery_in_real_agent_graph(self):
+        """After the tool-frequency warning the model can still execute the
+        required present_files close-out and finish normally."""
+
+        executed: list[tuple[str, Any]] = []
+
+        @as_tool
+        def bash(command: str) -> str:
+            """Run a fake shell command."""
+            executed.append(("bash", command))
+            return f"ran: {command}"
+
+        @as_tool
+        def present_files(filepaths: list[str]) -> str:
+            """Present output files to the user."""
+            executed.append(("present_files", tuple(filepaths)))
+            return "Successfully presented files"
+
+        mw = LoopDetectionMiddleware(tool_freq_warn=2, tool_freq_hard_limit=5)
+        model = _CapturingFakeMessagesListChatModel(
+            responses=[
+                AIMessage(content="", tool_calls=[{"name": "bash", "id": "bash_1", "args": {"command": "step_1"}}]),
+                AIMessage(content="", tool_calls=[{"name": "bash", "id": "bash_2", "args": {"command": "step_2"}}]),
+                AIMessage(content="", tool_calls=[{"name": "present_files", "id": "present_1", "args": {"filepaths": ["/mnt/user-data/outputs/report.html"]}}]),
+                AIMessage(content="final answer"),
+            ],
+        )
+        graph = create_agent(model=model, tools=[bash, present_files], middleware=[mw])
+
+        result = graph.invoke(
+            {"messages": [("user", "produce and deliver a report")]},
+            context={"thread_id": "delivery-thread", "run_id": "delivery-run"},
+            config={"recursion_limit": 20},
+        )
+
+        assert executed == [
+            ("bash", "step_1"),
+            ("bash", "step_2"),
+            ("present_files", ("/mnt/user-data/outputs/report.html",)),
+        ]
+        warnings = [message for message in model.seen_messages[2] if isinstance(message, HumanMessage) and message.name == "loop_warning"]
+        assert len(warnings) == 1
+        assert "present_files" in warnings[0].content
+        assert "/mnt/user-data/outputs" in warnings[0].content
+        assert "Stop calling tools" not in warnings[0].content
+        assert result["messages"][-1].content == "final answer"
+        assert not any("FORCED STOP" in str(message.content) for message in result["messages"])
+        assert mw.consume_stop_reason("delivery-run") is None
+        assert not mw._pending_warnings
+
 
 class TestAppendText:
     """Unit tests for LoopDetectionMiddleware._append_text."""
@@ -1690,6 +1776,39 @@ class TestToolFrequencyDetection:
         assert queued
         assert "read_file" in queued[0]
         assert "LOOP DETECTED" in queued[0]
+
+    def test_freq_warn_requires_present_files_delivery_and_allows_close_out(self):
+        mw = LoopDetectionMiddleware(tool_freq_warn=2, tool_freq_hard_limit=4)
+        runtime = _make_runtime()
+        mw._apply(_make_state(tool_calls=[self._read_call("/file_0.py")]), runtime)
+        assert mw._apply(_make_state(tool_calls=[self._read_call("/file_1.py")]), runtime) is None
+
+        warning = mw._pending_warnings[_pending_key()][0]
+        assert "read_file" in warning and "2" in warning
+        assert "present_files" in warning
+        assert "/mnt/user-data/outputs" in warning
+        assert "allowed and required even after this warning" in warning
+        assert "Stop calling tools" not in warning
+
+        present_call = [{"name": "present_files", "id": "call_present", "args": {"filepaths": ["/mnt/user-data/outputs/report.html"]}}]
+        assert mw._apply(_make_state(tool_calls=present_call), runtime) is None
+        assert mw.consume_stop_reason("test-run") is None
+        assert mw._pending_warnings[_pending_key()]
+
+    def test_present_files_close_out_does_not_weaken_tool_frequency_guard(self):
+        mw = LoopDetectionMiddleware(tool_freq_warn=2, tool_freq_hard_limit=4)
+        runtime = _make_runtime()
+        for i in range(2):
+            assert mw._apply(_make_state(tool_calls=[_bash_call(f"cmd_{i}")]), runtime) is None
+
+        present_call = [{"name": "present_files", "id": "call_present", "args": {"filepaths": ["/mnt/user-data/outputs/report.html"]}}]
+        assert mw._apply(_make_state(tool_calls=present_call), runtime) is None
+        assert mw._apply(_make_state(tool_calls=[_bash_call("cmd_2")]), runtime) is None
+
+        result = mw._apply(_make_state(tool_calls=[_bash_call("cmd_3")]), runtime)
+        assert result is not None
+        assert "FORCED STOP" in result["messages"][0].content
+        assert mw.consume_stop_reason("test-run") == "loop_capped"
 
     def test_freq_warn_only_queued_once(self):
         mw = LoopDetectionMiddleware(tool_freq_warn=3, tool_freq_hard_limit=10)
@@ -2289,4 +2408,25 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
         assert mw._apply(_make_state(tool_calls=[_bash_call("step_29")]), runtime) is None
         queued = mw._pending_warnings.get(_pending_key(), [])
         assert queued and "bash" in queued[0] and "30" in queued[0]
+        assert mw.consume_stop_reason("test-run") is None
+
+    def test_default_frequency_warn_allows_present_files_close_out(self):
+        """D3 regression: the default 30-call warning must direct delivery and
+        still permit the single present_files call needed by the worker contract."""
+        mw = LoopDetectionMiddleware.from_config(self._config())
+        runtime = _make_runtime()
+
+        for i in range(29):
+            assert mw._apply(_make_state(tool_calls=[_bash_call(f"step_{i}")]), runtime) is None
+        assert mw._apply(_make_state(tool_calls=[_bash_call("step_29")]), runtime) is None
+
+        queued = mw._pending_warnings.get(_pending_key(), [])
+        assert len(queued) == 1
+        assert "bash" in queued[0] and "30" in queued[0]
+        assert "present_files" in queued[0]
+        assert "/mnt/user-data/outputs" in queued[0]
+        assert "allowed and required even after this warning" in queued[0]
+
+        present_call = [{"name": "present_files", "id": "call_present", "args": {"filepaths": ["/mnt/user-data/outputs/2026H1_sales_report.html"]}}]
+        assert mw._apply(_make_state(tool_calls=present_call), runtime) is None
         assert mw.consume_stop_reason("test-run") is None
