@@ -5,7 +5,6 @@ export interface Skill {
   name: string;
   description: string;
   description_zh?: string | null;
-  summary?: string;
   category: string;
   license: string;
   enabled: boolean;

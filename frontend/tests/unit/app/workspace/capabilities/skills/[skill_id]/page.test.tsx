@@ -2,18 +2,40 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const { exportSkill, toastError, skillCategory } = vi.hoisted(() => ({
-  exportSkill: vi.fn(),
-  toastError: vi.fn(),
-  skillCategory: { value: "custom" as "custom" | "public" },
-}));
+const { exportSkill, toastError, skillCategory, localeState } = vi.hoisted(
+  () => ({
+    exportSkill: vi.fn(),
+    toastError: vi.fn(),
+    skillCategory: { value: "custom" as "custom" | "public" },
+    localeState: { locale: "zh-CN" as "zh-CN" | "en-US" },
+  }),
+);
+
+const CURATED_TITLE = "学术论文审阅";
+const CURATED_DESCRIPTION =
+  "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ skill_id: "skill-1" }),
 }));
+vi.mock("next/link", () => ({
+  default: ({
+    children,
+    href,
+    ...props
+  }: {
+    children: React.ReactNode;
+    href: string;
+    [key: string]: unknown;
+  }) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
-    locale: "zh-CN",
+    locale: localeState.locale,
     t: {
       common: { loading: "Loading" },
       resources: { skills: "Skills" },
@@ -28,6 +50,7 @@ vi.mock("@/core/i18n/hooks", () => ({
           applyVisibility: "Apply",
           information: "Information",
           descriptionLabel: "Description",
+          noDescription: "No description",
           usage: "Usage",
           command: "Command",
           input: "Input",
@@ -54,11 +77,10 @@ vi.mock("@/core/skills", () => ({
   useSkill: () => ({
     skill: {
       resource_id: "skill-1",
-      slug: "demo",
-      name: "Demo",
-      description: "Demo skill",
+      slug: "academic-paper-review",
+      name: "学术论文评审",
+      description: "Raw English description",
       description_zh: "完整的技能简介",
-      summary: "面向用户的短简介",
       category: skillCategory.value,
       license: "MIT",
       enabled: true,
@@ -87,6 +109,7 @@ describe("SkillDetailPage export", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     skillCategory.value = "custom";
+    localeState.locale = "zh-CN";
   });
 
   test("offers visibility application for custom skills", () => {
@@ -113,12 +136,18 @@ describe("SkillDetailPage export", () => {
     );
   });
 
-  test("keeps usage fields in basic information and removes title badges", () => {
-    render(<SkillDetailPage />);
+  test("custom zh-CN renders source title and a single description", () => {
+    const { container } = render(<SkillDetailPage />);
     expect(screen.getByText("Information")).toBeInTheDocument();
-    expect(screen.getByText("Description")).toBeInTheDocument();
-    expect(screen.getByText("完整的技能简介")).toBeInTheDocument();
-    expect(screen.getByText("面向用户的短简介")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "学术论文评审" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("完整的技能简介")).toHaveLength(1);
+    expect(screen.queryByText("Description")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Raw English description"),
+    ).not.toBeInTheDocument();
+    expect(container.querySelector("[class*='lucide-code']")).not.toBeNull();
     expect(screen.getByText("Input materials")).toBeInTheDocument();
     expect(screen.getByText("Output results")).toBeInTheDocument();
     expect(screen.queryByText("License")).not.toBeInTheDocument();
@@ -128,5 +157,50 @@ describe("SkillDetailPage export", () => {
     expect(screen.queryByText("Skills")).not.toBeInTheDocument();
     expect(screen.queryByText("Private")).not.toBeInTheDocument();
     expect(screen.getByText("SKILL.md")).toBeInTheDocument();
+  });
+
+  test("public zh-CN renders curated title, description, and icon", () => {
+    skillCategory.value = "public";
+    const { container } = render(<SkillDetailPage />);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: CURATED_TITLE }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(CURATED_DESCRIPTION)).toHaveLength(1);
+    expect(screen.queryByText("完整的技能简介")).not.toBeInTheDocument();
+    expect(screen.queryByText("Description")).not.toBeInTheDocument();
+    expect(container.querySelector(".lucide-book-open")).not.toBeNull();
+  });
+
+  test("public en-US falls back to source copy while keeping the curated icon", () => {
+    skillCategory.value = "public";
+    localeState.locale = "en-US";
+    const { container } = render(<SkillDetailPage />);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "学术论文评审" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Raw English description")).toHaveLength(1);
+    expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+    expect(screen.queryByText("完整的技能简介")).not.toBeInTheDocument();
+    expect(container.querySelector(".lucide-book-open")).not.toBeNull();
+  });
+
+  test("keeps usage routing and actions on raw identity", () => {
+    render(<SkillDetailPage />);
+    expect(screen.getByText("/academic-paper-review")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Edit" })).toHaveAttribute(
+      "href",
+      "/workspace/capabilities/skills/skill-1/edit",
+    );
+    const useLink = screen
+      .getAllByRole("link", { name: "Use" })
+      .find((link) =>
+        link
+          .getAttribute("href")
+          ?.includes(encodeURIComponent("/academic-paper-review ")),
+      );
+    expect(useLink).toBeDefined();
   });
 });

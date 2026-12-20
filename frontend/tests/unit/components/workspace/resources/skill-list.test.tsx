@@ -1,28 +1,39 @@
 import { render, screen, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
-const mockSkills = [
+const state = vi.hoisted(() => ({
+  locale: "zh-CN" as "zh-CN" | "en-US",
+  skills: [] as Array<Record<string, unknown>>,
+}));
+
+const CURATED_TITLE = "学术论文审阅";
+const CURATED_DESCRIPTION =
+  "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。";
+
+const defaultSkills = [
   {
     resource_id: "skill-1-id",
-    slug: "skill-1",
-    name: "skill-1",
-    description: "Skill 1 description",
-    summary: "Skill 1 task summary",
+    slug: "academic-paper-review",
+    name: "学术论文评审",
+    description: "Raw paper description",
+    category: "public",
   },
   {
     resource_id: "skill-2-id",
     slug: "skill-2",
-    name: "skill-2",
+    name: "技能二",
     description: "Skill 2 description",
+    description_zh: "技能二中文简介",
+    category: "custom",
   },
 ];
-const defaultSkills = [...mockSkills];
 
 vi.mock("@/core/skills", () => ({
   useSkills: () => ({
-    skills: mockSkills,
+    skills: state.skills,
     isLoading: false,
     refetch: vi.fn(),
   }),
@@ -34,12 +45,14 @@ vi.mock("@/core/skills", () => ({
 
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
-    locale: "zh-CN",
+    locale: state.locale,
     t: {
       common: {
         loading: "Loading...",
         favoritesOnly: "Favorites",
+        showAll: "Show all",
         import: "Import",
+        export: "Export",
       },
       settings: {
         skills: {
@@ -62,7 +75,8 @@ let SkillList: typeof import("@/components/workspace/resources/skill-list").Skil
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  mockSkills.splice(0, mockSkills.length, ...defaultSkills);
+  state.locale = "zh-CN";
+  state.skills = defaultSkills.map((skill) => ({ ...skill }));
   const mod = await import("@/components/workspace/resources/skill-list");
   SkillList = mod.SkillList;
 });
@@ -75,7 +89,7 @@ afterEach(() => {
 
 describe("SkillList", () => {
   test("offers create and import when the skill library is empty", () => {
-    mockSkills.splice(0);
+    state.skills = [];
     render(<SkillList />);
 
     expect(screen.getByText("No skills found")).toBeInTheDocument();
@@ -86,22 +100,37 @@ describe("SkillList", () => {
     );
   });
 
-  test("displays list of skills", () => {
-    render(<SkillList />);
-    expect(screen.getByText("skill-1")).toBeInTheDocument();
-    expect(screen.getByText("skill-2")).toBeInTheDocument();
+  test("zh-CN renders presented titles, descriptions, and icons", () => {
+    const { container } = render(<SkillList />);
+
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.getByText("技能二")).toBeInTheDocument();
+    expect(screen.getByText("技能二中文简介")).toBeInTheDocument();
+    expect(screen.queryByText("Raw paper description")).not.toBeInTheDocument();
+
+    const cards = container.querySelectorAll(".workbench-resource-card");
+    expect(cards[0]!.querySelector(".lucide-book-open")).not.toBeNull();
+    expect(cards[1]!.querySelector("[class*='lucide-code']")).not.toBeNull();
   });
 
-  test("displays task-oriented summaries", () => {
+  test("en-US uses source title/description and keeps the curated icon", () => {
+    state.locale = "en-US";
     render(<SkillList />);
-    expect(screen.getByText("Skill 1 task summary")).toBeInTheDocument();
+
+    expect(screen.getByText("学术论文评审")).toBeInTheDocument();
+    expect(screen.getByText("Raw paper description")).toBeInTheDocument();
+    expect(screen.getByText("技能二")).toBeInTheDocument();
     expect(screen.getByText("Skill 2 description")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+    expect(screen.queryByText("技能二中文简介")).not.toBeInTheDocument();
   });
 
   test("keeps the title detail link and starts a prefilled skill conversation", () => {
     render(<SkillList />);
 
-    expect(screen.getByRole("link", { name: "skill-1" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: CURATED_TITLE })).toHaveAttribute(
       "href",
       "/workspace/capabilities/skills/skill-1-id",
     );
@@ -110,25 +139,62 @@ describe("SkillList", () => {
     ).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Use" })[0]).toHaveAttribute(
       "href",
-      "/workspace/chats/new?prompt=%2Fskill-1%20",
+      "/workspace/chats/new?prompt=%2Facademic-paper-review%20",
+    );
+    expect(screen.getAllByRole("link", { name: "Use" })[1]).toHaveAttribute(
+      "href",
+      "/workspace/chats/new?prompt=%2Fskill-2%20",
     );
   });
 
   test("encodes reserved characters in the title detail link href", () => {
     // The detail link interpolates the raw identity; like lines 133/191 it
     // must be URL-encoded or reserved characters mangle the URL (report 07-L4).
-    mockSkills.splice(0, mockSkills.length, {
-      resource_id: "weird/id?id=1",
-      slug: "weird",
-      name: "weird",
-      description: "Weird identity skill",
-    });
+    state.skills = [
+      {
+        resource_id: "weird/id?id=1",
+        slug: "weird",
+        name: "weird",
+        description: "Weird identity skill",
+        category: "custom",
+      },
+    ];
     render(<SkillList />);
 
     expect(screen.getByRole("link", { name: "weird" })).toHaveAttribute(
       "href",
       `/workspace/capabilities/skills/${encodeURIComponent("weird/id?id=1")}`,
     );
+  });
+
+  test("search uses presented copy and identity without hidden raw descriptions", async () => {
+    const user = userEvent.setup();
+    render(<SkillList />);
+    const search = screen.getByPlaceholderText("Search skills...");
+
+    await user.type(search, CURATED_TITLE);
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+    expect(screen.queryByText("技能二")).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "文献定位");
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+    expect(screen.queryByText("技能二")).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "skill-2");
+    expect(screen.getByText("技能二")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "学术论文评审");
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+    expect(screen.queryByText("技能二")).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "Raw paper description");
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+    expect(screen.getByText("No matching skills")).toBeInTheDocument();
   });
 
   test("matches the expert toolbar icon affordances", () => {
@@ -145,7 +211,7 @@ describe("SkillList", () => {
 
   test("clamps card descriptions to two lines while retaining full detail link", () => {
     render(<SkillList />);
-    expect(screen.getByText("Skill 1 task summary")).toHaveClass(
+    expect(screen.getByText(CURATED_DESCRIPTION)).toHaveClass(
       "line-clamp-2",
       "min-h-[3rem]",
     );

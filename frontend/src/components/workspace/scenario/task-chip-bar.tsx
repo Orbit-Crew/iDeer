@@ -1,10 +1,8 @@
 "use client";
 
+import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
-import {
-  findSkillForChip,
-  skillDescription,
-} from "@/core/scenarios/descriptions";
+import { findSkillForChip } from "@/core/scenarios/descriptions";
 import type { TaskChip as TaskChipType } from "@/core/scenarios/types";
 import { useSkills } from "@/core/skills/hooks";
 
@@ -30,7 +28,9 @@ export function TaskChipBar({
         return {
           id: chip.taskId,
           label: chip.label,
-          description: skill ? skillDescription(skill, locale) : undefined,
+          description: skill
+            ? presentSkill(skill, locale).description || undefined
+            : undefined,
         };
       })}
       selectedId={selectedTaskId}

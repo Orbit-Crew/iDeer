@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import { useAgent } from "@/core/agents";
 import type { Agent } from "@/core/agents";
+import { presentAgent } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Translations } from "@/core/i18n/locales/types";
 import type { Skill } from "@/core/skills";
@@ -173,14 +174,15 @@ export function WorkspaceBreadcrumb({
   skill,
 }: { agent?: Agent; skill?: Skill } = {}) {
   const pathname = usePathname();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const parts = pathname.split("/").filter(Boolean);
   const agentId = parts[1] === "agents" ? parts[2] : undefined;
   const { agent: fetchedAgent } = useAgent(agent ? undefined : agentId);
+  const resolvedAgent = agent ?? fetchedAgent;
   const segments = getBreadcrumbSegments(
     pathname,
     t,
-    agent?.name ?? fetchedAgent?.name,
+    resolvedAgent ? presentAgent(resolvedAgent, locale).title : undefined,
     skill?.name,
   );
 

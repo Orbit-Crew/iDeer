@@ -31,6 +31,10 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/core/auth/AuthProvider";
+import {
+  capabilitySearchText,
+  presentSkill,
+} from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { importSkill, SkillRequestError } from "@/core/skills/api";
 import { useEnableSkill, useSkills } from "@/core/skills/hooks";
@@ -38,7 +42,6 @@ import type { Skill } from "@/core/skills/type";
 import { env } from "@/env";
 
 import { CapabilityCard, CapabilityIcon } from "./capability-card";
-import { presentSkill } from "./skill-presentation";
 
 const SkillExportDialog = dynamic(() => import("./skill-export-dialog"), {
   ssr: false,
@@ -100,18 +103,24 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
     });
   const isArchiveUploadDisabled =
     isUploading || !isAdmin || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true";
+  const presentedSkills = useMemo(
+    () =>
+      skills.map((skill) => ({
+        skill,
+        presentation: presentSkill(skill, locale),
+      })),
+    [skills, locale],
+  );
   const filteredSkills = useMemo(
     () =>
-      skills.filter((skill) => {
-        const presented = presentSkill(skill, locale);
-        return (
+      presentedSkills.filter(
+        ({ skill, presentation }) =>
           (filter === "all" || skill.category === filter) &&
-          `${skill.name} ${skill.description} ${presented.title} ${presented.description}`
+          capabilitySearchText(presentation, [skill.name, skill.slug])
             .toLowerCase()
-            .includes(query.trim().toLowerCase())
-        );
-      }),
-    [skills, filter, query, locale],
+            .includes(query.trim().toLowerCase()),
+      ),
+    [presentedSkills, filter, query],
   );
   const handleCreateSkill = () => {
     router.push("/workspace/chats/new?mode=skill");
@@ -147,6 +156,9 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
       }
     }
   };
+  const selectedPresentation = selectedSkill
+    ? presentSkill(selectedSkill, locale)
+    : null;
   return (
     <div className="flex w-full flex-col gap-4">
       {exportName &&
@@ -257,8 +269,7 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
         <EmptySkill onCreateSkill={handleCreateSkill} />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filteredSkills.map((skill) => {
-            const presentation = presentSkill(skill, locale);
+          {filteredSkills.map(({ skill, presentation }) => {
             return (
               <CapabilityCard
                 key={skill.name}
@@ -322,23 +333,23 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
         onOpenChange={(open) => !open && setSelectedSkill(null)}
       >
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
-          {selectedSkill && (
+          {selectedSkill && selectedPresentation && (
             <>
               <DialogHeader>
                 <CapabilityIcon
                   name={selectedSkill.name}
                   skill
-                  icon={presentSkill(selectedSkill, locale).icon}
+                  icon={selectedPresentation.icon}
                 />
                 <DialogTitle className="mt-3">
-                  {presentSkill(selectedSkill, locale).title}
+                  {selectedPresentation.title}
                 </DialogTitle>
                 <DialogDescription className="type-compact font-mono">
                   {selectedSkill.name}
                 </DialogDescription>
               </DialogHeader>
               <div className="text-muted-foreground type-supporting leading-7 whitespace-pre-wrap">
-                {selectedSkill.description}
+                {selectedPresentation.description}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                 <span className="text-muted-foreground type-compact">

@@ -98,6 +98,10 @@ export type MockWorkflow = {
 
 export type MockSkill = {
   name: string;
+  /** Canonical resource slug; defaults to `name`. */
+  slug?: string;
+  /** Canonical display name; defaults to the slug. */
+  display_name?: string;
   description?: string;
   category: "public" | "custom";
   license?: string | null;
@@ -1516,13 +1520,13 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
 
   const canonicalResourceOf = (
     type: "agent" | "workflow" | "skill",
-    item: { name: string },
+    item: { name: string; slug?: string; display_name?: string },
     canModify = true,
   ) => ({
     id: `00000000-0000-0000-0000-${`${type}-${item.name}`.slice(-12).padStart(12, "0")}`,
     type,
-    slug: item.name,
-    display_name: item.name,
+    slug: item.slug ?? item.name,
+    display_name: item.display_name ?? item.slug ?? item.name,
     owner_id: "e2e-user",
     visibility: "public",
     scope_department_id: null,

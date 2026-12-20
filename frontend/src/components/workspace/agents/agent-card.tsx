@@ -35,6 +35,7 @@ import { useDeleteAgent, useToggleAgentFavorite } from "@/core/agents";
 import type { Agent } from "@/core/agents";
 import { exportAgent } from "@/core/agents/api";
 import { resolveAgentBadges } from "@/core/agents/badges";
+import { presentAgent } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSkills } from "@/core/skills/hooks";
 import { pathOfThread } from "@/core/threads/utils";
@@ -44,10 +45,8 @@ interface AgentCardProps {
 }
 
 export function AgentCard({ agent }: AgentCardProps) {
-  const displayName = agent.display_name?.length
-    ? agent.display_name
-    : agent.name;
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const presentation = presentAgent(agent, locale);
   const router = useRouter();
   const deleteAgent = useDeleteAgent();
   const toggleFavorite = useToggleAgentFavorite();
@@ -128,7 +127,7 @@ export function AgentCard({ agent }: AgentCardProps) {
                     href={`/workspace/agents/${resourceIdentity}`}
                     className="hover:underline"
                   >
-                    {displayName}
+                    {presentation.title}
                   </Link>
                   {agent.read_only && (
                     <Badge variant="outline" className="type-body ml-1.5">
@@ -158,9 +157,9 @@ export function AgentCard({ agent }: AgentCardProps) {
               />
             </Button>
           </div>
-          {agent.description && (
+          {presentation.description && (
             <CardDescription className="type-body mt-2 line-clamp-2">
-              {agent.summary ?? agent.description}
+              {presentation.description}
             </CardDescription>
           )}
         </CardHeader>

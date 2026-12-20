@@ -66,9 +66,13 @@ vi.mock("@/core/skills/hooks", () => ({
   }),
 }));
 
+const i18nState = vi.hoisted(() => ({
+  locale: "en-US" as "en-US" | "zh-CN",
+}));
+
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
-    locale: "en-US",
+    locale: i18nState.locale,
     t: {
       agents: {
         chat: "Chat",
@@ -127,6 +131,7 @@ let AgentCard: (props: { agent: Agent }) => React.JSX.Element;
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  i18nState.locale = "en-US";
   mockDeletePending = false;
   mockSkillsCatalog = [
     { resource_id: "skill-summarize", slug: "summarize", name: "summarize" },
@@ -180,19 +185,6 @@ describe("AgentCard", () => {
   test("renders the description when provided", () => {
     render(<AgentCard agent={makeAgent({ description: "Hello world" })} />);
     expect(screen.getByText("Hello world")).toBeInTheDocument();
-  });
-
-  test("prefers the task-oriented summary when provided", () => {
-    render(
-      <AgentCard
-        agent={makeAgent({
-          description: "Technical description",
-          summary: "Plain-language task summary",
-        })}
-      />,
-    );
-    expect(screen.getByText("Plain-language task summary")).toBeInTheDocument();
-    expect(screen.queryByText("Technical description")).not.toBeInTheDocument();
   });
 
   test("does not render description when description is empty string", () => {
@@ -699,5 +691,67 @@ describe("AgentCard", () => {
     expect(screen.getByText("Telemetry")).toBeInTheDocument();
     expect(screen.getByText("skill1")).toBeInTheDocument();
     expect(screen.getByText("skill3")).toBeInTheDocument();
+  });
+});
+
+describe("AgentCard presentation", () => {
+  const CURATED_DESCRIPTION =
+    "根据资料建立故障树、评估底事件和证据链，生成可审查的归零报告。";
+  const canonicalAgent = () =>
+    makeAgent({
+      slug: "fault-zeroing",
+      name: "fault-zeroing",
+      display_name: "故障归零专家",
+      description: "Raw agent description",
+    });
+
+  test("uses display_name title and curated zh-CN description keyed by slug", () => {
+    i18nState.locale = "zh-CN";
+    render(<AgentCard agent={canonicalAgent()} />);
+
+    expect(screen.getByRole("link", { name: "故障归零专家" })).toHaveAttribute(
+      "href",
+      "/workspace/agents/fault-zeroing",
+    );
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText("Raw agent description")).not.toBeInTheDocument();
+  });
+
+  test("does not shadow a custom agent when can_modify is true", () => {
+    i18nState.locale = "zh-CN";
+    render(<AgentCard agent={canonicalAgent()} />);
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+
+    cleanup();
+    i18nState.locale = "zh-CN";
+    render(<AgentCard agent={{ ...canonicalAgent(), can_modify: true }} />);
+    expect(screen.getByText("Raw agent description")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+  });
+
+  test("falls back to the source description for en-US", () => {
+    i18nState.locale = "en-US";
+    render(<AgentCard agent={canonicalAgent()} />);
+
+    expect(screen.getByText("Raw agent description")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+  });
+
+  test("falls back to name for a blank display_name and omits a blank description", () => {
+    i18nState.locale = "zh-CN";
+    const { container } = render(
+      <AgentCard
+        agent={makeAgent({
+          slug: "blank-agent",
+          name: "blank-agent",
+          display_name: "   ",
+          description: "   ",
+          can_modify: true,
+        })}
+      />,
+    );
+
+    expect(screen.getByText("blank-agent")).toBeInTheDocument();
+    expect(container.querySelector(".line-clamp-2")).toBeNull();
   });
 });

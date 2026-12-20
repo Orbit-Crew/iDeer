@@ -2,10 +2,8 @@ import { describe, it, expect } from "vitest";
 
 import type { Agent } from "@/core/agents/types";
 import {
-  agentDescription,
   findAgentForPill,
   findSkillForChip,
-  skillDescription,
 } from "@/core/scenarios/descriptions";
 import type { Skill } from "@/core/skills/type";
 
@@ -65,54 +63,5 @@ describe("findSkillForChip", () => {
 
   it("returns undefined when nothing matches", () => {
     expect(findSkillForChip(skills, "nope")).toBeUndefined();
-  });
-});
-
-describe("agentDescription", () => {
-  it("prefers the summary", () => {
-    expect(
-      agentDescription(agent({ summary: "Short", description: "Long" })),
-    ).toBe("Short");
-  });
-
-  it("falls back to the description when the summary is blank", () => {
-    expect(
-      agentDescription(agent({ summary: "  ", description: "Long" })),
-    ).toBe("Long");
-  });
-
-  it("returns undefined when both are blank", () => {
-    expect(
-      agentDescription(agent({ summary: "", description: "  " })),
-    ).toBeUndefined();
-  });
-});
-
-describe("skillDescription", () => {
-  it("zh-CN prefers the summary and treats blank as missing", () => {
-    expect(
-      skillDescription(
-        skill({ summary: "Short", description: "Long" }),
-        "zh-CN",
-      ),
-    ).toBe("Short");
-    expect(
-      skillDescription(skill({ summary: "", description: "Long" }), "zh-CN"),
-    ).toBe("Long");
-  });
-
-  it("non-zh locales use the description", () => {
-    expect(
-      skillDescription(
-        skill({ summary: "Short", description: "Long" }),
-        "en-US",
-      ),
-    ).toBe("Long");
-  });
-
-  it("returns undefined when the picked text is blank", () => {
-    expect(
-      skillDescription(skill({ description: "" }), "en-US"),
-    ).toBeUndefined();
   });
 });

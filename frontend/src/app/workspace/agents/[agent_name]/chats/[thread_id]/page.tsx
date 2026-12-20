@@ -37,6 +37,7 @@ import { Tooltip } from "@/components/workspace/tooltip";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { useAgent } from "@/core/agents";
 import { getAPIClient } from "@/core/api";
+import { presentAgent } from "@/core/capabilities/presentation";
 import { useBrowserControlEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -58,7 +59,7 @@ import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
 export default function AgentChatPage() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const router = useRouter();
 
   const { agent_name } = useParams<{
@@ -66,6 +67,7 @@ export default function AgentChatPage() {
   }>();
 
   const { agent } = useAgent(agent_name);
+  const presentation = agent ? presentAgent(agent, locale) : undefined;
 
   const { threadId, setThreadId, isNewThread, setIsNewThread, isMock } =
     useThreadChat();
@@ -331,16 +333,14 @@ export default function AgentChatPage() {
                     <div className="mb-4 flex max-w-xl flex-col items-center px-6 text-center">
                       <div className="flex items-center gap-3">
                         <BotIcon className="text-primary size-9" />
-                        {/* display_name-first precedence ported from the
-                            upstream agent-welcome welcome block (v2.1.0). */}
                         <h1 className="type-h2">
-                          {agent.display_name?.length
-                            ? agent.display_name
-                            : (agent.name ?? agent_name)}
+                          {presentation?.title.length
+                            ? presentation.title
+                            : agent_name}
                         </h1>
                       </div>
                       <p className="text-muted-foreground mt-2">
-                        {agent.summary ?? agent.description}
+                        {presentation?.description}
                       </p>
                       {agent.skills && agent.skills.length > 0 && (
                         <p className="type-body text-muted-foreground mt-3">

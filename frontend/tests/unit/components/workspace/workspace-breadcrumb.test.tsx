@@ -55,12 +55,25 @@ const mockT = {
   },
 };
 
+const i18nState = vi.hoisted(() => ({
+  locale: "zh-CN" as "zh-CN" | "en-US",
+}));
+
+const agentState = vi.hoisted(() => ({
+  agent: {
+    slug: "fault-zeroing",
+    name: "fault-zeroing",
+    display_name: "中文专家",
+    description: "",
+  },
+}));
+
 vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ t: mockT }),
+  useI18n: () => ({ t: mockT, locale: i18nState.locale }),
 }));
 
 vi.mock("@/core/agents", () => ({
-  useAgent: () => ({ agent: { name: "中文专家" } }),
+  useAgent: () => ({ agent: agentState.agent }),
 }));
 
 // Mock breadcrumb components
@@ -102,6 +115,13 @@ let WorkspaceBreadcrumb: typeof import("@/components/workspace/workspace-breadcr
 beforeEach(async () => {
   vi.clearAllMocks();
   mockPathname = "/workspace";
+  i18nState.locale = "zh-CN";
+  agentState.agent = {
+    slug: "fault-zeroing",
+    name: "fault-zeroing",
+    display_name: "中文专家",
+    description: "",
+  };
   const mod = await import("@/components/workspace/workspace-breadcrumb");
   WorkspaceBreadcrumb = mod.WorkspaceBreadcrumb;
 });
@@ -158,6 +178,56 @@ describe("WorkspaceBreadcrumb", () => {
     );
     expect(screen.getByText("文档整理")).toBeInTheDocument();
     expect(screen.queryByText("skill-uuid")).not.toBeInTheDocument();
+  });
+
+  test("falls back to the agent name when display_name is blank", () => {
+    mockPathname = "/workspace/agents/fault-zeroing";
+    agentState.agent = {
+      slug: "fault-zeroing",
+      name: "fault-zeroing",
+      display_name: "   ",
+      description: "",
+    };
+    render(<WorkspaceBreadcrumb />);
+    expect(screen.getByText("fault-zeroing")).toBeInTheDocument();
+  });
+
+  test("uses the passed agent prop over the fetched agent", () => {
+    mockPathname = "/workspace/agents/my-agent";
+    render(
+      <WorkspaceBreadcrumb
+        agent={{
+          name: "fault-zeroing",
+          slug: "fault-zeroing",
+          display_name: "传入专家",
+          description: "",
+          model: null,
+          tool_groups: null,
+          skills: null,
+        }}
+      />,
+    );
+    expect(screen.getByText("传入专家")).toBeInTheDocument();
+    expect(screen.queryByText("中文专家")).not.toBeInTheDocument();
+  });
+
+  test("keeps the raw skill name in the skills breadcrumb", () => {
+    mockPathname = "/workspace/capabilities/skills/skill-uuid";
+    render(
+      <WorkspaceBreadcrumb
+        skill={{
+          name: "学术论文评审",
+          slug: "academic-paper-review",
+          description: "",
+          category: "public",
+          license: "",
+          enabled: true,
+          editable: true,
+        }}
+      />,
+    );
+    expect(screen.getByText("学术论文评审")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文审阅")).not.toBeInTheDocument();
   });
 
   test("renders agent edit breadcrumb", () => {

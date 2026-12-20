@@ -6,6 +6,7 @@ import type {
   AttachmentsContext,
   TextInputContext,
 } from "@/components/ai-elements/prompt-input";
+import type { Locale } from "@/core/i18n";
 import {
   clearSelection,
   matchSkills,
@@ -42,6 +43,7 @@ export function useInputBoxSkillFlow({
   abortVoiceInput,
   resetHistoryBrowse,
   scheduleDraftSave,
+  locale,
   offerable,
   slashSkillQuery,
   skillSuggestions,
@@ -62,6 +64,7 @@ export function useInputBoxSkillFlow({
     draft: { text: string; skillName: string | null },
     key?: string,
   ) => number | null;
+  locale: Locale;
   offerable: Skill[];
   slashSkillQuery: string | null;
   skillSuggestions: SkillSuggestion[];
@@ -77,8 +80,9 @@ export function useInputBoxSkillFlow({
   // composer position). Kept separate from `skillSuggestions` so the typing
   // flow keeps its builtin-command entries and chip activation behavior.
   const skillPickerSuggestions = useMemo(
-    () => (skillPickerOpen ? matchSkills({ skills: offerable }, "") : []),
-    [offerable, skillPickerOpen],
+    () =>
+      skillPickerOpen ? matchSkills({ skills: offerable, locale }, "") : [],
+    [locale, offerable, skillPickerOpen],
   );
 
   useEffect(() => {

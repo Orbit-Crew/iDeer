@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
+import type { Locale } from "@/core/i18n";
 import {
   matchSkills,
   offerableSkills,
@@ -13,6 +14,7 @@ import { cn } from "@/lib/utils";
 export type SkillPickerProps = {
   skills: Skill[];
   allowedSkillNames?: readonly string[];
+  locale: Locale;
   query: string;
   activeIndex: number;
   onSelect: (skill: SkillSuggestion) => void;
@@ -23,6 +25,7 @@ export type SkillPickerProps = {
 export function SkillPicker({
   skills,
   allowedSkillNames,
+  locale,
   query,
   activeIndex,
   onSelect,
@@ -31,7 +34,7 @@ export function SkillPicker({
 }: SkillPickerProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const suggestions = matchSkills(
-    { skills: offerableSkills(skills, allowedSkillNames) },
+    { skills: offerableSkills(skills, allowedSkillNames), locale },
     query,
   );
 

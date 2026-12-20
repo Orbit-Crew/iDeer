@@ -1,0 +1,284 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  locale: "zh-CN" as "zh-CN" | "en-US",
+  enableSkill: vi.fn(),
+  skills: [] as Array<Record<string, unknown>>,
+}));
+
+const defaultSkills = [
+  {
+    resource_id: "res-academic",
+    slug: "academic-paper-review",
+    name: "学术论文评审",
+    description: "Raw trigger description",
+    category: "public",
+    license: "MIT",
+    enabled: true,
+  },
+  {
+    resource_id: "res-unlisted",
+    slug: "unlisted-skill",
+    name: "未收录技能",
+    description: "Unlisted description",
+    category: "public",
+    license: "MIT",
+    enabled: false,
+  },
+  {
+    resource_id: "res-custom",
+    slug: "deep-research",
+    name: "自定义深度研究",
+    description: "Custom raw description",
+    category: "custom",
+    license: "MIT",
+    enabled: true,
+  },
+];
+
+const CURATED_TITLE = "学术论文审阅";
+const CURATED_DESCRIPTION =
+  "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+vi.mock("next/dynamic", () => ({
+  default: () => () => null,
+}));
+
+vi.mock("sonner", () => ({
+  toast: { error: vi.fn(), success: vi.fn() },
+}));
+
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { id: "user-1", system_role: "super_admin" } }),
+}));
+
+vi.mock("@/core/skills/api", () => ({
+  importSkill: vi.fn(),
+  SkillRequestError: class SkillRequestError extends Error {
+    isAdminRequired = false;
+    status = 0;
+  },
+}));
+
+vi.mock("@/core/skills/hooks", () => ({
+  useSkills: () => ({
+    skills: state.skills,
+    isLoading: false,
+    error: null,
+  }),
+  useEnableSkill: () => ({
+    mutate: state.enableSkill,
+    isPending: false,
+  }),
+}));
+
+vi.mock("@/core/i18n/hooks", () => ({
+  useI18n: () => ({
+    locale: state.locale,
+    t: {
+      common: { loading: "Loading...", error: "Error" },
+      capabilities: {
+        builtin: "Built-in",
+        custom: "Custom",
+        integrationSkills: "Integration skills",
+        sharedSkills: "Shared skills",
+        availableSkills: "Available skills",
+        skillHint: "Skill hint",
+        community: "Community",
+        allSkills: "All skills",
+        noResults: "No matching skills",
+        communityTitle: "Community skills",
+        communityDescription: "No community skills yet",
+        enabled: "Enabled",
+        disabled: "Disabled",
+        details: "Details",
+        skillEnabled: "Skill enabled",
+      },
+      settings: {
+        skills: {
+          adminRequired: "Admin required",
+          installingArchive: "Installing archive",
+          installFromFile: "Install from file",
+          createSkill: "Create skill",
+          exportSkill: "Export skill",
+          invalidArchive: "Invalid archive",
+          importSuccess: "Skill imported",
+          installAdminRequired: "Admin required",
+          archiveTooLarge: "Archive too large",
+          installFailed: "Install failed",
+          emptyTitle: "No skills yet",
+          emptyDescription: "Create or install a skill",
+          emptyButton: "Create",
+        },
+      },
+    },
+  }),
+}));
+
+import { SkillGallery } from "@/components/workspace/capabilities/skill-gallery";
+
+function renderGallery(props: { query?: string } = {}) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const ui: ReactElement = (
+    <QueryClientProvider client={client}>
+      <SkillGallery {...props} />
+    </QueryClientProvider>
+  );
+  return render(ui);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.locale = "zh-CN";
+  state.skills = [...defaultSkills];
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("SkillGallery presentation", () => {
+  test("zh-CN renders curated title/description/icon for curated slugs even when name is a display name", () => {
+    const { container } = renderGallery();
+
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.getByText("未收录技能")).toBeInTheDocument();
+    expect(screen.getByText("Unlisted description")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Raw trigger description"),
+    ).not.toBeInTheDocument();
+
+    const cards = container.querySelectorAll(
+      ".workbench-resource-card, article",
+    );
+    const academicCard = [...cards].find((card) =>
+      card.textContent?.includes(CURATED_TITLE),
+    );
+    const unlistedCard = [...cards].find((card) =>
+      card.textContent?.includes("未收录技能"),
+    );
+    expect(academicCard?.querySelector(".lucide-book-open")).not.toBeNull();
+    expect(unlistedCard?.querySelector(".lucide-sparkles")).not.toBeNull();
+  });
+
+  test("custom skills with a curated slug are not shadowed by curated copy", async () => {
+    const user = userEvent.setup();
+    const { container } = renderGallery();
+
+    await user.click(screen.getByRole("tab", { name: "All skills" }));
+    const cards = container.querySelectorAll("article");
+    const customCard = [...cards].find((card) =>
+      card.textContent?.includes("自定义深度研究"),
+    );
+    expect(customCard).toBeDefined();
+    expect(customCard?.querySelector(".lucide-book-open")).toBeNull();
+    expect(customCard?.querySelector(".lucide-sparkles")).not.toBeNull();
+  });
+
+  test("dialog body uses the same presented title and description as the card", async () => {
+    const user = userEvent.setup();
+    renderGallery();
+
+    await user.click(
+      screen.getByRole("button", { name: `Details ${CURATED_TITLE}` }),
+    );
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getAllByText(CURATED_TITLE).length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getAllByText(CURATED_DESCRIPTION).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.queryByText("Raw trigger description"),
+    ).not.toBeInTheDocument();
+    expect(
+      document.querySelectorAll(".lucide-book-open").length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  test("en-US falls back to source copy while keeping the curated icon", () => {
+    state.locale = "en-US";
+    renderGallery();
+
+    expect(screen.getByText("学术论文评审")).toBeInTheDocument();
+    expect(screen.getByText("Raw trigger description")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+  });
+
+  test("search matches presented title, presented description, and identity fields", () => {
+    const byTitle = renderGallery({ query: CURATED_TITLE });
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+    expect(screen.queryByText("未收录技能")).not.toBeInTheDocument();
+    byTitle.unmount();
+
+    const byDescription = renderGallery({ query: "文献定位" });
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+    expect(screen.queryByText("未收录技能")).not.toBeInTheDocument();
+    byDescription.unmount();
+
+    const bySlug = renderGallery({ query: "unlisted-skill" });
+    expect(screen.getByText("未收录技能")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+    bySlug.unmount();
+
+    renderGallery({ query: "学术论文评审" });
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+    expect(screen.queryByText("未收录技能")).not.toBeInTheDocument();
+  });
+
+  test("search does not match the hidden raw description overridden by curated copy", () => {
+    state.skills = [defaultSkills[0]!];
+    renderGallery({ query: "Raw trigger description" });
+
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+    expect(screen.getByText("No matching skills")).toBeInTheDocument();
+  });
+
+  test("keeps filter tabs and gallery order unchanged", async () => {
+    const user = userEvent.setup();
+    renderGallery();
+
+    expect(screen.queryByText("自定义深度研究")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
+    expect(screen.getByText("自定义深度研究")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "All skills" }));
+    const titles = screen
+      .getAllByRole("button", { name: /Details / })
+      .map((button) => button.getAttribute("aria-label"));
+    expect(titles).toEqual([
+      `Details ${CURATED_TITLE}`,
+      "Details 未收录技能",
+      "Details 自定义深度研究",
+    ]);
+  });
+
+  test("keeps raw skill identity for toggle, aria labels, and enable mutations", async () => {
+    const user = userEvent.setup();
+    renderGallery();
+
+    const toggle = screen.getByRole("switch", {
+      name: "Skill enabled 学术论文评审",
+    });
+    await user.click(toggle);
+
+    expect(state.enableSkill).toHaveBeenCalledWith(
+      { skillName: "学术论文评审", enabled: false },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    );
+  });
+});
