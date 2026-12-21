@@ -239,6 +239,131 @@ async def test_canonical_agent_adapter_narrows_workflow_scope_to_agent_dependenc
 
 
 @pytest.mark.asyncio
+async def test_agent_adapter_narrowed_scope_keeps_frozen_fields_for_declared_dependencies(
+    env: pytest.MonkeyPatch,
+) -> None:
+    """B1: narrowing restricts the declared dependency range; it must not drop
+    the frozen scope fields. The node's executor scope keeps
+    ``ready_document_ids`` / ``retrieval_profiles`` / ``revision_metadata``
+    for the datasets the declared bindings resolve to."""
+    definition = CanonicalAgentDefinition(
+        resource_id="agent-uuid",
+        version=1,
+        content_hash="a" * 64,
+        path=Path("/unused"),
+        config=AgentConfig(name="writer", tool_groups=[], skills=[]),
+        soul="Frozen soul",
+        knowledge_resource_ids=frozenset({"kb-allowed"}),
+    )
+    adapter = _CanonicalAgentAdapter(definition, [], "runner", allowed_tool_groups=None)
+    scope = KnowledgeScope.from_bindings(
+        {"kb-allowed": "dataset-a", "kb-hidden": "dataset-b"},
+        ready_document_ids={"dataset-a": ["doc-1"], "dataset-b": ["doc-2"]},
+        retrieval_profiles={"dataset-a": {"top_k": 5}, "dataset-b": {"top_k": 9}},
+        revision_metadata={"dataset-a": {"revision_id": "rev-a"}, "dataset-b": {"revision_id": "rev-b"}},
+    )
+    context = _context("run-scope-fields", node_id="node", knowledge_scope=scope)
+
+    await adapter.run(context, {"prompt": "work"})
+
+    narrowed = FakeExecutor.captured[0].knowledge_scope
+    assert narrowed.bindings == (("kb-allowed", "dataset-a"),)
+    assert narrowed.ready_document_ids == (("dataset-a", ("doc-1",)),)
+    assert narrowed.retrieval_profiles == (("dataset-a", (("top_k", 5),)),)
+    assert narrowed.revision_metadata == (("dataset-a", (("revision_id", "rev-a"),)),)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("context_model", "definition_model", "expected_assembly_model"),
+    [
+        ("run-model", "node-model", "run-model"),
+        (None, "node-model", "node-model"),
+        (None, None, None),
+        # ``"inherit"`` resolves to the default model in the executor
+        # (``config.models[0]``); the stock factory's ``None`` does the same,
+        # so the literal must be normalized to keep vision gating consistent.
+        (None, "inherit", None),
+        ("inherit", None, None),
+    ],
+    ids=["run-model-wins", "definition-model", "no-explicit-model", "definition-inherit", "run-inherit"],
+)
+async def test_agent_adapter_passes_node_model_to_tool_assembly(
+    env: pytest.MonkeyPatch,
+    context_model: str | None,
+    definition_model: str | None,
+    expected_assembly_model: str | None,
+) -> None:
+    """B2: the workflow assembly must receive the node's effective model so
+    stock vision gating (``view_image``) follows the node model instead of
+    always the first configured model. With no explicit model the assembly
+    keeps ``None`` — the stock default stays in effect (equivalent behavior);
+    the literal ``"inherit"`` normalizes to the same default."""
+    captured: list[dict] = []
+
+    def capturing_stock(*args, **kwargs):
+        captured.append(kwargs)
+        return []
+
+    env.setattr(deerflow.tools.tools, "get_available_tools", capturing_stock)
+    definition = CanonicalAgentDefinition(
+        resource_id="agent-uuid",
+        version=1,
+        content_hash="a" * 64,
+        path=Path("/unused"),
+        config=AgentConfig(name="writer", tool_groups=[], skills=[], model=definition_model),
+        soul="Frozen soul",
+    )
+    adapter = _CanonicalAgentAdapter(definition, [], "runner", allowed_tool_groups=None)
+    context = _context("run-model", node_id="node", model_name=context_model)
+
+    await adapter.run(context, {"prompt": "work"})
+
+    assert [entry["model_name"] for entry in captured] == [expected_assembly_model]
+
+
+@pytest.mark.asyncio
+async def test_agent_adapter_failover_assembly_uses_each_candidate_model(env: pytest.MonkeyPatch) -> None:
+    """B2 under failover: every model candidate gets its own assembly with
+    that candidate's model_name, matching the SubagentConfig model of the
+    same attempt."""
+    captured: list[dict] = []
+
+    def capturing_stock(*args, **kwargs):
+        captured.append(kwargs)
+        return []
+
+    class FailoverExecutor(FakeExecutor):
+        async def _aexecute(self, prompt: str) -> SimpleNamespace:
+            if self.config.model == "model-a":
+                return SimpleNamespace(
+                    status=_Status.COMPLETED,
+                    result="The configured LLM provider is temporarily unavailable after multiple retries. Please wait a moment and continue the conversation.",
+                    error=None,
+                )
+            return SimpleNamespace(status=_Status.COMPLETED, result={"model": self.config.model}, error=None)
+
+    env.setattr(executor_module, "WorkflowSubagentExecutor", FailoverExecutor)
+    env.setattr(deerflow.tools.tools, "get_available_tools", capturing_stock)
+    env.setattr(
+        deerflow.config,
+        "get_app_config",
+        lambda: SimpleNamespace(
+            models=[SimpleNamespace(name="model-a"), SimpleNamespace(name="model-b")],
+        ),
+    )
+
+    adapter = _adapter()
+    context = _context("run-failover-model", model_name="model-a")
+
+    result = await adapter.run(context, {"prompt": "执行任务"})
+
+    assert result == {"model": "model-b"}
+    assert [entry["model_name"] for entry in captured] == ["model-a", "model-b"]
+    assert [config.model for config in FakeExecutor.captured] == ["model-a", "model-b"]
+
+
+@pytest.mark.asyncio
 async def test_agent_adapter_respects_max_turns_param(env: pytest.MonkeyPatch) -> None:
     """Long-running nodes (e.g. report generation) can raise max_turns to
     avoid hitting the langgraph recursion limit mid-flight."""

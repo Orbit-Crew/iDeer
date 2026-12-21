@@ -47,7 +47,7 @@ _FULL_SCOPE = KnowledgeScope.from_bindings(
     {"kb-a": "ds-a", "kb-b": "ds-b"},
     ready_document_ids={"ds-a": ("doc-1", "doc-2"), "ds-b": ("doc-3",)},
     retrieval_profiles={"ds-a": {"top_k": 5}},
-    revision_metadata={"ds-a": {"revision": 1}},
+    revision_metadata={"ds-a": {"revision": 1}, "ds-b": {"revision": 2}},
 )
 
 
@@ -110,12 +110,14 @@ def test_narrow_knowledge_scope_filters_by_declared_logical_ids() -> None:
     assert narrowed.retrieval_profiles == (("ds-a", (("top_k", 5),)),)
 
 
-def test_narrow_knowledge_scope_drops_revision_metadata_current_behavior() -> None:
-    """Decision A (spec §2): the workflow narrowing loses ``revision_metadata``
-    today; T1 migrates the semantics as-is instead of fixing the gap."""
+def test_narrow_knowledge_scope_preserves_revision_metadata() -> None:
+    """Narrowing restricts the *declared dependency range*; it must not drop
+    scope fields (B1). ``revision_metadata`` survives for the datasets the
+    kept bindings resolve to, exactly like ``ready_document_ids`` /
+    ``retrieval_profiles``; undeclared datasets are filtered out."""
     narrowed = narrow_knowledge_scope(_FULL_SCOPE, frozenset({"kb-a"}))
-    assert _FULL_SCOPE.revision_metadata != ()
-    assert narrowed.revision_metadata == ()
+    assert _FULL_SCOPE.revision_metadata == (("ds-a", (("revision", 1),)), ("ds-b", (("revision", 2),)))
+    assert narrowed.revision_metadata == (("ds-a", (("revision", 1),)),)
 
 
 def test_narrow_knowledge_scope_unknown_ids_drop_every_binding() -> None:
@@ -123,6 +125,7 @@ def test_narrow_knowledge_scope_unknown_ids_drop_every_binding() -> None:
     assert narrowed.bindings == ()
     assert narrowed.ready_document_ids == ()
     assert narrowed.retrieval_profiles == ()
+    assert narrowed.revision_metadata == ()
 
 
 # --- scope_tools ---------------------------------------------------------------

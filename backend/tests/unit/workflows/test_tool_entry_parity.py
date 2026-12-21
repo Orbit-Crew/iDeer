@@ -22,10 +22,12 @@ Declared pre-existing differences (A2/A3 scope — declared, not fixed here):
 
 - workflow nodes never mount device-local tools: the parity config carries no
   local authorization/executor pair on either entry;
-- the workflow request does not pass ``model_name`` / ``subagent_enabled`` /
-  ``include_*`` and relies on the stock defaults; the parity config uses a
-  single non-vision model, no MCP catalog and no subagent tools so the
-  defaults agree with the canonical lead call;
+- the workflow request does not pass ``subagent_enabled`` / ``include_*`` and
+  relies on the stock defaults; the parity config uses a single non-vision
+  model, no MCP catalog and no subagent tools so the defaults agree with the
+  canonical lead call. The node's effective ``model_name`` *is* passed (B2):
+  ``test_workflow_node_view_image_follows_node_model`` pins that the stock
+  vision gating follows the node model;
 - workflow nodes do not eagerly filter assembled tools by frozen-skill
   ``allowed_tools`` policies while the canonical assembly does — pinned by
   ``test_frozen_skill_eager_filtering_divergence_is_declared``.
@@ -58,6 +60,7 @@ from app.agentplatform.tool_adapter import (
 )
 from app.agentplatform.workflows.v2 import executor_bridge as executor_module
 from app.agentplatform.workflows.v2.adapters import (
+    ActionAdapterRegistry,
     ActionContext,
     ActionResolutionError,
     _CanonicalAgentAdapter,
@@ -483,6 +486,65 @@ async def test_frozen_skill_eager_filtering_divergence_is_declared(
     assert workflow == STOCK_READ_NAMES
 
 
+@pytest.mark.asyncio
+async def test_workflow_node_view_image_follows_node_model(env: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    """B2: the node assembly passes the node's effective model to the stock
+    factory, so ``view_image`` visibility follows the node model instead of
+    always the first configured model. The first configured model stays
+    vision-less: a node bound to the vision model gains ``view_image``, a node
+    on the text model does not, and a node without an explicit model keeps the
+    stock first-model default (the former equivalent behavior)."""
+    app_config = AppConfig(
+        models=[
+            ModelConfig(
+                name="text-model",
+                display_name="text-model",
+                description=None,
+                use="langchain_openai:ChatOpenAI",
+                model="text-model",
+                supports_thinking=False,
+                supports_vision=False,
+            ),
+            ModelConfig(
+                name="vision-model",
+                display_name="vision-model",
+                description=None,
+                use="langchain_openai:ChatOpenAI",
+                model="vision-model",
+                supports_thinking=False,
+                supports_vision=True,
+            ),
+        ],
+        tools=[
+            ToolConfig(name=READ, group="read", use=f"parity:{READ}"),
+            ToolConfig(name=KNOWLEDGE, group="read", use=f"parity:{KNOWLEDGE}"),
+            ToolConfig(name=WRITE, group="write", use=f"parity:{WRITE}"),
+        ],
+        sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"),
+        loop_detection=LoopDetectionConfig(),
+    )
+    monkeypatch.setattr(deerflow.config, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(executor_module, "WorkflowSubagentExecutor", _CapturingExecutor)
+    adapter = _CanonicalAgentAdapter(_definition(), [], "runner", allowed_tool_groups=frozenset({"read"}))
+    context = ActionContext(
+        workflow_name="parity",
+        run_id="run-parity",
+        node_id="agent_node",
+        inputs={},
+        state={},
+        outputs={},
+    )
+
+    async def _assembled_model_names(model_name: str | None) -> list[str]:
+        _CapturingExecutor.captured = []
+        await adapter._build_executor(context, {"prompt": "work"}, model_name=model_name)
+        return [tool.name for tool in _CapturingExecutor.captured]
+
+    assert "view_image" in await _assembled_model_names("vision-model")
+    assert "view_image" not in await _assembled_model_names("text-model")
+    assert "view_image" not in await _assembled_model_names(None)
+
+
 def test_tool_node_effective_tool_follows_the_seam_scope() -> None:
     """The workflow tool node scopes its single tool through the seam: no
     scope is a pass-through, a bound scope keeps the knowledge tool name on
@@ -514,3 +576,87 @@ def test_tool_node_effective_tool_follows_the_seam_scope() -> None:
     empty = _context(knowledge_scope=KnowledgeScope())
     with pytest.raises(ActionResolutionError, match="knowledge tool is unavailable in this workflow scope"):
         _ToolAdapter(knowledge_tool)._effective_tool(empty)
+
+
+@pytest.mark.asyncio
+async def test_compiled_graph_tool_node_uses_frozen_knowledge_scope(env: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    """H1 runtime effect: the graph's frozen scope reaches a real tool node,
+    and its adapted ``knowledge_search`` dispatches with the frozen document
+    allowlist and retrieval profile."""
+    from app.agentplatform.workflows.v2.compiler import WorkflowGraphCompiler
+    from app.agentplatform.workflows.v2.parser import parse_workflow_v2
+
+    app_config = _make_app_config()
+    monkeypatch.setattr(deerflow.config, "get_app_config", lambda: app_config)
+    calls: list[tuple[str | None, list[str] | None, list[str] | None, dict | None]] = []
+
+    async def provider(
+        query: str,
+        *,
+        dataset_ids: list[str] | None = None,
+        document_ids: list[str] | None = None,
+        retrieval_profile: dict | None = None,
+    ) -> dict:
+        calls.append((query, dataset_ids, document_ids, retrieval_profile))
+        return {"results": ["hit"]}
+
+    provider_tool = StructuredTool.from_function(coroutine=provider, name=KNOWLEDGE, description="search the KB")
+    fallback = deerflow.tools.tools.resolve_variable
+
+    def resolve(use: str, base: Any) -> Any:
+        if use == f"parity:{KNOWLEDGE}":
+            return provider_tool
+        return fallback(use, base)
+
+    monkeypatch.setattr(deerflow.tools.tools, "resolve_variable", resolve)
+
+    class GraphKnowledgeAdapter:
+        def __init__(self, tool: Any) -> None:
+            self.inner = _ToolAdapter(tool)
+
+        async def run(self, context: ActionContext, params: dict[str, Any]) -> Any:
+            adapted = self.inner._effective_tool(context)
+            return await adapted.ainvoke({"query": "q", "knowledge_base": "kb-a"})
+
+    definition = parse_workflow_v2(
+        """
+schema_version: 2
+name: graph-knowledge-scope
+inputs: {}
+state: {}
+entrypoint: search
+nodes:
+  - id: search
+    type: action
+    action:
+      kind: tool
+      name: knowledge_search
+edges: []
+"""
+    )
+    scope = {
+        "bindings": {"kb-a": "dataset-a"},
+        "logical_selectors": ["kb-a"],
+        "revisions": {"kb-a": {"revision_id": "revision-1"}},
+        "ready_document_ids": {"dataset-a": ["provider-doc-1"]},
+        "retrieval_profiles": {"dataset-a": {"top_k": 5}},
+        "revision_metadata": {
+            "dataset-a": {
+                "knowledge_base_id": "kb-a",
+                "revision_id": "revision-1",
+                "configuration_source": "frozen_run_revision",
+            }
+        },
+    }
+    graph = WorkflowGraphCompiler(
+        definition,
+        ActionAdapterRegistry({("tool", KNOWLEDGE): GraphKnowledgeAdapter(provider_tool)}),
+    ).compile()
+
+    result = await graph.ainvoke(
+        {"inputs": {}, "state": {}, "outputs": {}, "knowledge_scope": scope},
+        config={"configurable": {"thread_id": "wf:graph-knowledge-scope"}},
+    )
+
+    assert result["outputs"]["search"] == {"results": ["hit"]}
+    assert calls == [("q", ["dataset-a"], ["provider-doc-1"], {"top_k": 5})]

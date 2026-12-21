@@ -254,13 +254,19 @@ async def resume(
     # Intake confirmations can pause a run before the graph has created a
     # checkpoint.  Carry the immutable run inputs into the resume command
     # so the first graph node can still render file-access and prompt
-    # templates.  For an ordinary in-graph interrupt these fields merge
-    # harmlessly with the existing checkpoint state.
+    # templates.  The frozen knowledge scope travels with them: a resumed
+    # first node must see the same evidence scope as a fresh invocation.
+    # For an ordinary in-graph interrupt these fields merge harmlessly with
+    # the existing checkpoint state.
+    snapshot = run.snapshot if isinstance(run.snapshot, dict) else {}
+    evidence = snapshot.get("run_evidence")
+    knowledge_scope = evidence.get("knowledge_scope") if isinstance(evidence, dict) else None
     invocation = Command(
         update={
             "run_id": run.run_id,
             "inputs": run.inputs,
             "model_name": run.model_name,
+            "knowledge_scope": knowledge_scope,
         },
         resume=resume_value,
     )
