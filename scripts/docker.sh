@@ -217,6 +217,67 @@ detect_sandbox_mode() {
     fi
 }
 
+detect_sandbox_prefix() {
+    local config_file="$PROJECT_ROOT/config.yaml"
+    local prefix=""
+
+    if [ ! -f "$config_file" ]; then
+        echo "deer-flow-sandbox"
+        return
+    fi
+
+    prefix=$(awk '
+        /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
+        in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
+        in_sandbox && /^[[:space:]]+container_prefix:[[:space:]]*/ {
+            line=$0
+            sub(/^[[:space:]]+container_prefix:[[:space:]]*/, "", line)
+            sub(/[[:space:]]+#.*$/, "", line)
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]+/, "", line)
+            sub(/[[:space:]]+$/, "", line)
+            if (line ~ /^".*"$/ || line ~ /^'\''.*'\''$/) {
+                line = substr(line, 2, length(line) - 2)
+            }
+            print line
+            exit
+        }
+    ' "$config_file")
+
+    if [ -n "$prefix" ]; then
+        echo "$prefix"
+    else
+        echo "deer-flow-sandbox"
+    fi
+}
+
+# Clean up sandbox containers belonging to this stack without touching other
+# stacks or concurrent test runs sharing the Docker daemon.
+#   - DEER_FLOW_SANDBOX_CLEANUP_LABEL restricts cleanup to matching label k=v.
+#   - DEER_FLOW_SANDBOX_CLEANUP_PREFIX overrides config.yaml's container_prefix.
+#   - Without explicit overrides, skip cleanup outside "aio" mode because local
+#     and provisioner modes do not create local Docker sandbox containers.
+cleanup_sandbox_containers() {
+    local sandbox_mode
+    local cleanup_prefix
+    local -a cleanup_args
+
+    sandbox_mode="$(detect_sandbox_mode)"
+    if [ -z "${DEER_FLOW_SANDBOX_CLEANUP_LABEL:-}" ] && [ -z "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX:-}" ] && [ "$sandbox_mode" != "aio" ]; then
+        echo "Skipping sandbox container cleanup (mode: $sandbox_mode)"
+        return 0
+    fi
+
+    cleanup_prefix="${DEER_FLOW_SANDBOX_CLEANUP_PREFIX:-$(detect_sandbox_prefix)}"
+    cleanup_args=("$cleanup_prefix")
+    if [ -n "${DEER_FLOW_SANDBOX_CLEANUP_LABEL:-}" ]; then
+        cleanup_args+=(--label "$DEER_FLOW_SANDBOX_CLEANUP_LABEL")
+    fi
+
+    echo "Cleaning up sandbox containers..."
+    bash "$SCRIPT_DIR/cleanup-containers.sh" "${cleanup_args[@]}" || true
+}
+
 # Cleanup function for Ctrl+C
 cleanup() {
     echo ""
@@ -477,8 +538,7 @@ stop() {
     compose_preflight
     echo "Stopping Docker development services..."
     cd "$DOCKER_DIR" && "${COMPOSE_CMD[@]}" down
-    echo "Cleaning up sandbox containers..."
-    bash "$SCRIPT_DIR/cleanup-containers.sh" deer-flow-sandbox 2>/dev/null || true
+    cleanup_sandbox_containers
     echo -e "${GREEN}✓ Docker services stopped${NC}"
 }
 

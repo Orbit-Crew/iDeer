@@ -175,3 +175,86 @@ def test_local_services_stop_only_kills_repo_nginx_listener(tmp_path: Path, owne
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+def test_serve_stop_skips_sandbox_cleanup_for_non_aio_config(tmp_path: Path) -> None:
+    sandbox = _make_sandbox("serve.sh", tmp_path)
+    shutil.copy2(REPO_ROOT / "scripts" / "cleanup-containers.sh", sandbox / "scripts" / "cleanup-containers.sh")
+    (sandbox / "config.yaml").write_text(
+        "sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n",
+        encoding="utf-8",
+    )
+    docker_log = tmp_path / "docker-calls.log"
+    environment = _fake_commands(tmp_path)
+    bin_dir = tmp_path / "bin"
+    (bin_dir / "docker").write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{docker_log}"\nif [ "$1" = "ps" ]; then printf "cid-live\\n"; fi\nexit 0\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "docker").chmod(0o755)
+    (bin_dir / "container").write_text("#!/bin/sh\nprintf '[]\\n'\n", encoding="utf-8")
+    (bin_dir / "container").chmod(0o755)
+    bash = require_script_bash()
+    run_env = {**os.environ, **environment}
+    run_env.pop("DEER_FLOW_CONFIG_PATH", None)
+    run_env.pop("DEER_FLOW_SANDBOX_CLEANUP_PREFIX", None)
+    run_env.pop("DEER_FLOW_SANDBOX_CLEANUP_LABEL", None)
+    result = subprocess.run(
+        [bash, str(sandbox / "scripts" / "serve.sh"), "--stop"],
+        cwd=sandbox,
+        env=run_env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = docker_log.read_text(encoding="utf-8") if docker_log.exists() else ""
+    assert "stop " not in calls, calls
+
+
+def test_serve_stop_scopes_sandbox_cleanup_by_prefix_and_label(tmp_path: Path) -> None:
+    sandbox = _make_sandbox("serve.sh", tmp_path)
+    shutil.copy2(REPO_ROOT / "scripts" / "cleanup-containers.sh", sandbox / "scripts" / "cleanup-containers.sh")
+    (sandbox / "config.yaml").write_text(
+        "sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  container_prefix: serve-smoke\n",
+        encoding="utf-8",
+    )
+    docker_log = tmp_path / "docker-calls.log"
+    environment = _fake_commands(tmp_path)
+    environment["DEER_FLOW_SANDBOX_CLEANUP_LABEL"] = "deerflow.run_id=serve-a"
+    bin_dir = tmp_path / "bin"
+    (bin_dir / "docker").write_text(
+        f"""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path({str(docker_log)!r}).open("a", encoding="utf-8") as log:
+    log.write(" ".join(args) + "\\n")
+if args and args[0] == "ps":
+    if "name=^serve-smoke" in args and "label=deerflow.run_id=serve-a" in args:
+        print("cid-serve-a")
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    (bin_dir / "docker").chmod(0o755)
+    (bin_dir / "container").write_text("#!/bin/sh\nprintf '[]\\n'\n", encoding="utf-8")
+    (bin_dir / "container").chmod(0o755)
+    bash = require_script_bash()
+    run_env = {**os.environ, **environment}
+    run_env.pop("DEER_FLOW_CONFIG_PATH", None)
+    run_env.pop("DEER_FLOW_SANDBOX_CLEANUP_PREFIX", None)
+    result = subprocess.run(
+        [bash, str(sandbox / "scripts" / "serve.sh"), "--stop"],
+        cwd=sandbox,
+        env=run_env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = docker_log.read_text(encoding="utf-8").splitlines()
+    assert any("name=^serve-smoke" in line and "label=deerflow.run_id=serve-a" in line for line in calls), calls
+    assert [line for line in calls if line.startswith("stop ")] == ["stop cid-serve-a"], calls

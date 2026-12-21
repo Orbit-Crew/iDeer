@@ -8,7 +8,78 @@
 
 set -e
 
-PREFIX="${1:-ideer-sandbox}"
+usage() {
+    echo "Usage: $0 [prefix] [--label key=value ...]"
+    echo ""
+    echo "Options:"
+    echo "  --label key=value   Restrict cleanup to containers carrying this label (repeatable)."
+    echo "  -h, --help          Show this help message."
+}
+
+validate_label() {
+    local label="$1"
+    local key="${label%%=*}"
+    if [ -z "$label" ] || [[ "$label" != *=* ]] || [ -z "$key" ]; then
+        echo "Error: invalid --label value '${label}'; expected non-empty key=value" >&2
+        exit 1
+    fi
+}
+
+PREFIX="ideer-sandbox"
+PREFIX_SET=false
+LABELS=()
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --label)
+            if [ "$#" -lt 2 ]; then
+                echo "Error: --label requires a key=value argument" >&2
+                exit 1
+            fi
+            validate_label "$2"
+            LABELS+=("$2")
+            shift 2
+            ;;
+        --label=*)
+            label_val="${1#--label=}"
+            validate_label "$label_val"
+            LABELS+=("$label_val")
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            while [ "$#" -gt 0 ]; do
+                if [ "$PREFIX_SET" = true ]; then
+                    echo "Error: unexpected extra positional argument: $1" >&2
+                    usage >&2
+                    exit 1
+                fi
+                PREFIX="$1"
+                PREFIX_SET=true
+                shift
+            done
+            ;;
+        -*)
+            echo "Error: unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+        *)
+            if [ "$PREFIX_SET" = true ]; then
+                echo "Error: unexpected extra positional argument: $1" >&2
+                usage >&2
+                exit 1
+            fi
+            PREFIX="$1"
+            PREFIX_SET=true
+            shift
+            ;;
+    esac
+done
 
 # Colors for output
 RED='\033[0;31m'
@@ -16,7 +87,11 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-echo "Cleaning up sandbox containers with prefix: ${PREFIX}"
+if [ "${#LABELS[@]}" -gt 0 ]; then
+    echo "Cleaning up sandbox containers with prefix: ${PREFIX} (labels: ${LABELS[*]})"
+else
+    echo "Cleaning up sandbox containers with prefix: ${PREFIX}"
+fi
 
 # Function to clean up Docker containers
 cleanup_docker() {
@@ -24,12 +99,18 @@ cleanup_docker() {
         echo -n "Checking Docker containers... "
         # name= filters are substring matches; anchor with ^ so unrelated
         # containers like "my-ideer-sandbox-2" do not match (08-L4).
-        DOCKER_CONTAINERS=$(docker ps -q --filter "name=^${PREFIX}" 2>/dev/null || echo "")
+        local -a filter_args=(--filter "name=^${PREFIX}")
+        local label
+        for label in "${LABELS[@]}"; do
+            filter_args+=(--filter "label=${label}")
+        done
+
+        DOCKER_CONTAINERS=$(docker ps -q "${filter_args[@]}" 2>/dev/null || echo "")
 
         if [ -n "$DOCKER_CONTAINERS" ]; then
             echo ""
             echo "Found Docker containers to clean up:"
-            docker ps --filter "name=^${PREFIX}" --format "table {{.ID}}\t{{.Names}}\t{{.Status}}"
+            docker ps "${filter_args[@]}" --format "table {{.ID}}\t{{.Names}}\t{{.Status}}"
             echo "Stopping Docker containers..."
             echo "$DOCKER_CONTAINERS" | xargs docker stop 2>/dev/null || true
             echo -e "${GREEN}✓ Docker containers stopped${NC}"
@@ -50,27 +131,38 @@ cleanup_apple_container() {
         CONTAINER_LIST=$(container list --format json 2>/dev/null || echo "[]")
 
         if [ "$CONTAINER_LIST" != "[]" ] && [ -n "$CONTAINER_LIST" ]; then
-            # Extract container IDs that match our prefix. PREFIX flows in as
-            # argv: interpolating it into the Python source made any quote in
-            # it a syntax error that the bare except silently swallowed
-            # (08-L4). The prefix stays a plain containment check because the
-            # Apple container CLI offers no anchored name filter.
+            # Extract container IDs that match our prefix (and any --label filters).
+            # PREFIX and LABELS flow in as argv: interpolating them into the Python
+            # source made any quote in them a syntax error that the bare except
+            # silently swallowed (08-L4). The prefix stays a plain containment check
+            # because the Apple container CLI offers no anchored name filter.
             CONTAINER_IDS=$(echo "$CONTAINER_LIST" | python3 -c "
 import json
 import sys
 try:
     prefix = sys.argv[1]
+    required_labels = [item.split('=', 1) for item in sys.argv[2:]]
     containers = json.load(sys.stdin)
     if isinstance(containers, list):
         for c in containers:
             if isinstance(c, dict):
+                cfg = c.get('configuration') or {}
+                if not isinstance(cfg, dict):
+                    continue
                 # Apple Container uses 'id' field which contains the container name
-                cid = c.get('configuration').get('id', '')
-                if prefix in cid:
-                    print(cid)
+                cid = cfg.get('id', '')
+                if prefix not in cid:
+                    continue
+                if required_labels:
+                    labels = cfg.get('labels')
+                    if not isinstance(labels, dict):
+                        continue
+                    if not all(k in labels and str(labels.get(k, '')) == v for k, v in required_labels):
+                        continue
+                print(cid)
 except Exception:
     pass
-" "$PREFIX" 2>/dev/null || echo "")
+" "$PREFIX" "${LABELS[@]}" 2>/dev/null || echo "")
 
             if [ -n "$CONTAINER_IDS" ]; then
                 echo ""

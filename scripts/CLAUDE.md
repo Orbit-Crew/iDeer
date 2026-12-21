@@ -31,6 +31,16 @@ synchronized environment with `uv run --no-sync`. Production Compose probes
 Gateway `/health`, and `deploy.sh` waits for all services before reporting
 success; failures print Compose status and recent Gateway logs.
 
+`cleanup-containers.sh` accepts repeatable `--label key=value` flags to scope
+cleanup on shared Docker hosts and fails closed on malformed flags or extra
+positional arguments without stopping containers. `docker.sh stop` and
+`serve.sh --stop` skip sandbox cleanup outside `aio` mode unless
+`DEER_FLOW_SANDBOX_CLEANUP_PREFIX` or `DEER_FLOW_SANDBOX_CLEANUP_LABEL` is set;
+in `aio` mode they read `sandbox.container_prefix` from `config.yaml` (default
+`deer-flow-sandbox`) and forward `DEER_FLOW_SANDBOX_CLEANUP_LABEL` as `--label`.
+Tests invoking `docker.sh stop` must stub `docker`/`container` on `PATH` so they
+never target the shared host Docker daemon.
+
 ## Shell Script Invocation Contract
 
 Root Makefile recipes must invoke repository `.sh` files through
