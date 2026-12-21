@@ -509,20 +509,20 @@ Content-Type: multipart/form-data
 
 #### Import Skill
 
-Three entry points share one canonical Skill package contract: `POST /api/resources/import/skill` (publish as the first version), `POST /api/resources/import/skill/preview` (read-only projection of what a confirmed import would upload), and `POST /api/resources/import/skill/confirm` (land a private draft bound to the preview's `package_hash`). All three validate `SKILL.md` front matter with the same enterprise validator (`backend/app/agentplatform/resources/skill_validation.py::_validate_skill_frontmatter`), so a package is never accepted by one entry point and refused by another.
+Three entry points share one canonical Skill package contract: `POST /api/resources/import/skill` (publish as the first version), `POST /api/resources/import/skill/preview` (read-only projection of what a confirmed import would upload), and `POST /api/resources/import/skill/confirm` (land a private draft bound to the preview's `package_hash`). All three validate `SKILL.md` front matter with the same enterprise validator (`backend/app/agentplatform/resources/skill_validation.py::_validate_skill_frontmatter`), so for the same ZIP package the front-matter rules are identical across the entry points — one ZIP is never accepted by one entry point and refused by another. The upload shapes differ, though: `/import/skill` accepts only ZIP archives, while preview/confirm additionally accept the `markdown` and `directory` package shapes (a directory uploads as a ZIP), so a markdown-only package can preview but must be zipped for `/import/skill`.
 
 **Front-matter rules (identical for all three entry points):**
 
-- `SKILL.md` must exist and start with a YAML front-matter block that parses to a mapping.
+- `SKILL.md` must exist as a regular file (a `SKILL.md/` directory member is refused) and start with a YAML front-matter block that parses to a mapping. The `---` fences follow the runtime loader's contract (`backend/app/agentplatform/resources/skill_parser.py::SKILL_TEXT_FENCE`), so a closing `---` that ends the file without a following newline is refused.
 - `name` (required): non-empty string, hyphen-case (`^[a-z0-9-]+$`, no leading/trailing hyphen, no `--`), at most 64 characters.
-- `description` (required): string; no angle brackets (`<`/`>`), at most 1024 characters.
+- `description` (required): non-empty string — blank or whitespace-only is refused (`Description cannot be empty`); no angle brackets (`<`/`>`), at most 1024 characters.
 - `allowed-tools`: a YAML list of strings; a scalar string (e.g. `allowed-tools: Bash`) is refused.
 - Only keys in the enterprise allowlist `ALLOWED_FRONTMATTER_PROPERTIES` are accepted; any unknown key is refused.
 - `execution-environment`, when declared, must parse (see `backend/app/agentplatform/resources/skill_environment.py`).
 
-A refusal is a `400` whose `detail` names the offending field (e.g. `Missing 'description' in frontmatter`, `Unexpected key(s) in SKILL.md frontmatter: required-secrets`, `Name 'Report Skill' should be hyphen-case ...`), so the package can be fixed and re-uploaded.
+A front-matter rule refusal is a `400` whose `detail` names the offending field (e.g. `Missing 'description' in frontmatter`, `Description cannot be empty`, `Unexpected key(s) in SKILL.md frontmatter: required-secrets`, `Name 'Report Skill' should be hyphen-case ...`), so the package can be fixed and re-uploaded. Structural refusals — `SKILL.md not found`, `Cannot read SKILL.md: ...`, `No YAML frontmatter found`, `Invalid frontmatter format`, `Invalid YAML in frontmatter: ...` — are also `400`s, but their messages describe the problem without a single field name.
 
-> **Tightening note (ticket 42):** `/import/skill` used to validate with the harness parser (`deerflow.skills.parser`), which accepted packages the preview/confirm legs refused. Those packages are now refused at every entry point: unexpected front-matter keys (for example `required-secrets`, `secrets-autonomous`, `argument-hint`), non-hyphen-case names, descriptions containing angle brackets or longer than 1024 characters, and scalar `allowed-tools`. The `400` detail names the rejected field. The response shapes, audit events, and publication/cleanup contracts are unchanged.
+> **Tightening note (ticket 42):** `/import/skill` used to validate with the harness parser (`deerflow.skills.parser`), which accepted packages the preview/confirm legs refused. Those packages are now refused at every entry point: unexpected front-matter keys (for example `required-secrets`, `secrets-autonomous`, `argument-hint`), non-hyphen-case names, descriptions containing angle brackets or longer than 1024 characters, scalar `allowed-tools`, and a closing front-matter fence that ends the file without a trailing newline (the harness parser tolerated it, but the runtime loader refuses it, so such a package imported fine and then failed every read). For each of these cases the `400` detail names the rejected field or the structural problem. The response shapes, audit events, and publication/cleanup contracts are unchanged.
 
 #### Export a Custom Skill
 

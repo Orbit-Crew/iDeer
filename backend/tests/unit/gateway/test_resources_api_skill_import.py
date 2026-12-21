@@ -786,3 +786,155 @@ async def test_all_import_entry_points_refuse_the_same_packages_with_field_level
 
     async with factory() as session:
         assert (await session.execute(select(Resource))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "description_line",
+    [
+        pytest.param("description: ''", id="empty_description"),
+        pytest.param("description: '   '", id="blank_description"),
+    ],
+)
+async def test_all_import_entry_points_refuse_empty_or_blank_description(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    description_line: str,
+) -> None:
+    r"""Review 中-1: a blank description must not pass import and then fail every runtime read.
+
+    The enterprise validator skipped its empty-value checks for a blank
+    ``description`` (``if description:``), so all three entry points published a
+    Skill whose blank description the runtime loader (``parse_skill_text``)
+    rejects — ``GET /api/resources/{id}`` then 500s and ``load_skill`` raises.
+    Every entry point must refuse with the field-naming rejection instead, and a
+    refusal must leave no catalog residue.
+    """
+    factory = await _setup(tmp_path, monkeypatch)
+    skill_md = f"---\nname: report-skill\n{description_line}\n---\n\n# Report skill\n"
+
+    with pytest.raises(HTTPException) as preview_refused:
+        await resources.preview_skill_import(
+            UploadFile(filename="report-skill.zip", file=_skill_zip_with_body(skill_md)),
+            "zip",
+            _user(),
+        )
+    assert preview_refused.value.status_code == 400
+    assert "Description cannot be empty" in str(preview_refused.value.detail)
+
+    with pytest.raises(HTTPException) as confirm_refused:
+        await resources.confirm_skill_import(
+            UploadFile(filename="report-skill.zip", file=_skill_zip_with_body(skill_md)),
+            "zip",
+            "0" * 64,
+            _user(),
+        )
+    assert confirm_refused.value.status_code == 400
+    assert "Description cannot be empty" in str(confirm_refused.value.detail)
+
+    with pytest.raises(HTTPException) as import_refused:
+        await resources.import_skill_resource(
+            UploadFile(filename="report-skill.skill", file=_skill_zip_with_body(skill_md)),
+            _user(),
+        )
+    assert import_refused.value.status_code == 400
+    assert "Description cannot be empty" in str(import_refused.value.detail)
+
+    async with factory() as session:
+        assert (await session.execute(select(Resource))).scalars().all() == []
+        assert (await session.execute(select(ResourceVersion))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_all_import_entry_points_refuse_a_closing_fence_without_trailing_newline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r"""Review 中-1 (fence contract): the validator must not accept what the runtime loader cannot parse.
+
+    The validator's fence regex (``^---\n(.*?)\n---``) matched a closing ``---``
+    at end of file, while the runtime loader (``parse_skill_text``) requires the
+    closing fence to be followed by a newline — so such a package imported
+    successfully and then failed every runtime read. The validator now shares
+    the loader's fence contract, and all three entry points refuse the package
+    with the structural rejection.
+    """
+    factory = await _setup(tmp_path, monkeypatch)
+    skill_md = "---\nname: report-skill\ndescription: Build a weekly report\n---"  # closing fence ends the file
+
+    with pytest.raises(HTTPException) as preview_refused:
+        await resources.preview_skill_import(
+            UploadFile(filename="report-skill.zip", file=_skill_zip_with_body(skill_md)),
+            "zip",
+            _user(),
+        )
+    assert preview_refused.value.status_code == 400
+    assert "Invalid frontmatter format" in str(preview_refused.value.detail)
+
+    with pytest.raises(HTTPException) as confirm_refused:
+        await resources.confirm_skill_import(
+            UploadFile(filename="report-skill.zip", file=_skill_zip_with_body(skill_md)),
+            "zip",
+            "0" * 64,
+            _user(),
+        )
+    assert confirm_refused.value.status_code == 400
+    assert "Invalid frontmatter format" in str(confirm_refused.value.detail)
+
+    with pytest.raises(HTTPException) as import_refused:
+        await resources.import_skill_resource(
+            UploadFile(filename="report-skill.skill", file=_skill_zip_with_body(skill_md)),
+            _user(),
+        )
+    assert import_refused.value.status_code == 400
+    assert "Invalid frontmatter format" in str(import_refused.value.detail)
+
+    async with factory() as session:
+        assert (await session.execute(select(Resource))).scalars().all() == []
+        assert (await session.execute(select(ResourceVersion))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_import_skill_route_refuses_a_skill_md_directory_member(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 低-1: a ``SKILL.md/`` directory member is a readable 400, not an IsADirectoryError 500."""
+    factory = await _setup(tmp_path, monkeypatch)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("SKILL.md/notes.txt", "a directory member, not a skill file\n")
+    archive.seek(0)
+    with pytest.raises(HTTPException) as caught:
+        await resources.import_skill_resource(
+            UploadFile(filename="directory-member.skill", file=archive),
+            _user(),
+        )
+    assert caught.value.status_code == 400
+    assert "SKILL.md" in str(caught.value.detail)
+    async with factory() as session:
+        assert (await session.execute(select(Resource))).scalars().all() == []
+        assert (await session.execute(select(ResourceVersion))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_import_skill_route_refuses_non_utf8_skill_md(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 低-1: undecodable SKILL.md bytes are a field-level 400, not a UnicodeDecodeError 500."""
+    factory = await _setup(tmp_path, monkeypatch)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("SKILL.md", b"---\nname: report-skill\ndescription: \xff invalid utf-8\n---\n\n# Report\n")
+    archive.seek(0)
+    with pytest.raises(HTTPException) as caught:
+        await resources.import_skill_resource(
+            UploadFile(filename="invalid-utf8.skill", file=archive),
+            _user(),
+        )
+    assert caught.value.status_code == 400
+    assert "SKILL.md" in str(caught.value.detail)
+    async with factory() as session:
+        assert (await session.execute(select(Resource))).scalars().all() == []
+        assert (await session.execute(select(ResourceVersion))).scalars().all() == []

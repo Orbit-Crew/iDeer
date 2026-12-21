@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from app.agentplatform.resources.skill_parser import parse_allowed_tools
+from app.agentplatform.resources.skill_parser import SKILL_TEXT_FENCE, parse_allowed_tools
 from app.agentplatform.resources.skill_types import SKILL_MD_FILE
 
 # Allowed properties in SKILL.md frontmatter (enterprise superset)
@@ -58,15 +58,25 @@ def _validate_skill_frontmatter(skill_dir: Path) -> tuple[bool, str, str | None]
         Tuple of (is_valid, message, skill_name).
     """
     skill_md = skill_dir / SKILL_MD_FILE
-    if not skill_md.exists():
+    if not skill_md.is_file():
         return False, f"{SKILL_MD_FILE} not found", None
 
-    content = skill_md.read_text(encoding="utf-8")
+    try:
+        content = skill_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as e:
+        # A directory member, an unreadable file, or undecodable content is a
+        # field-level refusal, not an uncaught 500; the message never carries
+        # a local path (same rule as the allowed-tools refusal below).
+        return False, f"Cannot read {SKILL_MD_FILE}: {str(e).replace(str(skill_md), SKILL_MD_FILE)}", None
     if not content.startswith("---"):
         return False, "No YAML frontmatter found", None
 
     # Extract frontmatter
-    match = re.match(r"^---\n(.*?)\n---", content, re.DOTALL)
+    # The fence is the runtime loader's own contract (SKILL_TEXT_FENCE), so a
+    # package this validator accepts can never fail parse_skill_text's fence
+    # stage; the former local regex also accepted a closing fence at
+    # end-of-file that the loader then rejected (PR #221 review 中-1).
+    match = SKILL_TEXT_FENCE.match(content)
     if not match:
         return False, "Invalid frontmatter format", None
 
@@ -112,11 +122,15 @@ def _validate_skill_frontmatter(skill_dir: Path) -> tuple[bool, str, str | None]
     if not isinstance(description, str):
         return False, f"Description must be a string, got {type(description).__name__}", None
     description = description.strip()
-    if description:
-        if "<" in description or ">" in description:
-            return False, "Description cannot contain angle brackets (< or >)", None
-        if len(description) > 1024:
-            return False, f"Description is too long ({len(description)} characters). Maximum is 1024 characters.", None
+    # The runtime loader (parse_skill_text) drops a Skill whose description is
+    # blank, so accepting one here would publish a Skill that never loads
+    # again — same contract as upstream deerflow.skills.validation.
+    if not description:
+        return False, "Description cannot be empty", None
+    if "<" in description or ">" in description:
+        return False, "Description cannot contain angle brackets (< or >)", None
+    if len(description) > 1024:
+        return False, f"Description is too long ({len(description)} characters). Maximum is 1024 characters.", None
 
     try:
         parse_allowed_tools(frontmatter.get("allowed-tools"), skill_md)
