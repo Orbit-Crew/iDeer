@@ -2,6 +2,8 @@ import { extractError } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 
+import { listAllResources } from "./catalog";
+
 export interface ResourceDependency {
   resource_id: string;
   type?: string;
@@ -16,14 +18,15 @@ export interface ResourceDependency {
 export async function listKnowledgeBases(): Promise<
   Array<{ id: string; slug: string; display_name: string }>
 > {
-  const res = await fetch(
-    `${getBackendBaseURL()}/api/resources?type=knowledge_base&limit=200`,
-  );
-  if (!res.ok) await extractError(res, "Failed to load KnowledgeBases");
-  const data = (await res.json()) as {
-    items: Array<{ id: string; slug: string; display_name: string }>;
-  };
-  return data.items;
+  const { items } = await listAllResources<{
+    id: string;
+    slug: string;
+    display_name: string;
+  }>({
+    type: "knowledge_base",
+    errorMessage: "Failed to load KnowledgeBases",
+  });
+  return items;
 }
 
 export async function getResourceDependencies(

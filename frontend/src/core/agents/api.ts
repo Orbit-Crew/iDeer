@@ -1,6 +1,7 @@
 import { extractError, parseErrorDetail } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
+import { listAllResources } from "@/core/resources/catalog";
 
 import type { Agent, CreateAgentRequest, UpdateAgentRequest } from "./types";
 
@@ -82,16 +83,11 @@ async function fail(res: Response, message: string): Promise<never> {
   throw new Error(message);
 }
 export async function listAgents(): Promise<Agent[]> {
-  const agents: Agent[] = [];
-  for (let offset = 0; ; offset += 200) {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/resources?type=agent&limit=200${offset ? `&offset=${offset}` : ""}`,
-    );
-    if (!res.ok) await fail(res, "Failed to load canonical agents");
-    const data = (await res.json()) as { items: Resource[]; total: number };
-    agents.push(...data.items.map((item) => fromResource(item)));
-    if (agents.length >= data.total || data.items.length === 0) return agents;
-  }
+  const { items } = await listAllResources<Resource>({
+    type: "agent",
+    errorMessage: "Failed to load canonical agents",
+  });
+  return items.map((item) => fromResource(item));
 }
 export async function getAgent(id: string): Promise<Agent> {
   const res = await fetch(

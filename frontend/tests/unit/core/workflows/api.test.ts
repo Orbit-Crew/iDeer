@@ -84,6 +84,45 @@ describe("canonical Workflow API facade", () => {
     });
   });
 
+  test("loads every canonical Workflow page", async () => {
+    const firstPage = Array.from({ length: 200 }, (_, index) => ({
+      ...resource,
+      id: `workflow-${index}`,
+      slug: `flow-${index}`,
+      display_name: `Flow ${index}`,
+    }));
+    const secondPage = {
+      ...resource,
+      id: "workflow-200",
+      slug: "last-flow",
+      display_name: "Last Flow",
+    };
+    mockFetch
+      .mockResolvedValueOnce(response({ items: firstPage, total: 201 }))
+      .mockResolvedValueOnce(response({ items: [secondPage], total: 201 }));
+
+    const result = await listWorkflows();
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8000/api/resources?type=workflow&limit=200",
+    );
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      "http://localhost:8000/api/resources?type=workflow&limit=200&offset=200",
+    );
+    expect(result.total).toBe(201);
+    expect(result.workflows).toHaveLength(201);
+    expect(result.workflows.at(-1)).toEqual(
+      expect.objectContaining({
+        resource_id: "workflow-200",
+        slug: "last-flow",
+        name: "Last Flow",
+      }),
+    );
+  });
+
   test("loads UUID details from the published canonical version", async () => {
     mockFetch.mockResolvedValueOnce(
       response({
