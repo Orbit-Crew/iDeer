@@ -13,6 +13,9 @@ type MockAgent = {
 const state = vi.hoisted(() => ({
   locale: "zh-CN" as "zh-CN" | "en-US",
   agents: [] as MockAgent[],
+  t: undefined as
+    | { scenarios?: { pills?: Record<string, string> } }
+    | undefined,
 }));
 
 const defaultAgents: MockAgent[] = [
@@ -37,7 +40,7 @@ const SUMMARIZE_CURATED =
   "把长文档或对话压缩成重点、结论、行动项和便于复查的结构化摘要。";
 
 vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ locale: state.locale, t: {} }),
+  useI18n: () => ({ locale: state.locale, t: state.t ?? {} }),
 }));
 
 vi.mock("@/core/agents/hooks", () => ({
@@ -78,6 +81,7 @@ describe("AgentPillBar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.locale = "zh-CN";
+    state.t = undefined;
     state.agents = defaultAgents.map((agent) => ({ ...agent }));
   });
 
@@ -170,6 +174,7 @@ describe("AgentPillBar descriptions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.locale = "zh-CN";
+    state.t = undefined;
     state.agents = defaultAgents.map((agent) => ({ ...agent }));
   });
 
@@ -250,5 +255,36 @@ describe("AgentPillBar descriptions", () => {
 
     expect(screen.queryByTestId("tooltip")).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "空白专家" })).toBeInTheDocument();
+  });
+});
+
+describe("AgentPillBar dictionary labels", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.locale = "zh-CN";
+    state.t = undefined;
+    state.agents = [];
+  });
+
+  it("renders the scenarios.pills entry for the pill's agent slug", () => {
+    state.t = { scenarios: { pills: { "agent-b": "Pill B localized" } } };
+    render(
+      <AgentPillBar pills={pills} selectedSlug={null} onSelect={vi.fn()} />,
+    );
+
+    expect(
+      screen.getByRole("tab", { name: "Pill B localized" }),
+    ).toBeInTheDocument();
+    // Pills without a dictionary entry keep their configured label.
+    expect(screen.getByRole("tab", { name: "Agent A" })).toBeInTheDocument();
+  });
+
+  it("falls back to configured labels when the dictionary is absent", () => {
+    render(
+      <AgentPillBar pills={pills} selectedSlug={null} onSelect={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Agent A" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Agent B" })).toBeInTheDocument();
   });
 });

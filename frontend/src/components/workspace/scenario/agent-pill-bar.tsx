@@ -4,6 +4,7 @@ import { useAgents } from "@/core/agents/hooks";
 import { presentAgent } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { findAgentForPill } from "@/core/scenarios/descriptions";
+import { resolvePillLabel } from "@/core/scenarios/labels";
 import type { AgentPill } from "@/core/scenarios/types";
 
 import { ChipBar } from "./chip-bar";
@@ -19,7 +20,7 @@ export function AgentPillBar({
   selectedSlug,
   onSelect,
 }: AgentPillBarProps) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const { agents } = useAgents();
   return (
     <ChipBar
@@ -27,7 +28,7 @@ export function AgentPillBar({
         const agent = findAgentForPill(agents, pill.agentSlug);
         return {
           id: pill.agentSlug,
-          label: pill.label,
+          label: resolvePillLabel(t.scenarios, pill),
           description: agent
             ? presentAgent(agent, locale).description || undefined
             : undefined,

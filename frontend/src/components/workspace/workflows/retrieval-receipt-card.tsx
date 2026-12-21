@@ -1,5 +1,10 @@
 "use client";
 
+import { useI18n } from "@/core/i18n/hooks";
+import type { Translations } from "@/core/i18n/locales/types";
+
+type RetrievalReceiptCopy = Translations["workflows"]["retrievalReceipt"];
+
 interface RetrievalItem {
   display_name?: string | null;
   content?: string | null;
@@ -33,12 +38,15 @@ function extractReceipts(
   );
 }
 
-function location(item: RetrievalItem): string | null {
+function location(
+  item: RetrievalItem,
+  copy: RetrievalReceiptCopy,
+): string | null {
   const position = item.position;
   if (!position || typeof position !== "object") return null;
   const page = position.page ?? position.page_number;
   if (typeof page === "string" || typeof page === "number") {
-    return `Page ${page}`;
+    return copy.page(page);
   }
   if (typeof position.section === "string") return position.section;
   return null;
@@ -46,16 +54,20 @@ function location(item: RetrievalItem): string | null {
 
 // Issue 114: a failed local source must never render as "no matching
 // content" — the failure and its meaning stay visible next to the answer.
-const FAILURE_STATUSES: Record<string, string> = {
-  source_unavailable:
-    "Source unavailable — results from the remaining sources are incomplete.",
-  paused_local_required:
-    "Retrieval paused — this task requires local knowledge that is currently unavailable.",
+const FAILURE_STATUS_KEYS: Record<
+  string,
+  "sourceUnavailable" | "pausedLocalRequired"
+> = {
+  source_unavailable: "sourceUnavailable",
+  paused_local_required: "pausedLocalRequired",
 };
 
-function engineLabel(engine?: string): string | null {
-  if (engine === "local_device") return "device retrieval";
-  if (engine === "server_provider") return "server retrieval";
+function engineLabel(
+  engine: string | undefined,
+  copy: RetrievalReceiptCopy,
+): string | null {
+  if (engine === "local_device") return copy.engineLocalDevice;
+  if (engine === "server_provider") return copy.engineServerProvider;
   return null;
 }
 
@@ -68,15 +80,15 @@ export function RetrievalReceiptCard({
   loading?: boolean;
   error?: string | null;
 }) {
+  const { t } = useI18n();
+  const copy = t.workflows.retrievalReceipt;
   if (loading) {
     return (
       <section
         className="rounded-lg border p-4"
         data-testid="retrieval-receipts-loading"
       >
-        <p className="type-body text-muted-foreground">
-          Loading retrieval evidence…
-        </p>
+        <p className="type-body text-muted-foreground">{copy.loading}</p>
       </section>
     );
   }
@@ -95,11 +107,12 @@ export function RetrievalReceiptCard({
 
   return (
     <section className="rounded-lg border p-4" data-testid="retrieval-receipts">
-      <h2 className="type-section-title font-medium">Retrieval evidence</h2>
+      <h2 className="type-section-title font-medium">{copy.title}</h2>
       <div className="mt-3 space-y-4">
         {receipts.map((receipt) => {
-          const failure = FAILURE_STATUSES[receipt.result_status ?? ""];
-          const engine = engineLabel(receipt.engine);
+          const failureKey = FAILURE_STATUS_KEYS[receipt.result_status ?? ""];
+          const failure = failureKey ? copy[failureKey] : undefined;
+          const engine = engineLabel(receipt.engine, copy);
           return (
             <article
               key={
@@ -115,7 +128,7 @@ export function RetrievalReceiptCard({
                 {receipt.configuration_source
                   ? ` · ${receipt.configuration_source}`
                   : ""}
-                {receipt.truncated ? " · results truncated" : ""}
+                {receipt.truncated ? ` · ${copy.truncated}` : ""}
               </p>
               {failure ? (
                 <p
@@ -126,33 +139,36 @@ export function RetrievalReceiptCard({
                 </p>
               ) : receipt.items?.length ? (
                 <ul className="mt-2 space-y-2">
-                  {receipt.items.map((item, index) => (
-                    <li
-                      key={`${receipt.receipt_id ?? "receipt"}-${index}`}
-                      className="rounded border p-2"
-                    >
-                      <p className="type-body font-medium">
-                        {item.display_name ?? "Unnamed document"}
-                        {location(item) ? ` · ${location(item)}` : ""}
-                        {typeof item.score === "number"
-                          ? ` · retrieval score ${item.score}`
-                          : ""}
-                      </p>
-                      {item.content ? (
-                        <p className="type-body text-muted-foreground mt-1 break-words whitespace-pre-wrap">
-                          {item.content}
+                  {receipt.items.map((item, index) => {
+                    const itemLocation = location(item, copy);
+                    return (
+                      <li
+                        key={`${receipt.receipt_id ?? "receipt"}-${index}`}
+                        className="rounded border p-2"
+                      >
+                        <p className="type-body font-medium">
+                          {item.display_name ?? copy.unnamedDocument}
+                          {itemLocation ? ` · ${itemLocation}` : ""}
+                          {typeof item.score === "number"
+                            ? ` · ${copy.score} ${item.score}`
+                            : ""}
                         </p>
-                      ) : (
-                        <p className="type-body text-muted-foreground mt-1">
-                          Snippet unavailable
-                        </p>
-                      )}
-                    </li>
-                  ))}
+                        {item.content ? (
+                          <p className="type-body text-muted-foreground mt-1 break-words whitespace-pre-wrap">
+                            {item.content}
+                          </p>
+                        ) : (
+                          <p className="type-body text-muted-foreground mt-1">
+                            {copy.snippetUnavailable}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="type-body text-muted-foreground mt-2">
-                  No matching content.
+                  {copy.noMatchingContent}
                 </p>
               )}
             </article>

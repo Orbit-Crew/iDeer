@@ -48,12 +48,11 @@ export function KnowledgeSnapshotCard({
   const missing =
     knowledgeScopeMissing ?? inferKnowledgeScopeMissing(snapshot) ?? false;
   if (!missing && knowledgeBaseIds.length === 0) return null;
+  const { title, entry } = t.workflows.knowledgeSnapshot;
 
   return (
     <div className="rounded-lg border p-4" data-testid="knowledge-snapshot">
-      <h2 className="type-section-title font-medium">
-        Knowledge used by this run
-      </h2>
+      <h2 className="type-section-title font-medium">{title}</h2>
       {missing && (
         <p
           className="type-body mt-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
@@ -72,9 +71,11 @@ export function KnowledgeSnapshotCard({
                 key={knowledgeBaseId}
                 className="text-muted-foreground type-body"
               >
-                KB {knowledgeBaseId.slice(0, 8)} · v
-                {revision.revision_no ?? "?"} · manifest{" "}
-                {(revision.manifest_hash ?? "").slice(0, 12)}
+                {entry(
+                  knowledgeBaseId.slice(0, 8),
+                  revision.revision_no ?? "?",
+                  (revision.manifest_hash ?? "").slice(0, 12),
+                )}
               </li>
             );
           })}

@@ -244,7 +244,7 @@ export default function WorkflowRunDetailPage() {
             variant="outline"
             size="sm"
             onClick={() => void downloadRecord("md")}
-            title="运行记录 (Markdown)"
+            title={t.workflows.downloadRecordMarkdown}
           >
             <DownloadIcon className="h-4 w-4" />
             MD
@@ -253,7 +253,7 @@ export default function WorkflowRunDetailPage() {
             variant="outline"
             size="sm"
             onClick={() => void downloadRecord("jsonl")}
-            title="事件日志 (JSONL)"
+            title={t.workflows.downloadRecordJsonl}
           >
             <DownloadIcon className="h-4 w-4" />
             JSONL

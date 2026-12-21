@@ -5,6 +5,9 @@ import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 const mockLocaleState = vi.hoisted(() => ({
   locale: "zh-CN" as "zh-CN" | "en-US",
   skills: [] as Array<Record<string, unknown>>,
+  t: undefined as
+    | { scenarios?: { chips?: Record<string, string> } }
+    | undefined,
 }));
 
 const defaultSkills = [
@@ -36,7 +39,10 @@ const defaultSkills = [
 ];
 
 vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ t: {}, locale: mockLocaleState.locale }),
+  useI18n: () => ({
+    t: mockLocaleState.t ?? {},
+    locale: mockLocaleState.locale,
+  }),
 }));
 
 vi.mock("@/core/skills/hooks", () => ({
@@ -70,6 +76,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   mockLocaleState.locale = "zh-CN";
+  mockLocaleState.t = undefined;
   mockLocaleState.skills = defaultSkills.map((skill) => ({ ...skill }));
 });
 
@@ -458,5 +465,76 @@ describe("TaskChipBar descriptions", () => {
     );
 
     expect(contents()).toEqual(["Disabled raw description"]);
+  });
+});
+
+describe("TaskChipBar dictionary labels", () => {
+  it("prefers the taskId-keyed entry so shared-skill chips stay distinct", () => {
+    mockLocaleState.t = {
+      scenarios: {
+        chips: {
+          summarize: "Shared skill name",
+          "meeting-minutes": "Dedicated minutes",
+        },
+      },
+    };
+    render(
+      <TaskChipBar
+        chips={[
+          {
+            taskId: "document-summary",
+            label: "Configured one",
+            skillName: "summarize",
+            promptTemplate: "doc template",
+          },
+          {
+            taskId: "meeting-minutes",
+            label: "Configured two",
+            skillName: "summarize",
+            promptTemplate: "meeting template",
+          },
+        ]}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    // The shared skill resolves to its skillName entry; the chip with a
+    // taskId entry keeps its own label instead of the shared one.
+    expect(
+      screen.getByRole("tab", { name: "Shared skill name" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Dedicated minutes" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Configured one" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Configured two" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("falls back to the skillName-keyed entry when no taskId entry exists", () => {
+    mockLocaleState.t = {
+      scenarios: { chips: { "skill-2": "Skill Two localized" } },
+    };
+    render(
+      <TaskChipBar chips={chips} selectedTaskId={null} onSelect={vi.fn()} />,
+    );
+
+    expect(
+      screen.getByRole("tab", { name: "Skill Two localized" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Chip One" })).toBeInTheDocument();
+  });
+
+  it("falls back to configured labels when the dictionary is absent", () => {
+    render(
+      <TaskChipBar chips={chips} selectedTaskId={null} onSelect={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Chip One" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Chip Two" })).toBeInTheDocument();
   });
 });

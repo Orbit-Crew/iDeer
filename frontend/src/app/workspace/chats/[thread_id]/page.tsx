@@ -50,7 +50,8 @@ import {
   buildScenarioSubmissionBinding,
   useScenarioBinding,
 } from "@/core/scenarios/binding";
-import { getChipsByPill } from "@/core/scenarios/config";
+import { getChipsByPill, getPillsByScenario } from "@/core/scenarios/config";
+import { resolveChipLabel, resolvePillLabel } from "@/core/scenarios/labels";
 import type { ScenarioId } from "@/core/scenarios/types";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { resolveThreadContext } from "@/core/settings/store";
@@ -228,13 +229,31 @@ export default function ChatPage() {
     [selectScenario],
   );
 
-  const selectedTags: SelectedTag[] = activeBinding.tags.map((tag) => ({
-    id: tag.id,
-    label:
-      tag.kind === "task"
-        ? (selectedSkill?.name ?? selectedTask?.label ?? tag.text)
-        : tag.text,
-  }));
+  // Echo the scenario selection as composer tags. The task tag intentionally
+  // shows the resolved Skill name (what the run will invoke); its localized
+  // chip label is the fallback. The agent tag resolves through the scenarios
+  // dictionary so the welcome surface never leaks hardcoded copy.
+  const selectedTags: SelectedTag[] = activeBinding.tags.map((tag) => {
+    if (tag.kind === "task") {
+      return {
+        id: tag.id,
+        label:
+          selectedSkill?.name ??
+          (selectedTask
+            ? resolveChipLabel(t.scenarios, selectedTask)
+            : tag.text),
+      };
+    }
+    const pill = selectedPill
+      ? getPillsByScenario(selectedPill.scenarioId).find(
+          (candidate) => candidate.agentSlug === selectedPill.agentSlug,
+        )
+      : undefined;
+    return {
+      id: tag.id,
+      label: pill ? resolvePillLabel(t.scenarios, pill) : tag.text,
+    };
+  });
 
   useEffect(() => {
     setPendingTemplate(activeBinding?.promptTemplate ?? null);

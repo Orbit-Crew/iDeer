@@ -1771,11 +1771,11 @@ export const enUS = {
     creative: "Creative Design",
     professional: "Professional Tasks",
     pills: {
-      "office-docs": "Document Processing",
+      "office-docs": "Office Documents",
       "data-analysis": "Data Analysis",
       gongwen: "Official Writing",
-      translation: "Translation & Proofread",
-      "ppt-web": "Web PPT",
+      translation: "Translation & Polish",
+      "ppt-web": "PPT Creation",
       "slide-deck": "Slide Deck",
       "visual-doc": "Visual Document",
       "creative-play": "Creative Play",
@@ -1791,6 +1791,13 @@ export const enUS = {
       "abaqus-verification": "Simulation Verification",
       "abaqus-delivery": "Simulation Delivery",
       "abaqus-project": "Simulation Project",
+      // Configured pills added for scenario-label i18n (item 38); kept after
+      // the legacy keys so the shared block is only appended to.
+      "document-writing": "Document Processing",
+      summarize: "Smart Summary",
+      "mattpocock-skills": "Code Development",
+      "code-audit": "Code Audit",
+      abaqus: "Simulation Analysis",
     },
     chips: {
       "anthropic-docx": "Word Create & Edit",
@@ -1840,6 +1847,29 @@ export const enUS = {
       "abaqus-tunnel-local-mesh-rebuilder": "Tunnel Mesh Rebuild",
       "abaqus-parametric-project-starter": "Project Init",
       "abaqus-shared-naming-manifest-builder": "Naming Contract",
+      // TaskId-keyed chips for Skills shared by multiple chips and for
+      // configured chips the skillName keys above cannot distinguish
+      // (item 38); appended so the shared block is only added to.
+      "document-summary": "Document Summary",
+      "meeting-minutes": "Meeting Minutes",
+      "key-points": "Key Points",
+      "presentation-edit": "PPT Edit",
+      "visual-report": "Visual Report",
+      "pdf-layout": "PDF Layout",
+      "code-audit-changes": "Change Defect Audit",
+      "code-audit-full": "Legacy Code Checkup",
+      "excel-data-analysis": "Excel Data Analysis",
+      "page-generation": "Page Generation",
+      "srs-writing": "SRS Draft",
+      "fault-zeroing": "Fault Zeroing",
+      // skillName-keyed chips for configured chips missing a dictionary entry
+      // (item 38).
+      "data-report": "Data Analysis Report",
+      "grill-with-docs": "Plan Challenge",
+      "to-spec": "Requirements Specification",
+      "to-tickets": "Dev Ticket Split",
+      implement: "Implement by Spec",
+      "open-code-review-delegate": "Delegated Audit",
     },
   },
   auth: {
@@ -1881,6 +1911,24 @@ export const enUS = {
       scopeMissing:
         "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
     },
+    // Retrieval receipt hints rendered next to the knowledge snapshot
+    // (item 38: adjacent snapshot copy goes through i18n).
+    retrievalReceipt: {
+      title: "Retrieval evidence",
+      loading: "Loading retrieval evidence…",
+      engineLocalDevice: "device retrieval",
+      engineServerProvider: "server retrieval",
+      sourceUnavailable:
+        "Source unavailable — results from the remaining sources are incomplete.",
+      pausedLocalRequired:
+        "Retrieval paused — this task requires local knowledge that is currently unavailable.",
+      unnamedDocument: "Unnamed document",
+      noMatchingContent: "No matching content.",
+      snippetUnavailable: "Snippet unavailable",
+      truncated: "results truncated",
+      score: "retrieval score",
+      page: (page: string | number) => `Page ${page}`,
+    },
     title: "Workflows",
     description: "Automate repeatable, step-by-step tasks with iDeer.",
     newWorkflow: "New Workflow",
@@ -1915,6 +1963,8 @@ export const enUS = {
     resume: "Resume execution",
     cancelRun: "Cancel run",
     commandSubmitted: "Command submitted",
+    downloadRecordMarkdown: "Run record (Markdown)",
+    downloadRecordJsonl: "Event log (JSONL)",
     streamFallback: "Live updates unavailable; refreshing status.",
     eventTimeline: "Event timeline",
     selectNodeHint: "Select a node in the graph to inspect its run details",
