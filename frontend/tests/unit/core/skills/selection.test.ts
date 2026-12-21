@@ -53,6 +53,19 @@ describe("offerableSkills", () => {
     ).toEqual(["research", "restricted", "officecli"]);
   });
 
+  it("normalizes whitespace and case in the allowlist and catalog fields", () => {
+    const skills = [
+      makeSkill("restricted", { slug: " Private-Research " }),
+      makeSkill("research"),
+    ];
+
+    expect(
+      offerableSkills(skills, ["  PRIVATE-RESEARCH  "]).map(
+        (skill) => skill.name,
+      ),
+    ).toEqual(["restricted"]);
+  });
+
   it("keeps disabled skills in the offerable set (matching gates enabled separately)", () => {
     const skills = [makeSkill("research", { enabled: false })];
 
@@ -299,7 +312,7 @@ describe("presentation-aware matching and selection", () => {
     category: "custom",
   });
 
-  it("describes matches with presented copy while keeping the raw name identity", () => {
+  it("describes matches with presented copy and uses the invocation name identity", () => {
     const results = matchSkills(
       { skills: [deepResearch], locale: "zh-CN" },
       "证据链",
@@ -307,14 +320,14 @@ describe("presentation-aware matching and selection", () => {
 
     expect(results).toEqual([
       {
-        name: "深度研究",
+        name: "deep-research",
         description: "围绕一个问题开展多角度联网研究，整理高可信来源和证据链。",
         kind: "skill",
       },
     ]);
-    expect(results[0]?.name).toBe(deepResearch.name);
+    expect(results[0]?.name).toBe("deep-research");
     expect(submitTextFor("summarize this", results[0]?.name ?? null)).toBe(
-      "/深度研究 summarize this",
+      "/deep-research summarize this",
     );
   });
 
@@ -322,10 +335,10 @@ describe("presentation-aware matching and selection", () => {
     const scope = { skills: [deepResearch], locale: "zh-CN" as const };
 
     expect(matchSkills(scope, "深度研究").map((s) => s.name)).toEqual([
-      "深度研究",
+      "deep-research",
     ]);
     expect(matchSkills(scope, "deep-research").map((s) => s.name)).toEqual([
-      "深度研究",
+      "deep-research",
     ]);
     expect(matchSkills(scope, "Raw trigger")).toEqual([]);
     expect(matchSkills(scope, "原始中文简介")).toEqual([]);
@@ -343,7 +356,7 @@ describe("presentation-aware matching and selection", () => {
       "审阅",
     );
     expect(results.map((suggestion) => suggestion.name)).toEqual([
-      "学术论文评审",
+      "academic-paper-review",
     ]);
     expect(results[0]?.description).toBe(
       "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。",
@@ -357,7 +370,7 @@ describe("presentation-aware matching and selection", () => {
     const scope = { skills: [deepResearch], locale: "en-US" as const };
 
     expect(matchSkills(scope, "Raw trigger").map((s) => s.name)).toEqual([
-      "深度研究",
+      "deep-research",
     ]);
     expect(matchSkills(scope, "证据链")).toEqual([]);
     expect(
@@ -372,7 +385,7 @@ describe("presentation-aware matching and selection", () => {
       matchSkills({ skills: [customSkill], locale: "zh-CN" }, "Custom"),
     ).toEqual([
       {
-        name: "我的深度技能",
+        name: "deep-research",
         description: "Custom trigger text",
         kind: "skill",
       },
@@ -393,7 +406,62 @@ describe("presentation-aware matching and selection", () => {
     ).toEqual(["research", "my-research"]);
   });
 
-  it("restores a draft chip with the presented description and raw name", () => {
+  it("ranks prefix matches on either the raw name or the invocation slug", () => {
+    const other = makeSkill("其他技能", {
+      slug: "other-deep",
+      description: "深度 research",
+    });
+
+    expect(
+      matchSkills(
+        { skills: [other, deepResearch], locale: "zh-CN" },
+        "deep",
+      ).map((s) => s.name),
+    ).toEqual(["deep-research", "other-deep"]);
+    expect(
+      matchSkills(
+        { skills: [other, deepResearch], locale: "zh-CN" },
+        "深度",
+      ).map((s) => s.name),
+    ).toEqual(["deep-research", "other-deep"]);
+  });
+
+  it("applies reserved-name rules to the invocation name, not the raw name", () => {
+    const hiddenBySlug = makeSkill("goal-helper", {
+      slug: "goal",
+      description: "goal helper",
+    });
+    const offeredBySlug = makeSkill("goal", {
+      slug: "goal-helper",
+      description: "goal helper",
+    });
+
+    expect(
+      matchSkills(
+        { skills: [hiddenBySlug, offeredBySlug], locale: "en-US" },
+        "goal",
+      ).map((s) => s.name),
+    ).toEqual(["goal-helper"]);
+
+    const hiddenByExtra = makeSkill("compact-helper", {
+      slug: "compact",
+      description: "compact helper",
+    });
+    const offeredByExtra = makeSkill("compact", {
+      slug: "compact-helper",
+      description: "compact helper",
+    });
+
+    expect(
+      matchSkills(
+        { skills: [hiddenByExtra, offeredByExtra], locale: "en-US" },
+        "compact",
+        ["compact"],
+      ).map((s) => s.name),
+    ).toEqual(["compact-helper"]);
+  });
+
+  it("restores a draft chip with the presented description and invocation name", () => {
     const skills = [
       makeSkill("学术论文评审", {
         slug: "academic-paper-review",
@@ -407,7 +475,7 @@ describe("presentation-aware matching and selection", () => {
     ).toEqual({
       text: "review",
       selected: {
-        name: "学术论文评审",
+        name: "academic-paper-review",
         description:
           "评审上传的论文 PDF，检查方法、贡献、文献定位并生成结构化审稿意见。",
       },
@@ -427,7 +495,53 @@ describe("presentation-aware matching and selection", () => {
       fromDraft("学术论文评审", { text: "review", skills, locale: "en-US" }),
     ).toEqual({
       text: "review",
-      selected: { name: "学术论文评审", description: "Raw description" },
+      selected: {
+        name: "academic-paper-review",
+        description: "Raw description",
+      },
+    });
+  });
+
+  it("restores legacy display-name, slug, and UUID drafts under the invocation name", () => {
+    const resourceId = "11111111-1111-5111-8111-111111111111";
+    const skills = [
+      makeSkill("深度研究", {
+        resource_id: resourceId,
+        slug: "deep-research",
+        description: "Raw description",
+        category: "public",
+      }),
+    ];
+
+    for (const saved of [
+      "深度研究",
+      "deep-research",
+      resourceId,
+      "  DEEP-RESEARCH  ",
+    ]) {
+      expect(
+        fromDraft(saved, { text: "topic", skills, locale: "en-US" }),
+      ).toEqual({
+        text: "topic",
+        selected: { name: "deep-research", description: "Raw description" },
+      });
+    }
+  });
+
+  it("degrades a disabled saved draft using the saved reference", () => {
+    const skills = [
+      makeSkill("深度研究", {
+        slug: "deep-research",
+        description: "Raw description",
+        enabled: false,
+      }),
+    ];
+
+    expect(
+      fromDraft("深度研究", { text: "topic", skills, locale: "zh-CN" }),
+    ).toEqual({
+      text: "/深度研究 topic",
+      selected: null,
     });
   });
 });

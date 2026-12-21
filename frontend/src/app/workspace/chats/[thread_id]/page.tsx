@@ -55,6 +55,7 @@ import type { ScenarioId } from "@/core/scenarios/types";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { resolveThreadContext } from "@/core/settings/store";
 import { useSkills } from "@/core/skills/hooks";
+import { resolveSkill } from "@/core/skills/identity";
 import { createThread } from "@/core/threads/api";
 import {
   INFINITE_THREADS_QUERY_KEY_PREFIX,
@@ -192,9 +193,7 @@ export default function ChatPage() {
       )
     : undefined;
   const selectedSkill = selectedChip
-    ? skills.find(
-        (skill) => (skill.slug ?? skill.name) === selectedTask?.skillName,
-      )
+    ? (resolveSkill(skills, selectedTask?.skillName) ?? undefined)
     : undefined;
   const { agent: selectedAgentDetails } = useAgent(selectedAgent?.resource_id);
   const [pendingTemplate, setPendingTemplate] = useState<string | null>(null);
