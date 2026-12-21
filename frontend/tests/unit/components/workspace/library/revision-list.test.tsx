@@ -89,9 +89,11 @@ vi.mock("@/core/i18n/hooks", () => ({
             readyToComplete:
               "All content uploaded and verified; publication completion is pending.",
             publishing: "Publishing the server copy...",
-            failed: (code: string) => `Publication failed (${code}). You can retry from the Desktop; the failed attempt stays visible.`,
+            failed: (code: string) =>
+              `Publication failed (${code}). You can retry from the Desktop; the failed attempt stays visible.`,
             published: (name: string) => `Published as server copy "${name}".`,
-            copyVisibility: (visibility: string) => `copy visibility: ${visibility}`,
+            copyVisibility: (visibility: string) =>
+              `copy visibility: ${visibility}`,
             governanceNote:
               "Team access was granted through the platform visibility application flow; the source device knowledge base stays private.",
           },

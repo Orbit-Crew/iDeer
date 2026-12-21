@@ -82,7 +82,11 @@ describe("KnowledgeScopeSelector", () => {
 
   test("lists device and server sources with kind, revision, and online state", () => {
     render(
-      <KnowledgeScopeSelector scope={scope} selected={["kb-device", "kb-server", "kb-away"]} onChange={() => {}} />,
+      <KnowledgeScopeSelector
+        scope={scope}
+        selected={["kb-device", "kb-server", "kb-away"]}
+        onChange={() => {}}
+      />,
     );
     expect(screen.getByText("Device docs")).toBeInTheDocument();
     expect(screen.getByText("This device")).toBeInTheDocument();
@@ -99,9 +103,15 @@ describe("KnowledgeScopeSelector", () => {
   test("toggling a source reports the narrowed selection", async () => {
     const onChange = vi.fn();
     render(
-      <KnowledgeScopeSelector scope={scope} selected={["kb-device", "kb-server", "kb-away"]} onChange={onChange} />,
+      <KnowledgeScopeSelector
+        scope={scope}
+        selected={["kb-device", "kb-server", "kb-away"]}
+        onChange={onChange}
+      />,
     );
-    await userEvent.click(screen.getByRole("checkbox", { name: "Search Server docs in this chat" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Search Server docs in this chat" }),
+    );
     expect(onChange).toHaveBeenCalledWith(["kb-device", "kb-away"]);
   });
 
@@ -110,15 +120,32 @@ describe("KnowledgeScopeSelector", () => {
     // KB ids, and unknown ids are ignored on toggle.
     const onChange = vi.fn();
     render(
-      <KnowledgeScopeSelector scope={scope} selected={["kb-server"]} onChange={onChange} />,
+      <KnowledgeScopeSelector
+        scope={scope}
+        selected={["kb-server"]}
+        onChange={onChange}
+      />,
     );
-    await userEvent.click(screen.getByRole("checkbox", { name: "Search Device docs in this chat" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Search Device docs in this chat" }),
+    );
     expect(onChange).toHaveBeenCalledWith(["kb-server", "kb-device"]);
-    expect(screen.queryByText("Search Forbidden KB in this chat")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Search Forbidden KB in this chat"),
+    ).not.toBeInTheDocument();
   });
 
   test("shows the load error state without pretending the scope is empty", () => {
-    render(<KnowledgeScopeSelector scope={undefined} loadError selected={[]} onChange={() => {}} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Unable to load the knowledge scope.");
+    render(
+      <KnowledgeScopeSelector
+        scope={undefined}
+        loadError
+        selected={[]}
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Unable to load the knowledge scope.",
+    );
   });
 });

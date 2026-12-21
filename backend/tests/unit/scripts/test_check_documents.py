@@ -432,6 +432,7 @@ def test_protected_fingerprint_mismatch_is_reported(tmp_path: Path, capsys) -> N
     assert len(hits) == 1
     assert hits[0]["file"] == "vendor/README.md"
     assert "fingerprint mismatch" in hits[0]["reason"]
+    assert "docs/governance/document-governance.md" in hits[0]["reason"]
 
 
 def test_protected_file_missing_from_candidate_is_reported(tmp_path: Path, capsys) -> None:
@@ -911,3 +912,47 @@ def test_duplicate_task_domain_declarations_fail_cli(tmp_path: Path, capsys) -> 
     code, payload, _ = _invoke_json(capsys, tmp_path)
     assert code == 1
     assert _findings_by_rule(payload, "route-incomplete")
+
+
+# --- Document policy current-candidate checks ---
+
+
+def test_baseline_delta_head_mismatch_is_reported(tmp_path: Path, capsys) -> None:
+    files = _base_files()
+    policy = _base_policy(files)
+    row = next(entry for entry in policy["inventory"]["files"] if entry["path"] == "docs/clean.md")
+    policy["baseline"]["baseline_delta"] = [
+        {
+            "path": "docs/clean.md",
+            "baseline_sha256": row["sha256"],
+            "baseline_lines": row["lines"],
+            "head_sha256": "0" * 64,
+            "head_lines": row["lines"] + 1,
+            "reason": "fixture drift",
+        }
+    ]
+    _materialize(tmp_path, files, policy)
+    code, payload, _ = _invoke_json(capsys, tmp_path)
+    assert code == 1
+    hits = _findings_by_rule(payload, "baseline-delta-mismatch")
+    assert len(hits) == 1
+    assert hits[0]["file"] == "docs/clean.md"
+    assert "head_sha256" in hits[0]["reason"]
+    assert "head_lines" in hits[0]["reason"]
+
+
+def test_guidance_bytes_mismatch_is_reported(tmp_path: Path, capsys) -> None:
+    files = _base_files()
+    policy = _base_policy(files)
+    policy["guidance"] = {
+        "pair_count": 1,
+        "definition": "AGENTS.md and its CLAUDE.md mirror",
+        "bytes": [{"path": "AGENTS.md", "bytes": len(files["AGENTS.md"]) + 3}],
+    }
+    _materialize(tmp_path, files, policy)
+    code, payload, _ = _invoke_json(capsys, tmp_path)
+    assert code == 1
+    hits = _findings_by_rule(payload, "guidance-bytes-mismatch")
+    assert len(hits) == 1
+    assert hits[0]["file"] == "AGENTS.md"
+    assert str(len(files["AGENTS.md"])) in hits[0]["reason"]

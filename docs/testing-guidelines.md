@@ -4,39 +4,42 @@ kind: reference
 status: current
 owner: repository maintainers
 scope: test-writing conventions: mock principles, fixture usage, helpers, async rules, naming, isolation, and run commands
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ bfb00cc49
+last-verified: 2026-12-18
+verified-against: worktree docs/testing-guidelines remediation @ 22bf1fc76
 ---
 # 测试规范指南
 
 > audience: testers, developers<br>
 > status: current<br>
 > owner: test maintainers<br>
-> last-verified: 2026-07-15<br>
+> last-verified: 2026-12-18<br>
 > canonical-path: `docs/testing-guidelines.md`
 
 > 本文档定义了项目的测试编写规范，确保测试质量一致、可维护。
+> 适用于后端与前端测试；Python 示例表达原则。新增或修改的测试遵循本规范，历史存量测试仅在相关改动时同步，不做无关批量回改。
 
 ## 一、Mock 原则
 
 ### 1. Mock 边界，不 Mock 内部
-- **正确做法**：mock 外部依赖（HTTP 客户端、数据库、第三方 SDK）
-- **错误做法**：mock 被测模块内部的函数调用
+- **正确做法**：mock 外部依赖（HTTP 客户端、数据库、第三方 SDK）或模块边界（前端如 `@/core/api/fetcher`、`@/core/i18n/hooks`）
+- **错误做法**：mock 被测模块内部的函数调用或被测组件正在验证的逻辑
 
 ```python
-# ✓ 正确：mock 外部 HTTP 调用
-@patch("httpx.AsyncClient.get")
-def test_fetch_user(mock_get):
-    mock_get.return_value = MagicMock(status_code=200, json=lambda: {"id": 1})
+# ✓ 正确：替换外部 HTTP 边界
+def test_fetch_user(monkeypatch):
+    def fake_get(url):
+        return FakeResponse(status_code=200, payload={"id": 1})
+    monkeypatch.setattr(http_client, "get", fake_get)
     result = fetch_user(1)
     assert result["id"] == 1
 
-# ✗ 错误：mock 被测模块内部函数
-@patch("my_module.validate_input")
-def test_process(mock_validate):
-    mock_validate.return_value = True
+# ✗ 错误：替换被测模块内部函数
+def test_process(monkeypatch):
+    monkeypatch.setattr(my_module, "validate_input", lambda value: True)
     # 这样测试没有真正验证 validate_input 的行为
 ```
+
+前端 i18n mock 使用 `frontend/tests/unit/helpers/i18n.ts` 的 `createI18nMock()` 返回完整 `Translations`，避免手写局部 `t` 对象漏掉新增文案 key。
 
 ### 2. Mock 最小化
 - 只 mock 测试所需的最小依赖集
@@ -132,6 +135,19 @@ def _make_user(role="user", department_id=None):
 
 认证与 RBAC 行为测试参考 `backend/tests/unit/gateway/test_authz.py` 与 `backend/tests/contracts/` 下的契约测试。
 
+### 前端 i18n mock
+
+优先使用共享 helper（路径相对测试文件调整）：
+
+```ts
+vi.mock("@/core/i18n/hooks", async () => {
+  const { createI18nMock } = await import("../../../helpers/i18n");
+  return createI18nMock();
+});
+```
+
+`createI18nMock(locale?)` 基于真实 locale 对象返回 `{ locale, setLocale, t }`，新增 locale key 不需要逐个更新测试 mock。
+
 ## 四、异步测试规范
 
 ```python
@@ -215,7 +231,7 @@ assert mock.called  # 应该断言具体调用
 - 每个测试应独立运行
 - 不依赖测试执行顺序
 - 使用 fixture 清理状态
-- 使用 `monkeypatch` 而非 `@patch` 装饰器（更好的清理保证）
+- 使用 `monkeypatch` 而非 `@patch` 装饰器（更好的清理保证；新增或修改的测试遵循）
 
 ## 九、依赖注入覆盖
 

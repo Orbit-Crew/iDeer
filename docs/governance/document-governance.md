@@ -18,7 +18,7 @@ scope: engineering document checks and reading evaluation
 | `inventory` | 360 个跟踪 Markdown 路径，每条含 `path`、`classification`、`protected`、`sha256`、`lines`，按路径字节序排序。分类合计必须等于 360：246 `engineering-body-review` + 56 `agent-guidance` + 37 `fixture-or-manual-inventory-only` + 21 `protected-baseline` |
 | `exclusions` | 基线捕获时按路径或目录前缀排除的文档。候选新增文档通过 supplements 登记；实际覆盖以检查器为准，不从旧计数推断 |
 | `protected_files` | 67 条保护指纹，来自基线捕获的 governance-baseline。其中 61 条在清单内（40 个上游轨规则文件 + 21 个 protected-baseline 文档），6 条在清单外（`backend/packages/harness/**` 的 README）。保护文件正文不改，适用性只在这里描述 |
-| `guidance` | 28 个 AGENTS.md 规则文件的字节数；每个都有同步生成的 CLAUDE.md 镜像（对应清单中 56 个 agent-guidance 行）。同步命令：`python3 scripts/sync_agent_guidance.py --write` 后跑 `--check` |
+| `guidance` | 28 个 AGENTS.md 规则文件的字节数；每个都有同步生成的 CLAUDE.md 镜像（对应清单中 56 个 agent-guidance 行）。`check_documents.py` 校验字节数一致；同步命令：`python3 scripts/sync_agent_guidance.py --write` 后跑 `--check` |
 | `import_baseline` | 导入基线工作树时保持不变的 10 个文件的哈希 |
 | `authority_topics` | 按主题登记的权威来源，只收录当前已声明的权威（`docs/README.md` 的 current-source 表及 AGENTS.md 任务文档图）。产品治理与上游实现按 `scope` 区分，允许同主题不同范围各有一个权威。未定主题不登记 |
 | `supplements` | 基线外登记文档，按 classification 参与正文检查；sha256/lines 是登记时快照，只有 protected_files 中的指纹用于不变性检查。当前数量从 policy 读取，避免另存易过期的计数 |
@@ -43,10 +43,10 @@ GitNexus 重索引会重新生成整个管理块，可能无声吞掉这条手�
 对一个候选修订（工作树或 `--revision` 指定的检出）：
 
 1. 路径集合：`git -c core.quotepath=off ls-files '*.md'`。用 policy 的 inventory、exclusions 与 supplements 核对覆盖；所有登记文档必须存在。基线 inventory 保持冻结，新文档登记在 supplements；两组正文执行相同分类规则，包含元数据、链接、唯一 ID、证据及 supersession 检查。
-2. 哈希与行数：对 `inventory.files` 逐条重算 sha256 与行数并比对。`baseline_delta` 里登记的差异是唯一预期偏差。
+2. 清单哈希与行数：`inventory.files` 行是基线时点的冻结快照，不随工作树后续漂移重写；`baseline_delta` 中登记的每条差异，其 `head_sha256` 与 `head_lines` 必须与候选一致（`baseline-delta-mismatch` 规则）。修改被 inventory 收录的文档时，将候选头哈希/行数记入 `baseline_delta`。
 3. 分类合计：246 + 56 + 37 + 21 必须等于 360。
 4. 保护指纹：对 `protected_files.fingerprints` 的 67 个路径重算 sha256，全部一致才算干净；指纹失配说明保护文件被改动，按补丁台账流程处理。受保护文档确需修改时（如引用路径重指、上游补丁落地），必须在**同一变更内**重算并刷新 policy 中对应指纹，否则所有 PR 的 `test-contracts` 会持续报 `protected-fingerprint-mismatch`（2026-10 的 #85 参考重指漏刷 29 条指纹，集成线 CI 因此对任何 PR 必红，见 #91）；指纹只允许跟随已确认的内容变更刷新，不允许为消除失败而未经确认改写登记值。
-5. 规则镜像：`python3 scripts/sync_agent_guidance.py --check` 应通过，且 `guidance.bytes` 与实际字节数一致。
+5. 规则镜像：`python3 scripts/sync_agent_guidance.py --check` 应通过；`guidance.bytes` 与实际字节数一致（`guidance-bytes-mismatch` 规则），修改 AGENTS.md 后同步刷新 policy 中对应字节数。
 
 有 `--revision` 时，第 2、4 步用 `git show <rev>:<path>` 或 `git archive <rev>` 读内容，不读本地未提交修改，避免未提交内容掩盖候选问题。
 

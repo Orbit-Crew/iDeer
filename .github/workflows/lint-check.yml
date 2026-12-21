@@ -116,6 +116,11 @@ jobs:
           cd frontend
           pnpm typecheck
 
+      - name: Check formatting
+        run: |
+          cd frontend
+          pnpm format
+
       - name: Architecture boundary check
         run: |
           cd frontend
