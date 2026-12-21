@@ -18,10 +18,12 @@ vi.mock("@/core/i18n/hooks", async () => {
 let mockUser: {
   id: string;
   system_role: string;
+  department_id?: string | null;
   email: string;
 } | null = {
   id: "user-1",
   system_role: "super_admin",
+  department_id: null,
   email: "admin@test.com",
 };
 
@@ -255,10 +257,11 @@ describe("VisibilityApplicationsPage", () => {
     expect(allWithdrawButtons.length).toBe(2);
   });
 
-  test("hides withdraw for others' applications as department admin", async () => {
+  test("hides withdraw and public-target review for others' applications as department admin", async () => {
     mockUser = {
       id: "dept-admin-1",
       system_role: "department_admin",
+      department_id: "dept-1",
       email: "dept-admin@test.com",
     };
     render(<VisibilityApplicationsPage />);
@@ -266,7 +269,100 @@ describe("VisibilityApplicationsPage", () => {
       expect(screen.getByText("web-search")).toBeInTheDocument();
     });
     expect(screen.queryByText("撤回")).not.toBeInTheDocument();
-    expect(screen.getAllByText("审核").length).toBe(2);
+    // Both pending fixture rows target public visibility, which only a
+    // super_admin may review; the button must not be offered (API returns 403).
+    expect(screen.queryByText("审核")).not.toBeInTheDocument();
+  });
+
+  test("shows review for a same-department non-public application to department admin", async () => {
+    mockUser = {
+      id: "dept-admin-1",
+      system_role: "department_admin",
+      department_id: "dept-1",
+      email: "dept-admin@test.com",
+    };
+    mockFetchApplications.mockResolvedValue({
+      applications: [
+        {
+          ...mockApplications[0],
+          target_visibility: "department",
+          department_id: "dept-1",
+          applicant_id: "user-2",
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    });
+    render(<VisibilityApplicationsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("web-search")).toBeInTheDocument();
+    });
+    expect(screen.getByText("审核")).toBeInTheDocument();
+  });
+
+  test("hides review for own, cross-department, or department-less rows as department admin", async () => {
+    mockUser = {
+      id: "dept-admin-1",
+      system_role: "department_admin",
+      department_id: "dept-1",
+      email: "dept-admin@test.com",
+    };
+    mockFetchApplications.mockResolvedValue({
+      applications: [
+        {
+          ...mockApplications[0],
+          id: "own",
+          resource_id: "own-resource",
+          target_visibility: "department",
+          department_id: "dept-1",
+          applicant_id: "dept-admin-1",
+        },
+        {
+          ...mockApplications[0],
+          id: "other-dept",
+          resource_id: "other-dept-resource",
+          target_visibility: "department",
+          department_id: "dept-2",
+          applicant_id: "user-2",
+        },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+    });
+    render(<VisibilityApplicationsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("own-resource")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("审核")).not.toBeInTheDocument();
+  });
+
+  test("hides review for department admin without a department", async () => {
+    mockUser = {
+      id: "dept-admin-1",
+      system_role: "department_admin",
+      department_id: null,
+      email: "dept-admin@test.com",
+    };
+    mockFetchApplications.mockResolvedValue({
+      applications: [
+        {
+          ...mockApplications[0],
+          target_visibility: "department",
+          department_id: null,
+          applicant_id: "user-2",
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    });
+    render(<VisibilityApplicationsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("web-search")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("审核")).not.toBeInTheDocument();
   });
 
   test("marks legacy applications without canonical resource id", async () => {

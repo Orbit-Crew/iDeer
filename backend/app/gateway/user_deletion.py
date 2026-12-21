@@ -32,6 +32,7 @@ from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.resource_models import Resource, ResourceDraft, ResourceMetadata, ResourceVersion
 from app.agentplatform.resource_service import ResourceActor, ResourceService
 from app.agentplatform.resources.actors import role_permissions
+from app.agentplatform.visibility_audit import build_visibility_withdrawal_audit_row
 from app.agentplatform.visibility_models import VisibilityApplication
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.feedback.model import FeedbackRow
@@ -112,7 +113,7 @@ async def delete_user(
         strategy=resource_strategy,
         target_user_id=target_user_id,
     )
-    await _handle_visibility_applications(session=session, user_id=user_id)
+    await _handle_visibility_applications(session=session, user_id=user_id, actor_id=current_user_id)
     await _handle_historical_data(session=session, paths=paths, user_id=user_id)
     await _handle_audit_logs(session=session, user_id=user_id)
     await _record_user_deletion_audit(session=session, user_id=user_id, current_user_id=current_user_id, strategy=resource_strategy)
@@ -310,27 +311,45 @@ async def _bulk_hard_delete_resources(session: AsyncSession, user_id: str) -> No
 # ---------------------------------------------------------------------------
 
 
-async def _handle_visibility_applications(session: AsyncSession, user_id: str) -> None:
+async def _handle_visibility_applications(session: AsyncSession, user_id: str, *, actor_id: str) -> None:
     """Withdraw pending applications and clear reviewer references."""
-    await _bulk_withdraw_applications(session, user_id)
+    await _bulk_withdraw_applications(session, user_id, actor_id=actor_id)
     await _clear_reviewer_refs(session, user_id)
 
 
-async def _bulk_withdraw_applications(session: AsyncSession, user_id: str) -> None:
+async def _bulk_withdraw_applications(session: AsyncSession, user_id: str, *, actor_id: str) -> None:
     """Withdraw all pending applications where *user_id* is the applicant.
 
     The version bump keeps the optimistic-lock contract honest: any client
     still holding the pending version gets a conflict instead of silently
-    acting on a withdrawn row.
+    acting on a withdrawn row. Each withdrawn row gets the shared
+    ``visibility_application_withdrawn`` audit entry in the same transaction.
     """
-    await session.execute(
+    result = await session.execute(
         sql_update(VisibilityApplication)
         .where(
             VisibilityApplication.applicant_id == user_id,
             VisibilityApplication.status == "pending",
         )
         .values(status="withdrawn", version=VisibilityApplication.version + 1)
+        .returning(
+            VisibilityApplication.id,
+            VisibilityApplication.resource_type,
+            VisibilityApplication.resource_id,
+            VisibilityApplication.canonical_resource_id,
+        )
     )
+    for row in result.all():
+        session.add(
+            build_visibility_withdrawal_audit_row(
+                actor_id=actor_id,
+                application_id=row.id,
+                resource_type=row.resource_type,
+                resource_id=row.resource_id,
+                canonical_resource_id=row.canonical_resource_id,
+                trigger="user_deleted",
+            )
+        )
 
 
 async def _clear_reviewer_refs(session: AsyncSession, user_id: str) -> None:
