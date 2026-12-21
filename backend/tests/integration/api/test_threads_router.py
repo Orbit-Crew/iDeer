@@ -142,6 +142,35 @@ def test_compact_rejects_run_owned_by_another_worker(monkeypatch) -> None:
     assert response.json()["detail"] == "Thread has a run in flight. Compact after the run finishes."
 
 
+def test_compact_request_rejects_keep_min_tokens() -> None:
+    """keep.min_tokens is not supported and must fail validation instead of being
+    silently dropped after ``ContextSize.to_tuple()``."""
+    from pydantic import ValidationError
+
+    from app.gateway.routers.threads import ThreadCompactRequest
+
+    with pytest.raises(ValidationError, match="min_tokens"):
+        ThreadCompactRequest(keep={"type": "fraction", "value": 0.3, "min_tokens": 1000})
+
+    valid = ThreadCompactRequest(keep={"type": "fraction", "value": 0.3})
+    assert valid.keep is not None
+    assert valid.keep.to_tuple() == ("fraction", 0.3)
+
+
+def test_compact_route_rejects_keep_min_tokens() -> None:
+    app, _store, _checkpointer = _build_thread_app()
+    with TestClient(app) as client:
+        created = client.post("/api/threads", json={"thread_id": "thread-compact-keep-min"})
+        assert created.status_code == 200, created.text
+        response = client.post(
+            "/api/threads/thread-compact-keep-min/compact",
+            json={"force": True, "keep": {"type": "fraction", "value": 0.3, "min_tokens": 1000}},
+        )
+
+    assert response.status_code == 422, response.text
+    assert "min_tokens" in response.text
+
+
 def test_update_state_rejects_run_owned_by_another_worker(monkeypatch) -> None:
     """All out-of-run writes share the same durable thread-operation admission."""
     from deerflow.runtime import RunManager, RunStatus

@@ -31,15 +31,18 @@ summarization:
   enabled: true
   model_name: null  # Use default model or specify a lightweight model
 
-  # Trigger conditions (OR logic - any condition triggers summarization)
+  # Trigger conditions (OR logic across list entries - any entry triggers summarization)
+  # Default policy: 50% of context_window with a 64K floor:
+  #   effective threshold = max(int(context_window * value), min_tokens)
   trigger:
-    - type: tokens
-      value: 4000
+    - type: fraction
+      value: 0.5
+      min_tokens: 64000
     # Additional triggers (optional)
     # - type: messages
     #   value: 50
-    # - type: fraction
-    #   value: 0.8  # 80% of model's max input tokens
+    # - type: tokens
+    #   value: 32000  # Fallback only when context_window is unknown
 
   # Context retention policy
   keep:
@@ -94,18 +97,32 @@ summarization:
      value: 50
    ```
 
-3. **Fraction-based trigger**: Activates when token usage reaches a percentage of the model's maximum input tokens
+3. **Fraction-based trigger (with optional `min_tokens` floor)**: Activates when token usage reaches a percentage of the model's `context_window` (mapped to `profile["max_input_tokens"]`), optionally bounded below by `min_tokens`:
    ```yaml
    trigger:
      type: fraction
-     value: 0.8  # 80% of max input tokens
+     value: 0.5        # 50% of model's context_window
+     min_tokens: 64000 # Optional floor: effective threshold = max(50% * context_window, 64000)
    ```
+
+   > **Important (OR logic vs `min_tokens` floor):** Multiple list entries under `trigger` use **OR** logic. Do **not** write `[ {type: fraction, value: 0.5}, {type: tokens, value: 64000} ]` to express a 64K floor — OR logic would trigger a 1M-context model at 64K instead of 500K. Always place `min_tokens` inside the `fraction` object.
+
+   Effective thresholds for the default `{type: fraction, value: 0.5, min_tokens: 64000}` policy:
+   - `128K` (`128000`) → `64000`
+   - `200K` (`200000`) → `100000`
+   - `1M` (`1000000`) → `500000`
+   - `100K` (`100000`, `max_tokens: 16384`) → `64000` (floor applies)
+   - Small windows (`<=64K` / `32K`) where `min_tokens` meets or exceeds available input (`context_window` minus explicit `max_tokens`) → safely logs a warning and falls back to the fraction threshold (`50%`) so compaction fires before overflow (e.g. `65536` + `16384` → `("fraction", 0.5)`, effective `32768`; `32768` + `16384` → `("fraction", 0.5)`, effective `16384`; `32000` with omitted/skipped default `max_tokens` → `("fraction", 0.5)`, effective `16000`).
+   - When even the fraction threshold exceeds available input (`fraction_threshold > available_input`), the trigger is clamped to `("tokens", max(1, available_input))` with a warning — this is distinct from the 50% fallback. Example: `context_window: 32000` with explicit `max_tokens: 16384` leaves `available_input = 15616`, so `{fraction: 0.5}` (16000) and `{fraction: 0.8}` (25600) both clamp to `("tokens", 15616)`. `max_tokens: 16384` on a `16385..32768` window is explicit; the factory default injection itself is skipped there (see below).
+   - Undeclared `context_window` → drops the fraction clause with a warning while keeping manual `/compact` available and preserving any remaining absolute (`tokens` / `messages`) clauses.
+   - `min_tokens` is rejected on `tokens`/`messages` triggers and on `keep` (it must be a positive integer on a `fraction` trigger). `/compact` requests also reject `keep.min_tokens` instead of silently ignoring it.
 
 **Multiple Triggers:**
 ```yaml
 trigger:
-  - type: tokens
-    value: 4000
+  - type: fraction
+    value: 0.5
+    min_tokens: 64000
   - type: messages
     value: 50
 ```
@@ -204,9 +221,10 @@ The middleware intelligently preserves message context:
    - Good for applications with many short messages
    - Example: 50-100 messages depending on average message length
 
-3. **Fraction-based triggers**: Ideal when using multiple models
-   - Automatically adapts to each model's capacity
-   - Example: 0.8 (80% of model's max input tokens)
+3. **Fraction-based triggers with `min_tokens` floor**: Recommended default, especially when using multiple models
+   - Automatically adapts to each model's capacity without over-compressing small-to-medium windows
+   - Default policy: `{type: fraction, value: 0.5, min_tokens: 64000}` (`128K→64K`, `200K→100K`, `1M→500K`)
+   - Declare `context_window` on every model entry in `config.yaml` (especially `config.intranet.yaml`, where vLLM `--max-model-len` must be confirmed by ops before relying on fraction triggers)
 
 ### Choosing Retention Policy (`keep`)
 
@@ -343,19 +361,31 @@ summarization:
   trim_tokens_to_summarize: 5000
 ```
 
-### Multi-Model Configuration
+### Multi-Model / Default Configuration (50% with 64K Floor)
 ```yaml
 summarization:
   enabled: true
-  model_name: gpt-4o-mini
+  model_name: null  # Or a lightweight model sized appropriately
   trigger:
-    type: fraction
-    value: 0.7  # 70% of model's max input
+    - type: fraction
+      value: 0.5
+      min_tokens: 64000
   keep:
-    type: fraction
-    value: 0.3  # Keep 30% of max input
-  trim_tokens_to_summarize: 4000
+    type: messages
+    value: 10
+  trim_tokens_to_summarize: 15564  # Template value (config.example.yaml/config.intranet.yaml); SummarizationConfig code default is 4000.
 ```
+
+### Upgrade Notes (`tokens: 32000` → `fraction: 0.5, min_tokens: 64000`, config_version 47)
+- `ContextSize.min_tokens` is a schema addition and both templates changed `summarization.trigger`; `config_version` is now `47`. `make config-upgrade` only adds missing keys and does **not** recursively merge list-valued keys, so an existing `summarization.trigger` (e.g. old `{type: tokens, value: 32000}` object/list) is not migrated automatically — update it manually to `[{type: fraction, value: 0.5, min_tokens: 64000}]`.
+- Ensure every model used for runs (and any explicit `summarization.model_name`) declares its accurate `context_window` in `config.yaml`.
+- **Pre-launch ops check** for internal deployments (e.g. `config.intranet.yaml` `qwen3-32b` vLLM): verify the actual `--max-model-len` with ops and set `context_window` before relying on automatic compaction. Do **not** guess/fabricate the value; if `context_window` is omitted, the fraction trigger is dropped with a warning and only manual `/compact` runs.
+- `max_tokens` default behavior (factory): omitted `max_tokens` injects `16384` only when no provider output profile is known (and the model declares `max_tokens`), except:
+  - known profile `max_output_tokens < 16384` → clamped to that limit (e.g. legacy Claude 3.5 `8192`, GPT-4 Turbo `4096`);
+  - known profile `max_output_tokens >= 16384` → provider native cap preserved without injection (e.g. Claude Sonnet 4 `64000`, Opus 4 `32000`);
+  - known context/profile input window `<= 32768` (`16385..32768` and below) → injection skipped so input headroom remains usable and summarization does not fire almost every turn;
+  - profile unknown / normal window (`> 32768`) → `16384`; Codex, explicit `max_tokens`/`max_tokens_to_sample`/`max_completion_tokens`/`model_overrides` (e.g. `32768`), and providers without a `max_tokens` field (native Gemini declares `max_output_tokens`) are left unchanged. Explicit per-model caps always win.
+- Pair this with `max_tokens: 16384` (factory default) or `32768` per model for high-capacity/1M models generating long reports. Examples in `config.example.yaml`/`CONFIGURATION.md` that keep explicit `4096`/`8192` are conservative caps for low-output-limit models or gateways; omit the field to use the factory default where supported.
 
 ### Conservative Configuration (High Quality)
 ```yaml

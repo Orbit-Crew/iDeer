@@ -18,6 +18,16 @@ class ContextSize(BaseModel):
 
     type: ContextSizeType = Field(description="Type of context size specification")
     value: int | float = Field(description="Value for the context size specification")
+    min_tokens: int | None = Field(
+        default=None,
+        strict=True,
+        description=(
+            "Optional lower bound in tokens for a `fraction` trigger (effective threshold = "
+            "max(int(max_input_tokens * value), min_tokens), safely degrading to the fraction "
+            "threshold when the model's available input window cannot fit the floor). "
+            "Only valid when `type == 'fraction'` on `trigger`, never on `keep`."
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate_value_range(self) -> "ContextSize":
@@ -45,6 +55,11 @@ class ContextSize(BaseModel):
             raise ValueError(f"messages ContextSize value must be a whole number of messages (got {self.value!r}) — it slices the message list, so a float index would raise TypeError at compaction time")
         elif self.value <= 0:
             raise ValueError(f"{self.type} ContextSize value must be positive (got {self.value!r})")
+        if self.min_tokens is not None:
+            if self.type != "fraction":
+                raise ValueError(f"min_tokens is only supported for fraction ContextSize triggers (got type={self.type!r})")
+            if isinstance(self.min_tokens, bool) or not isinstance(self.min_tokens, int) or self.min_tokens <= 0:
+                raise ValueError(f"fraction ContextSize min_tokens must be a positive integer (got {self.min_tokens!r})")
         return self
 
     def to_tuple(self) -> tuple[ContextSizeType, int | float]:
@@ -92,6 +107,12 @@ class SummarizationConfig(BaseModel):
         default_factory=lambda: list(DEFAULT_SKILL_FILE_READ_TOOL_NAMES),
         description="Tool names treated as skill-file reads when capturing loaded skills into the durable skill_context channel.",
     )
+
+    @model_validator(mode="after")
+    def _reject_keep_min_tokens(self) -> "SummarizationConfig":
+        if self.keep.min_tokens is not None:
+            raise ValueError("min_tokens is only supported on summarization.trigger, not summarization.keep")
+        return self
 
 
 # Global configuration instance

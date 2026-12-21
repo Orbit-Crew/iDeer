@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Mapping
 
 from langchain.chat_models import BaseChatModel
 from langchain_openai.chat_models.base import BaseChatOpenAI
@@ -132,6 +133,150 @@ def _warn_unknown_model_settings(model_class, model_name: str, model_settings_fr
 # trips on long thinking pauses; the LLMErrorHandlingMiddleware still retries
 # (budget=2) if a real stall happens. Users can override per-model in config.yaml.
 _DEFAULT_STREAM_CHUNK_TIMEOUT_SECONDS: float = 240.0
+
+# Default per-call output cap injected when a model omits ``max_tokens`` and
+# exposes no provider output profile. Prevents unprofiled provider defaults
+# (ChatAnthropic's 4096 fallback for unknown model names; ChatOpenAI sends no
+# cap at all) from truncating long scripts/reports or starving default-thinking
+# endpoints. Known provider profiles are honored: a lower ``max_output_tokens``
+# is clamped to that limit, while a profile limit >= the default leaves the
+# provider's native default untouched (e.g. Claude Sonnet 4 64000 / Opus 4
+# 32000). High-capacity / 1M models can override per model (e.g.
+# ``max_tokens: 32768``).
+_DEFAULT_MAX_TOKENS: int = 16384
+# Only inject the default output cap when the model leaves input headroom
+# strictly above twice the default output cap (2 × 16384 = 32768 tokens).
+# Known windows <= 32768 (including 16385..32768) skip injection so reserving
+# 16384 output tokens cannot squeeze ``available_input`` to 1 token or make
+# summarization fire almost every turn.
+_MIN_CONTEXT_WINDOW_FOR_DEFAULT_MAX_TOKENS: int = _DEFAULT_MAX_TOKENS * 2
+
+
+def _should_apply_default_max_tokens(
+    model_class: type,
+    model_settings_from_config: dict,
+    kwargs: dict,
+    *,
+    is_codex_model: bool,
+) -> bool:
+    """Whether an omitted ``max_tokens`` may receive the factory default.
+
+    Skipped for Codex (which rejects ``max_tokens``), callers passing an explicit
+    ``max_tokens`` / ``max_tokens_to_sample`` / ``max_completion_tokens``
+    (including ``model_overrides``), and providers whose schema does not
+    declare a ``max_tokens`` field (e.g. native Gemini declares
+    ``max_output_tokens``).
+    """
+    if is_codex_model:
+        return False
+    if any(key in model_settings_from_config or key in kwargs for key in ("max_tokens", "max_tokens_to_sample")):
+        return False
+    if "max_completion_tokens" in model_settings_from_config or "max_completion_tokens" in kwargs:
+        return False
+    if "max_tokens" not in (getattr(model_class, "model_fields", None) or {}):
+        return False
+    return True
+
+
+def _profile_positive_int(profile: object, key: str) -> int | None:
+    if not isinstance(profile, Mapping):
+        return None
+    value = profile.get(key)
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _default_max_tokens_for_model(model_instance: object, model_name: str) -> int | None:
+    """Resolve the default cap against the provider profile inferred at construction.
+
+    * Known ``max_input_tokens <= 32768`` skips injection (leaves input headroom;
+      covers 16385..32768 windows that would otherwise collapse summarization).
+    * Known ``max_output_tokens < 16384`` clamps the default to that provider
+      limit, so legacy models with smaller output caps (e.g. Claude 3.5 Sonnet
+      8192, GPT-4 Turbo 4096) are not sent an unsupported 16384 default.
+    * Known ``max_output_tokens >= 16384`` skips injection so the provider's
+      native cap is preserved (e.g. Claude Sonnet 4 64000, Opus 4 32000) and
+      the factory never silently downgrades a larger limit.
+    * Unknown profile (no positive ``max_output_tokens``) keeps
+      ``_DEFAULT_MAX_TOKENS`` (16384).
+    """
+    profile = getattr(model_instance, "profile", None)
+    max_input_tokens = _profile_positive_int(profile, "max_input_tokens")
+    if max_input_tokens is not None and max_input_tokens <= _MIN_CONTEXT_WINDOW_FOR_DEFAULT_MAX_TOKENS:
+        logger.debug(
+            "Skipping default max_tokens=%d for model '%s': known max_input_tokens=%d is not above %d",
+            _DEFAULT_MAX_TOKENS,
+            model_name,
+            max_input_tokens,
+            _MIN_CONTEXT_WINDOW_FOR_DEFAULT_MAX_TOKENS,
+        )
+        return None
+    if isinstance(profile, Mapping) and "max_output_tokens" in profile:
+        raw_max_output_tokens = profile.get("max_output_tokens")
+        if isinstance(raw_max_output_tokens, int) and not isinstance(raw_max_output_tokens, bool):
+            if raw_max_output_tokens <= 0:
+                logger.debug(
+                    "Skipping default max_tokens=%d for model '%s': invalid profile max_output_tokens=%r",
+                    _DEFAULT_MAX_TOKENS,
+                    model_name,
+                    raw_max_output_tokens,
+                )
+                return None
+            if raw_max_output_tokens < _DEFAULT_MAX_TOKENS:
+                logger.debug(
+                    "Clamping default max_tokens for model '%s' from %d to provider max_output_tokens=%d",
+                    model_name,
+                    _DEFAULT_MAX_TOKENS,
+                    raw_max_output_tokens,
+                )
+                return raw_max_output_tokens
+            logger.debug(
+                "Leaving native max_tokens for model '%s' unchanged: provider max_output_tokens=%d is >= %d",
+                model_name,
+                raw_max_output_tokens,
+                _DEFAULT_MAX_TOKENS,
+            )
+            return None
+    return _DEFAULT_MAX_TOKENS
+
+
+def _apply_context_window_profile(model_instance: object, context_window: int) -> None:
+    inferred_profile = getattr(model_instance, "profile", None)
+    model_instance.profile = {**(inferred_profile or {}), "max_input_tokens": context_window}
+
+
+def _apply_default_max_tokens(
+    model_instance: object,
+    *,
+    model_class: type,
+    model_settings_from_config: dict,
+    kwargs: dict,
+    is_codex_model: bool,
+    model_name: str,
+    translate_context_window: bool,
+    context_window: int | None,
+) -> object:
+    """Apply the resolved default max_tokens post-construction.
+
+    Constructing first lets the provider infer its model profile (native
+    providers know their own ``max_output_tokens`` / ``max_input_tokens``), then
+    the cap is applied with ``model_copy`` without passing an unsupported value
+    to the provider constructor. Lightweight test/provider subclasses that skip
+    BaseChatModel initialization fall back to a constructor rebuild.
+    """
+    if not _should_apply_default_max_tokens(model_class, model_settings_from_config, kwargs, is_codex_model=is_codex_model):
+        return model_instance
+    cap = _default_max_tokens_for_model(model_instance, model_name)
+    if cap is None:
+        return model_instance
+    try:
+        return model_instance.model_copy(update={"max_tokens": cap})
+    except (AttributeError, TypeError):
+        rebuilt = model_class(**kwargs, **{**model_settings_from_config, "max_tokens": cap})
+        if translate_context_window and context_window:
+            _apply_context_window_profile(rebuilt, context_window)
+        return rebuilt
 
 
 def _apply_stream_chunk_timeout_default(model_class: type, model_settings_from_config: dict) -> None:
@@ -349,8 +494,18 @@ def create_chat_model(name: str | None = None, thinking_enabled: bool = False, *
         # output limits) with just this one key. The declared window wins on
         # max_input_tokens itself — the operator set it precisely because the
         # inferred (or absent) value doesn't match their gateway.
-        inferred_profile = getattr(model_instance, "profile", None)
-        model_instance.profile = {**(inferred_profile or {}), "max_input_tokens": model_config.context_window}
+        _apply_context_window_profile(model_instance, model_config.context_window)
+
+    model_instance = _apply_default_max_tokens(
+        model_instance,
+        model_class=model_class,
+        model_settings_from_config=model_settings_from_config,
+        kwargs=kwargs,
+        is_codex_model=is_codex_model,
+        model_name=name,
+        translate_context_window=translate_context_window,
+        context_window=model_config.context_window,
+    )
 
     if attach_tracing:
         callbacks = build_tracing_callbacks()
