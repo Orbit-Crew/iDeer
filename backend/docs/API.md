@@ -453,6 +453,11 @@ Get all available resources.
 GET /api/resources
 ```
 
+Skill rows return `description` (the existing zh-first display summary),
+`description_source` (the authored base summary) and `description_zh` (the
+authored Chinese summary, or `null` when absent), so clients can project list
+and search copy by their own locale without changing persisted content.
+
 **Response:**
 ```json
 {

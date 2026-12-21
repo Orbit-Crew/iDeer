@@ -93,6 +93,93 @@ describe("skills api", () => {
       expect(skill).not.toHaveProperty("summary");
     });
 
+    test("maps authored description_source and description_zh for locale projection", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "11111111-1111-1111-1111-111111111111",
+                type: "skill",
+                slug: "bilingual-skill",
+                display_name: "Bilingual Skill",
+                description: "中文说明",
+                description_source: "English description",
+                description_zh: "中文说明",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: true,
+              },
+              {
+                id: "22222222-2222-2222-2222-222222222222",
+                type: "skill",
+                slug: "english-skill",
+                display_name: "English Skill",
+                description: "English only description",
+                description_source: "English only description",
+                description_zh: null,
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: false,
+              },
+              {
+                id: "33333333-3333-3333-3333-333333333333",
+                type: "skill",
+                slug: "legacy-skill",
+                display_name: "Legacy Skill",
+                description: "Legacy description",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: false,
+              },
+            ],
+            total: 3,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const { capabilitySearchText, presentSkill } =
+        await import("@/core/capabilities/presentation");
+      const [bilingual, englishOnly, legacy] = await loadSkills();
+
+      expect(bilingual?.description).toBe("English description");
+      expect(bilingual?.description_zh).toBe("中文说明");
+      expect(englishOnly?.description).toBe("English only description");
+      expect(englishOnly?.description_zh).toBeNull();
+      expect(legacy?.description).toBe("Legacy description");
+      expect(legacy?.description_zh).toBeNull();
+
+      const en = presentSkill(bilingual!, "en-US");
+      const zh = presentSkill(bilingual!, "zh-CN");
+      expect(en.description).toBe("English description");
+      expect(en.description).not.toContain("中文");
+      expect(zh.description).toBe("中文说明");
+      expect(presentSkill(englishOnly!, "zh-CN").description).toBe(
+        "English only description",
+      );
+      expect(presentSkill(legacy!, "en-US").description).toBe(
+        "Legacy description",
+      );
+      expect(
+        capabilitySearchText(en, [bilingual!.name, bilingual!.slug]),
+      ).toContain("English description");
+      expect(
+        capabilitySearchText(en, [bilingual!.name, bilingual!.slug]),
+      ).not.toContain("中文说明");
+      expect(
+        capabilitySearchText(zh, [bilingual!.name, bilingual!.slug]),
+      ).toContain("中文说明");
+    });
+
     test("maps canonical Skills and keeps UUID identity separate from display name", async () => {
       const { fetch: fetcher } = await import("@/core/api/fetcher");
       vi.mocked(fetcher).mockResolvedValueOnce(
@@ -209,6 +296,97 @@ describe("skills api", () => {
       expect(extractError).toHaveBeenCalledWith(
         errorResponse,
         "Failed to load canonical skills",
+      );
+    });
+  });
+
+  describe("getSkill", () => {
+    test("maps published authored description and description_zh for locale projection", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            resource: {
+              id: "skill-1",
+              slug: "bilingual-skill",
+              display_name: "Bilingual Skill",
+              owner_id: "owner",
+              visibility: "public",
+              scope_department_id: null,
+              system_owned: false,
+              can_modify: false,
+              is_favorited: false,
+              latest_version: 2,
+              draft_revision: 0,
+            },
+            content: {
+              name: "bilingual-skill",
+              description: "English description",
+              description_zh: "中文说明",
+              license: "MIT",
+              allowed_tools: ["bash"],
+              requires_internet: false,
+            },
+            skill_md: "---\nname: bilingual-skill\n---\n",
+            version: { version: 2, published_at: "2026-01-01T00:00:00Z" },
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { getSkill } = await import("@/core/skills/api");
+      const { presentSkill } = await import("@/core/capabilities/presentation");
+      const skill = await getSkill("skill-1");
+
+      expect(fetcher).toHaveBeenCalledWith(
+        "http://localhost:8000/api/resources/skill-1/published",
+      );
+      expect(skill.description).toBe("English description");
+      expect(skill.description_zh).toBe("中文说明");
+      expect(skill.resource_id).toBe("skill-1");
+      expect(skill.category).toBe("public");
+      expect(skill.read_only).toBe(true);
+      expect(presentSkill(skill, "en-US").description).toBe(
+        "English description",
+      );
+      expect(presentSkill(skill, "zh-CN").description).toBe("中文说明");
+    });
+
+    test("normalizes a missing published description_zh to null", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            resource: {
+              id: "skill-2",
+              slug: "english-skill",
+              display_name: "English Skill",
+              owner_id: "owner",
+              visibility: "public",
+              scope_department_id: null,
+              system_owned: false,
+              can_modify: true,
+              latest_version: 1,
+              draft_revision: 0,
+            },
+            content: {
+              name: "english-skill",
+              description: "English only description",
+            },
+            version: { version: 1 },
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { getSkill } = await import("@/core/skills/api");
+      const { presentSkill } = await import("@/core/capabilities/presentation");
+      const skill = await getSkill("skill-2");
+
+      expect(skill.description).toBe("English only description");
+      expect(skill.description_zh).toBeNull();
+      expect(presentSkill(skill, "zh-CN").description).toBe(
+        "English only description",
       );
     });
   });

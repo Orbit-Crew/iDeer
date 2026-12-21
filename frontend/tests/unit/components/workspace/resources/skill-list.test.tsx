@@ -167,6 +167,40 @@ describe("SkillList", () => {
     );
   });
 
+  test("en-US search matches authored descriptions and ignores description_zh", async () => {
+    state.locale = "en-US";
+    const user = userEvent.setup();
+    render(<SkillList />);
+    const search = screen.getByPlaceholderText("Search skills...");
+
+    expect(screen.getByText("Skill 2 description")).toBeInTheDocument();
+    expect(screen.queryByText("技能二中文简介")).not.toBeInTheDocument();
+
+    await user.type(search, "Skill 2 description");
+    expect(screen.getByText("技能二")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "技能二中文简介");
+    expect(screen.queryByText("技能二")).not.toBeInTheDocument();
+    expect(screen.getByText("No matching skills")).toBeInTheDocument();
+  });
+
+  test("zh-CN search matches description_zh and ignores the authored description", async () => {
+    const user = userEvent.setup();
+    render(<SkillList />);
+    const search = screen.getByPlaceholderText("Search skills...");
+
+    await user.type(search, "技能二中文简介");
+    expect(screen.getByText("技能二")).toBeInTheDocument();
+    expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "Skill 2 description");
+    expect(screen.queryByText("技能二")).not.toBeInTheDocument();
+    expect(screen.getByText("No matching skills")).toBeInTheDocument();
+  });
+
   test("search uses presented copy and identity without hidden raw descriptions", async () => {
     const user = userEvent.setup();
     render(<SkillList />);

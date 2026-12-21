@@ -87,6 +87,8 @@ async function mockCatalog(page: Page, catalog: typeof skills = skills) {
       slug: skill.slug,
       display_name: skill.display_name,
       description: skill.description,
+      description_source: skill.description,
+      description_zh: null,
       owner_id: "e2e-user",
       visibility: "public",
       scope_department_id: null,
