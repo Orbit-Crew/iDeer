@@ -326,8 +326,16 @@ describe("VisibilityApplicationsPage", () => {
           department_id: "dept-2",
           applicant_id: "user-2",
         },
+        {
+          ...mockApplications[0],
+          id: "department-less",
+          resource_id: "department-less-resource",
+          target_visibility: "department",
+          department_id: null,
+          applicant_id: "user-2",
+        },
       ],
-      total: 2,
+      total: 3,
       page: 1,
       page_size: 20,
     });
@@ -335,6 +343,9 @@ describe("VisibilityApplicationsPage", () => {
     await waitFor(() => {
       expect(screen.getByText("own-resource")).toBeInTheDocument();
     });
+    // The department-less row must stay hidden too: a department_admin may
+    // only review applications from their own department (fail-closed).
+    expect(screen.getByText("department-less-resource")).toBeInTheDocument();
     expect(screen.queryByText("审核")).not.toBeInTheDocument();
   });
 

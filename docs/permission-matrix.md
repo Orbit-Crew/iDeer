@@ -107,7 +107,7 @@ rejected → pending（重新提交，生成新申请记录）
 - withdrawn 后可重新提交。
 - 撤回与审批均通过原子条件 UPDATE（`WHERE status='pending'`，审批另含 version 匹配）认领状态，rowcount=0 时刷新后分类为版本冲突（409）或非 pending 状态（400/409），失败路径不产生副作用。
 - 审批成功后写入 `visibility_change` 审计、撤回成功后写入 `visibility_application_withdrawn` 审计（手工审批/撤回在事务提交后记录；资源生命周期或用户删除触发的自动撤回在同一事务内写入同形状审计行）；审批或撤回失败不写审计。
-- 用户删除/禁用及资源归档、暂停、收紧、转移、部门治理触发的批量撤回同样递增 version 并写入 `visibility_application_withdrawn` 审计行，避免旧凭据复用并保留撤回轨迹。
+- 用户删除及资源归档、暂停、收紧、转移、部门治理触发的批量撤回同样递增 version 并写入 `visibility_application_withdrawn` 审计行，避免旧凭据复用并保留撤回轨迹。
 
 ### 审批流程表
 

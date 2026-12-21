@@ -78,6 +78,19 @@ describe("canReviewVisibilityApplication", () => {
     ).toBe(false);
   });
 
+  it("fails closed when a departmented department_admin faces a department-less application", () => {
+    expect(
+      canReviewVisibilityApplication(
+        { ...baseApplication, department_id: null },
+        {
+          id: "admin-1",
+          system_role: "department_admin",
+          department_id: "dept-1",
+        },
+      ),
+    ).toBe(false);
+  });
+
   it("hides review from non-admin roles", () => {
     expect(
       canReviewVisibilityApplication(baseApplication, {
