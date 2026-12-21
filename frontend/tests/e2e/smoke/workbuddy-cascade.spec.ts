@@ -644,7 +644,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
         agent_label: "Code Development",
         skill_name: "implement",
         task_id: "spec-implementation",
-        task_label: "Implement to Spec",
+        task_label: "implement",
       });
   });
 

@@ -37,7 +37,7 @@ import { Tooltip } from "@/components/workspace/tooltip";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { useAgent } from "@/core/agents";
 import { getAPIClient } from "@/core/api";
-import { presentAgent } from "@/core/capabilities/presentation";
+import { presentAgent, presentSkill } from "@/core/capabilities/presentation";
 import { useBrowserControlEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -72,7 +72,11 @@ export default function AgentChatPage() {
   const { skills } = useSkills();
   const presentation = agent ? presentAgent(agent, locale) : undefined;
   const welcomeSkillLabels = Array.from(
-    new Set(resolveSkills(skills, agent?.skills).map((skill) => skill.name)),
+    new Set(
+      resolveSkills(skills, agent?.skills)
+        .map((skill) => presentSkill(skill, locale).title)
+        .filter(Boolean),
+    ),
   );
 
   const { threadId, setThreadId, isNewThread, setIsNewThread, isMock } =

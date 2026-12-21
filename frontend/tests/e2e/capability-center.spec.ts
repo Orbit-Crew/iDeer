@@ -260,12 +260,12 @@ test("en-US ignores zh-CN curated copy and keeps source copy", async ({
   await expect(page.locator("article")).toHaveCount(2);
   await expect(
     page.getByRole("button", {
-      name: "View details 学术论文评审",
+      name: "View details academic-paper-review",
       exact: true,
     }),
   ).toBeVisible();
   await page
-    .getByRole("button", { name: "View details 深度研究", exact: true })
+    .getByRole("button", { name: "View details deep-research", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
   await expect(

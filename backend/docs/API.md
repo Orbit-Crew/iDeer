@@ -453,28 +453,56 @@ Get all available resources.
 GET /api/resources
 ```
 
-Skill rows return `description` (the existing zh-first display summary),
-`description_source` (the authored base summary) and `description_zh` (the
-authored Chinese summary, or `null` when absent), so clients can project list
-and search copy by their own locale without changing persisted content.
+`/api/resources` list rows include three description fields for every resource
+type, so clients can project list and search copy by their own locale without
+changing persisted content:
+
+- `description`: the existing display summary. Skill rows keep the zh-first
+  choice (`description_zh` when present, otherwise the authored base/body
+  fallback); Agent rows use the published config/SOUL description; Workflow and
+  KnowledgeBase rows are `null`.
+- `description_source`: the locale-neutral authored base summary. Skill rows use
+  the frontmatter `description` (or first body line), or `null` when only
+  `description_zh` exists; Agent rows echo `description`; Workflow and
+  KnowledgeBase rows are `null`.
+- `description_zh`: the authored Chinese summary for Skill rows, or `null` when
+  absent (always `null` for Agent, Workflow, and KnowledgeBase rows).
+
+Agent rows additionally expose `model`, `tool_groups`, and `skills` (nullable
+badge fields); KnowledgeBase rows expose `knowledge_initialization_status`,
+`knowledge_initialization_error`, and `knowledge_document_count`.
 
 **Response:**
 ```json
 {
-  "data": [
+  "items": [
     {
       "id": "9f0c2e1a-...",
-      "resource_type": "skill",
+      "type": "skill",
       "slug": "pdf-processing",
-      "display_name": "PDF Processing",
-      "description": "Handle PDF documents efficiently",
-      "visibility": "public",
+      "display_name": "PDF 处理",
+      "description": "PDF 全流程处理：读取/提取文本表格、合并/拆分、旋转、水印、创建、表单填充、加解密、OCR。",
+      "description_source": "Handle PDF documents efficiently",
+      "description_zh": "PDF 全流程处理：读取/提取文本表格、合并/拆分、旋转、水印、创建、表单填充、加解密、OCR。",
       "owner_id": "...",
-      "published_version": 3,
-      "storage_kind": "bundled",
+      "visibility": "public",
+      "scope_department_id": null,
+      "lifecycle_status": "active",
+      "latest_version": 3,
+      "draft_revision": 0,
+      "storage_kind": "filesystem",
+      "provenance": "bundled",
+      "system_owned": true,
+      "authz_revision": 1,
+      "can_modify": false,
+      "is_favorited": false,
+      "created_at": "2026-08-17T...",
       "updated_at": "2026-08-17T..."
     }
-  ]
+  ],
+  "total": 1,
+  "offset": 0,
+  "limit": 50
 }
 ```
 

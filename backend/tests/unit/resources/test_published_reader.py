@@ -156,6 +156,16 @@ def test_skill_summary_blank_description_zh_falls_through(tmp_path: Path) -> Non
     assert summary.description_zh is None
 
 
+def test_skill_summary_with_only_description_zh_keeps_authored_source_null(tmp_path: Path) -> None:
+    storage = ResourceStorage(tmp_path)
+    _write_skill_md(storage, SKILL_ID, "---\nname: demo\ndescription_zh: 中文说明\n---\n")
+
+    summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
+    assert summary.description == "中文说明"
+    assert summary.description_source is None
+    assert summary.description_zh == "中文说明"
+
+
 def test_summarize_skips_non_file_types_and_unpublished_versions(tmp_path: Path) -> None:
     storage = ResourceStorage(tmp_path)
     reader = _reader(storage)

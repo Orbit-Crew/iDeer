@@ -8,11 +8,12 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SkillEditor } from "@/components/workspace/settings/skill-editor";
 import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb";
+import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSkill, useUpdateSkill } from "@/core/skills";
 
 export default function SkillEditPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const router = useRouter();
   const { skill_id: skillId } = useParams<{ skill_id: string }>();
   const { skill, isLoading, error } = useSkill(skillId);
@@ -41,11 +42,12 @@ export default function SkillEditPage() {
         </div>
       </div>
     );
+  const presentation = presentSkill(skill, locale);
   return (
     <div className="flex size-full flex-col">
       <WorkspaceBreadcrumb skill={skill} />
       <SkillEditor
-        skillName={skill.name}
+        skillName={presentation.title}
         initialContent={skill.skill_md ?? ""}
         onClose={close}
         onSave={async (content) => {

@@ -196,11 +196,12 @@ describe("SkillDetailPage export", () => {
     const { container } = render(<SkillDetailPage />);
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "学术论文评审" }),
+      screen.getByRole("heading", { level: 1, name: "academic-paper-review" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Raw English description")).toHaveLength(1);
     expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
     expect(screen.queryByText("完整的技能简介")).not.toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
     expect(container.querySelector(".lucide-book-open")).not.toBeNull();
   });
 

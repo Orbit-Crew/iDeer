@@ -78,9 +78,35 @@ describe("presentSkill", () => {
     });
     const presented = presentSkill(source, "en-US");
 
-    expect(presented.title).toBe("学术论文评审");
+    expect(presented.title).toBe("academic-paper-review");
     expect(presented.description).toBe("English source description");
     expect(presented.icon).toBeDefined();
+  });
+
+  it("uses a non-Chinese title fallback for en-US and keeps canonical names for zh-CN", () => {
+    const chineseName = skill({
+      slug: "uncurated-skill",
+      name: "未收录技能",
+      description: "Source description",
+    });
+    expect(presentSkill(chineseName, "zh-CN").title).toBe("未收录技能");
+    expect(presentSkill(chineseName, "en-US").title).toBe("uncurated-skill");
+
+    const englishName = skill({
+      slug: "custom-english-skill",
+      name: "My English Skill",
+      description: "Source description",
+      category: "custom",
+    });
+    expect(presentSkill(englishName, "en-US").title).toBe("My English Skill");
+    expect(presentSkill(englishName, "zh-CN").title).toBe("My English Skill");
+
+    const slugOnly = skill({
+      slug: "slug-only-skill",
+      name: "   ",
+      description: "Source description",
+    });
+    expect(presentSkill(slugOnly, "en-US").title).toBe("slug-only-skill");
   });
 
   it("prefers description_zh for zh-CN and description for en-US", () => {

@@ -40,6 +40,7 @@ import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { Welcome } from "@/components/workspace/welcome";
 import { useAgent, useAgents } from "@/core/agents/hooks";
 import { getAPIClient } from "@/core/api";
+import { presentSkill } from "@/core/capabilities/presentation";
 import { useBrowserControlEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { useAgentKnowledgeScope } from "@/core/library";
@@ -149,7 +150,7 @@ function RecentTaskCards({
 }
 
 export default function ChatPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const searchParams = useSearchParams();
   const requestedAgent = searchParams.get("agent");
   const {
@@ -201,6 +202,12 @@ export default function ChatPage() {
   const selectedSkill = selectedChip
     ? (resolveSkill(skills, selectedTask?.skillName) ?? undefined)
     : undefined;
+  const selectedSkillTitle = selectedSkill
+    ? presentSkill(selectedSkill, locale).title
+    : "";
+  const selectedTaskLabel = selectedTask
+    ? scenarioChipLabel(t, selectedTask)
+    : "";
   const { agent: selectedAgentDetails } = useAgent(selectedAgent?.resource_id);
   const [pendingTemplate, setPendingTemplate] = useState<string | null>(null);
   const [templateResetKey, setTemplateResetKey] = useState(0);
@@ -238,9 +245,7 @@ export default function ChatPage() {
     id: tag.id,
     label:
       tag.kind === "task"
-        ? (selectedSkill?.name ??
-          (selectedTask ? scenarioChipLabel(t, selectedTask) : undefined) ??
-          tag.text)
+        ? selectedSkillTitle || selectedTaskLabel || tag.text
         : selectedPillConfig
           ? scenarioPillLabel(t, selectedPillConfig)
           : tag.text,
@@ -277,7 +282,7 @@ export default function ChatPage() {
           agent: selectedPillConfig
             ? scenarioPillLabel(t, selectedPillConfig)
             : undefined,
-          task: selectedTask ? scenarioChipLabel(t, selectedTask) : undefined,
+          task: selectedSkillTitle || selectedTaskLabel || undefined,
         },
       }),
     [
@@ -287,7 +292,8 @@ export default function ChatPage() {
       selectedConnector,
       selectedPill,
       selectedPillConfig,
-      selectedTask,
+      selectedSkillTitle,
+      selectedTaskLabel,
       settings.context,
       skills,
       t,

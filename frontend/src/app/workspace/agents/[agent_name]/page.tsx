@@ -82,7 +82,12 @@ export default function AgentDetailPage() {
   const presentation = presentAgent(agent, locale);
   const resourceId = agent.resource_id ?? agentName;
   const chatIdentity = agent.slug ?? agent.name;
-  const badges = resolveAgentBadges(agent, skills, t.agents.toolGroupLabels);
+  const badges = resolveAgentBadges(
+    agent,
+    skills,
+    t.agents.toolGroupLabels,
+    locale,
+  );
   const visibility =
     agent.visibility === "public"
       ? t.agents.visibilityPublic

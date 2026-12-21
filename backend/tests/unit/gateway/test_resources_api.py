@@ -318,6 +318,7 @@ async def test_list_resources_exposes_authored_skill_description_and_description
         ("skill-bilingual", "name: demo\ndescription: English description\ndescription_zh: 中文说明\n", "# Body\n"),
         ("skill-english", "name: demo-en\ndescription: English only\n", "# Body\n"),
         ("skill-body", "name: demo-body\n", "# Heading\n\nBody summary line.\n"),
+        ("skill-zh-only", "name: demo-zh\ndescription_zh: 仅中文说明\n", ""),
     ):
         source = storage.resources_root / f"skills/{resource_id}/versions/1"
         source.mkdir(parents=True)
@@ -336,6 +337,7 @@ async def test_list_resources_exposes_authored_skill_description_and_description
             ("skill-bilingual", "bilingual"),
             ("skill-english", "english-only"),
             ("skill-body", "body-fallback"),
+            ("skill-zh-only", "zh-only"),
         ):
             session.add(
                 Resource(
@@ -383,6 +385,11 @@ async def test_list_resources_exposes_authored_skill_description_and_description
     assert by_id["skill-body"]["description"] == "Body summary line."
     assert by_id["skill-body"]["description_source"] == "Body summary line."
     assert by_id["skill-body"]["description_zh"] is None
+    # With only description_zh authored, the display summary stays Chinese,
+    # description_source is null, and clients fall back to description.
+    assert by_id["skill-zh-only"]["description"] == "仅中文说明"
+    assert by_id["skill-zh-only"]["description_source"] is None
+    assert by_id["skill-zh-only"]["description_zh"] == "仅中文说明"
     await engine.dispose()
 
 

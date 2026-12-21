@@ -18,7 +18,11 @@ import {
 import { isSafeHref } from "@/components/workspace/messages/is-safe-href";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
+import type { Translations } from "@/core/i18n";
+import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
+
+type EvidenceCopy = Translations["citations"]["evidence"];
 
 type EvidenceItem = {
   display_name?: string | null;
@@ -53,6 +57,7 @@ export function CitationLink({
   className,
   ...props
 }: ComponentProps<"a"> & { runId?: string }) {
+  const { t } = useI18n();
   if (href?.startsWith("evidence://")) {
     return (
       <EvidenceCitationLink href={href} runId={runId} className={className}>
@@ -114,7 +119,7 @@ export function CitationLink({
             rel="noopener noreferrer"
             className="text-primary type-compact mt-2 inline-flex items-center gap-1 hover:underline"
           >
-            Visit source
+            {t.citations.visitSource}
             <ExternalLinkIcon className="size-3" />
           </a>
         </div>
@@ -129,11 +134,13 @@ function EvidenceCitationLink({
   runId,
   className,
 }: ComponentProps<"a"> & { runId?: string }) {
+  const { t } = useI18n();
+  const text = t.citations.evidence;
   const evidenceId = href?.slice("evidence://".length) ?? "";
-  const label = extractReactNodeText(children) ?? "Knowledge evidence";
+  const label = extractReactNodeText(children) ?? text.defaultLabel;
   const [open, setOpen] = useState(false);
   const [item, setItem] = useState<EvidenceItem | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<"restricted" | "unavailable" | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -164,19 +171,26 @@ function EvidenceCitationLink({
             return;
           }
           if (receipt.result_status === "access_restricted") {
-            setError("This knowledge evidence is restricted.");
+            setError("restricted");
             return;
           }
         }
-        setError("This knowledge evidence is unavailable.");
+        setError("unavailable");
       })
       .catch(() => {
-        if (!cancelled) setError("This knowledge evidence is unavailable.");
+        if (!cancelled) setError("unavailable");
       });
     return () => {
       cancelled = true;
     };
   }, [evidenceId, open, runId]);
+
+  const errorMessage =
+    error === "restricted"
+      ? text.restricted
+      : error === "unavailable"
+        ? text.unavailable
+        : null;
 
   return (
     <>
@@ -188,7 +202,7 @@ function EvidenceCitationLink({
           if (runId) setOpen(true);
         }}
         disabled={!runId}
-        aria-label={runId ? `Open ${label}` : `${label} unavailable`}
+        aria-label={runId ? text.open(label) : text.unavailableLabel(label)}
         className={cn(
           "text-primary mx-0.5 inline-flex items-center underline underline-offset-2",
           className,
@@ -210,24 +224,38 @@ function EvidenceCitationLink({
           <DialogHeader>
             <DialogTitle>{item?.display_name ?? label}</DialogTitle>
             <DialogDescription>
-              {formatPosition(item?.position) ?? "Location unavailable"}
+              {formatPosition(item?.position, text) ?? text.locationUnavailable}
             </DialogDescription>
           </DialogHeader>
-          {error ? (
-            <p className="text-destructive type-body">{error}</p>
+          {errorMessage ? (
+            <p
+              className="text-destructive type-body"
+              data-testid="evidence-error"
+              data-error-state={error}
+            >
+              {errorMessage}
+            </p>
           ) : item ? (
-            <div className="max-h-80 overflow-y-auto rounded border p-3">
+            <div
+              className="max-h-80 overflow-y-auto rounded border p-3"
+              data-testid="evidence-content"
+            >
               <p className="type-body whitespace-pre-wrap">
-                {item.content ?? "Snippet unavailable"}
+                {item.content ?? text.snippetUnavailable}
               </p>
               {typeof item.score === "number" && (
                 <p className="text-muted-foreground type-compact mt-3">
-                  Retrieval score: {item.score}
+                  {text.retrievalScore(item.score)}
                 </p>
               )}
             </div>
           ) : (
-            <p className="text-muted-foreground type-body">Loading evidence…</p>
+            <p
+              className="text-muted-foreground type-body"
+              data-testid="evidence-loading"
+            >
+              {text.loading}
+            </p>
           )}
         </DialogContent>
       </Dialog>
@@ -235,11 +263,14 @@ function EvidenceCitationLink({
   );
 }
 
-function formatPosition(position?: Record<string, unknown>): string | null {
+function formatPosition(
+  position: Record<string, unknown> | undefined,
+  text: EvidenceCopy,
+): string | null {
   if (!position) return null;
   const page = position.page ?? position.page_number;
   if (typeof page === "string" || typeof page === "number")
-    return `Page ${page}`;
+    return text.page(page);
   return typeof position.section === "string" ? position.section : null;
 }
 

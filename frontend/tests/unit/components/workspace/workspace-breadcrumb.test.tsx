@@ -211,22 +211,26 @@ describe("WorkspaceBreadcrumb", () => {
     expect(screen.queryByText("中文专家")).not.toBeInTheDocument();
   });
 
-  test("keeps the raw skill name in the skills breadcrumb", () => {
+  test("uses the presented skill title in the skills breadcrumb", () => {
     mockPathname = "/workspace/capabilities/skills/skill-uuid";
-    render(
-      <WorkspaceBreadcrumb
-        skill={{
-          name: "学术论文评审",
-          slug: "academic-paper-review",
-          description: "",
-          category: "public",
-          license: "",
-          enabled: true,
-          editable: true,
-        }}
-      />,
-    );
-    expect(screen.getByText("学术论文评审")).toBeInTheDocument();
+    const skill = {
+      name: "学术论文评审",
+      slug: "academic-paper-review",
+      description: "",
+      category: "public",
+      license: "",
+      enabled: true,
+      editable: true,
+    };
+    const { unmount } = render(<WorkspaceBreadcrumb skill={skill} />);
+    expect(screen.getByText("学术论文审阅")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    unmount();
+
+    i18nState.locale = "en-US";
+    render(<WorkspaceBreadcrumb skill={skill} />);
+    expect(screen.getByText("academic-paper-review")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
     expect(screen.queryByText("学术论文审阅")).not.toBeInTheDocument();
   });
 

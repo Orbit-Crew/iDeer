@@ -180,6 +180,45 @@ describe("skills api", () => {
       ).toContain("中文说明");
     });
 
+    test("falls back to the display description when description_source is null", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "44444444-4444-4444-4444-444444444444",
+                type: "skill",
+                slug: "zh-only-skill",
+                display_name: "Zh Only Skill",
+                description: "仅中文说明",
+                description_source: null,
+                description_zh: "仅中文说明",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: false,
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const { presentSkill } = await import("@/core/capabilities/presentation");
+      const [skill] = await loadSkills();
+
+      expect(skill?.description).toBe("仅中文说明");
+      expect(skill?.description_zh).toBe("仅中文说明");
+      // Without an authored base, both locales fall back to the provided
+      // display description instead of inventing copy.
+      expect(presentSkill(skill!, "en-US").description).toBe("仅中文说明");
+      expect(presentSkill(skill!, "zh-CN").description).toBe("仅中文说明");
+    });
+
     test("maps canonical Skills and keeps UUID identity separate from display name", async () => {
       const { fetch: fetcher } = await import("@/core/api/fetcher");
       vi.mocked(fetcher).mockResolvedValueOnce(

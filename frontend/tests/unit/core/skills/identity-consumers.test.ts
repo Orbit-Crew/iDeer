@@ -164,10 +164,25 @@ describe("cross-surface skill identity consistency", () => {
       { tool_groups: [], skills: DATA_REPORT_REFS },
       fullCatalog,
       {},
+      "zh-CN",
     );
 
     expect(badges.skills).toEqual([resolved.name]);
     expect(badges.skills).toEqual(["数据分析报告"]);
+  });
+
+  it("renders non-Chinese skill badge titles for en-US", () => {
+    const badges = resolveAgentBadges(
+      {
+        tool_groups: [],
+        skills: [DATA_REPORT_ID, "deep-research"],
+      },
+      fullCatalog,
+      {},
+      "en-US",
+    );
+
+    expect(badges.skills).toEqual(["data-report", "deep-research"]);
   });
 
   it("drops unknown badge references and keeps the resolver default disabled behavior", () => {
@@ -178,12 +193,17 @@ describe("cross-surface skill identity consistency", () => {
       },
       fullCatalog,
       {},
+      "zh-CN",
     );
 
     expect(badges.skills).toEqual(["停用技能"]);
     expect(
-      resolveAgentBadges({ tool_groups: [], skills: null }, fullCatalog, {})
-        .skills,
+      resolveAgentBadges(
+        { tool_groups: [], skills: null },
+        fullCatalog,
+        {},
+        "zh-CN",
+      ).skills,
     ).toEqual([]);
   });
 

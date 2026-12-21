@@ -221,15 +221,18 @@ describe("SkillApplyDialog", () => {
       />,
     );
     expect(screen.getByTestId("dialog-title")).toHaveTextContent(
-      "Apply for 学术论文评审",
+      "Apply for academic-paper-review",
     );
+    expect(
+      screen.queryByText("Apply for 学术论文评审"),
+    ).not.toBeInTheDocument();
 
     rerender(
       <SkillApplyDialog
         skill={{
           ...mockSkill,
           resource_id: "res-custom",
-          slug: "academic-paper-review",
+          slug: "my-review-skill",
           name: "我的评审技能",
           category: "custom",
         }}
@@ -240,8 +243,11 @@ describe("SkillApplyDialog", () => {
       />,
     );
     expect(screen.getByTestId("dialog-title")).toHaveTextContent(
-      "Apply for 我的评审技能",
+      "Apply for my-review-skill",
     );
+    expect(
+      screen.queryByText("Apply for 我的评审技能"),
+    ).not.toBeInTheDocument();
   });
 
   test("keeps the original resource identity in downgrade confirmation and submission", async () => {

@@ -179,6 +179,35 @@ describe("AgentDetailPage unified resource detail", () => {
     expect(screen.getByText("故障归零专家")).toBeInTheDocument();
     expect(screen.getByText("基于证据构建故障报告")).toBeInTheDocument();
     expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+    expect(screen.getByText("code-review")).toBeInTheDocument();
+    expect(screen.queryByText("代码变更评审")).not.toBeInTheDocument();
+  });
+
+  test("renders skill badges through localized capability presentation", () => {
+    mocks.skills = [
+      {
+        resource_id: "paper-id",
+        slug: "academic-paper-review",
+        name: "学术论文评审",
+        category: "public",
+      },
+    ];
+    mocks.useAgent.mockReturnValue({
+      agent: { ...agent, skills: ["paper-id"] },
+      isLoading: false,
+      error: null,
+    });
+
+    const { unmount } = render(<AgentDetailPage />);
+    expect(screen.getByText("学术论文审阅")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    unmount();
+
+    mocks.locale = "en-US";
+    render(<AgentDetailPage />);
+    expect(screen.getByText("academic-paper-review")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    expect(screen.queryByText("学术论文审阅")).not.toBeInTheDocument();
   });
 
   test("uses the canonical resource id for export", async () => {

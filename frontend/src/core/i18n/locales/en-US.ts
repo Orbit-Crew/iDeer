@@ -133,6 +133,19 @@ export const enUS = {
     citeCount: (count: number) => `${count} ${count === 1 ? "cite" : "cites"}`,
     copyReference: (title: string) => `Copy ${title} reference`,
     copiedReference: (title: string) => `Copied ${title} reference`,
+    visitSource: "Visit source",
+    evidence: {
+      defaultLabel: "Knowledge evidence",
+      open: (label: string) => `Open ${label}`,
+      unavailableLabel: (label: string) => `${label} unavailable`,
+      restricted: "This knowledge evidence is restricted.",
+      unavailable: "This knowledge evidence is unavailable.",
+      locationUnavailable: "Location unavailable",
+      page: (page: string | number) => `Page ${page}`,
+      snippetUnavailable: "Snippet unavailable",
+      retrievalScore: (score: number) => `Retrieval score: ${score}`,
+      loading: "Loading evidence…",
+    },
   },
   // Workspace Changes
   workspaceChanges: {

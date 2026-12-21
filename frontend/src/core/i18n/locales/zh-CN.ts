@@ -126,6 +126,19 @@ export const zhCN: Translations = {
     citeCount: (count) => `${count} 次引用`,
     copyReference: (title) => `复制 ${title} 引用`,
     copiedReference: (title) => `已复制 ${title} 引用`,
+    visitSource: "访问来源",
+    evidence: {
+      defaultLabel: "知识证据",
+      open: (label) => `打开 ${label}`,
+      unavailableLabel: (label) => `${label} 不可用`,
+      restricted: "该知识证据受限。",
+      unavailable: "该知识证据不可用。",
+      locationUnavailable: "位置不可用",
+      page: (page) => `第 ${page} 页`,
+      snippetUnavailable: "暂无内容片段",
+      retrievalScore: (score) => `检索得分：${score}`,
+      loading: "正在加载证据…",
+    },
   },
   // Workspace Changes
   workspaceChanges: {
