@@ -38,6 +38,7 @@ from app.agentplatform.resources.content_hash import canonical_json_hash
 from app.agentplatform.resources.publisher import ResourcePublisher, write_agent_draft_source
 from app.agentplatform.resources.runtime import load_validated_agent_definition
 from app.agentplatform.resources.service import ResourceActor, ResourceService
+from app.agentplatform.resources.skill_validation import _validate_skill_frontmatter
 from app.agentplatform.resources.storage import (
     PublishedResource,
     ResourceStorage,
@@ -683,36 +684,33 @@ class ResourceImporter:
     async def _import_skill_archive(self, actor: ResourceActor, upload: Any) -> ImportReceipt:
         """Import a Skill archive and publish it as its first version.
 
-        The archive keeps the harness parser (``deerflow.skills.parser``):
-        switching to the enterprise front-matter validator would tighten what
-        past imports accepted and is a separate decision. Publication rides
-        the same single-commit import primitive as the agent path, so the
-        duplicate-slug 409 and failure-cleanup rules are shared.
+        Front-matter validation rides the enterprise ``_validate_skill_frontmatter``
+        shared with the preview/confirm legs (ticket 42): the three import
+        entry points refuse the same packages with the same field-level
+        messages. The product decision accepted the tightening — packages the
+        harness parser once accepted (unexpected front-matter keys,
+        non-hyphen-case names, scalar ``allowed-tools``) are now refused here
+        too. Publication rides the same single-commit import primitive as the
+        agent path, so the duplicate-slug 409 and failure-cleanup rules are
+        shared.
         """
         archive_path = await self._drain_bounded_upload(upload, suffix=".skill")
         try:
             with TemporaryDirectory(prefix="ideer-skill-import-") as extracted:
                 source = Path(extracted)
                 await asyncio.to_thread(_extract_import_archive, archive_path, source, self.storage)
-                from deerflow.skills.parser import parse_skill_file
-                from deerflow.skills.types import SkillCategory
-
-                skill = await asyncio.to_thread(
-                    parse_skill_file,
-                    source / "SKILL.md",
-                    category=SkillCategory.CUSTOM,
-                    relative_path=Path("import"),
-                )
-                if skill is None:
-                    raise StorageValidationError("Skill archive is missing a valid SKILL.md")
+                valid, message, name = await asyncio.to_thread(_validate_skill_frontmatter, source)
+                if not valid:
+                    raise StorageValidationError(f"Skill archive rejected: {message}")
+                assert name is not None  # A valid front-matter always carries its name.
                 factory = self._require_session_factory()
                 async with factory() as session:
                     service = ResourceService(session, actor)
                     publisher = ResourcePublisher(service, self.storage)
                     publication = await publisher.publish_import_filesystem(
                         resource_type="skill",
-                        slug=skill.name,
-                        display_name=skill.name,
+                        slug=name,
+                        display_name=name,
                         source_dir=source,
                         scan_result={"status": "validated_import"},
                     )
