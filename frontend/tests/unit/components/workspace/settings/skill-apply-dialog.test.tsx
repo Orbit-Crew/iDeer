@@ -3,9 +3,19 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 let mockSelectOnValueChange: ((value: string) => void) | null = null;
+const localeState = vi.hoisted(() => ({
+  locale: "zh-CN" as "zh-CN" | "en-US",
+}));
+
+vi.mock("@/components/workspace/resources/visibility-impact-panel", () => ({
+  VisibilityImpactPanel: ({ resourceId }: { resourceId: string }) => (
+    <div data-testid="visibility-impact-panel" data-resource-id={resourceId} />
+  ),
+}));
 
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
+    locale: localeState.locale,
     t: {
       settings: {
         skills: {
@@ -130,6 +140,7 @@ let SkillApplyDialog: typeof import("@/components/workspace/settings/skill-apply
 beforeEach(async () => {
   vi.clearAllMocks();
   mockSelectOnValueChange = null;
+  localeState.locale = "zh-CN";
   const mod =
     await import("@/components/workspace/settings/skill-apply-dialog");
   SkillApplyDialog = mod.SkillApplyDialog;
@@ -164,6 +175,109 @@ describe("SkillApplyDialog", () => {
       />,
     );
     expect(screen.getByText("Apply for Test Skill")).toBeInTheDocument();
+  });
+
+  test("uses the presented title for a curated public skill in zh-CN", () => {
+    localeState.locale = "zh-CN";
+    render(
+      <SkillApplyDialog
+        skill={{
+          ...mockSkill,
+          resource_id: "res-curated",
+          slug: "academic-paper-review",
+          name: "学术论文评审",
+          category: "public",
+        }}
+        open={true}
+        onOpenChange={mockOnOpenChange}
+        onSubmit={mockOnSubmit}
+        onChange={mockOnChange}
+      />,
+    );
+
+    expect(screen.getByTestId("dialog-title")).toHaveTextContent(
+      "Apply for 学术论文审阅",
+    );
+    expect(
+      screen.queryByText("Apply for 学术论文评审"),
+    ).not.toBeInTheDocument();
+  });
+
+  test("keeps the canonical source title when no curated copy applies", () => {
+    localeState.locale = "en-US";
+    const { rerender } = render(
+      <SkillApplyDialog
+        skill={{
+          ...mockSkill,
+          resource_id: "res-curated",
+          slug: "academic-paper-review",
+          name: "学术论文评审",
+          category: "public",
+        }}
+        open={true}
+        onOpenChange={mockOnOpenChange}
+        onSubmit={mockOnSubmit}
+        onChange={mockOnChange}
+      />,
+    );
+    expect(screen.getByTestId("dialog-title")).toHaveTextContent(
+      "Apply for 学术论文评审",
+    );
+
+    rerender(
+      <SkillApplyDialog
+        skill={{
+          ...mockSkill,
+          resource_id: "res-custom",
+          slug: "academic-paper-review",
+          name: "我的评审技能",
+          category: "custom",
+        }}
+        open={true}
+        onOpenChange={mockOnOpenChange}
+        onSubmit={mockOnSubmit}
+        onChange={mockOnChange}
+      />,
+    );
+    expect(screen.getByTestId("dialog-title")).toHaveTextContent(
+      "Apply for 我的评审技能",
+    );
+  });
+
+  test("keeps the original resource identity in downgrade confirmation and submission", async () => {
+    const user = userEvent.setup();
+    render(
+      <SkillApplyDialog
+        skill={{
+          ...mockSkill,
+          resource_id: "res-curated",
+          slug: "academic-paper-review",
+          name: "学术论文评审",
+          category: "public",
+          visibility: "public",
+        }}
+        open={true}
+        onOpenChange={mockOnOpenChange}
+        onSubmit={mockOnSubmit}
+        onChange={mockOnChange}
+      />,
+    );
+
+    expect(screen.getByTestId("dialog-title")).toHaveTextContent(
+      "Apply for 学术论文审阅",
+    );
+
+    await user.click(screen.getByTestId("select-item-private"));
+    await user.click(screen.getByTestId("button-submit"));
+
+    expect(screen.getByTestId("visibility-impact-panel")).toHaveAttribute(
+      "data-resource-id",
+      "res-curated",
+    );
+
+    await user.click(screen.getByTestId("button-confirm"));
+    expect(mockOnChange).toHaveBeenCalledWith("private", false);
+    expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
   test("does not show dialog when open is false", () => {

@@ -2,14 +2,23 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const { exportSkill, toastError, skillCategory, localeState } = vi.hoisted(
-  () => ({
-    exportSkill: vi.fn(),
-    toastError: vi.fn(),
-    skillCategory: { value: "custom" as "custom" | "public" },
-    localeState: { locale: "zh-CN" as "zh-CN" | "en-US" },
-  }),
-);
+const {
+  exportSkill,
+  toastError,
+  skillCategory,
+  localeState,
+  dialogState,
+  createVisibilityApplication,
+  changeResourceVisibility,
+} = vi.hoisted(() => ({
+  exportSkill: vi.fn(),
+  toastError: vi.fn(),
+  skillCategory: { value: "custom" as "custom" | "public" },
+  localeState: { locale: "zh-CN" as "zh-CN" | "en-US" },
+  dialogState: { props: null as Record<string, any> | null },
+  createVisibilityApplication: vi.fn().mockResolvedValue({}),
+  changeResourceVisibility: vi.fn().mockResolvedValue({}),
+}));
 
 const CURATED_TITLE = "学术论文审阅";
 const CURATED_DESCRIPTION =
@@ -100,7 +109,16 @@ vi.mock("@/components/workspace/workspace-breadcrumb", () => ({
   WorkspaceBreadcrumb: () => null,
 }));
 vi.mock("@/components/workspace/settings/skill-apply-dialog", () => ({
-  SkillApplyDialog: () => null,
+  SkillApplyDialog: (props: Record<string, any>) => {
+    dialogState.props = props;
+    return props.open && props.skill ? (
+      <div data-testid="apply-dialog-open">{props.skill.name}</div>
+    ) : null;
+  },
+}));
+vi.mock("@/core/visibility-applications/api", () => ({
+  createVisibilityApplication,
+  changeResourceVisibility,
 }));
 
 import SkillDetailPage from "@/app/workspace/capabilities/skills/[skill_id]/page";
@@ -184,6 +202,35 @@ describe("SkillDetailPage export", () => {
     expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
     expect(screen.queryByText("完整的技能简介")).not.toBeInTheDocument();
     expect(container.querySelector(".lucide-book-open")).not.toBeNull();
+  });
+
+  test("passes the original skill identity to the apply dialog and submission", async () => {
+    render(<SkillDetailPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(dialogState.props?.open).toBe(true);
+    expect(dialogState.props?.skill).toMatchObject({
+      resource_id: "skill-1",
+      slug: "academic-paper-review",
+      name: "学术论文评审",
+      category: "custom",
+    });
+
+    await dialogState.props?.onSubmit("department", "share with the team");
+    expect(createVisibilityApplication).toHaveBeenCalledWith({
+      resource_type: "skill",
+      resource_id: "skill-1",
+      target_visibility: "department",
+      reason: "share with the team",
+    });
+
+    await dialogState.props?.onChange("private", false);
+    expect(changeResourceVisibility).toHaveBeenCalledWith({
+      resource_id: "skill-1",
+      visibility: "private",
+      cascade: false,
+    });
   });
 
   test("keeps usage routing and actions on raw identity", () => {
