@@ -173,14 +173,16 @@ def bind_canonical_run_subagent_scope() -> Iterator[None]:
 def bind_workflow_tool_scope(scope: KnowledgeScope | None) -> Iterator[None]:
     """Bind the workflow-node knowledge scope for the current context.
 
-    Workflow bindings are fail-closed for native non-subagent tool assembly:
-    with ``subagent_enabled`` false a bound scope is replaced by an empty
-    ``KnowledgeScope`` (the ``knowledge_search`` tool is dropped), because
-    native task delegation has no canonical child dependency declaration; a
-    ``None`` scope is a pure passthrough — the exact matrix the former
-    ``WorkflowKnowledgeToolScopes`` provider pinned.
+    Workflow bindings are fail-closed for missing scopes and native
+    non-subagent tool assembly: a ``None`` scope normalizes to an empty
+    ``KnowledgeScope`` (legacy Runs without recorded scope must not expose the
+    raw ``knowledge_search`` tool), and with ``subagent_enabled`` false even a
+    bound scope is replaced by an empty ``KnowledgeScope`` (the
+    ``knowledge_search`` tool is dropped), because native task delegation has
+    no canonical child dependency declaration.
     """
-    token = _PENDING_TOOL_ASSEMBLY.set(ToolScopeBinding(knowledge_scope=scope, fail_closed_on_non_subagent=True))
+    bound_scope = scope if scope is not None else KnowledgeScope()
+    token = _PENDING_TOOL_ASSEMBLY.set(ToolScopeBinding(knowledge_scope=bound_scope, fail_closed_on_non_subagent=True))
     try:
         yield
     finally:
@@ -216,21 +218,22 @@ def effective_tool_groups(
 def narrow_knowledge_scope(
     scope: KnowledgeScope | None,
     declared_ids: frozenset[str] | None,
-) -> KnowledgeScope | None:
+) -> KnowledgeScope:
     """Restrict a workflow scope to the KBs declared by one Agent node.
 
     Migrated verbatim from the workflow adapters' ``_agent_knowledge_scope``:
-    ``scope is None`` stays ``None``; ``declared_ids is None`` means "do not
-    narrow" (workflow tool nodes use the workflow-level scope as-is); an empty
-    ``declared_ids`` fails closed with an empty ``KnowledgeScope``. Otherwise
-    every scope field survives, filtered to the declared dependency range:
-    bindings by the declared logical selectors, and ``ready_document_ids``,
-    ``retrieval_profiles`` and ``revision_metadata`` by the datasets the kept
-    bindings resolve to (B1 — narrowing restricts the declared range; it never
-    drops scope fields the normal ``KnowledgeScope`` carries).
+    a missing (``None``) scope fails closed as an empty ``KnowledgeScope``;
+    ``declared_ids is None`` means "do not narrow" (workflow tool nodes use
+    the workflow-level scope as-is); an empty ``declared_ids`` fails closed
+    with an empty ``KnowledgeScope``. Otherwise every scope field survives,
+    filtered to the declared dependency range: bindings by the declared
+    logical selectors, and ``ready_document_ids``, ``retrieval_profiles`` and
+    ``revision_metadata`` by the datasets the kept bindings resolve to (B1 —
+    narrowing restricts the declared range; it never drops scope fields the
+    normal ``KnowledgeScope`` carries).
     """
     if scope is None:
-        return None
+        return KnowledgeScope()
     if declared_ids is None:
         return scope
     if not declared_ids:
@@ -347,15 +350,17 @@ class ToolAssembler:
     def apply_tool_scopes(self, tools: Sequence[Any], *, subagent_enabled: bool) -> Sequence[Any]:
         """``ToolScopeAdapter`` implementation reading the per-Run binding.
 
-        Passthrough matrix (identical to the former ``WorkflowKnowledgeToolScopes``
-        provider, extended with the canonical local-tool mount):
+        Matrix (workflow bindings extend the former
+        ``WorkflowKnowledgeToolScopes`` provider with canonical local-tool
+        mounting and A2 missing-scope fail-closed handling):
 
         - no binding → the input sequence unchanged;
-        - binding with ``knowledge_scope is None`` and no complete local pair
-          → the input sequence unchanged;
-        - workflow binding (``fail_closed_on_non_subagent``) with
-          ``subagent_enabled is False`` and a scope → adapt with an empty
-          ``KnowledgeScope`` (fail-closed: ``knowledge_search`` is dropped);
+        - lead binding with ``knowledge_scope is None`` and no complete local
+          pair → the input sequence unchanged;
+        - workflow binding (``fail_closed_on_non_subagent``) with a missing
+          scope, or with ``subagent_enabled is False`` and a scope → adapt
+          with an empty ``KnowledgeScope`` (fail-closed: ``knowledge_search``
+          is dropped);
         - otherwise a bound scope adapts the list in place, and a bound
           ``local_authorization`` + ``local_tool_executor`` pair appends the
           local tools at the end.
@@ -364,10 +369,13 @@ class ToolAssembler:
         if binding is None:
             return tools
         has_local_tools = binding.local_tool_executor is not None and binding.local_authorization is not None
-        if binding.knowledge_scope is None and not has_local_tools:
+        if binding.knowledge_scope is None and not has_local_tools and not binding.fail_closed_on_non_subagent:
             return tools
         scoped = list(tools)
         scope = binding.knowledge_scope
+        if scope is None:
+            if binding.fail_closed_on_non_subagent:
+                scope = KnowledgeScope()
         if scope is not None:
             if binding.fail_closed_on_non_subagent and subagent_enabled is False:
                 scope = KnowledgeScope()

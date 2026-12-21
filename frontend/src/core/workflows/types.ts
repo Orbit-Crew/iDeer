@@ -89,6 +89,7 @@ export interface RunStatus {
   status: string;
   definition_version?: number;
   snapshot?: Record<string, unknown>;
+  knowledge_scope_missing?: boolean;
   error: string | null;
   model_name?: string | null;
   error_code?: string | null;

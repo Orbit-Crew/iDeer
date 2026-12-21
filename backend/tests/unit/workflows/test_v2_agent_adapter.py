@@ -274,6 +274,44 @@ async def test_agent_adapter_narrowed_scope_keeps_frozen_fields_for_declared_dep
 
 
 @pytest.mark.asyncio
+async def test_canonical_agent_adapter_missing_scope_fails_closed_for_node_tool_assembly(
+    env: pytest.MonkeyPatch,
+) -> None:
+    """A2: a legacy workflow node without a recorded knowledge scope gets an
+    empty ``KnowledgeScope`` and its assembly drops the raw knowledge tool."""
+    captured_tools: list = []
+
+    class CapturingExecutor(FakeExecutor):
+        def __init__(self, subagent, tools, app_config=None, thread_id=None) -> None:
+            super().__init__(subagent, tools, app_config, thread_id)
+            captured_tools.extend(tools)
+
+    env.setattr(executor_module, "WorkflowSubagentExecutor", CapturingExecutor)
+    env.setattr(
+        deerflow.tools.tools,
+        "get_available_tools",
+        lambda groups=None, app_config=None, **_kwargs: [SimpleNamespace(name="knowledge_search"), SimpleNamespace(name="read_file")],
+    )
+    definition = CanonicalAgentDefinition(
+        resource_id="agent-uuid",
+        version=1,
+        content_hash="a" * 64,
+        path=Path("/unused"),
+        config=AgentConfig(name="writer", tool_groups=[], skills=[]),
+        soul="Frozen soul",
+        knowledge_resource_ids=frozenset({"kb-allowed"}),
+    )
+    adapter = _CanonicalAgentAdapter(definition, [], "runner", allowed_tool_groups=None)
+    context = _context("run-legacy-scope", node_id="node", knowledge_scope=None)
+
+    result = await adapter.run(context, {"prompt": "work"})
+
+    assert result == {"ok": True}
+    assert FakeExecutor.captured[0].knowledge_scope == KnowledgeScope()
+    assert [tool.name for tool in captured_tools] == ["read_file"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("context_model", "definition_model", "expected_assembly_model"),
     [

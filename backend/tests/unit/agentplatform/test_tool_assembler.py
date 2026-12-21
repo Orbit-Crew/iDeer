@@ -86,9 +86,11 @@ def test_effective_tool_groups_parity_with_harness(declared: list[str] | None, r
 # --- Knowledge-scope narrowing ------------------------------------------------
 
 
-def test_narrow_knowledge_scope_none_scope_is_none() -> None:
-    assert narrow_knowledge_scope(None, frozenset({"kb-a"})) is None
-    assert narrow_knowledge_scope(None, None) is None
+def test_narrow_knowledge_scope_none_scope_fails_closed() -> None:
+    # A2: a missing workflow knowledge scope is treated as the empty scope,
+    # so the raw knowledge tool is dropped instead of passed through.
+    assert narrow_knowledge_scope(None, frozenset({"kb-a"})) == KnowledgeScope()
+    assert narrow_knowledge_scope(None, None) == KnowledgeScope()
 
 
 def test_narrow_knowledge_scope_none_ids_keeps_scope_unchanged() -> None:
@@ -458,13 +460,31 @@ def test_apply_tool_scopes_workflow_binding_adapts_for_subagent() -> None:
     assert getattr(result[0], "args_schema", None) is not None
 
 
-def test_apply_tool_scopes_workflow_binding_without_scope_is_passthrough() -> None:
-    # Matrix row kept from ``WorkflowKnowledgeToolScopes``: a pending ``None``
-    # scope is a pure passthrough even for non-subagent assembly.
+def test_apply_tool_scopes_workflow_binding_without_scope_fails_closed() -> None:
+    # A2: a workflow binding with a missing (``None``) scope must not pass the
+    # raw knowledge tool through for either subagent or non-subagent assembly.
     tools = [_tool("knowledge_search"), _tool("write_file")]
     with bind_workflow_tool_scope(None):
-        result = assembler.apply_tool_scopes(tools, subagent_enabled=False)
-    assert result is tools
+        binding = tool_adapter._PENDING_TOOL_ASSEMBLY.get()
+        assert binding is not None
+        assert binding.knowledge_scope == KnowledgeScope()
+        non_subagent = assembler.apply_tool_scopes(tools, subagent_enabled=False)
+        subagent = assembler.apply_tool_scopes(tools, subagent_enabled=True)
+    assert _names(non_subagent) == ["write_file"]
+    assert _names(subagent) == ["write_file"]
+
+
+def test_apply_tool_scopes_fail_closed_binding_without_scope_fails_closed() -> None:
+    # Defense in depth: a workflow-marked binding constructed directly with a
+    # missing scope still drops the raw knowledge tool while mounting local
+    # tools independently.
+    tools = [_tool("knowledge_search"), _tool("write_file")]
+    token = tool_adapter._PENDING_TOOL_ASSEMBLY.set(ToolScopeBinding(knowledge_scope=None, fail_closed_on_non_subagent=True))
+    try:
+        result = assembler.apply_tool_scopes(tools, subagent_enabled=True)
+    finally:
+        tool_adapter._PENDING_TOOL_ASSEMBLY.reset(token)
+    assert _names(result) == ["write_file"]
 
 
 def test_apply_tool_scopes_lead_binding_adapts_without_fail_closed() -> None:

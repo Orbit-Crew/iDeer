@@ -1878,6 +1878,8 @@ export const enUS = {
       title: "Knowledge used by this run",
       entry: (kb: string, no: number | string, hash: string) =>
         `KB ${kb} · v${no} · manifest ${hash}`,
+      scopeMissing:
+        "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
     },
     title: "Workflows",
     description: "Automate repeatable, step-by-step tasks with iDeer.",

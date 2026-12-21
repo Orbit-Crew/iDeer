@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Protocol
 
@@ -33,7 +33,9 @@ class ActionContext:
     outputs: dict[str, Any]
     file_access: dict[str, list[str]] | None = None
     model_name: str | None = None
-    knowledge_scope: KnowledgeScope | None = None
+    # A2: workflow runs without a recorded scope fail closed as the empty
+    # scope instead of exposing the raw knowledge tool.
+    knowledge_scope: KnowledgeScope | None = field(default_factory=KnowledgeScope)
 
     @property
     def idempotency_key(self) -> str:
@@ -61,7 +63,8 @@ class _ToolAdapter:
         self._runtime_cache: dict[str, Any] = {}
 
     def _effective_tool(self, context: ActionContext) -> Any:
-        scoped = TOOL_ASSEMBLER.scope_tools([self.tool], context.knowledge_scope)
+        scope = context.knowledge_scope if context.knowledge_scope is not None else KnowledgeScope()
+        scoped = TOOL_ASSEMBLER.scope_tools([self.tool], scope)
         if not scoped:
             raise ActionResolutionError("knowledge tool is unavailable in this workflow scope")
         return scoped[0]

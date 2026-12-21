@@ -83,6 +83,13 @@ const COMPLETED_RUN: MockWorkflowRun = {
   },
 };
 
+const LEGACY_RUN: MockWorkflowRun = {
+  ...COMPLETED_RUN,
+  run_id: "run-legacy",
+  snapshot: {},
+  knowledge_scope_missing: true,
+};
+
 const PAUSED_RUN: MockWorkflowRun = {
   ...COMPLETED_RUN,
   run_id: "run-2",
@@ -127,6 +134,21 @@ test.describe("Workflow run detail", () => {
     // Artifacts list with sizes
     await expect(page.getByText("fault_tree.json")).toBeVisible();
     await expect(page.getByText("analysis.md")).toBeVisible();
+  });
+
+  test("explains disabled retrieval on a historical run without a recorded scope", async ({
+    page,
+  }) => {
+    mockLangGraphAPI(page, {
+      workflows: [MOCK_WORKFLOW],
+      workflowRuns: { "run-legacy": LEGACY_RUN },
+    });
+    await page.goto("/workspace/workflows/test-workflow/runs/run-legacy");
+
+    await expect(page.getByTestId("knowledge-scope-missing")).toContainText(
+      "did not record a knowledge scope",
+      { timeout: 15_000 },
+    );
   });
 
   test("paused run offers resume and cancel buttons", async ({ page }) => {

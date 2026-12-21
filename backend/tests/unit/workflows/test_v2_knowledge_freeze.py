@@ -421,6 +421,7 @@ def test_run_payload_hides_provider_bindings_but_keeps_revision_identities() -> 
     )
 
     payload = _run_payload(run, "flow")
+    assert payload["knowledge_scope_missing"] is False
     scope = payload["snapshot"]["run_evidence"]["knowledge_scope"]
     assert "bindings" not in scope
     assert "ready_document_ids" not in scope
@@ -428,6 +429,65 @@ def test_run_payload_hides_provider_bindings_but_keeps_revision_identities() -> 
     assert "revision_metadata" not in scope
     assert scope["logical_selectors"] == ["kb-1"]
     assert scope["revisions"]["kb-1"]["revision_no"] == 2
+
+
+def test_run_payload_marks_historical_runs_without_recorded_knowledge_scope() -> None:
+    """A2: the Run payload exposes an explicit non-secret marker so the UI can
+    explain why knowledge retrieval is unavailable on legacy Runs, while a
+    normal Run with an empty recorded scope stays unmarked."""
+    from app.gateway.routers.resources import _run_payload
+
+    def _run(snapshot: dict | None) -> WorkflowV2RunRow:
+        return WorkflowV2RunRow(
+            run_id="run-marker",
+            workflow_name="flow",
+            workflow_resource_id="workflow-1",
+            definition_version=1,
+            checkpoint_thread_id="wf-run-marker",
+            status="completed",
+            snapshot=snapshot,
+        )
+
+    empty_recorded = {
+        "run_evidence": {
+            "knowledge_scope": {
+                "bindings": {},
+                "logical_selectors": [],
+                "revisions": {},
+                "ready_document_ids": {},
+                "retrieval_profiles": {},
+                "revision_metadata": {},
+            }
+        }
+    }
+    payload = _run_payload(_run(empty_recorded), "flow")
+    assert payload["knowledge_scope_missing"] is False
+    assert payload["snapshot"]["run_evidence"]["knowledge_scope_missing"] is False
+    scope = payload["snapshot"]["run_evidence"]["knowledge_scope"]
+    assert scope == {
+        "logical_selectors": [],
+        "revisions": {},
+    }
+    assert "bindings" not in scope
+
+    legacy_bindings_only = {"run_evidence": {"knowledge_scope": {"bindings": {"kb-1": "dataset-1"}}}}
+    payload = _run_payload(_run(legacy_bindings_only), "flow")
+    assert payload["knowledge_scope_missing"] is False
+    assert "bindings" not in payload["snapshot"]["run_evidence"]["knowledge_scope"]
+
+    for snapshot in (
+        None,
+        {},
+        {"state": {}},
+        {"run_evidence": {}},
+        {"run_evidence": {"knowledge_scope": None}},
+        {"run_evidence": {"knowledge_scope": {"logical_selectors": ["kb-1"], "revisions": {}}}},
+    ):
+        payload = _run_payload(_run(snapshot), "flow")
+        assert payload["knowledge_scope_missing"] is True
+        if isinstance(snapshot, dict) and isinstance(snapshot.get("run_evidence"), dict):
+            assert payload["snapshot"]["run_evidence"]["knowledge_scope_missing"] is True
+        assert "dataset-1" not in str(payload)
 
 
 @pytest.mark.asyncio

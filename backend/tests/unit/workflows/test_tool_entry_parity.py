@@ -307,15 +307,22 @@ async def test_canonical_and_workflow_agent_node_assemble_identical_tools(env: l
 
 
 @pytest.mark.asyncio
-async def test_parity_holds_without_knowledge_scope(env: list, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_workflow_missing_scope_fails_closed_while_canonical_none_is_unchanged(
+    env: list,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A2: a workflow node without a recorded knowledge scope fails closed and
+    drops ``knowledge_search``; the canonical Agent entry's explicit ``None``
+    behavior is owned by A1 and stays unchanged."""
     definition = _definition()
 
     canonical = _canonical_tool_names(monkeypatch, definition, knowledge_scope=None)
     workflow = await _workflow_tool_names(monkeypatch, definition, knowledge_scope=None)
 
-    assert canonical == workflow == STOCK_READ_NAMES
-    # No scope → no binding and no explicit adaptation on either entry.
-    assert env == []
+    assert canonical == STOCK_READ_NAMES
+    assert workflow == [READ, UPLOAD]
+    # Only the workflow assembly adapted, with the empty fail-closed scope.
+    assert env == [KnowledgeScope()]
 
 
 @pytest.mark.asyncio
@@ -483,7 +490,7 @@ async def test_frozen_skill_eager_filtering_divergence_is_declared(
     workflow = await _workflow_tool_names(monkeypatch, definition, skills=[skill], knowledge_scope=None)
 
     assert canonical == [READ]
-    assert workflow == STOCK_READ_NAMES
+    assert workflow == [READ, UPLOAD]
 
 
 @pytest.mark.asyncio
@@ -546,10 +553,9 @@ async def test_workflow_node_view_image_follows_node_model(env: list, monkeypatc
 
 
 def test_tool_node_effective_tool_follows_the_seam_scope() -> None:
-    """The workflow tool node scopes its single tool through the seam: no
-    scope is a pass-through, a bound scope keeps the knowledge tool name on
-    the scope-enforcing wrapper, and an empty scope fails closed with the
-    unchanged error text."""
+    """The workflow tool node scopes its single tool through the seam: a
+    missing or empty scope fails closed with the unchanged error text, and a
+    bound scope keeps the knowledge tool name on the scope-enforcing wrapper."""
     knowledge_tool = SimpleNamespace(name=KNOWLEDGE)
     plain_tool = SimpleNamespace(name=READ)
 
@@ -564,8 +570,14 @@ def test_tool_node_effective_tool_follows_the_seam_scope() -> None:
             **extra,
         )
 
+    missing = _context(knowledge_scope=None)
+    assert _ToolAdapter(plain_tool)._effective_tool(missing) is plain_tool
+    with pytest.raises(ActionResolutionError, match="knowledge tool is unavailable in this workflow scope"):
+        _ToolAdapter(knowledge_tool)._effective_tool(missing)
+
     assert _ToolAdapter(plain_tool)._effective_tool(_context()) is plain_tool
-    assert _ToolAdapter(knowledge_tool)._effective_tool(_context()) is knowledge_tool
+    with pytest.raises(ActionResolutionError, match="knowledge tool is unavailable in this workflow scope"):
+        _ToolAdapter(knowledge_tool)._effective_tool(_context())
 
     scoped = _context(knowledge_scope=KnowledgeScope.from_bindings({"kb-a": "dataset-a"}))
     assert _ToolAdapter(plain_tool)._effective_tool(scoped) is plain_tool
