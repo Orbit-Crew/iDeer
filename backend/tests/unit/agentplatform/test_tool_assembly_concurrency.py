@@ -386,3 +386,92 @@ def test_canonical_factory_binding_is_effective_across_run_assembly_and_reset_af
     )
     assert _names(after) == ["knowledge_search", "write_file"]
     assert after[0] is installed_scopes.knowledge
+
+
+def test_canonical_run_outer_scope_keeps_lead_and_fails_closed_for_native_task(
+    installed_scopes: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Canonical Run lifecycle across ``run_assembly``:
+    the Run wraps its execution in ``bind_canonical_run_subagent_scope()``;
+    ``canonical_factory`` overrides it during lead assembly (even when the lead
+    runs with ``subagent_enabled=False``), and after lead assembly returns, a
+    native ``task`` subagent assembly via ``deerflow.tools.get_available_tools``
+    with ``subagent_enabled=False`` drops ``knowledge_search`` and local tools.
+    """
+    from app.agentplatform.tool_adapter import bind_canonical_run_subagent_scope
+
+    scope_a = KnowledgeScope.from_bindings({"kb-a": "ds-a"})
+    scope_b = KnowledgeScope.from_bindings({"kb-b": "ds-b"})
+    auth_a, executor_a = _local_pair("local.files.read")
+    auth_b, executor_b = _local_pair("local.python")
+    entered = threading.Barrier(2)
+    results: dict[str, Any] = {}
+    errors: list[BaseException] = []
+
+    def fake_assemble(config, *, app_config=None, frozen=None):
+        tools = deerflow.tools.get_available_tools(
+            app_config=installed_scopes.config,
+            subagent_enabled=False,
+            include_mcp=False,
+            include_upload_tool=False,
+        )
+        return SimpleNamespace(graph=tools)
+
+    monkeypatch.setattr("app.agentplatform.runtime_adapter.assemble_lead_agent", fake_assemble)
+
+    def run_canonical(tag: str, scope: KnowledgeScope, auth: LocalAuthorization, executor: LocalToolExecutor) -> None:
+        try:
+            factory = build_canonical_agent_factory(
+                _canonical_definition(f"agent-{tag}"),
+                [],
+                runner_tool_groups=None,
+                knowledge_scope=scope,
+                local_authorization=auth,
+                local_tool_executor=executor,
+            )
+
+            async def _run() -> tuple[list[Any], list[Any]]:
+                with bind_canonical_run_subagent_scope():
+                    lead_tools = await run_assembly(factory, {"configurable": {}})
+                    entered.wait(timeout=_TIMEOUT)
+                    subagent_tools = await run_assembly(
+                        deerflow.tools.get_available_tools,
+                        app_config=installed_scopes.config,
+                        subagent_enabled=False,
+                        include_mcp=False,
+                        include_upload_tool=False,
+                    )
+                    return lead_tools, subagent_tools
+
+            results[tag] = asyncio.run(_run())
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread_a = threading.Thread(target=run_canonical, args=("a", scope_a, auth_a, executor_a), name="run-a")
+    thread_b = threading.Thread(target=run_canonical, args=("b", scope_b, auth_b, executor_b), name="run-b")
+    thread_a.start()
+    thread_b.start()
+    thread_a.join(timeout=_TIMEOUT)
+    thread_b.join(timeout=_TIMEOUT)
+    assert not thread_a.is_alive() and not thread_b.is_alive()
+    assert not errors, errors
+
+    lead_a, sub_a = results["a"]
+    lead_b, sub_b = results["b"]
+    assert _names(lead_a) == ["knowledge_search", "write_file", "local.files.read"]
+    assert _scoped_scope(lead_a[0]) is scope_a
+    assert _names(sub_a) == ["write_file"]
+    assert _names(lead_b) == ["knowledge_search", "write_file", "local.python"]
+    assert _scoped_scope(lead_b[0]) is scope_b
+    assert _names(sub_b) == ["write_file"]
+
+    # Plain caller outside the canonical Run contexts remains a passthrough.
+    plain = deerflow.tools.get_available_tools(
+        app_config=installed_scopes.config,
+        subagent_enabled=False,
+        include_mcp=False,
+        include_upload_tool=False,
+    )
+    assert _names(plain) == ["knowledge_search", "write_file"]
+    assert plain[0] is installed_scopes.knowledge

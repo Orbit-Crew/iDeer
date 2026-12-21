@@ -8,7 +8,9 @@ mounting (:meth:`ToolAssembler.mount_local_tools`) and the assembly entry
 point (:meth:`ToolAssembler.assemble`).
 
 Per-Run scoping travels through a ``ContextVar`` binding installed by
-:func:`bind_lead_tool_assembly` (canonical lead) or :func:`bind_workflow_tool_scope`
+:func:`bind_lead_tool_assembly` (canonical lead),
+:func:`bind_canonical_run_subagent_scope` (canonical Run fail-closed default
+for native ``task`` subagents), or :func:`bind_workflow_tool_scope`
 (workflow nodes); the ``ToolScopeAdapter`` implementation
 :meth:`ToolAssembler.apply_tool_scopes` reads the binding at the end of the
 stock ``get_available_tools`` assembly. :func:`install_tool_scopes` publishes
@@ -137,6 +139,30 @@ def bind_lead_tool_assembly(
             local_tool_descriptors=local_tool_descriptors,
         )
     )
+    try:
+        yield
+    finally:
+        _PENDING_TOOL_ASSEMBLY.reset(token)
+
+
+@contextmanager
+def bind_canonical_run_subagent_scope() -> Iterator[None]:
+    """Keep native task subagent assembly fail-closed for a canonical Run.
+
+    ``bind_lead_tool_assembly`` covers only the ``assemble_lead_agent`` call
+    and resets before ``graph.astream`` executes, so without an outer binding
+    a canonical Run's native ``task`` tool observes ``_PENDING_TOOL_ASSEMBLY``
+    as ``None`` and receives raw, unscoped ``knowledge_search``.
+
+    Binding an empty ``KnowledgeScope()`` around the Run task closes that gap
+    without breaking lead agents that run with ``subagent_enabled=False``:
+    ``canonical_factory`` temporarily overrides this binding with
+    ``bind_lead_tool_assembly`` during lead assembly (so the lead keeps its
+    scoped ``knowledge_search`` and local tools), and restores this fail-closed
+    binding on exit so every subsequent native ``task`` assembly drops
+    ``knowledge_search`` and never inherits parent local tools.
+    """
+    token = _PENDING_TOOL_ASSEMBLY.set(ToolScopeBinding(knowledge_scope=KnowledgeScope(), fail_closed_on_non_subagent=True))
     try:
         yield
     finally:

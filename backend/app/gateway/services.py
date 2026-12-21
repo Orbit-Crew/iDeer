@@ -16,7 +16,7 @@ import re
 import threading
 import uuid
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -2045,18 +2045,20 @@ async def start_run(
 
     owner_context_token = set_current_user(SimpleNamespace(id=owner_user_id)) if owner_user_id else None
     try:
-        if run_evidence_binding is not None:
-            from agentplatform_extension.evidence import (
-                bind_receipt_archiver,
-                bind_run_evidence,
-            )
+        canonical_has_knowledge_scope = canonical_factory is not None and isinstance(getattr(canonical_factory, "knowledge_scope", None), dict)
+        with ExitStack() as stack:
+            if run_evidence_binding is not None:
+                from agentplatform_extension.evidence import (
+                    bind_receipt_archiver,
+                    bind_run_evidence,
+                )
 
-            with (
-                bind_run_evidence(run_evidence_binding),
-                bind_receipt_archiver(_archive_retrieval_receipt),
-            ):
-                task = asyncio.create_task(_execute_run())
-        else:
+                stack.enter_context(bind_run_evidence(run_evidence_binding))
+                stack.enter_context(bind_receipt_archiver(_archive_retrieval_receipt))
+            if canonical_has_knowledge_scope:
+                from app.agentplatform.tool_adapter import bind_canonical_run_subagent_scope
+
+                stack.enter_context(bind_canonical_run_subagent_scope())
             task = asyncio.create_task(_execute_run())
     finally:
         if owner_context_token is not None:
