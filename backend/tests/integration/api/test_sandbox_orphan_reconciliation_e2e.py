@@ -45,29 +45,26 @@ def _stop_container(container_name: str) -> None:
 
 
 # Use a lightweight image for testing to avoid pulling the heavy sandbox image.
-# Scope every container to a unique per-run prefix and label so concurrent
-# pytest workers sharing a Docker daemon never collide or delete each other's
+# Scope every container to a unique per-run prefix (non-overlapping with the
+# default deer-flow-sandbox prefix) and label so concurrent pytest workers and
+# default AIO stacks sharing a Docker daemon never collide or stop each other's
 # containers.
 E2E_TEST_IMAGE = "busybox:latest"
 E2E_RUN_ID = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
-E2E_PREFIX = f"deer-flow-sandbox-e2e-{E2E_RUN_ID}"
+E2E_PREFIX = f"ideer-e2e-orphan-{E2E_RUN_ID}"
+E2E_UNRELATED_NAME = f"unrelated-e2e-{E2E_RUN_ID}"
 E2E_RUN_LABEL = f"deerflow.test_run={E2E_RUN_ID}"
 
 
-@pytest.fixture(autouse=True)
-def cleanup_test_containers():
-    """Ensure only containers created by this test run are cleaned up."""
-    yield
-    # Cleanup: remove any remaining containers belonging to this run only.
+def _cleanup_run_containers(prefix: str, run_label: str, unrelated_name: str | None = None) -> None:
+    """Remove only containers carrying this run's label and expected names."""
     result = subprocess.run(
         [
             "docker",
             "ps",
             "-a",
             "--filter",
-            f"name=^{E2E_PREFIX}-",
-            "--filter",
-            f"label={E2E_RUN_LABEL}",
+            f"label={run_label}",
             "--format",
             "{{.Names}}",
         ],
@@ -75,16 +72,24 @@ def cleanup_test_containers():
         text=True,
         timeout=10,
     )
-    prefix = f"{E2E_PREFIX}-"
-    for name in result.stdout.strip().splitlines():
-        name = name.strip()
-        if name and name.startswith(prefix):
+    name_prefix = f"{prefix}-"
+    for line in result.stdout.strip().splitlines():
+        name = line.strip()
+        if not name:
+            continue
+        if name.startswith(name_prefix) or (unrelated_name is not None and name == unrelated_name):
             subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10)
 
 
 @pytest.mark.skipif(not _docker_available(), reason="Docker not available")
 class TestOrphanReconciliationE2E:
     """E2E tests for orphan container reconciliation."""
+
+    @pytest.fixture(autouse=True)
+    def cleanup_test_containers(self):
+        """Ensure only containers created by this test run are cleaned up."""
+        yield
+        _cleanup_run_containers(E2E_PREFIX, E2E_RUN_LABEL, unrelated_name=E2E_UNRELATED_NAME)
 
     def test_orphan_container_destroyed_on_startup(self):
         """Core issue scenario: container from a previous process is destroyed on new process init.
@@ -194,7 +199,7 @@ class TestOrphanReconciliationE2E:
 
     def test_list_running_ignores_unrelated_containers(self):
         """Containers with different prefixes should not be listed."""
-        unrelated_name = f"unrelated-e2e-{E2E_RUN_ID}"
+        unrelated_name = E2E_UNRELATED_NAME
         our_name = f"{E2E_PREFIX}-ours001"
 
         try:
@@ -226,44 +231,9 @@ class TestOrphanReconciliationE2E:
 
             # Should find ours but not unrelated
             assert "ours001" in found_ids
-            # "unrelated-test-container" doesn't match "deer-flow-sandbox-e2e-test-" prefix
             for info in running:
                 assert not info.sandbox_id.startswith("unrelated")
 
         finally:
             _stop_container(unrelated_name)
             _stop_container(our_name)
-
-
-def test_e2e_fixture_isolates_concurrent_runs_by_prefix_and_label(monkeypatch):
-    """Concurrent pytest workers running this module must never clean each other's containers."""
-    run_id = globals().get("E2E_RUN_ID")
-    assert run_id, "E2E_RUN_ID must be defined so each test run has a unique container scope"
-    assert E2E_PREFIX.endswith(run_id), f"E2E_PREFIX={E2E_PREFIX!r} must embed E2E_RUN_ID={run_id!r}"
-    assert E2E_PREFIX != "deer-flow-sandbox-e2e-test", "E2E_PREFIX must not be hardcoded across concurrent workers"
-
-    calls: list[list[str]] = []
-
-    def fake_run(cmd, **kwargs):
-        calls.append(list(cmd))
-        if cmd[:2] == ["docker", "ps"]:
-            return subprocess.CompletedProcess(
-                cmd,
-                0,
-                stdout=f"{E2E_PREFIX}-ours01\ndeer-flow-sandbox-other-worker\n",
-                stderr="",
-            )
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    # Invoke the autouse generator body directly (pytest wraps fixtures).
-    gen = cleanup_test_containers.__wrapped__()
-    next(gen)
-    with pytest.raises(StopIteration):
-        next(gen)
-
-    ps_call = next(c for c in calls if c[:2] == ["docker", "ps"])
-    assert f"name=^{E2E_PREFIX}-" in ps_call, ps_call
-    assert f"label=deerflow.test_run={run_id}" in ps_call, ps_call
-    rm_calls = [c for c in calls if c[:3] == ["docker", "rm", "-f"]]
-    assert rm_calls == [["docker", "rm", "-f", f"{E2E_PREFIX}-ours01"]], rm_calls

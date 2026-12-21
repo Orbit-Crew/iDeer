@@ -11,6 +11,7 @@ Covers the batch-7 #70 pool items:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shlex
@@ -20,6 +21,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from support.fake_container_cli import install_fake_container_clis
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CLEANUP_SCRIPT = REPO_ROOT / "scripts" / "cleanup-containers.sh"
@@ -81,86 +83,18 @@ exit 0
     assert 'de"er-sandbox-1' in stops, "the Apple Container branch must still match and stop containers when the prefix contains shell/python metacharacters; the prefix travels as argv now (08-L4)"
 
 
-def _write_stateful_fake_docker(bin_dir: Path, state_path: Path, docker_log: Path) -> None:
-    """Create a fake docker CLI that filters containers by name=^prefix and label=k=v."""
-    _write_executable(
-        bin_dir / "docker",
-        f"""#!/usr/bin/env python3
-import json
-import re
-import sys
-from pathlib import Path
-
-args = sys.argv[1:]
-with Path({str(docker_log)!r}).open("a", encoding="utf-8") as log:
-    log.write(" ".join(args) + "\\n")
-
-state_file = Path({str(state_path)!r})
-containers = json.loads(state_file.read_text(encoding="utf-8"))
-
-if args and args[0] == "ps":
-    quiet = "-q" in args
-    name_filters = []
-    label_filters = []
-    i = 1
-    while i < len(args):
-        if args[i] == "--filter" and i + 1 < len(args):
-            flt = args[i + 1]
-            if flt.startswith("name="):
-                name_filters.append(flt[len("name="):])
-            elif flt.startswith("label="):
-                label_filters.append(flt[len("label="):])
-            i += 2
-            continue
-        i += 1
-    matched = []
-    for c in containers:
-        if any(not re.search(pat, c["name"]) for pat in name_filters):
-            continue
-        labels = c.get("labels", {{}})
-        ok = True
-        for lf in label_filters:
-            key, _, val = lf.partition("=")
-            if labels.get(key) != val:
-                ok = False
-                break
-        if ok:
-            matched.append(c)
-    for c in matched:
-        if quiet:
-            print(c["id"])
-        else:
-            print(f"{{c['id']}}\\t{{c['name']}}\\tUp")
-    sys.exit(0)
-
-if args and args[0] == "stop":
-    sys.exit(0)
-
-sys.exit(0)
-""",
-    )
-
-
 def test_cleanup_containers_label_filter_stops_only_matching_containers(tmp_path: Path) -> None:
     """Concurrent workers sharing a prefix must only stop containers with their label."""
-    bin_dir = tmp_path / "bin"
-    docker_log = tmp_path / "docker-calls.log"
-    state_path = tmp_path / "containers.json"
-    state_path.write_text(
-        json.dumps(
-            [
-                {"id": "cid-a", "name": "deer-flow-sandbox-worker-a", "labels": {"deerflow.run_id": "worker-a"}},
-                {"id": "cid-b", "name": "deer-flow-sandbox-worker-b", "labels": {"deerflow.run_id": "worker-b"}},
-                {"id": "cid-unlabeled", "name": "deer-flow-sandbox-smoke-stack", "labels": {}},
-            ]
-        ),
-        encoding="utf-8",
+    clis = install_fake_container_clis(
+        tmp_path,
+        docker_containers=[
+            {"id": "cid-a", "name": "deer-flow-sandbox-worker-a", "labels": {"deerflow.run_id": "worker-a"}},
+            {"id": "cid-b", "name": "deer-flow-sandbox-worker-b", "labels": {"deerflow.run_id": "worker-b"}},
+            {"id": "cid-unlabeled", "name": "deer-flow-sandbox-smoke-stack", "labels": {}},
+        ],
     )
-    _write_stateful_fake_docker(bin_dir, state_path, docker_log)
-    _write_executable(bin_dir / "container", "#!/usr/bin/env sh\nprintf '[]\\n'\n")
-
     env = os.environ.copy()
-    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["PATH"] = f"{clis.bin_dir}:{env['PATH']}"
 
     proc = subprocess.run(
         ["bash", str(CLEANUP_SCRIPT), "deer-flow-sandbox", "--label", "deerflow.run_id=worker-a"],
@@ -171,7 +105,7 @@ def test_cleanup_containers_label_filter_stops_only_matching_containers(tmp_path
     )
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    calls = docker_log.read_text(encoding="utf-8").splitlines()
+    calls = clis.docker_log.read_text(encoding="utf-8").splitlines()
     assert any("name=^deer-flow-sandbox" in line and "label=deerflow.run_id=worker-a" in line for line in calls), calls
     stop_calls = [line for line in calls if line.startswith("stop ")]
     assert stop_calls == ["stop cid-a"], calls
@@ -179,32 +113,17 @@ def test_cleanup_containers_label_filter_stops_only_matching_containers(tmp_path
 
 def test_cleanup_containers_label_filter_apple_container_stops_only_matching(tmp_path: Path) -> None:
     """Apple Container cleanup must honor --label filters to avoid stopping sibling runs."""
-    bin_dir = tmp_path / "bin"
-    docker_log = tmp_path / "docker-calls.log"
-    container_log = tmp_path / "container-calls.log"
-    state_path = tmp_path / "containers.json"
-    state_path.write_text("[]", encoding="utf-8")
-    _write_stateful_fake_docker(bin_dir, state_path, docker_log)
-    container_json = json.dumps(
-        [
+    clis = install_fake_container_clis(
+        tmp_path,
+        apple_containers=[
             {"configuration": {"id": "deer-flow-sandbox-a", "labels": {"deerflow.run_id": "run-a"}}},
             {"configuration": {"id": "deer-flow-sandbox-b", "labels": {"deerflow.run_id": "run-b"}}},
             {"configuration": {"id": "deer-flow-sandbox-unlabeled"}},
-        ]
-    )
-    _write_executable(
-        bin_dir / "container",
-        f"""#!/usr/bin/env sh
-if [ "$1" = "list" ]; then
-  printf '%s\\n' {shlex.quote(container_json)}
-  exit 0
-fi
-printf '%s\\n' "$*" >> {shlex.quote(str(container_log))}
-exit 0
-""",
+        ],
+        record_container_calls=True,
     )
     env = os.environ.copy()
-    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["PATH"] = f"{clis.bin_dir}:{env['PATH']}"
 
     proc = subprocess.run(
         ["bash", str(CLEANUP_SCRIPT), "--label=deerflow.run_id=run-a", "deer-flow-sandbox"],
@@ -215,35 +134,35 @@ exit 0
     )
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    stops = container_log.read_text(encoding="utf-8").splitlines()
+    stops = clis.container_log.read_text(encoding="utf-8").splitlines()
     assert stops == ["stop deer-flow-sandbox-a"], stops
 
 
 @pytest.mark.parametrize(
     "bad_args",
     [
+        [""],
+        ["--", ""],
         ["deer-flow-sandbox", "--label"],
         ["deer-flow-sandbox", "--label", ""],
         ["deer-flow-sandbox", "--label", "missing_equals"],
         ["deer-flow-sandbox", "--label", "=value"],
+        ["deer-flow-sandbox", "--label", "deerflow.run_id="],
         ["deer-flow-sandbox", "--label="],
+        ["deer-flow-sandbox", "--label=deerflow.run_id="],
         ["deer-flow-sandbox", "extra-positional"],
     ],
 )
 def test_cleanup_containers_rejects_malformed_args_without_stopping(tmp_path: Path, bad_args: list[str]) -> None:
-    """Malformed scoping flags must fail closed instead of falling back to global prefix stop."""
-    bin_dir = tmp_path / "bin"
-    docker_log = tmp_path / "docker-calls.log"
-    state_path = tmp_path / "containers.json"
-    state_path.write_text(
-        json.dumps([{"id": "cid-live", "name": "deer-flow-sandbox-live", "labels": {}}]),
-        encoding="utf-8",
+    """Empty prefixes and malformed scoping flags must fail closed instead of stopping all containers."""
+    clis = install_fake_container_clis(
+        tmp_path,
+        docker_containers=[{"id": "cid-live", "name": "deer-flow-sandbox-live", "labels": {}}],
+        apple_containers=[{"configuration": {"id": "deer-flow-sandbox-live"}}],
+        record_container_calls=True,
     )
-    _write_stateful_fake_docker(bin_dir, state_path, docker_log)
-    _write_executable(bin_dir / "container", "#!/usr/bin/env sh\nprintf '[]\\n'\n")
-
     env = os.environ.copy()
-    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["PATH"] = f"{clis.bin_dir}:{env['PATH']}"
 
     proc = subprocess.run(
         ["bash", str(CLEANUP_SCRIPT), *bad_args],
@@ -254,8 +173,65 @@ def test_cleanup_containers_rejects_malformed_args_without_stopping(tmp_path: Pa
     )
 
     assert proc.returncode != 0, f"expected failure for {bad_args}, got stdout={proc.stdout!r}"
-    calls = docker_log.read_text(encoding="utf-8") if docker_log.exists() else ""
-    assert "stop" not in calls, f"must never stop containers on invalid args: {calls}"
+    docker_calls = clis.docker_log.read_text(encoding="utf-8") if clis.docker_log.exists() else ""
+    apple_calls = clis.container_log.read_text(encoding="utf-8") if clis.container_log.exists() else ""
+    assert "stop" not in docker_calls, f"must never stop docker containers on invalid args: {docker_calls}"
+    assert "stop" not in apple_calls, f"must never stop apple containers on invalid args: {apple_calls}"
+
+
+def _load_orphan_e2e_module():
+    module_path = REPO_ROOT / "backend" / "tests" / "integration" / "api" / "test_sandbox_orphan_reconciliation_e2e.py"
+    spec = importlib.util.spec_from_file_location("orphan_reconciliation_e2e_under_test", module_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_orphan_e2e_cleanup_helper_isolates_concurrent_runs_and_recovers_unrelated(monkeypatch) -> None:
+    """Pure unit test (no host Docker access) verifying E2E prefix and cleanup isolation."""
+    module = _load_orphan_e2e_module()
+
+    assert not module.E2E_PREFIX.startswith("deer-flow-sandbox"), f"E2E_PREFIX={module.E2E_PREFIX!r} must not overlap default deer-flow-sandbox prefix"
+    assert module.E2E_RUN_ID in module.E2E_PREFIX
+
+    prefix_a = "ideer-e2e-orphan-run-a"
+    label_a = "deerflow.test_run=run-a"
+    unrelated_a = "unrelated-e2e-run-a"
+    prefix_b = "ideer-e2e-orphan-run-b"
+    label_b = "deerflow.test_run=run-b"
+    unrelated_b = "unrelated-e2e-run-b"
+
+    live = [
+        {"name": f"{prefix_a}-orphan01", "labels": {"deerflow.test_run": "run-a"}},
+        {"name": unrelated_a, "labels": {"deerflow.test_run": "run-a"}},
+        {"name": f"{prefix_b}-orphan01", "labels": {"deerflow.test_run": "run-b"}},
+        {"name": unrelated_b, "labels": {"deerflow.test_run": "run-b"}},
+        {"name": "deer-flow-sandbox-smoke-live", "labels": {}},
+    ]
+    removed: list[str] = []
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:2] == ["docker", "ps"]:
+            label_filter = cmd[cmd.index("--filter") + 1]
+            key, _, val = label_filter[len("label=") :].partition("=")
+            names = [c["name"] for c in live if c["labels"].get(key) == val]
+            return subprocess.CompletedProcess(cmd, 0, stdout="\n".join(names) + ("\n" if names else ""), stderr="")
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            removed.append(cmd[3])
+            live[:] = [c for c in live if c["name"] != cmd[3]]
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected subprocess call: {cmd}")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    module._cleanup_run_containers(prefix_a, label_a, unrelated_name=unrelated_a)
+
+    assert sorted(removed) == sorted([f"{prefix_a}-orphan01", unrelated_a])
+    remaining = [c["name"] for c in live]
+    assert f"{prefix_b}-orphan01" in remaining
+    assert unrelated_b in remaining
+    assert "deer-flow-sandbox-smoke-live" in remaining
+    assert label_b != label_a
 
 
 def test_check_intranet_reports_ambiguous_image_tar_and_real_template_hint(tmp_path: Path) -> None:
@@ -280,7 +256,8 @@ def test_docker_sh_uses_array_compose_cmd_and_pinned_sandbox_image() -> None:
     """08-L6: COMPOSE_CMD stays an array and the sandbox default is pinned like setup-sandbox.sh."""
     script = DOCKER_SH.read_text(encoding="utf-8")
 
-    assert 'COMPOSE_CMD=("${COMPOSE_BIN[@]}" -p deer-flow-dev -f "$COMPOSE_FILE")' in script, "COMPOSE_CMD must be an array so repo paths with spaces and the two-word 'docker compose' survive quoting (08-L6)"
+    assert 'COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-deer-flow-dev}"' in script
+    assert 'COMPOSE_CMD=("${COMPOSE_BIN[@]}" -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE")' in script, "COMPOSE_CMD must be an array so repo paths with spaces and the two-word 'docker compose' survive quoting (08-L6)"
     assert '"${COMPOSE_CMD[@]}"' in script, "COMPOSE_CMD call sites must expand the array"
     assert "all-in-one-sandbox:latest" not in script, "the sandbox default must stay pinned: the mirror's :latest tag is frozen on an old pre-1.9.3 digest (see setup-sandbox.sh / #3921) (08-L6)"
     assert "all-in-one-sandbox:1.11.0" in script

@@ -19,11 +19,13 @@ COMPOSE_FILE="docker-compose-dev.yaml"
 # Selected by require_compose_version: prefer the V2 plugin, else hyphenated binary.
 # Kept as an array so "docker compose" stays two words under set -u / quoting.
 COMPOSE_BIN=(docker compose)
+# Allow concurrent docker.sh stacks on one Docker host to isolate Compose projects.
+COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-deer-flow-dev}"
 
 _refresh_compose_cmd() {
     # Kept as an array (like COMPOSE_BIN) so a repo path containing spaces and
     # the two-word "docker compose" stay intact under set -u / quoting (08-L6).
-    COMPOSE_CMD=("${COMPOSE_BIN[@]}" -p deer-flow-dev -f "$COMPOSE_FILE")
+    COMPOSE_CMD=("${COMPOSE_BIN[@]}" -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE")
 }
 _refresh_compose_cmd
 
@@ -173,109 +175,37 @@ load_proxy_env_from_dotenv() {
 }
 
 detect_sandbox_mode() {
-    local config_file="$PROJECT_ROOT/config.yaml"
-    local sandbox_use=""
-    local provisioner_url=""
-
-    if [ ! -f "$config_file" ]; then
-        echo "local"
-        return
-    fi
-
-    sandbox_use=$(awk '
-        /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-        in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-        in_sandbox && /^[[:space:]]*use:[[:space:]]*/ {
-            line=$0
-            sub(/^[[:space:]]*use:[[:space:]]*/, "", line)
-            print line
-            exit
-        }
-    ' "$config_file")
-
-    provisioner_url=$(awk '
-        /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-        in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-        in_sandbox && /^[[:space:]]*provisioner_url:[[:space:]]*/ {
-            line=$0
-            sub(/^[[:space:]]*provisioner_url:[[:space:]]*/, "", line)
-            print line
-            exit
-        }
-    ' "$config_file")
-
-    if [[ "$sandbox_use" == *"deerflow.sandbox.local:LocalSandboxProvider"* ]]; then
-        echo "local"
-    elif [[ "$sandbox_use" == *"deerflow.community.aio_sandbox:AioSandboxProvider"* ]]; then
-        if [ -n "$provisioner_url" ]; then
-            echo "provisioner"
-        else
-            echo "aio"
-        fi
-    else
-        echo "local"
-    fi
+    bash "$SCRIPT_DIR/_sandbox_config.sh" mode "$PROJECT_ROOT/config.yaml"
 }
 
 detect_sandbox_prefix() {
-    local config_file="$PROJECT_ROOT/config.yaml"
-    local prefix=""
-
-    if [ ! -f "$config_file" ]; then
-        echo "deer-flow-sandbox"
-        return
-    fi
-
-    prefix=$(awk '
-        /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-        in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-        in_sandbox && /^[[:space:]]+container_prefix:[[:space:]]*/ {
-            line=$0
-            sub(/^[[:space:]]+container_prefix:[[:space:]]*/, "", line)
-            sub(/[[:space:]]+#.*$/, "", line)
-            sub(/\r$/, "", line)
-            sub(/^[[:space:]]+/, "", line)
-            sub(/[[:space:]]+$/, "", line)
-            if (line ~ /^".*"$/ || line ~ /^'\''.*'\''$/) {
-                line = substr(line, 2, length(line) - 2)
-            }
-            print line
-            exit
-        }
-    ' "$config_file")
-
-    if [ -n "$prefix" ]; then
-        echo "$prefix"
-    else
-        echo "deer-flow-sandbox"
-    fi
+    bash "$SCRIPT_DIR/_sandbox_config.sh" prefix "$PROJECT_ROOT/config.yaml"
 }
 
 # Clean up sandbox containers belonging to this stack without touching other
 # stacks or concurrent test runs sharing the Docker daemon.
-#   - DEER_FLOW_SANDBOX_CLEANUP_LABEL restricts cleanup to matching label k=v.
-#   - DEER_FLOW_SANDBOX_CLEANUP_PREFIX overrides config.yaml's container_prefix.
-#   - Without explicit overrides, skip cleanup outside "aio" mode because local
-#     and provisioner modes do not create local Docker sandbox containers.
+#   - DEER_FLOW_SANDBOX_CLEANUP_PREFIX overrides config.yaml's container_prefix
+#     (an explicit empty value fails closed in cleanup-containers.sh).
+#   - Without an explicit override, skip cleanup outside "aio" mode because
+#     local and provisioner modes do not create local Docker sandbox containers.
 cleanup_sandbox_containers() {
     local sandbox_mode
     local cleanup_prefix
-    local -a cleanup_args
 
     sandbox_mode="$(detect_sandbox_mode)"
-    if [ -z "${DEER_FLOW_SANDBOX_CLEANUP_LABEL:-}" ] && [ -z "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX:-}" ] && [ "$sandbox_mode" != "aio" ]; then
+    if [ -z "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX+x}" ] && [ "$sandbox_mode" != "aio" ]; then
         echo "Skipping sandbox container cleanup (mode: $sandbox_mode)"
         return 0
     fi
 
-    cleanup_prefix="${DEER_FLOW_SANDBOX_CLEANUP_PREFIX:-$(detect_sandbox_prefix)}"
-    cleanup_args=("$cleanup_prefix")
-    if [ -n "${DEER_FLOW_SANDBOX_CLEANUP_LABEL:-}" ]; then
-        cleanup_args+=(--label "$DEER_FLOW_SANDBOX_CLEANUP_LABEL")
+    if [ -n "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX+x}" ]; then
+        cleanup_prefix="$DEER_FLOW_SANDBOX_CLEANUP_PREFIX"
+    else
+        cleanup_prefix="$(detect_sandbox_prefix)"
     fi
 
     echo "Cleaning up sandbox containers..."
-    bash "$SCRIPT_DIR/cleanup-containers.sh" "${cleanup_args[@]}" || true
+    bash "$SCRIPT_DIR/cleanup-containers.sh" "$cleanup_prefix"
 }
 
 # Cleanup function for Ctrl+C

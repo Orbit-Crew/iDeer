@@ -16,10 +16,19 @@ usage() {
     echo "  -h, --help          Show this help message."
 }
 
+validate_prefix() {
+    local prefix="$1"
+    if [ -z "$prefix" ]; then
+        echo "Error: prefix must not be empty" >&2
+        exit 1
+    fi
+}
+
 validate_label() {
     local label="$1"
     local key="${label%%=*}"
-    if [ -z "$label" ] || [[ "$label" != *=* ]] || [ -z "$key" ]; then
+    local val="${label#*=}"
+    if [ -z "$label" ] || [[ "$label" != *=* ]] || [ -z "$key" ] || [ -z "$val" ]; then
         echo "Error: invalid --label value '${label}'; expected non-empty key=value" >&2
         exit 1
     fi
@@ -58,6 +67,7 @@ while [ "$#" -gt 0 ]; do
                     usage >&2
                     exit 1
                 fi
+                validate_prefix "$1"
                 PREFIX="$1"
                 PREFIX_SET=true
                 shift
@@ -74,6 +84,7 @@ while [ "$#" -gt 0 ]; do
                 usage >&2
                 exit 1
             fi
+            validate_prefix "$1"
             PREFIX="$1"
             PREFIX_SET=true
             shift

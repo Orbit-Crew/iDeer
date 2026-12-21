@@ -318,79 +318,24 @@ _kill_repo_nginx() {
 }
 
 _cleanup_sandbox_containers() {
-    local config_file=""
-    local sandbox_use=""
-    local provisioner_url=""
-    local sandbox_mode="local"
-    local cleanup_prefix=""
-    local -a cleanup_args=()
+    local config_file
+    local sandbox_mode
+    local cleanup_prefix
 
-    if [ -n "${DEER_FLOW_CONFIG_PATH:-}" ] && [ -f "$DEER_FLOW_CONFIG_PATH" ]; then
-        config_file="$DEER_FLOW_CONFIG_PATH"
-    elif [ -f "$REPO_ROOT/backend/config.yaml" ]; then
-        config_file="$REPO_ROOT/backend/config.yaml"
-    elif [ -f "$REPO_ROOT/config.yaml" ]; then
-        config_file="$REPO_ROOT/config.yaml"
-    fi
+    config_file="$(bash "$REPO_ROOT/scripts/_sandbox_config.sh" resolve-config "$REPO_ROOT")"
+    sandbox_mode="$(bash "$REPO_ROOT/scripts/_sandbox_config.sh" mode "$config_file")"
 
-    if [ -n "$config_file" ]; then
-        sandbox_use=$(awk '
-            /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-            in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-            in_sandbox && /^[[:space:]]*use:[[:space:]]*/ {
-                line=$0
-                sub(/^[[:space:]]*use:[[:space:]]*/, "", line)
-                print line
-                exit
-            }
-        ' "$config_file")
-        provisioner_url=$(awk '
-            /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-            in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-            in_sandbox && /^[[:space:]]*provisioner_url:[[:space:]]*/ {
-                line=$0
-                sub(/^[[:space:]]*provisioner_url:[[:space:]]*/, "", line)
-                print line
-                exit
-            }
-        ' "$config_file")
-        if [[ "$sandbox_use" == *"deerflow.community.aio_sandbox:AioSandboxProvider"* ]] && [ -z "$provisioner_url" ]; then
-            sandbox_mode="aio"
-        fi
-    fi
-
-    if [ -z "${DEER_FLOW_SANDBOX_CLEANUP_LABEL:-}" ] && [ -z "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX:-}" ] && [ "$sandbox_mode" != "aio" ]; then
+    if [ -z "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX+x}" ] && [ "$sandbox_mode" != "aio" ]; then
         return 0
     fi
 
-    if [ -n "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX:-}" ]; then
+    if [ -n "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX+x}" ]; then
         cleanup_prefix="$DEER_FLOW_SANDBOX_CLEANUP_PREFIX"
-    elif [ -n "$config_file" ]; then
-        cleanup_prefix=$(awk '
-            /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-            in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-            in_sandbox && /^[[:space:]]+container_prefix:[[:space:]]*/ {
-                line=$0
-                sub(/^[[:space:]]+container_prefix:[[:space:]]*/, "", line)
-                sub(/[[:space:]]+#.*$/, "", line)
-                sub(/\r$/, "", line)
-                sub(/^[[:space:]]+/, "", line)
-                sub(/[[:space:]]+$/, "", line)
-                if (line ~ /^".*"$/ || line ~ /^'\''.*'\''$/) {
-                    line = substr(line, 2, length(line) - 2)
-                }
-                print line
-                exit
-            }
-        ' "$config_file")
-    fi
-    cleanup_prefix="${cleanup_prefix:-deer-flow-sandbox}"
-    cleanup_args=("$cleanup_prefix")
-    if [ -n "${DEER_FLOW_SANDBOX_CLEANUP_LABEL:-}" ]; then
-        cleanup_args+=(--label "$DEER_FLOW_SANDBOX_CLEANUP_LABEL")
+    else
+        cleanup_prefix="$(bash "$REPO_ROOT/scripts/_sandbox_config.sh" prefix "$config_file")"
     fi
 
-    bash ./scripts/cleanup-containers.sh "${cleanup_args[@]}" || true
+    bash ./scripts/cleanup-containers.sh "$cleanup_prefix"
 }
 
 stop_all() {
@@ -410,7 +355,7 @@ stop_all() {
     _kill_repo_port 8001
     _kill_repo_port 3000
     _kill_repo_port 2026
-    _cleanup_sandbox_containers
+    _cleanup_sandbox_containers || return $?
     if _report_remaining_ports; then
         echo "✓ All services stopped"
     else

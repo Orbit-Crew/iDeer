@@ -171,12 +171,13 @@ The project includes a unified cleanup script that handles both runtimes:
 # Custom prefix
 ./scripts/cleanup-containers.sh my-prefix
 
-# Scoped cleanup on a shared Docker host (only matching prefix + labels)
-./scripts/cleanup-containers.sh deer-flow-sandbox --label deerflow.run_id=my-run
+# Scoped cleanup for caller-labeled containers (only matching prefix + labels)
+./scripts/cleanup-containers.sh my-prefix --label deerflow.run_id=my-run
 ```
 
-`--label key=value` is repeatable and fails closed on missing/malformed values (exits non-zero without stopping any container).
-`scripts/docker.sh stop` and `scripts/serve.sh --stop` skip sandbox container cleanup outside `aio` mode unless `DEER_FLOW_SANDBOX_CLEANUP_PREFIX` or `DEER_FLOW_SANDBOX_CLEANUP_LABEL` is set; in `aio` mode they read `sandbox.container_prefix` from `config.yaml` (defaulting to `deer-flow-sandbox`) and forward `DEER_FLOW_SANDBOX_CLEANUP_LABEL` as `--label`.
+`--label key=value` is repeatable and fails closed on empty prefixes, missing/malformed labels (including empty key or value), or extra positional arguments (exits non-zero without stopping any container). Note that `LocalContainerBackend` does not automatically inject custom run labels, so `--label` applies only to containers that callers explicitly labeled at creation time (e.g. test/smoke scripts).
+
+`scripts/docker.sh stop` and `scripts/serve.sh --stop` isolate AIO stacks via `sandbox.container_prefix` in `config.yaml` (defaulting to `deer-flow-sandbox`; `docker.sh` also honors `COMPOSE_PROJECT_NAME`, defaulting to `deer-flow-dev`). They skip sandbox container cleanup outside `aio` mode unless `DEER_FLOW_SANDBOX_CLEANUP_PREFIX` is explicitly set (an explicit empty value fails closed).
 
 **Makefile Integration:**
 
