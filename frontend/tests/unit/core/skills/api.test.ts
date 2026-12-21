@@ -43,6 +43,7 @@ describe("skills api", () => {
                 scope_department_id: null,
                 system_owned: false,
                 can_modify: true,
+                provenance: "user",
               },
             ],
             total: 1,
@@ -77,6 +78,7 @@ describe("skills api", () => {
                 visibility: "public",
                 scope_department_id: null,
                 can_modify: false,
+                provenance: "bundled",
               },
             ],
             total: 1,
@@ -234,6 +236,7 @@ describe("skills api", () => {
                 visibility: "public",
                 scope_department_id: null,
                 can_modify: false,
+                provenance: "bundled",
               },
             ],
             total: 1,
@@ -268,6 +271,7 @@ describe("skills api", () => {
         scope_department_id: null,
         system_owned: false,
         can_modify: true,
+        provenance: "user",
       }));
       const secondPage = {
         id: "skill-200",
@@ -280,6 +284,7 @@ describe("skills api", () => {
         scope_department_id: null,
         system_owned: false,
         can_modify: false,
+        provenance: "bundled",
       };
       vi.mocked(fetcher)
         .mockResolvedValueOnce(
@@ -336,6 +341,79 @@ describe("skills api", () => {
         errorResponse,
         "Failed to load canonical skills",
       );
+    });
+
+    test("keeps bundled provenance public even when the owner can modify", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "11111111-1111-1111-1111-111111111111",
+                type: "skill",
+                slug: "data-analysis",
+                display_name: "Data Analysis",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                provenance: "bundled",
+                can_modify: true,
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const [skill] = await loadSkills();
+
+      // Origin comes from provenance, never reverse-derived from can_modify.
+      expect(skill?.category).toBe("public");
+      expect(skill?.provenance).toBe("bundled");
+      // Edit permission stays independent of origin.
+      expect(skill?.can_modify).toBe(true);
+      expect(skill?.read_only).toBe(false);
+      expect(skill?.editable).toBe(true);
+    });
+
+    test("derives the custom category from user provenance without edit rights", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "11111111-1111-1111-1111-111111111111",
+                type: "skill",
+                slug: "my-skill",
+                display_name: "My Skill",
+                owner_id: "someone-else",
+                visibility: "department",
+                scope_department_id: "dept-a",
+                system_owned: false,
+                provenance: "user",
+                can_modify: false,
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const [skill] = await loadSkills();
+
+      // A user-created resource is custom even when the viewer cannot edit it.
+      expect(skill?.category).toBe("custom");
+      expect(skill?.provenance).toBe("user");
+      expect(skill?.can_modify).toBe(false);
+      expect(skill?.read_only).toBe(true);
+      expect(skill?.editable).toBe(false);
     });
   });
 

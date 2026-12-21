@@ -8,6 +8,7 @@ type MockAgent = {
   display_name?: string | null;
   description?: string;
   can_modify?: boolean;
+  provenance?: string;
 };
 
 const state = vi.hoisted(() => ({
@@ -22,12 +23,14 @@ const defaultAgents: MockAgent[] = [
     display_name: "故障归零专家",
     description: "Full description",
     can_modify: false,
+    provenance: "bundled",
   },
   {
     slug: "summarize",
     name: "summarize",
     display_name: "智能摘要专家",
     description: "Description only",
+    provenance: "bundled",
   },
 ];
 
@@ -195,9 +198,27 @@ describe("AgentPillBar descriptions", () => {
     expect(screen.getByRole("tab", { name: "故障归零" })).toBeInTheDocument();
   });
 
-  it("does not shadow a custom agent when can_modify is true", () => {
+  it("keeps curated copy for bundled origin even when can_modify is true", () => {
     state.agents = defaultAgents.map((agent, index) =>
       index === 0 ? { ...agent, can_modify: true } : { ...agent },
+    );
+    render(
+      <AgentPillBar
+        pills={describedPills}
+        selectedSlug={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toContain(FAULT_ZEROING_CURATED);
+    expect(contents()).not.toContain("Full description");
+  });
+
+  it("does not apply curated copy to user-origin agents", () => {
+    state.agents = defaultAgents.map((agent, index) =>
+      index === 0
+        ? { ...agent, provenance: "user", can_modify: false }
+        : { ...agent },
     );
     render(
       <AgentPillBar

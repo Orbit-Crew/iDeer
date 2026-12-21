@@ -852,6 +852,7 @@ describe("AgentCard presentation", () => {
       name: "fault-zeroing",
       display_name: "故障归零专家",
       description: "Raw agent description",
+      provenance: "bundled",
     });
 
   test("uses display_name title and curated zh-CN description keyed by slug", () => {
@@ -866,7 +867,7 @@ describe("AgentCard presentation", () => {
     expect(screen.queryByText("Raw agent description")).not.toBeInTheDocument();
   });
 
-  test("does not shadow a custom agent when can_modify is true", () => {
+  test("keeps curated copy for bundled origin even when can_modify is true", () => {
     i18nState.locale = "zh-CN";
     render(<AgentCard agent={canonicalAgent()} />);
     expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
@@ -874,6 +875,17 @@ describe("AgentCard presentation", () => {
     cleanup();
     i18nState.locale = "zh-CN";
     render(<AgentCard agent={{ ...canonicalAgent(), can_modify: true }} />);
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText("Raw agent description")).not.toBeInTheDocument();
+  });
+
+  test("does not apply curated copy to user-origin agents", () => {
+    i18nState.locale = "zh-CN";
+    render(
+      <AgentCard
+        agent={{ ...canonicalAgent(), provenance: "user", can_modify: false }}
+      />,
+    );
     expect(screen.getByText("Raw agent description")).toBeInTheDocument();
     expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
   });

@@ -10,6 +10,7 @@ type MockAgent = {
   description: string;
   is_favorited: boolean;
   can_modify?: boolean;
+  provenance?: string;
 };
 
 const i18nState = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const defaultAgents: MockAgent[] = [
     description: "Agent 1 raw description",
     is_favorited: false,
     can_modify: false,
+    provenance: "bundled",
   },
   {
     slug: "summarize",
@@ -32,6 +34,7 @@ const defaultAgents: MockAgent[] = [
     description: "Agent 2 raw description",
     is_favorited: true,
     can_modify: true,
+    provenance: "user",
   },
 ];
 let mockAgents: MockAgent[] = defaultAgents;

@@ -15,6 +15,7 @@ from app.agentplatform import resource_models as _resource_models  # noqa: F401
 from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.resource_models import (
     Resource,
+    ResourceProvenance,
     ResourceVersion,
 )
 from app.agentplatform.resource_runtime import (
@@ -499,6 +500,69 @@ def test_resource_payload_only_marks_active_non_system_owner_as_modifiable() -> 
         )["can_modify"]
         is False
     )
+
+
+def test_resource_payload_exposes_provenance_independently_of_can_modify() -> None:
+    """Origin (provenance) is server-declared and never derived from permission.
+
+    Ticket 36: bundled resources keep their official origin for every viewer —
+    the owner may gain can_modify, but the payload must still say "bundled",
+    and a non-owner must not have their origin inferred from can_modify=False.
+    """
+    resource = Resource(
+        id="bundled-resource",
+        type="skill",
+        slug="data-analysis",
+        display_name="Data Analysis",
+        owner_id="owner",
+        visibility="public",
+        lifecycle_status="active",
+        latest_version=1,
+        draft_revision=0,
+        storage_kind="filesystem",
+        storage_key="skills/bundled-resource",
+        provenance=ResourceProvenance.BUNDLED.value,
+        system_owned=False,
+        authz_revision=1,
+    )
+
+    owner_payload = resources._resource_payload(
+        resource,
+        current_user=_user(UserRole.USER, user_id="owner"),
+    )
+    assert owner_payload["provenance"] == "bundled"
+    # The owner's edit permission does not rewrite the origin.
+    assert owner_payload["can_modify"] is True
+
+    stranger_payload = resources._resource_payload(
+        resource,
+        current_user=_user(UserRole.USER, user_id="stranger"),
+    )
+    assert stranger_payload["provenance"] == "bundled"
+    assert stranger_payload["can_modify"] is False
+
+    user_resource = Resource(
+        id="user-resource",
+        type="skill",
+        slug="my-skill",
+        display_name="My Skill",
+        owner_id="owner",
+        visibility="private",
+        lifecycle_status="active",
+        latest_version=1,
+        draft_revision=0,
+        storage_kind="filesystem",
+        storage_key="skills/user-resource",
+        provenance=ResourceProvenance.USER.value,
+        system_owned=False,
+        authz_revision=1,
+    )
+    user_payload = resources._resource_payload(
+        user_resource,
+        current_user=_user(UserRole.USER, user_id="owner"),
+    )
+    assert user_payload["provenance"] == "user"
+    assert user_payload["can_modify"] is True
 
 
 @pytest.mark.asyncio

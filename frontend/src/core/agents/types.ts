@@ -17,6 +17,8 @@ export interface Agent {
   can_modify?: boolean;
   system_owned?: boolean;
   is_favorited?: boolean;
+  /** Server-declared origin ("bundled" | "user"); drives curated copy, never inferred from can_modify. */
+  provenance?: string;
   name: string;
   display_name?: string | null;
   description: string;

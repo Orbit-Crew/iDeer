@@ -24,7 +24,7 @@ type SkillPresentationInput = Pick<Skill, "slug" | "name"> &
 
 type AgentPresentationInput = Pick<
   Agent,
-  "slug" | "name" | "display_name" | "description"
+  "slug" | "name" | "display_name" | "description" | "provenance"
 > & { can_modify?: boolean };
 
 function pickText(value: string | null | undefined): string | undefined {
@@ -70,6 +70,9 @@ export function presentSkill(
   skill: SkillPresentationInput,
   locale: Locale,
 ): CapabilityPresentation {
+  // "public" is the official display bucket: canonical API mappers derive it
+  // from the server-declared origin (bundled provenance), never from
+  // can_modify, so owners keep curated copy for official skills.
   const curated =
     skill.category === "public"
       ? lookupCuratedCopy(skill.slug, skill.name)
@@ -91,8 +94,11 @@ export function presentAgent(
   agent: AgentPresentationInput,
   locale: Locale,
 ): CapabilityPresentation {
+  // Curated copy follows the server-declared origin (bundled), never the
+  // viewer's edit permission: owners keep the official copy, and
+  // user-created agents never get curated copy.
   const curated =
-    agent.can_modify !== true
+    agent.provenance === "bundled"
       ? lookupCuratedCopy(agent.slug, agent.name)
       : undefined;
   const title =

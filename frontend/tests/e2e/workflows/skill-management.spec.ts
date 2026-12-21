@@ -54,6 +54,7 @@ async function mockPublishedSkills(page: Page) {
           scope_department_id: null,
           system_owned: false,
           can_modify: custom,
+          provenance: custom ? "user" : "bundled",
         },
         content: {
           name,
