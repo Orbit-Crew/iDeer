@@ -115,14 +115,17 @@ class ResourceSummary:
     """The degradable list/detail summary projection of one resource.
 
     ``description`` is the display summary (authored ``description_zh`` first
-    for skills), ``description_zh`` the authored Chinese summary without
+    for skills), ``description_source`` the authored base summary without
+    locale preference, ``description_zh`` the authored Chinese summary without
     fallbacks, and ``agent`` the badge triple for agent rows (None for every
-    other type, even when degraded).
+    other type, even when degraded). Keeping the authored base and the Chinese
+    summary as separate fields lets clients project by their own locale.
     """
 
     description: str | None = None
     description_zh: str | None = None
     agent: AgentConfigSummary | None = None
+    description_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -268,23 +271,23 @@ class PublishedResourceReader:
         if block.yaml_error:
             return ResourceSummary()
         description: str | None = None
+        description_source: str | None = None
         description_zh: str | None = None
         metadata = block.mapping
         if metadata is not None:
             raw_zh = metadata.get("description_zh")
             if isinstance(raw_zh, str) and raw_zh.strip():
                 description_zh = raw_zh.strip()
-                description = description_zh
-            else:
-                raw = metadata.get("description")
-                if isinstance(raw, str) and raw.strip():
-                    description = raw.strip()
-        if description is None:
-            description = next(
+            raw = metadata.get("description")
+            if isinstance(raw, str) and raw.strip():
+                description_source = raw.strip()
+        if description_source is None:
+            description_source = next(
                 (line.strip() for line in block.body.splitlines() if line.strip() and not line.lstrip().startswith("#")),
                 None,
             )
-        return ResourceSummary(description=description, description_zh=description_zh)
+        description = description_zh if description_zh is not None else description_source
+        return ResourceSummary(description=description, description_zh=description_zh, description_source=description_source)
 
     def _agent_summary(self, source: Path) -> ResourceSummary:
         config_path = source / "config.yaml"
@@ -312,7 +315,7 @@ class PublishedResourceReader:
             soul_path = source / "SOUL.md"
             if soul_path.is_file():
                 description = next((line.strip() for line in soul_path.read_text(encoding="utf-8").splitlines() if line.strip()), None)
-        return ResourceSummary(description=description, agent=badges)
+        return ResourceSummary(description=description, agent=badges, description_source=description)
 
     # --- definition reads (fail closed) ------------------------------------------
 

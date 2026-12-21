@@ -10,6 +10,8 @@ type CanonicalSkill = {
   slug: string;
   display_name: string;
   description?: string | null;
+  description_source?: string | null;
+  description_zh?: string | null;
   owner_id: string;
   visibility: string;
   scope_department_id: string | null;
@@ -32,7 +34,11 @@ export async function loadSkills(): Promise<Skill[]> {
       read_only: !resource.can_modify,
       editable: resource.can_modify,
       name: resource.display_name,
-      description: resource.description ?? resource.display_name,
+      description:
+        resource.description_source ??
+        resource.description ??
+        resource.display_name,
+      description_zh: resource.description_zh,
       category: resource.can_modify ? "custom" : "public",
       license: "",
       enabled: true,

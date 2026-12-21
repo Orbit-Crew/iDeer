@@ -492,6 +492,8 @@ async def list_resources(
                         is_favorited=item.id in favorites,
                     ),
                     "description": (summary := summaries[item.id]).description,
+                    "description_source": summary.description_source,
+                    "description_zh": summary.description_zh,
                     **(summary.agent.as_payload_fields() if summary.agent is not None else {}),
                     **knowledge_status.get(item.id, {}),
                 }

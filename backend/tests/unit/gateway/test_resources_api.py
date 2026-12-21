@@ -298,6 +298,82 @@ async def test_list_resources_includes_agent_summary_and_degrades_corrupt_config
     await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_list_resources_exposes_authored_description_and_description_zh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'list-locale-summary.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    base_dir = tmp_path / "runtime"
+    storage = ResourceStorage(base_dir)
+    for resource_id, frontmatter in (
+        ("skill-bilingual", "name: demo\ndescription: English description\ndescription_zh: 中文说明\n"),
+        ("skill-english", "name: demo-en\ndescription: English only\n"),
+    ):
+        source = storage.resources_root / f"skills/{resource_id}/versions/1"
+        source.mkdir(parents=True)
+        (source / "SKILL.md").write_text(f"---\n{frontmatter}---\n", encoding="utf-8")
+
+    async with factory() as session:
+        session.add(
+            UserModel(
+                id="owner",
+                username="owner@test.com",
+                role=UserRole.USER,
+                disabled=False,
+            )
+        )
+        for resource_id, slug in (
+            ("skill-bilingual", "bilingual"),
+            ("skill-english", "english-only"),
+        ):
+            session.add(
+                Resource(
+                    id=resource_id,
+                    type="skill",
+                    slug=slug,
+                    display_name=slug,
+                    owner_id="owner",
+                    visibility="private",
+                    lifecycle_status="active",
+                    latest_version=1,
+                    draft_revision=0,
+                    storage_kind="filesystem",
+                    storage_key=f"skills/{resource_id}",
+                    system_owned=False,
+                    authz_revision=1,
+                )
+            )
+        await session.commit()
+
+    monkeypatch.setattr(resources, "_factory", lambda: factory)
+    monkeypatch.setattr(resources, "get_paths", lambda: SimpleNamespace(base_dir=base_dir))
+
+    payload = await resources.list_resources(
+        resource_type="skill",
+        offset=0,
+        limit=50,
+        current_user=UserModel(
+            id="owner",
+            username="owner@test.com",
+            role=UserRole.USER,
+            disabled=False,
+        ),
+    )
+
+    by_id = {item["id"]: item for item in payload["items"]}
+    assert by_id["skill-bilingual"]["description"] == "中文说明"
+    assert by_id["skill-bilingual"]["description_source"] == "English description"
+    assert by_id["skill-bilingual"]["description_zh"] == "中文说明"
+    assert by_id["skill-english"]["description"] == "English only"
+    assert by_id["skill-english"]["description_source"] == "English only"
+    assert by_id["skill-english"]["description_zh"] is None
+    await engine.dispose()
+
+
 def test_actor_mapping_separates_read_use_write_and_admin_governance() -> None:
     viewer = resources._resource_actor(_user(UserRole.VIEWER))
     user = resources._resource_actor(_user(UserRole.USER))

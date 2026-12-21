@@ -61,6 +61,73 @@ describe("skills api", () => {
       expect(result[0]!.category).toBe("custom");
     });
 
+    test("projects the authored description and description_zh by locale while keeping existing fields", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "11111111-1111-1111-1111-111111111111",
+                type: "skill",
+                slug: "bilingual-skill",
+                display_name: "Bilingual Skill",
+                description: "中文说明",
+                description_source: "English description",
+                description_zh: "中文说明",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: true,
+              },
+              {
+                id: "22222222-2222-2222-2222-222222222222",
+                type: "skill",
+                slug: "english-skill",
+                display_name: "English Skill",
+                description: "English only description",
+                description_source: "English only description",
+                description_zh: null,
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: true,
+              },
+            ],
+            total: 2,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const { capabilitySearchText, presentSkill } =
+        await import("@/core/capabilities/presentation");
+      const [bilingual, englishOnly] = await loadSkills();
+
+      expect(bilingual?.description).toBe("English description");
+      expect(bilingual?.description_zh).toBe("中文说明");
+      expect(englishOnly?.description).toBe("English only description");
+      expect(englishOnly?.description_zh).toBeNull();
+
+      const en = presentSkill(bilingual!, "en-US");
+      const zh = presentSkill(bilingual!, "zh-CN");
+      expect(en.description).toBe("English description");
+      expect(en.description).not.toContain("中文");
+      expect(zh.description).toBe("中文说明");
+      expect(
+        capabilitySearchText(en, [
+          bilingual!.name,
+          bilingual!.slug,
+        ]).toLowerCase(),
+      ).toContain("english description");
+      expect(
+        capabilitySearchText(zh, [bilingual!.name, bilingual!.slug]),
+      ).toContain("中文说明");
+    });
+
     test("keeps the source description without generating a summary", async () => {
       const { fetch: fetcher } = await import("@/core/api/fetcher");
       vi.mocked(fetcher).mockResolvedValueOnce(

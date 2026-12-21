@@ -103,7 +103,28 @@ def test_skill_summary_prefers_description_zh(tmp_path: Path) -> None:
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "中文说明"
     assert summary.description_zh == "中文说明"
+    assert summary.description_source == "English description"
     assert summary.agent is None
+
+
+def test_skill_summary_keeps_authored_description_without_description_zh(tmp_path: Path) -> None:
+    storage = ResourceStorage(tmp_path)
+    _write_skill_md(storage, SKILL_ID, "---\nname: demo\ndescription: English description\n---\n# Body\n")
+
+    summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
+    assert summary.description == "English description"
+    assert summary.description_source == "English description"
+    assert summary.description_zh is None
+
+
+def test_skill_summary_uses_body_as_authored_description_source(tmp_path: Path) -> None:
+    storage = ResourceStorage(tmp_path)
+    _write_skill_md(storage, SKILL_ID, "---\nname: demo\ndescription_zh: 中文说明\n---\n# Heading\n\nEnglish body summary.\n")
+
+    summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
+    assert summary.description == "中文说明"
+    assert summary.description_zh == "中文说明"
+    assert summary.description_source == "English body summary."
 
 
 def test_skill_summary_falls_back_to_english_description(tmp_path: Path) -> None:
