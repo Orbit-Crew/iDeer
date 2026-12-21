@@ -1,3 +1,4 @@
+import { resolveSkill } from "./identity";
 import type { Skill } from "./type";
 
 /**
@@ -52,8 +53,9 @@ export function parseSlashSkillReference(
 /**
  * Resolve a slash-skill reference against the enabled skill catalog, matching
  * the backend `resolve_slash_skill` gate: only an installed + enabled skill
- * activates. Returns null when the text is not a slash command or the skill is
- * unknown/disabled, so callers fall back to plain-text rendering.
+ * activates, by slug or name (resource ids are not slash references). Returns
+ * null when the text is not a slash command or the skill is unknown/disabled,
+ * so callers fall back to plain-text rendering.
  */
 export function resolveSlashSkillDisplay(
   text: string,
@@ -63,8 +65,9 @@ export function resolveSlashSkillDisplay(
   if (!reference) {
     return null;
   }
-  const enabled = skills.some(
-    (skill) => skill.enabled && skill.name === reference.name,
-  );
-  return enabled ? reference : null;
+  const skill = resolveSkill(skills, reference.name, {
+    fields: ["slug", "name"],
+    enabledOnly: true,
+  });
+  return skill ? reference : null;
 }

@@ -6,11 +6,12 @@ import {
   resolveSlashSkillDisplay,
 } from "@/core/skills/slash";
 
-function makeSkill(name: string, enabled = true): Skill {
+function makeSkill(name: string, overrides: Partial<Skill> = {}): Skill {
   return {
     name,
     description: `${name} description`,
-    enabled,
+    enabled: true,
+    ...overrides,
   } as Skill;
 }
 
@@ -59,8 +60,62 @@ describe("resolveSlashSkillDisplay", () => {
   it("returns null when the skill exists but is disabled", () => {
     expect(
       resolveSlashSkillDisplay("/legacy-skill x", [
-        makeSkill("legacy-skill", false),
+        makeSkill("legacy-skill", { enabled: false }),
       ]),
     ).toBeNull();
+  });
+
+  it("resolves a differentiated display name/slug skill by its slug", () => {
+    const differentiated = [makeSkill("数据分析", { slug: "data-analysis" })];
+
+    expect(
+      resolveSlashSkillDisplay("/data-analysis go", differentiated),
+    ).toEqual({
+      name: "data-analysis",
+      remainingText: "go",
+    });
+    expect(resolveSlashSkillDisplay("/data-analysis", differentiated)).toEqual({
+      name: "data-analysis",
+      remainingText: "",
+    });
+    expect(resolveSlashSkillDisplay("/数据分析 go", differentiated)).toBeNull();
+  });
+
+  it("returns null for disabled, unknown, and reserved slash commands", () => {
+    const skills = [
+      makeSkill("数据分析", { slug: "data-analysis", enabled: false }),
+    ];
+
+    expect(resolveSlashSkillDisplay("/data-analysis go", skills)).toBeNull();
+    expect(resolveSlashSkillDisplay("/unknown-skill do it", skills)).toBeNull();
+    expect(resolveSlashSkillDisplay("/goal ship it", skills)).toBeNull();
+  });
+
+  it("does not resolve a skill resource id as a slash reference", () => {
+    const resourceId = "11111111-1111-5111-8111-111111111111";
+    const skills = [
+      makeSkill("数据分析", {
+        resource_id: resourceId,
+        slug: "data-analysis",
+      }),
+    ];
+
+    expect(resolveSlashSkillDisplay(`/${resourceId} go`, skills)).toBeNull();
+    expect(resolveSlashSkillDisplay("/data-analysis go", skills)).toEqual({
+      name: "data-analysis",
+      remainingText: "go",
+    });
+  });
+
+  it("skips disabled candidates and resolves the enabled slug match", () => {
+    const skills = [
+      makeSkill("shared", { enabled: false }),
+      makeSkill("数据分析", { slug: "shared", enabled: true }),
+    ];
+
+    expect(resolveSlashSkillDisplay("/shared go", skills)).toEqual({
+      name: "shared",
+      remainingText: "go",
+    });
   });
 });

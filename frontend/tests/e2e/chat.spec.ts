@@ -1070,6 +1070,119 @@ test.describe("Chat workspace", () => {
       .toBe("/data-analysis summarize this dataset");
   });
 
+  test("keeps differentiated display names on the invocation slug across slash flows", async ({
+    page,
+  }) => {
+    const skills = [
+      {
+        name: "data-analysis",
+        slug: "data-analysis",
+        display_name: "数据分析",
+        description: "Analyze structured data and produce charts.",
+        category: "public" as const,
+        license: null,
+        enabled: true,
+      },
+      {
+        name: "disabled-skill",
+        slug: "disabled-skill",
+        display_name: "已停用技能",
+        description: "Hidden from slash autocomplete.",
+        category: "public" as const,
+        license: null,
+        enabled: false,
+      },
+    ];
+    const skillThread: MockThread = {
+      thread_id: MOCK_THREAD_ID,
+      title: "Slash skill history",
+      messages: [
+        {
+          type: "human",
+          id: "slash-history-human-1",
+          content: "/data-analysis analyze uploads/foo.csv",
+        },
+        {
+          type: "ai",
+          id: "slash-history-ai-1",
+          content: "Analysis complete",
+        },
+        {
+          type: "human",
+          id: "slash-history-human-2",
+          content: "/数据分析 review report.pdf",
+        },
+        {
+          type: "ai",
+          id: "slash-history-ai-2",
+          content: "Legacy command is plain text",
+        },
+      ],
+    };
+    mockLangGraphAPI(page, { skills, threads: [skillThread] });
+
+    let submittedText: string | undefined;
+    await page.route("**/runs/stream", (route) => {
+      const body = route.request().postDataJSON() as {
+        input?: { messages?: Array<{ content?: unknown }> };
+      };
+      submittedText = textFromMessageContent(
+        body.input?.messages?.at(-1)?.content,
+      );
+      return handleRunStream(route);
+    });
+
+    await page.goto("/workspace/chats/new");
+
+    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    await expect(textarea).toBeVisible({ timeout: 15_000 });
+
+    await textarea.fill("/dat");
+    const suggestion = page.getByTestId("slash-option-data-analysis");
+    await expect(suggestion).toBeVisible();
+    await expect(
+      suggestion.getByText("/data-analysis", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      suggestion.getByText("/数据分析", { exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByTestId("slash-option-数据分析")).toHaveCount(0);
+    await expect(page.getByTestId("slash-option-disabled-skill")).toHaveCount(
+      0,
+    );
+
+    await textarea.press("Enter");
+
+    await expect(
+      page.getByRole("button", { name: "Remove /data-analysis" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Remove /数据分析" }),
+    ).toHaveCount(0);
+
+    const skillInput = page.getByRole("textbox", {
+      name: /how can i assist you/i,
+    });
+    await expect(skillInput).toBeVisible();
+    await skillInput.fill("summarize this dataset");
+    await skillInput.press("Enter");
+
+    await expect
+      .poll(() => submittedText, { timeout: 10_000 })
+      .toBe("/data-analysis summarize this dataset");
+
+    await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+
+    // A `/slug` transcript message renders as a slash chip with its task text.
+    await expect(page.getByText("/data-analysis", { exact: true })).toBeVisible(
+      { timeout: 10_000 },
+    );
+    await expect(page.getByText("analyze uploads/foo.csv")).toBeVisible();
+    // Legacy non-ASCII display-name text stays plain text, without a chip.
+    await expect(page.getByText("/数据分析 review report.pdf")).toBeVisible();
+    await expect(page.getByText("/数据分析", { exact: true })).toHaveCount(0);
+  });
+
   test("reopens the skill list with a slash after a skill is selected", async ({
     page,
   }) => {

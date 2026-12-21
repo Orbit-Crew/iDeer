@@ -48,6 +48,8 @@ import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { resolveThreadContext } from "@/core/settings/store";
+import { useSkills } from "@/core/skills/hooks";
+import { resolveSkills } from "@/core/skills/identity";
 import { useThreadTokenUsage } from "@/core/threads/hooks";
 import {
   selectContextUsage,
@@ -67,7 +69,11 @@ export default function AgentChatPage() {
   }>();
 
   const { agent } = useAgent(agent_name);
+  const { skills } = useSkills();
   const presentation = agent ? presentAgent(agent, locale) : undefined;
+  const welcomeSkillLabels = Array.from(
+    new Set(resolveSkills(skills, agent?.skills).map((skill) => skill.name)),
+  );
 
   const { threadId, setThreadId, isNewThread, setIsNewThread, isMock } =
     useThreadChat();
@@ -342,9 +348,9 @@ export default function AgentChatPage() {
                       <p className="text-muted-foreground mt-2">
                         {presentation?.description}
                       </p>
-                      {agent.skills && agent.skills.length > 0 && (
+                      {welcomeSkillLabels.length > 0 && (
                         <p className="type-body text-muted-foreground mt-3">
-                          {t.agents.skilledAt(agent.skills)}
+                          {t.agents.skilledAt(welcomeSkillLabels)}
                         </p>
                       )}
                     </div>

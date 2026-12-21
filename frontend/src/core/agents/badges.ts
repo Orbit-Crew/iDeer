@@ -1,8 +1,6 @@
-import type { Skill } from "@/core/skills";
+import { resolveSkills, type SkillIdentity } from "@/core/skills/identity";
 
 import type { Agent } from "./types";
-
-type SkillIdentity = Pick<Skill, "name" | "slug" | "resource_id">;
 
 /** Canonical tool group identifiers shown on agent configuration surfaces. */
 export const TOOL_GROUP_IDS = [
@@ -44,11 +42,8 @@ export function resolveAgentBadges(
   }
 
   const skillLabels: string[] = [];
-  for (const reference of agent.skills ?? []) {
-    const skill = skills.find(
-      (item) => item.slug === reference || item.resource_id === reference,
-    );
-    if (skill && !skillLabels.includes(skill.name)) {
+  for (const skill of resolveSkills(skills, agent.skills)) {
+    if (!skillLabels.includes(skill.name)) {
       skillLabels.push(skill.name);
     }
   }

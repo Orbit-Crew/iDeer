@@ -2,9 +2,9 @@
 
 import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
-import { findSkillForChip } from "@/core/scenarios/descriptions";
 import type { TaskChip as TaskChipType } from "@/core/scenarios/types";
 import { useSkills } from "@/core/skills/hooks";
+import { resolveSkill } from "@/core/skills/identity";
 
 import { ChipBar } from "./chip-bar";
 
@@ -24,7 +24,7 @@ export function TaskChipBar({
   return (
     <ChipBar
       items={chips.map((chip) => {
-        const skill = findSkillForChip(skills, chip.skillName);
+        const skill = resolveSkill(skills, chip.skillName);
         return {
           id: chip.taskId,
           label: chip.label,

@@ -8,6 +8,7 @@ import { ThreadContext } from "@/components/workspace/messages/context";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { DEFAULT_LOCALE } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
+import type { Skill } from "@/core/skills/type";
 import { buildComposerDraftKey } from "@/core/threads/composer-draft";
 
 import { makeTurnSubmitTestController } from "./turn-submit-test-stub";
@@ -57,6 +58,31 @@ const draftKey = buildComposerDraftKey({
   threadId: "thread-1",
 });
 
+const RESEARCH_SKILL: Skill = {
+  name: "research",
+  description: "Research a topic",
+  category: "general",
+  license: "MIT",
+  enabled: true,
+  editable: false,
+};
+
+const DEEP_RESEARCH_ID = "11111111-1111-5111-8111-111111111111";
+
+function deepResearchSkill(overrides: Partial<Skill> = {}): Skill {
+  return {
+    resource_id: DEEP_RESEARCH_ID,
+    slug: "deep-research",
+    name: "深度研究",
+    description: "Research a topic",
+    category: "general",
+    license: "MIT",
+    enabled: true,
+    editable: false,
+    ...overrides,
+  };
+}
+
 function renderComposer(allowedSkillNames?: readonly string[]) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -95,6 +121,8 @@ function renderComposer(allowedSkillNames?: readonly string[]) {
 afterEach(() => {
   rs.restoreAllMocks();
   window.sessionStorage.clear();
+  skillState.skills = [RESEARCH_SKILL];
+  skillState.isLoading = false;
   cleanup();
 });
 
@@ -191,6 +219,63 @@ describe("InputBox skill draft hydration", () => {
     });
     expect(
       screen.queryByRole("button", { name: "Remove /research" }),
+    ).toBeNull();
+  });
+
+  it("restores legacy display-name, slug, and resource-id drafts as the invocation chip", async () => {
+    skillState.skills = [deepResearchSkill()];
+
+    for (const saved of ["深度研究", "deep-research", DEEP_RESEARCH_ID]) {
+      window.sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({ version: 1, text: "topic", skillName: saved }),
+      );
+
+      renderComposer();
+
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Remove /deep-research" }),
+        ).toBeInTheDocument();
+      });
+      expect(screen.getByRole("textbox").textContent).toBe("topic");
+      cleanup();
+    }
+  });
+
+  it("degrades a disabled saved skill using the saved reference", async () => {
+    skillState.skills = [deepResearchSkill({ enabled: false })];
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ version: 1, text: "topic", skillName: "深度研究" }),
+    );
+
+    renderComposer();
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox").textContent).toBe("/深度研究 topic");
+    });
+    expect(
+      screen.queryByRole("button", { name: "Remove /deep-research" }),
+    ).toBeNull();
+  });
+
+  it("degrades an unofferable saved slug using the saved reference", async () => {
+    skillState.skills = [deepResearchSkill()];
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ version: 1, text: "topic", skillName: "deep-research" }),
+    );
+
+    renderComposer(["other-skill"]);
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox").textContent).toBe(
+        "/deep-research topic",
+      );
+    });
+    expect(
+      screen.queryByRole("button", { name: "Remove /deep-research" }),
     ).toBeNull();
   });
 });

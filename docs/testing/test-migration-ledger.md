@@ -1803,3 +1803,17 @@ transitions, review guards, and post-commit audit semantics.
 | Deleted source | Retained primary owner | Contract retained | Validation |
 | --- | --- | --- | --- |
 | `backend/tests/unit/runtime/test_concurrent_updates.py::TestApprovalIncrementsResourceMetadataVersion` (approval/rejection incrementing the legacy ResourceMetadata version) | `backend/tests/contracts/test_visibility_applications_e2e.py::TestCanonicalOnly::test_approval_never_writes_resource_metadata` | Approval never writes the legacy ResourceMetadata dual-write; only the canonical resource is mutated | `cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest tests/contracts/test_visibility_applications.py tests/contracts/test_visibility_applications_e2e.py tests/contracts/test_permission_model_edge_cases.py tests/unit/resources/test_resource_service_governance.py tests/unit/resources/test_resource_service_access.py tests/integration/api/test_user_deletion.py tests/unit/runtime/test_concurrent_updates.py -q` → 199 passed, 1 skipped |
+
+## Batch 2026-12-21: Skill identity module and `findSkillForChip` removal
+
+The skill reference resolver moved into `frontend/src/core/skills/identity.ts`
+(`resolveSkill`, `resolveSkills`, `skillMatchesReference`,
+`skillInvocationName`, `skillIdentityKey`). The only production call site,
+`TaskChipBar`, now resolves scenario chips through `resolveSkill` (same
+presented tooltip); the thin `core/scenarios/descriptions.ts::findSkillForChip`
+wrapper and its dedicated test suite were deleted. `findAgentForPill` and its
+suite are retained unchanged.
+
+| Deleted source | Retained primary owner | Contract retained | Validation |
+| --- | --- | --- | --- |
+| `frontend/tests/unit/core/scenarios/descriptions.test.ts::findSkillForChip` (`resource_id`/`slug`/`name` hits, unknown → `undefined`) plus its unused `skill()` helper and `Skill` import; production `frontend/src/core/scenarios/descriptions.ts::findSkillForChip` | `frontend/tests/unit/core/skills/identity.test.ts` (three-field hits, trim/case normalization, layered field priority, `enabledOnly`, dedup, prototype-key safety), `frontend/tests/unit/core/skills/identity-consumers.test.ts` (API consistency), and `frontend/tests/unit/components/workspace/scenario/task-chip-bar.test.tsx` (chip tooltip through `resolveSkill`: display-name and padded-case slug refs, field priority, disabled skill, unknown skill) | Unknown references resolve to `null` (no raw-return); `resource_id`/`slug`/`name` resolve with trim + case folding and field priority in `identity.test.ts`; `TaskChipBar` keeps the presented tooltip and unknown/blank behavior; `findAgentForPill` assertions remain | `cd frontend && pnpm vitest run tests/unit/core/skills/identity.test.ts tests/unit/core/skills/identity-consumers.test.ts tests/unit/core/skills/index.test.ts tests/unit/core/scenarios/descriptions.test.ts tests/unit/components/workspace/scenario/task-chip-bar.test.tsx` → 5 files, 56 tests passed; `python3 scripts/test_inventory.py` exit 0; `pnpm check` exit 0 (0 errors); `pnpm exec prettier --check` on all changed files clean |

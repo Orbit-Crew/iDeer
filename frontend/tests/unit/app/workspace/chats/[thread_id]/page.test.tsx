@@ -737,6 +737,134 @@ describe("ChatPage", () => {
     });
   });
 
+  test("normalizes whitespace and case when resolving a selected task skill", () => {
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: vi.fn(),
+      isNewThread: true,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    mockUseSkills.mockReturnValue({
+      skills: [
+        {
+          slug: "  ANTHROPIC-DOCX  ",
+          name: "Word 文档助手",
+          enabled: true,
+        },
+      ],
+    });
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    const client = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole("tab", { name: "日常办公" }).click());
+    act(() => screen.getByTestId("scenario-cascade-bar").click());
+    act(() => {
+      mockLastScenarioCascadeProps.current.onToggleChip("word-editor");
+    });
+
+    expect(mockLastInputBoxProps.current.selectedTags).toContainEqual({
+      id: "task:word-editor",
+      label: "Word 文档助手",
+    });
+  });
+
+  test("prefers a slug match over an earlier catalog name match for the task tag", () => {
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: vi.fn(),
+      isNewThread: true,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    mockUseSkills.mockReturnValue({
+      skills: [
+        {
+          name: "anthropic-docx",
+          slug: "unrelated",
+          enabled: true,
+        },
+        {
+          slug: "anthropic-docx",
+          name: "Word 文档助手",
+          enabled: true,
+        },
+      ],
+    });
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    const client = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole("tab", { name: "日常办公" }).click());
+    act(() => screen.getByTestId("scenario-cascade-bar").click());
+    act(() => {
+      mockLastScenarioCascadeProps.current.onToggleChip("word-editor");
+    });
+
+    expect(mockLastInputBoxProps.current.selectedTags).toContainEqual({
+      id: "task:word-editor",
+      label: "Word 文档助手",
+    });
+  });
+
+  test("falls back to the task label when the selected task skill is unknown", () => {
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: vi.fn(),
+      isNewThread: true,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    mockUseSkills.mockReturnValue({
+      skills: [{ slug: "other-skill", name: "其他技能", enabled: true }],
+    });
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    const client = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole("tab", { name: "日常办公" }).click());
+    act(() => screen.getByTestId("scenario-cascade-bar").click());
+    act(() => {
+      mockLastScenarioCascadeProps.current.onToggleChip("word-editor");
+    });
+
+    expect(mockLastInputBoxProps.current.selectedTags).toContainEqual({
+      id: "task:word-editor",
+      label: "Word 创建编辑",
+    });
+  });
+
   test("does not render the retired quick-entry row", () => {
     render(
       <QueryClientProvider client={new QueryClient()}>

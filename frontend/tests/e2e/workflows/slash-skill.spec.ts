@@ -6,6 +6,8 @@ import { mockLangGraphAPI } from "../utils/mock-api";
 const MOCK_SKILLS = [
   {
     name: "deep-research",
+    slug: "deep-research",
+    display_name: "深度研究",
     description: "Multi-angle web research methodology",
     category: "public" as const,
     license: "requires_internet",
@@ -182,9 +184,17 @@ test.describe("Slash skill invocation", () => {
       await expect(page.getByTestId("slash-overlay")).toBeVisible({
         timeout: 8000,
       });
+      const option = page.getByTestId("slash-option-deep-research");
+      await expect(option).toBeVisible();
+      // The suggestion keeps the invocation slug even though the loaded
+      // catalog carries a different display name.
       await expect(
-        page.getByTestId("slash-option-deep-research"),
+        option.getByText("/deep-research", { exact: true }),
       ).toBeVisible();
+      await expect(option.getByText("/深度研究", { exact: true })).toHaveCount(
+        0,
+      );
+      await expect(page.getByTestId("slash-option-深度研究")).toHaveCount(0);
     });
 
     test("arrow keys navigate suggestions", async ({ page }) => {

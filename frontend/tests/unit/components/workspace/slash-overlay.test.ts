@@ -179,20 +179,21 @@ describe("SkillPicker presentation", () => {
     return { onSelect, onClose };
   }
 
-  test("renders presented description while keeping the raw name and option testid", () => {
+  test("renders presented description while keeping the invocation slug and option testid", () => {
     const { onSelect } = renderPicker();
 
-    expect(screen.getByText("学术论文评审")).toBeInTheDocument();
+    expect(screen.getByText("academic-paper-review")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
     expect(screen.queryByText("学术论文审阅")).not.toBeInTheDocument();
     expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
     expect(
       screen.queryByText("Raw trigger description"),
     ).not.toBeInTheDocument();
 
-    const option = screen.getByTestId("slash-option-学术论文评审");
+    const option = screen.getByTestId("slash-option-academic-paper-review");
     fireEvent.mouseDown(option);
     expect(onSelect).toHaveBeenCalledWith({
-      name: "学术论文评审",
+      name: "academic-paper-review",
       description: CURATED_DESCRIPTION,
       kind: "skill",
     });
@@ -200,14 +201,27 @@ describe("SkillPicker presentation", () => {
 
   test("matches presented copy", () => {
     const { onClose } = renderPicker({ query: "审阅" });
-    expect(screen.getByTestId("slash-option-学术论文评审")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("slash-option-academic-paper-review"),
+    ).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("matches the raw display name and outputs the invocation slug", () => {
+    const { onSelect } = renderPicker({ query: "学术论文评审" });
+    const option = screen.getByTestId("slash-option-academic-paper-review");
+    fireEvent.mouseDown(option);
+    expect(onSelect).toHaveBeenCalledWith({
+      name: "academic-paper-review",
+      description: CURATED_DESCRIPTION,
+      kind: "skill",
+    });
   });
 
   test("does not match the replaced raw description", () => {
     renderPicker({ query: "Raw trigger" });
     expect(
-      screen.queryByTestId("slash-option-学术论文评审"),
+      screen.queryByTestId("slash-option-academic-paper-review"),
     ).not.toBeInTheDocument();
   });
 });

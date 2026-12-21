@@ -12,4 +12,12 @@ describe("skills index", () => {
   test("re-exports types", () => {
     expect(Object.keys(skillsIndex).length).toBeGreaterThan(0);
   });
+
+  test("re-exports skill identity helpers", () => {
+    expect(skillsIndex).toHaveProperty("skillInvocationName");
+    expect(skillsIndex).toHaveProperty("skillIdentityKey");
+    expect(skillsIndex).toHaveProperty("skillMatchesReference");
+    expect(skillsIndex).toHaveProperty("resolveSkill");
+    expect(skillsIndex).toHaveProperty("resolveSkills");
+  });
 });

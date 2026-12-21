@@ -53,6 +53,11 @@ import {
   listKnowledgeBases,
 } from "@/core/resources/api";
 import { useSkills } from "@/core/skills/hooks";
+import {
+  skillIdentityKey,
+  skillMatchesReference,
+  type SkillIdentity,
+} from "@/core/skills/identity";
 import { useSubagents } from "@/core/subagents";
 
 const REASONING_EFFORTS: ReasoningEffort[] = ["low", "medium", "high"];
@@ -299,13 +304,17 @@ export default function AgentEditPage() {
     }));
   };
 
-  const toggleSkill = (skillName: string) => {
-    setFormData((prev) => ({
-      ...prev,
-      skills: prev.skills?.includes(skillName)
-        ? prev.skills.filter((s) => s !== skillName)
-        : [...(prev.skills ?? []), skillName],
-    }));
+  const toggleSkill = (skill: SkillIdentity) => {
+    setFormData((prev) => {
+      const skills = prev.skills ?? [];
+      const selected = skills.some((ref) => skillMatchesReference(skill, ref));
+      return {
+        ...prev,
+        skills: selected
+          ? skills.filter((ref) => !skillMatchesReference(skill, ref))
+          : [...skills, skillIdentityKey(skill)],
+      };
+    });
   };
 
   if (isLoadingAgent) {
@@ -665,19 +674,17 @@ export default function AgentEditPage() {
                 const presentation = presentSkill(skill, locale);
                 return (
                   <label
-                    key={skill.resource_id ?? skill.name}
+                    key={skillIdentityKey(skill)}
                     className="hover:bg-accent flex cursor-pointer items-center gap-2 rounded-md border p-3 transition-colors"
                   >
                     <input
                       type="checkbox"
                       checked={
-                        formData.skills?.includes(
-                          skill.resource_id ?? skill.name,
+                        formData.skills?.some((ref) =>
+                          skillMatchesReference(skill, ref),
                         ) ?? false
                       }
-                      onChange={() =>
-                        toggleSkill(skill.resource_id ?? skill.name)
-                      }
+                      onChange={() => toggleSkill(skill)}
                       className="h-4 w-4 rounded border-gray-300"
                     />
                     <div className="min-w-0">
