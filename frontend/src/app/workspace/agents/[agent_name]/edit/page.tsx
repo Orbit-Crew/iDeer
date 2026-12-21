@@ -60,6 +60,10 @@ import {
   type SkillIdentity,
 } from "@/core/skills/identity";
 import {
+  findMissingSkillReferences,
+  type MissingSkillReferenceStatus,
+} from "@/core/skills/missing-references";
+import {
   normalizeSkillReferencesForSubmit,
   type SkillReferenceIssue,
 } from "@/core/skills/reference-normalization";
@@ -245,6 +249,23 @@ export default function AgentEditPage() {
   const skillReferenceInvalid =
     skillReferenceNormalization !== null && !skillReferenceNormalization.ok;
 
+  // Stored skill references that no longer resolve to an enabled catalog
+  // skill. Unmatched references never appear in the catalog grid, so the
+  // form lists them separately with their status instead of dropping them
+  // silently on save.
+  const missingSkillReferences = useMemo(
+    () => findMissingSkillReferences(formData.skills, skills),
+    [formData.skills, skills],
+  );
+  const missingSkillReferenceStatusLabels: Record<
+    MissingSkillReferenceStatus,
+    string
+  > = {
+    deleted: t.agents.missingSkillReferenceStatusDeleted,
+    hidden: t.agents.missingSkillReferenceStatusHidden,
+    unresolvable: t.agents.missingSkillReferenceStatusUnresolvable,
+  };
+
   const handleSave = useCallback(async () => {
     if (
       formData.visibility !== undefined &&
@@ -402,6 +423,31 @@ export default function AgentEditPage() {
     }));
   };
 
+  // Removes exactly the stored reference string the user deselected; other
+  // missing references are preserved until the user acts on them too.
+  const removeMissingSkillReference = (reference: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      skills: (prev.skills ?? []).filter((ref) => ref !== reference),
+    }));
+  };
+
+  // Bulk cleanup of the missing list. Computed from the latest form state
+  // inside the updater, so it can only drop references that are still
+  // missing when the user clicks.
+  const clearMissingSkillReferences = () => {
+    setFormData((prev) => {
+      const missingRefs = new Set(
+        findMissingSkillReferences(prev.skills, skills).map(
+          (item) => item.reference,
+        ),
+      );
+      return {
+        ...prev,
+        skills: (prev.skills ?? []).filter((ref) => !missingRefs.has(ref)),
+      };
+    });
+  };
   if (isLoadingAgent) {
     return (
       <div className="flex size-full items-center justify-center">
@@ -835,6 +881,53 @@ export default function AgentEditPage() {
                 );
               })}
             </div>
+            {missingSkillReferences.length > 0 && (
+              <div
+                data-testid="missing-skill-references"
+                className="space-y-2 rounded-md border border-dashed p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="type-body font-medium">
+                      {t.agents.missingSkillReferencesTitle}
+                    </span>
+                    <p className="text-muted-foreground type-body">
+                      {t.agents.missingSkillReferencesHint}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-testid="clear-missing-skill-references"
+                    onClick={clearMissingSkillReferences}
+                  >
+                    {t.agents.clearMissingSkillReferences}
+                  </Button>
+                </div>
+                {missingSkillReferences.map((item) => (
+                  <label
+                    key={item.reference}
+                    data-testid="missing-skill-reference"
+                    className="text-muted-foreground type-body flex items-start gap-2"
+                  >
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4"
+                      checked
+                      onChange={() =>
+                        removeMissingSkillReference(item.reference)
+                      }
+                    />
+                    <span>
+                      <span className="font-medium">{item.reference}</span>
+                      <span className="block">
+                        {missingSkillReferenceStatusLabels[item.status]}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* SOUL.md */}

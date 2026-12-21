@@ -667,6 +667,12 @@ export const enUS = {
     notSpecified: "Not specified",
     exportFailed: "Failed to export Agent. Please try again.",
     skilledAt: (skills: string[]) => `Skilled in: ${skills.join(", ")}`,
+    missingSkillReferencesTitle: "Missing skill references",
+    missingSkillReferencesHint: "Missing or unavailable; deselect to remove",
+    missingSkillReferenceStatusDeleted: "Deleted",
+    missingSkillReferenceStatusHidden: "Hidden",
+    missingSkillReferenceStatusUnresolvable: "Unresolvable",
+    clearMissingSkillReferences: "Clear all",
   },
   // Breadcrumb
   breadcrumb: {

@@ -620,6 +620,12 @@ export const zhCN: Translations = {
     notSpecified: "未指定",
     exportFailed: "专家导出失败，请重试。",
     skilledAt: (skills) => `擅长：${skills.join("、")}`,
+    missingSkillReferencesTitle: "缺失技能引用",
+    missingSkillReferencesHint: "已缺失或不可用；取消勾选后移除",
+    missingSkillReferenceStatusDeleted: "已删除",
+    missingSkillReferenceStatusHidden: "不可见",
+    missingSkillReferenceStatusUnresolvable: "无法解析",
+    clearMissingSkillReferences: "全部清除",
   },
   // Breadcrumb
   breadcrumb: {

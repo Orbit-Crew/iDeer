@@ -294,6 +294,19 @@ function getSkillCheckbox(skillName: string): HTMLInputElement {
   return match as HTMLInputElement;
 }
 
+/**
+ * Find a missing-skill-reference row by its original reference text. Blank
+ * references cannot be located this way; assert them by their status text.
+ */
+function getMissingSkillReferenceRow(reference: string): HTMLElement {
+  const rows = screen.getAllByTestId("missing-skill-reference");
+  const row = rows.find((item) => item.textContent?.includes(reference));
+  if (!row) {
+    throw new Error(`No missing skill reference row found for "${reference}"`);
+  }
+  return row;
+}
+
 /** Get the model select element. */
 function getModelSelect(): HTMLSelectElement {
   return screen.getByRole("combobox", { name: "Model" });
@@ -1379,6 +1392,146 @@ describe("AgentEditPage", () => {
       );
       expect(getSaveButton()).toBeDisabled();
       expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+  });
+
+  // =========================================================================
+  // Form fields - Missing skill references (ticket 37)
+  //
+  // References stored on the agent but absent from the visible skill catalog
+  // must be visible with their status, removable individually or in bulk,
+  // and preserved by default on save (only explicit removal drops them).
+  // =========================================================================
+  describe("missing skill references", () => {
+    test("does not render the missing list when every reference resolves", () => {
+      render(<AgentEditPage />);
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+    });
+
+    test("lists references missing from the catalog with the deleted status", () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      render(<AgentEditPage />);
+
+      expect(
+        screen.getByTestId("missing-skill-references"),
+      ).toBeInTheDocument();
+      const row = getMissingSkillReferenceRow("gone-skill");
+      expect(row).toHaveTextContent("gone-skill");
+      expect(row).toHaveTextContent("Deleted");
+      // The resolved reference stays a normal catalog checkbox, not a missing row.
+      expect(getSkillCheckbox("web-search").checked).toBe(true);
+    });
+
+    test("marks a reference matching a non-enabled catalog skill as hidden", () => {
+      skillsState.skills = [
+        ...skillsState.defaults(),
+        {
+          name: "off-limits",
+          description: "Disabled skill",
+          category: "custom",
+          license: "MIT",
+          enabled: false,
+        },
+      ];
+      agentState.agent = { ...DEFAULT_AGENT, skills: ["off-limits"] };
+      render(<AgentEditPage />);
+
+      const row = getMissingSkillReferenceRow("off-limits");
+      expect(row).toHaveTextContent("Hidden");
+    });
+
+    test("marks blank references as unresolvable", () => {
+      agentState.agent = { ...DEFAULT_AGENT, skills: ["", "gone-skill"] };
+      render(<AgentEditPage />);
+
+      expect(screen.getByText("Unresolvable")).toBeInTheDocument();
+      expect(getMissingSkillReferenceRow("gone-skill")).toHaveTextContent(
+        "Deleted",
+      );
+    });
+
+    test("removes a single missing reference when its checkbox is deselected", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill", "other-gone"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      const rowsBefore = screen.getAllByTestId("missing-skill-reference");
+      expect(rowsBefore).toHaveLength(2);
+      const checkbox = rowsBefore
+        .find((row) => row.textContent?.includes("gone-skill"))!
+        .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(checkbox.checked).toBe(true);
+      await user.click(checkbox);
+
+      // The deselected row leaves the list; the other missing reference stays.
+      const rowsAfter = screen.getAllByTestId("missing-skill-reference");
+      expect(rowsAfter).toHaveLength(1);
+      expect(rowsAfter[0]).toHaveTextContent("other-gone");
+
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["web-search", "other-gone"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("clears all missing references with the clear-all control", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill", "other-gone"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      await user.click(screen.getByTestId("clear-missing-skill-references"));
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["web-search"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("keeps untouched missing references in the save payload", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      // Never silently dropped: saving without touching the list preserves it.
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["web-search", "gone-skill"],
+            }),
+          }),
+        );
+      });
     });
   });
 
