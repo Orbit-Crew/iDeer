@@ -133,6 +133,10 @@ export default function AgentEditPage() {
   const [originalVisibility, setOriginalVisibility] = useState("private");
   const [visibilityChangeDialogOpen, setVisibilityChangeDialogOpen] =
     useState(false);
+  const [
+    clearMissingReferencesDialogOpen,
+    setClearMissingReferencesDialogOpen,
+  ] = useState(false);
   const [knowledgeBases, setKnowledgeBases] = useState<
     Array<{ id: string; slug: string; display_name: string }>
   >([]);
@@ -927,7 +931,7 @@ export default function AgentEditPage() {
                     variant="outline"
                     size="sm"
                     data-testid="clear-missing-skill-references"
-                    onClick={clearMissingSkillReferences}
+                    onClick={() => setClearMissingReferencesDialogOpen(true)}
                   >
                     {t.agents.clearMissingSkillReferences}
                   </Button>
@@ -1011,6 +1015,42 @@ export default function AgentEditPage() {
               Stay on Edit Page
             </Button>
             <Button onClick={handleNavigateToDetail}>Go to Detail Page</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk cleanup of unavailable references is destructive: require an
+          explicit confirmation; cancelling leaves the form untouched. */}
+      <Dialog
+        open={clearMissingReferencesDialogOpen}
+        onOpenChange={setClearMissingReferencesDialogOpen}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {t.agents.clearMissingSkillReferencesConfirmTitle}
+            </DialogTitle>
+            <DialogDescription>
+              {t.agents.clearMissingSkillReferencesConfirmDescription}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              data-testid="cancel-clear-missing-skill-references"
+              onClick={() => setClearMissingReferencesDialogOpen(false)}
+            >
+              {t.common.cancel}
+            </Button>
+            <Button
+              data-testid="confirm-clear-missing-skill-references"
+              onClick={() => {
+                clearMissingSkillReferences();
+                setClearMissingReferencesDialogOpen(false);
+              }}
+            >
+              {t.agents.clearMissingSkillReferencesConfirmAction}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

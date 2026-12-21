@@ -1412,7 +1412,7 @@ describe("AgentEditPage", () => {
       ).not.toBeInTheDocument();
     });
 
-    test("lists references missing from the catalog with the deleted status", () => {
+    test("lists references missing from the catalog with the unavailable status", () => {
       agentState.agent = {
         ...DEFAULT_AGENT,
         skills: ["web-search", "gone-skill"],
@@ -1424,7 +1424,7 @@ describe("AgentEditPage", () => {
       ).toBeInTheDocument();
       const row = getMissingSkillReferenceRow("gone-skill");
       expect(row).toHaveTextContent("gone-skill");
-      expect(row).toHaveTextContent("Deleted");
+      expect(row).toHaveTextContent("Unavailable");
       // The resolved reference stays a normal catalog checkbox, not a missing row.
       expect(getSkillCheckbox("web-search").checked).toBe(true);
     });
@@ -1453,7 +1453,7 @@ describe("AgentEditPage", () => {
 
       expect(screen.getByText("Unresolvable")).toBeInTheDocument();
       expect(getMissingSkillReferenceRow("gone-skill")).toHaveTextContent(
-        "Deleted",
+        "Unavailable",
       );
     });
 
@@ -1490,7 +1490,7 @@ describe("AgentEditPage", () => {
       });
     });
 
-    test("clears all missing references with the clear-all control", async () => {
+    test("removes all unavailable references after confirmation", async () => {
       agentState.agent = {
         ...DEFAULT_AGENT,
         skills: ["web-search", "gone-skill", "other-gone"],
@@ -1498,7 +1498,17 @@ describe("AgentEditPage", () => {
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
+      // The bulk cleanup is destructive: the trigger opens a confirmation
+      // dialog and changes nothing until it is confirmed (PM decision A).
       await user.click(screen.getByTestId("clear-missing-skill-references"));
+      expect(
+        screen.getByText("Remove all unavailable references?"),
+      ).toBeInTheDocument();
+      expect(screen.getAllByTestId("missing-skill-reference")).toHaveLength(2);
+
+      await user.click(
+        screen.getByTestId("confirm-clear-missing-skill-references"),
+      );
       expect(
         screen.queryByTestId("missing-skill-references"),
       ).not.toBeInTheDocument();
@@ -1509,6 +1519,35 @@ describe("AgentEditPage", () => {
           expect.objectContaining({
             request: expect.objectContaining({
               skills: ["web-search"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("keeps all references when the bulk cleanup confirmation is cancelled", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill", "other-gone"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      await user.click(screen.getByTestId("clear-missing-skill-references"));
+      await user.click(
+        screen.getByTestId("cancel-clear-missing-skill-references"),
+      );
+      expect(
+        screen.queryByText("Remove all unavailable references?"),
+      ).not.toBeInTheDocument();
+      expect(screen.getAllByTestId("missing-skill-reference")).toHaveLength(2);
+
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["web-search", "gone-skill", "other-gone"],
             }),
           }),
         );
@@ -1640,7 +1679,7 @@ describe("AgentEditPage", () => {
       // was dropped during the outage.
       expect(getSkillCheckbox("web-search").checked).toBe(true);
       const row = getMissingSkillReferenceRow("gone-skill");
-      expect(row).toHaveTextContent("Deleted");
+      expect(row).toHaveTextContent("Unavailable");
       expect(
         screen.queryByTestId("skills-catalog-load-error"),
       ).not.toBeInTheDocument();

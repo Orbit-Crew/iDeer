@@ -7,8 +7,15 @@ import type { Skill } from "./type";
  *
  * - `deleted`: no catalog skill answers the reference on any identity field
  *   (the skill was removed, archived, or the reference is otherwise stale).
+ *   The server cannot distinguish those causes, so the UI presents this
+ *   status neutrally as "Unavailable" instead of claiming a specific cause.
  * - `hidden`: a catalog skill answers the reference but is not enabled, so
  *   the skill exists yet is not offered as selectable.
+ *   This branch is currently unreachable in production: /api/resources only
+ *   returns resources that are visible and active, and loadSkills()
+ *   hardcodes enabled: true. It is kept as a forward-compatible
+ *   classification and should be re-enabled (with user-facing copy) once the
+ *   catalog exposes enabled metadata.
  * - `unresolvable`: the reference itself is blank or whitespace-only, so no
  *   identity can be extracted from it.
  *

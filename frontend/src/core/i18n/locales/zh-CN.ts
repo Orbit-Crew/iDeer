@@ -620,13 +620,18 @@ export const zhCN: Translations = {
     notSpecified: "未指定",
     exportFailed: "专家导出失败，请重试。",
     skilledAt: (skills) => `擅长：${skills.join("、")}`,
-    missingSkillReferencesTitle: "缺失技能引用",
-    missingSkillReferencesHint: "已缺失或不可用；取消勾选后移除",
-    missingSkillReferenceStatusDeleted: "已删除",
+    missingSkillReferencesTitle: "不可用的技能引用",
+    missingSkillReferencesHint:
+      "这些引用当前不可用（可能已删除、归档或无权查看），保存时会保留，可在此移除",
+    missingSkillReferenceStatusDeleted: "不可用",
     missingSkillReferenceStatusHidden: "不可见",
     missingSkillReferenceStatusUnresolvable: "无法解析",
-    clearMissingSkillReferences: "全部清除",
-    skillsCatalogLoadError: "技能目录加载失败，无法列出缺失的技能引用。",
+    clearMissingSkillReferences: "移除全部不可用引用",
+    clearMissingSkillReferencesConfirmTitle: "移除全部不可用引用？",
+    clearMissingSkillReferencesConfirmDescription:
+      "上方列出的不可用引用将从该 Agent 中移除，其他设置不受影响。",
+    clearMissingSkillReferencesConfirmAction: "全部移除",
+    skillsCatalogLoadError: "技能目录加载失败，无法列出不可用的技能引用。",
   },
   // Breadcrumb
   breadcrumb: {
