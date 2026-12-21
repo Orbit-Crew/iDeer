@@ -1028,6 +1028,125 @@ describe("AgentEditPage", () => {
   });
 
   // =========================================================================
+  // Form fields - Skill identity resolution
+  // =========================================================================
+  describe("skill identity", () => {
+    const differentiatedSkill = {
+      resource_id: "skill-deep-id",
+      slug: "deep-research",
+      name: "深度研究",
+      description: "Research skill",
+      category: "custom",
+      license: "MIT",
+      enabled: true,
+      editable: true,
+    };
+
+    test("pre-checks a differentiated skill referenced by legacy slug", () => {
+      skillsState.skills = [differentiatedSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["deep-research"],
+      };
+      render(<AgentEditPage />);
+      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+    });
+
+    test("pre-checks a differentiated skill referenced by legacy display name", () => {
+      skillsState.skills = [differentiatedSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["深度研究"],
+      };
+      render(<AgentEditPage />);
+      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+    });
+
+    test("trims and case-folds legacy references when pre-checking", () => {
+      skillsState.skills = [differentiatedSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["  DEEP-RESEARCH  "],
+      };
+      render(<AgentEditPage />);
+      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+    });
+
+    test("unchecking removes every equivalent reference and preserves unknown refs", async () => {
+      skillsState.skills = [differentiatedSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["skill-deep-id", "deep-research", "深度研究", "unknown-skill"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      const checkbox = getSkillCheckbox("深度研究");
+      expect(checkbox.checked).toBe(true);
+      await user.click(checkbox);
+      expect(checkbox.checked).toBe(false);
+
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["unknown-skill"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("checking appends the canonical identity key and keeps unknown refs", async () => {
+      skillsState.skills = [differentiatedSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["unknown-skill"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      const checkbox = getSkillCheckbox("深度研究");
+      expect(checkbox.checked).toBe(false);
+      await user.click(checkbox);
+      expect(checkbox.checked).toBe(true);
+
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["unknown-skill", "skill-deep-id"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("keeps unknown references in the save payload", async () => {
+      skillsState.skills = [differentiatedSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["unknown-skill"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["unknown-skill"],
+            }),
+          }),
+        );
+      });
+    });
+  });
+
+  // =========================================================================
   // Form fields - SOUL.md
   // =========================================================================
   describe("SOUL.md field", () => {

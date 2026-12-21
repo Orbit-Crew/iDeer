@@ -1,5 +1,12 @@
 import { useCallback, useMemo, useState } from "react";
 
+import {
+  resolveSkill,
+  skillInvocationName,
+  skillMatchesReference,
+  type SkillIdentity,
+} from "@/core/skills/identity";
+
 import { SCENARIOS, getChipsByPill, getPillsByScenario } from "./config";
 import type {
   ChipSelection,
@@ -86,14 +93,6 @@ function withoutScenarioContext(
   return context;
 }
 
-function matchesResource(identity: ResourceIdentity, value: string) {
-  return (
-    identity.resource_id === value ||
-    identity.slug === value ||
-    identity.name === value
-  );
-}
-
 function selectedTaskFor(selectedChip: ChipSelection): TaskChip | undefined {
   return selectedChip
     ? findTaskChip(
@@ -125,7 +124,7 @@ export function buildScenarioSubmissionBinding({
   selectedChip: ChipSelection;
   agent?: ResourceIdentity;
   agentDetails?: AgentClosure | null;
-  skills: ResourceIdentity[];
+  skills: readonly SkillIdentity[];
   connectorName?: string | null;
 }): ScenarioSubmissionBinding {
   const context = withoutScenarioContext(baseContext);
@@ -150,11 +149,11 @@ export function buildScenarioSubmissionBinding({
     return { valid: true, context };
   }
 
-  const skill = skills.find((item) => matchesResource(item, task.skillName));
+  const skill = resolveSkill(skills, task.skillName);
   const closure = agentDetails?.skills;
   const inClosure = Boolean(
     skill?.resource_id &&
-    closure?.some((value) => matchesResource(skill, value)),
+    closure?.some((value) => skillMatchesReference(skill, value)),
   );
   if (!inClosure || !skill?.resource_id) {
     return {
@@ -163,7 +162,7 @@ export function buildScenarioSubmissionBinding({
     };
   }
   Object.assign(context, {
-    skill_name: task.skillName,
+    skill_name: skillInvocationName(skill),
     skill_resource_id: skill.resource_id,
     task_id: task.taskId,
     task_label: task.label,

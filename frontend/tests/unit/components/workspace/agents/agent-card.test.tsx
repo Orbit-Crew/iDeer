@@ -55,6 +55,7 @@ type MockSkillOption = {
   resource_id?: string;
   slug?: string;
   name: string;
+  enabled?: boolean;
 };
 let mockSkillsCatalog: MockSkillOption[] = [];
 vi.mock("@/core/skills/hooks", () => ({
@@ -315,6 +316,107 @@ describe("AgentCard", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("file:read")).not.toBeInTheDocument();
     expect(screen.queryByText("unregistered-group")).not.toBeInTheDocument();
+  });
+
+  test("resolves legacy display-name skill references and hides unknown ones", () => {
+    render(
+      <AgentCard
+        agent={makeAgent({
+          tool_groups: null,
+          skills: ["故障归零", "missing-skill-resource-id"],
+        })}
+      />,
+    );
+
+    expect(screen.getByText("故障归零")).toBeInTheDocument();
+    expect(
+      screen.queryByText("missing-skill-resource-id"),
+    ).not.toBeInTheDocument();
+  });
+
+  test("trims and case-folds skill references", () => {
+    render(
+      <AgentCard
+        agent={makeAgent({
+          tool_groups: null,
+          skills: [
+            "  FAULT-ZEROING  ",
+            "  F258C030-0AA2-5CA4-9072-C28FA9FDADBD  ",
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getAllByText("故障归零")).toHaveLength(1);
+  });
+
+  test("resolves conflicting skill references by identity field priority", () => {
+    mockSkillsCatalog = [
+      { resource_id: "name-match", slug: "name-match", name: "deep-research" },
+      {
+        resource_id: "slug-match",
+        slug: "deep-research",
+        name: "深度研究",
+      },
+    ];
+
+    render(
+      <AgentCard
+        agent={makeAgent({ tool_groups: null, skills: ["deep-research"] })}
+      />,
+    );
+
+    expect(screen.getByText("深度研究")).toBeInTheDocument();
+    expect(screen.queryByText("deep-research")).not.toBeInTheDocument();
+  });
+
+  test("deduplicates by skill identity before deduplicating labels", () => {
+    mockSkillsCatalog = [
+      { resource_id: "skill-a", slug: "deep-research", name: "深度研究" },
+      { resource_id: "skill-b", slug: "deep-research-alt", name: "深度研究" },
+    ];
+
+    render(
+      <AgentCard
+        agent={makeAgent({
+          tool_groups: null,
+          skills: [
+            "skill-a",
+            "deep-research",
+            "深度研究",
+            "  DEEP-RESEARCH  ",
+            "skill-b",
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getAllByText("深度研究")).toHaveLength(1);
+  });
+
+  test("keeps disabled skills visible by default and drops unknown references", () => {
+    mockSkillsCatalog = [
+      {
+        resource_id: "disabled-skill-id",
+        slug: "disabled-skill",
+        name: "停用技能",
+        enabled: false,
+      },
+    ];
+
+    render(
+      <AgentCard
+        agent={makeAgent({
+          tool_groups: null,
+          skills: ["disabled-skill-id", "missing-skill-resource-id"],
+        })}
+      />,
+    );
+
+    expect(screen.getByText("停用技能")).toBeInTheDocument();
+    expect(
+      screen.queryByText("missing-skill-resource-id"),
+    ).not.toBeInTheDocument();
   });
 
   test("hides the badge block when every reference is unresolved", () => {

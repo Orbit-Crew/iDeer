@@ -29,6 +29,10 @@ const i18nState = vi.hoisted(() => ({
   locale: "zh-CN" as "zh-CN" | "en-US",
 }));
 
+const skillsState = vi.hoisted(() => ({
+  skills: [] as Array<Record<string, unknown>>,
+}));
+
 let lastInputBoxProps: any = {};
 let lastMessageListProps: any = {};
 let tokenUsageEnabledFlag = false;
@@ -109,6 +113,14 @@ vi.mock("@/core/settings/store", () => ({
 
 vi.mock("@/core/agents", () => ({
   useAgent: (...args: any[]) => mockUseAgent(...args),
+}));
+
+vi.mock("@/core/skills/hooks", () => ({
+  useSkills: () => ({
+    skills: skillsState.skills,
+    isLoading: false,
+    error: null,
+  }),
 }));
 
 vi.mock("@/components/workspace/chats", () => ({
@@ -294,6 +306,7 @@ describe("AgentChatPage", () => {
     mockRouterPush.mockReset();
     mockRouterReplace.mockReset();
     mockEnvValues.NEXT_PUBLIC_STATIC_WEBSITE_ONLY = "false";
+    skillsState.skills = [];
 
     mockUseAgent.mockReturnValue({
       agent: { name: "test-agent", description: "A test agent" },
@@ -499,6 +512,142 @@ describe("AgentChatPage", () => {
     expect(
       screen.getByRole("heading", { name: "test-agent" }),
     ).toBeInTheDocument();
+  });
+
+  test("resolves welcome skill labels through the skill catalog", () => {
+    skillsState.skills = [
+      {
+        resource_id: "deep-id",
+        slug: "deep-research",
+        name: "深度研究",
+        enabled: true,
+      },
+    ];
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: {
+        name: "test-agent",
+        skills: ["deep-id", "deep-research", "深度研究"],
+      },
+    });
+
+    renderPage();
+
+    expect(screen.getByText("擅长：深度研究")).toBeInTheDocument();
+  });
+
+  test("drops unknown welcome skill references and keeps disabled skills by default", () => {
+    skillsState.skills = [
+      {
+        resource_id: "disabled-id",
+        slug: "disabled-skill",
+        name: "停用技能",
+        enabled: false,
+      },
+    ];
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: {
+        name: "test-agent",
+        skills: ["disabled-id", "missing-skill-id"],
+      },
+    });
+
+    renderPage();
+
+    expect(screen.getByText("擅长：停用技能")).toBeInTheDocument();
+    expect(screen.queryByText(/missing-skill-id/)).not.toBeInTheDocument();
+  });
+
+  test("hides the welcome skill line when no reference resolves", () => {
+    skillsState.skills = [
+      {
+        resource_id: "deep-id",
+        slug: "deep-research",
+        name: "深度研究",
+        enabled: true,
+      },
+    ];
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: { name: "test-agent", skills: ["missing-skill-id"] },
+    });
+
+    renderPage();
+
+    expect(screen.queryByText(/擅长：/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/missing-skill-id/)).not.toBeInTheDocument();
+  });
+
+  test("hides the welcome skill line while the skill catalog is loading", () => {
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: { name: "test-agent", skills: ["deep-id"] },
+    });
+
+    renderPage();
+
+    expect(screen.queryByText(/擅长：/)).not.toBeInTheDocument();
+  });
+
+  test("deduplicates welcome skill labels by name across distinct skills", () => {
+    skillsState.skills = [
+      { resource_id: "skill-a", slug: "deep-research", name: "深度研究" },
+      { resource_id: "skill-b", slug: "deep-research-alt", name: "深度研究" },
+    ];
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: { name: "test-agent", skills: ["skill-a", "skill-b"] },
+    });
+
+    renderPage();
+
+    expect(screen.getByText("擅长：深度研究")).toBeInTheDocument();
   });
 
   test("renders the hook's welcome layout on a new thread", () => {

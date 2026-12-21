@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   exportAgent: vi.fn(),
   toastError: vi.fn(),
   locale: "zh-CN" as "zh-CN" | "en-US",
+  skills: [{ slug: "code-review", name: "代码变更评审" }] as Array<
+    Record<string, unknown>
+  >,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -21,7 +24,7 @@ vi.mock("sonner", () => ({
 vi.mock("@/core/agents", () => ({ useAgent: mocks.useAgent }));
 vi.mock("@/core/skills", () => ({
   useSkills: () => ({
-    skills: [{ slug: "code-review", name: "代码变更评审" }],
+    skills: mocks.skills,
   }),
 }));
 vi.mock("@/core/agents/api", () => ({ exportAgent: mocks.exportAgent }));
@@ -113,6 +116,7 @@ describe("AgentDetailPage unified resource detail", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.locale = "zh-CN";
+    mocks.skills = [{ slug: "code-review", name: "代码变更评审" }];
     mocks.useAgent.mockReturnValue({ agent, isLoading: false, error: null });
   });
 
@@ -209,6 +213,39 @@ describe("AgentDetailPage unified resource detail", () => {
       screen.queryByText("missing-skill-resource-id"),
     ).not.toBeInTheDocument();
     expect(screen.getByText("代码变更评审")).toBeInTheDocument();
+  });
+
+  test("resolves display-name references and trims/case-folds skill badges", () => {
+    mocks.useAgent.mockReturnValue({
+      agent: {
+        ...agent,
+        skills: ["代码变更评审", "  CODE-REVIEW  "],
+      },
+      isLoading: false,
+      error: null,
+    });
+    render(<AgentDetailPage />);
+    expect(screen.getAllByText("代码变更评审")).toHaveLength(1);
+    expect(screen.queryByText("code-review")).not.toBeInTheDocument();
+  });
+
+  test("resolves conflicting skill references by identity field priority", () => {
+    mocks.skills = [
+      { resource_id: "name-match", slug: "name-match", name: "code-review" },
+      {
+        resource_id: "slug-match",
+        slug: "code-review",
+        name: "代码变更评审",
+      },
+    ];
+    mocks.useAgent.mockReturnValue({
+      agent: { ...agent, skills: ["code-review"] },
+      isLoading: false,
+      error: null,
+    });
+    render(<AgentDetailPage />);
+    expect(screen.getByText("代码变更评审")).toBeInTheDocument();
+    expect(screen.queryByText("code-review")).not.toBeInTheDocument();
   });
 
   test("falls back to not specified when no tool group or skill resolves", () => {

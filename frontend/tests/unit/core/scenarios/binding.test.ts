@@ -73,6 +73,123 @@ describe("useScenarioBinding", () => {
     });
   });
 
+  it("resolves legacy display-name and mixed-case closure references", () => {
+    const binding = buildScenarioSubmissionBinding({
+      baseContext: { mode: "flash" },
+      selectedPill: { scenarioId: "daily", agentSlug: "data-analysis" },
+      selectedChip: {
+        scenarioId: "daily",
+        agentSlug: "data-analysis",
+        taskId: "data-report",
+      },
+      agent: { resource_id: "data-analysis-agent-id", slug: "data-analysis" },
+      agentDetails: { skills: [" 数据分析报告 ", " DATA-REPORT "] },
+      skills: [
+        {
+          resource_id: "data-report-skill-id",
+          slug: "data-report",
+          name: "数据分析报告",
+        },
+      ],
+    });
+
+    expect(binding.valid).toBe(true);
+    if (!binding.valid) throw new Error("expected valid binding");
+    expect(binding.context).toMatchObject({
+      skill_name: "data-report",
+      skill_resource_id: "data-report-skill-id",
+    });
+  });
+
+  it("prefers slug matches over name matches when resolving the task skill", () => {
+    const binding = buildScenarioSubmissionBinding({
+      baseContext: { mode: "flash" },
+      selectedPill: { scenarioId: "daily", agentSlug: "data-analysis" },
+      selectedChip: {
+        scenarioId: "daily",
+        agentSlug: "data-analysis",
+        taskId: "data-report",
+      },
+      agent: { resource_id: "data-analysis-agent-id", slug: "data-analysis" },
+      agentDetails: { skills: ["slug-match-id"] },
+      skills: [
+        {
+          resource_id: "name-match-id",
+          slug: "name-match",
+          name: "data-report",
+        },
+        {
+          resource_id: "slug-match-id",
+          slug: "data-report",
+          name: "数据分析报告",
+        },
+      ],
+    });
+
+    expect(binding.valid).toBe(true);
+    if (!binding.valid) throw new Error("expected valid binding");
+    expect(binding.context).toMatchObject({
+      skill_name: "data-report",
+      skill_resource_id: "slug-match-id",
+    });
+  });
+
+  it("writes the resolved invocation slug as the skill context name", () => {
+    const binding = buildScenarioSubmissionBinding({
+      baseContext: { mode: "flash" },
+      selectedPill: { scenarioId: "daily", agentSlug: "data-analysis" },
+      selectedChip: {
+        scenarioId: "daily",
+        agentSlug: "data-analysis",
+        taskId: "data-report",
+      },
+      agent: { resource_id: "data-analysis-agent-id", slug: "data-analysis" },
+      agentDetails: { skills: ["renamed-skill-id"] },
+      skills: [
+        {
+          resource_id: "renamed-skill-id",
+          slug: "data-report-v2",
+          name: "data-report",
+        },
+      ],
+    });
+
+    expect(binding.valid).toBe(true);
+    if (!binding.valid) throw new Error("expected valid binding");
+    expect(binding.context).toMatchObject({
+      skill_name: "data-report-v2",
+      skill_resource_id: "renamed-skill-id",
+    });
+  });
+
+  it("trims skill identity fields during resolution", () => {
+    const binding = buildScenarioSubmissionBinding({
+      baseContext: { mode: "flash" },
+      selectedPill: { scenarioId: "daily", agentSlug: "data-analysis" },
+      selectedChip: {
+        scenarioId: "daily",
+        agentSlug: "data-analysis",
+        taskId: "data-report",
+      },
+      agent: { resource_id: "data-analysis-agent-id", slug: "data-analysis" },
+      agentDetails: { skills: ["  data-report  "] },
+      skills: [
+        {
+          resource_id: "data-report-skill-id",
+          slug: "  Data-Report  ",
+          name: "数据分析报告",
+        },
+      ],
+    });
+
+    expect(binding.valid).toBe(true);
+    if (!binding.valid) throw new Error("expected valid binding");
+    expect(binding.context).toMatchObject({
+      skill_name: "Data-Report",
+      skill_resource_id: "data-report-skill-id",
+    });
+  });
+
   it("selects the scenario and Agent pill for a configured agent", () => {
     const { result } = renderHook(() => useScenarioBinding());
 
