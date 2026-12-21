@@ -161,10 +161,12 @@ class _CanonicalAgentAdapter:
         agent_scope = narrow_knowledge_scope(context.knowledge_scope, self.definition.knowledge_resource_ids)
         # B2: the node's effective model must reach the stock factory so
         # model-dependent tool visibility (e.g. ``view_image``) follows the
-        # node model rather than always the first configured model.  ``None``
-        # when neither the run nor the definition names one keeps the stock
-        # default.
+        # node model rather than always the first configured model.  The
+        # literal ``"inherit"`` means the executor resolves the default model
+        # (``config.models[0]``), which is also the stock factory's ``None``
+        # fallback; passing ``None`` keeps the two sides consistent.
         effective_model = model_name or config.model
+        assembly_model = None if effective_model == "inherit" else effective_model
         override = params.get("system_prompt", "")
         system_prompt = _compose_system_prompt(self.definition.soul, override, context)
         subagent = SubagentConfig(
@@ -190,7 +192,7 @@ class _CanonicalAgentAdapter:
                 ToolAssemblyRequest(
                     declared_groups=config.tool_groups,
                     runner_allowed_groups=self.allowed_tool_groups,
-                    model_name=effective_model,
+                    model_name=assembly_model,
                     app_config=app_config,
                     knowledge_scope=agent_scope,
                 )

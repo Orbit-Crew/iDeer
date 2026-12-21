@@ -280,8 +280,13 @@ async def test_agent_adapter_narrowed_scope_keeps_frozen_fields_for_declared_dep
         ("run-model", "node-model", "run-model"),
         (None, "node-model", "node-model"),
         (None, None, None),
+        # ``"inherit"`` resolves to the default model in the executor
+        # (``config.models[0]``); the stock factory's ``None`` does the same,
+        # so the literal must be normalized to keep vision gating consistent.
+        (None, "inherit", None),
+        ("inherit", None, None),
     ],
-    ids=["run-model-wins", "definition-model", "no-explicit-model"],
+    ids=["run-model-wins", "definition-model", "no-explicit-model", "definition-inherit", "run-inherit"],
 )
 async def test_agent_adapter_passes_node_model_to_tool_assembly(
     env: pytest.MonkeyPatch,
@@ -292,7 +297,8 @@ async def test_agent_adapter_passes_node_model_to_tool_assembly(
     """B2: the workflow assembly must receive the node's effective model so
     stock vision gating (``view_image``) follows the node model instead of
     always the first configured model. With no explicit model the assembly
-    keeps ``None`` — the stock default stays in effect (equivalent behavior)."""
+    keeps ``None`` — the stock default stays in effect (equivalent behavior);
+    the literal ``"inherit"`` normalizes to the same default."""
     captured: list[dict] = []
 
     def capturing_stock(*args, **kwargs):

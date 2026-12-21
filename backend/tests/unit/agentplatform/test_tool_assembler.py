@@ -47,7 +47,7 @@ _FULL_SCOPE = KnowledgeScope.from_bindings(
     {"kb-a": "ds-a", "kb-b": "ds-b"},
     ready_document_ids={"ds-a": ("doc-1", "doc-2"), "ds-b": ("doc-3",)},
     retrieval_profiles={"ds-a": {"top_k": 5}},
-    revision_metadata={"ds-a": {"revision": 1}},
+    revision_metadata={"ds-a": {"revision": 1}, "ds-b": {"revision": 2}},
 )
 
 
@@ -114,9 +114,9 @@ def test_narrow_knowledge_scope_preserves_revision_metadata() -> None:
     """Narrowing restricts the *declared dependency range*; it must not drop
     scope fields (B1). ``revision_metadata`` survives for the datasets the
     kept bindings resolve to, exactly like ``ready_document_ids`` /
-    ``retrieval_profiles``."""
+    ``retrieval_profiles``; undeclared datasets are filtered out."""
     narrowed = narrow_knowledge_scope(_FULL_SCOPE, frozenset({"kb-a"}))
-    assert _FULL_SCOPE.revision_metadata != ()
+    assert _FULL_SCOPE.revision_metadata == (("ds-a", (("revision", 1),)), ("ds-b", (("revision", 2),)))
     assert narrowed.revision_metadata == (("ds-a", (("revision", 1),)),)
 
 

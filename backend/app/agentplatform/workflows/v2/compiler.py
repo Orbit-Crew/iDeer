@@ -149,6 +149,10 @@ def _merge_maps(left: dict[str, Any] | None, right: dict[str, Any] | None) -> di
 class _GraphState(TypedDict, total=False):
     run_id: str
     model_name: str | None
+    # Read-only frozen knowledge scope input carried from the run evidence
+    # (bindings + ready_document_ids + retrieval_profiles + revision_metadata).
+    # Every node reads it to build its ActionContext; no node writes it.
+    knowledge_scope: dict[str, Any] | None
     inputs: dict[str, Any]
     state: Annotated[dict[str, Any], _merge_maps]
     outputs: Annotated[dict[str, Any], _merge_maps]

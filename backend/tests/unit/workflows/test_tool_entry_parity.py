@@ -60,6 +60,7 @@ from app.agentplatform.tool_adapter import (
 )
 from app.agentplatform.workflows.v2 import executor_bridge as executor_module
 from app.agentplatform.workflows.v2.adapters import (
+    ActionAdapterRegistry,
     ActionContext,
     ActionResolutionError,
     _CanonicalAgentAdapter,
@@ -575,3 +576,87 @@ def test_tool_node_effective_tool_follows_the_seam_scope() -> None:
     empty = _context(knowledge_scope=KnowledgeScope())
     with pytest.raises(ActionResolutionError, match="knowledge tool is unavailable in this workflow scope"):
         _ToolAdapter(knowledge_tool)._effective_tool(empty)
+
+
+@pytest.mark.asyncio
+async def test_compiled_graph_tool_node_uses_frozen_knowledge_scope(env: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    """H1 runtime effect: the graph's frozen scope reaches a real tool node,
+    and its adapted ``knowledge_search`` dispatches with the frozen document
+    allowlist and retrieval profile."""
+    from app.agentplatform.workflows.v2.compiler import WorkflowGraphCompiler
+    from app.agentplatform.workflows.v2.parser import parse_workflow_v2
+
+    app_config = _make_app_config()
+    monkeypatch.setattr(deerflow.config, "get_app_config", lambda: app_config)
+    calls: list[tuple[str | None, list[str] | None, list[str] | None, dict | None]] = []
+
+    async def provider(
+        query: str,
+        *,
+        dataset_ids: list[str] | None = None,
+        document_ids: list[str] | None = None,
+        retrieval_profile: dict | None = None,
+    ) -> dict:
+        calls.append((query, dataset_ids, document_ids, retrieval_profile))
+        return {"results": ["hit"]}
+
+    provider_tool = StructuredTool.from_function(coroutine=provider, name=KNOWLEDGE, description="search the KB")
+    fallback = deerflow.tools.tools.resolve_variable
+
+    def resolve(use: str, base: Any) -> Any:
+        if use == f"parity:{KNOWLEDGE}":
+            return provider_tool
+        return fallback(use, base)
+
+    monkeypatch.setattr(deerflow.tools.tools, "resolve_variable", resolve)
+
+    class GraphKnowledgeAdapter:
+        def __init__(self, tool: Any) -> None:
+            self.inner = _ToolAdapter(tool)
+
+        async def run(self, context: ActionContext, params: dict[str, Any]) -> Any:
+            adapted = self.inner._effective_tool(context)
+            return await adapted.ainvoke({"query": "q", "knowledge_base": "kb-a"})
+
+    definition = parse_workflow_v2(
+        """
+schema_version: 2
+name: graph-knowledge-scope
+inputs: {}
+state: {}
+entrypoint: search
+nodes:
+  - id: search
+    type: action
+    action:
+      kind: tool
+      name: knowledge_search
+edges: []
+"""
+    )
+    scope = {
+        "bindings": {"kb-a": "dataset-a"},
+        "logical_selectors": ["kb-a"],
+        "revisions": {"kb-a": {"revision_id": "revision-1"}},
+        "ready_document_ids": {"dataset-a": ["provider-doc-1"]},
+        "retrieval_profiles": {"dataset-a": {"top_k": 5}},
+        "revision_metadata": {
+            "dataset-a": {
+                "knowledge_base_id": "kb-a",
+                "revision_id": "revision-1",
+                "configuration_source": "frozen_run_revision",
+            }
+        },
+    }
+    graph = WorkflowGraphCompiler(
+        definition,
+        ActionAdapterRegistry({("tool", KNOWLEDGE): GraphKnowledgeAdapter(provider_tool)}),
+    ).compile()
+
+    result = await graph.ainvoke(
+        {"inputs": {}, "state": {}, "outputs": {}, "knowledge_scope": scope},
+        config={"configurable": {"thread_id": "wf:graph-knowledge-scope"}},
+    )
+
+    assert result["outputs"]["search"] == {"results": ["hit"]}
+    assert calls == [("q", ["dataset-a"], ["provider-doc-1"], {"top_k": 5})]

@@ -100,6 +100,134 @@ edges: []
 
 
 @pytest.mark.asyncio
+async def test_compiler_propagates_frozen_knowledge_scope_to_agent_and_tool_nodes() -> None:
+    """H1: the graph state must carry the frozen evidence scope into both
+    agent and tool action contexts, including the B1 dataset-keyed fields."""
+    definition = parse_workflow_v2(
+        """
+schema_version: 2
+name: knowledge-scope
+inputs: {}
+state: {}
+entrypoint: agent_step
+nodes:
+  - id: agent_step
+    type: action
+    action:
+      kind: agent
+      name: worker
+  - id: tool_step
+    type: action
+    action:
+      kind: tool
+      name: search
+edges:
+  - {from: agent_step, to: tool_step}
+"""
+    )
+    received: dict[str, object] = {}
+
+    class Adapter:
+        def __init__(self, node_id: str) -> None:
+            self.node_id = node_id
+
+        async def run(self, context, params):
+            received[self.node_id] = context.knowledge_scope
+            return {"ok": True}
+
+    graph = WorkflowGraphCompiler(
+        definition,
+        ActionAdapterRegistry(
+            {
+                ("agent", "worker"): Adapter("agent"),
+                ("tool", "search"): Adapter("tool"),
+            }
+        ),
+    ).compile()
+    scope = {
+        "bindings": {"kb-1": "dataset-1"},
+        "logical_selectors": ["kb-1"],
+        "revisions": {"kb-1": {"revision_id": "revision-1"}},
+        "ready_document_ids": {"dataset-1": ["provider-doc-1"]},
+        "retrieval_profiles": {"dataset-1": {"top_k": 5}},
+        "revision_metadata": {
+            "dataset-1": {
+                "knowledge_base_id": "kb-1",
+                "revision_id": "revision-1",
+                "configuration_source": "frozen_run_revision",
+                "documents": {"provider-doc-1": {"logical_document_id": "doc-1"}},
+            }
+        },
+    }
+
+    await graph.ainvoke(
+        {"inputs": {}, "state": {}, "outputs": {}, "knowledge_scope": scope},
+        config={"configurable": {"thread_id": "wf:knowledge-scope"}},
+    )
+
+    for node_id in ("agent", "tool"):
+        passed = received[node_id]
+        assert passed is not None
+        assert passed.bindings == (("kb-1", "dataset-1"),)
+        assert passed.document_ids_for("dataset-1") == ("provider-doc-1",)
+        assert passed.retrieval_profile_for("dataset-1") == {"top_k": 5}
+        assert passed.revision_metadata_for("dataset-1")["documents"] == {"provider-doc-1": {"logical_document_id": "doc-1"}}
+        assert passed.revision_metadata_for("dataset-1")["configuration_source"] == "frozen_run_revision"
+
+
+@pytest.mark.asyncio
+async def test_compiler_degrades_legacy_bindings_only_and_missing_knowledge_scope() -> None:
+    """H1 compatibility: evidence persisted before B1 (bindings only) keeps
+    its binding scope with empty optional projections; a run without evidence
+    scope keeps the prior ``None`` pass-through."""
+    definition = parse_workflow_v2(
+        """
+schema_version: 2
+name: knowledge-scope-legacy
+inputs: {}
+state: {}
+entrypoint: run
+nodes:
+  - id: run
+    type: action
+    action:
+      kind: tool
+      name: echo
+edges: []
+"""
+    )
+    seen: list = []
+
+    class Adapter:
+        async def run(self, context, params):
+            seen.append(context.knowledge_scope)
+            return {"ok": True}
+
+    graph = WorkflowGraphCompiler(definition, ActionAdapterRegistry({("tool", "echo"): Adapter()})).compile()
+    await graph.ainvoke(
+        {
+            "inputs": {},
+            "state": {},
+            "outputs": {},
+            "knowledge_scope": {"bindings": {"kb-1": "dataset-1"}, "logical_selectors": ["kb-1"], "revisions": {}},
+        },
+        config={"configurable": {"thread_id": "wf:knowledge-scope-legacy"}},
+    )
+    await graph.ainvoke(
+        {"inputs": {}, "state": {}, "outputs": {}},
+        config={"configurable": {"thread_id": "wf:knowledge-scope-missing"}},
+    )
+
+    legacy, missing = seen
+    assert legacy is not None
+    assert legacy.bindings == (("kb-1", "dataset-1"),)
+    assert legacy.ready_document_ids == ()
+    assert legacy.retrieval_profiles == ()
+    assert legacy.revision_metadata == ()
+    assert missing is None
+
+
+@pytest.mark.asyncio
 async def test_compiler_renders_agent_file_access_into_action_context() -> None:
     definition = parse_workflow_v2(
         """
