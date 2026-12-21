@@ -406,10 +406,11 @@ def _run_payload(run: WorkflowV2RunRow, resource_id: str) -> dict[str, Any]:
         evidence = snapshot.get("run_evidence")
         if isinstance(evidence, dict):
             scope = evidence.get("knowledge_scope")
-            if isinstance(scope, dict) and "bindings" in scope:
-                # Provider dataset IDs stay backend-only; users see the KB
-                # UUIDs and frozen revision identities instead.
-                sanitized = {key: value for key, value in scope.items() if key != "bindings"}
+            backend_only = ("bindings", "ready_document_ids", "retrieval_profiles", "revision_metadata")
+            if isinstance(scope, dict) and any(key in scope for key in backend_only):
+                # Provider dataset and document IDs stay backend-only; users see
+                # the KB UUIDs and frozen revision identities instead.
+                sanitized = {key: value for key, value in scope.items() if key not in backend_only}
                 snapshot = {**snapshot, "run_evidence": {**evidence, "knowledge_scope": sanitized}}
     return {
         "run_id": run.run_id,

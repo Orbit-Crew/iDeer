@@ -223,12 +223,11 @@ def narrow_knowledge_scope(
     ``scope is None`` stays ``None``; ``declared_ids is None`` means "do not
     narrow" (workflow tool nodes use the workflow-level scope as-is); an empty
     ``declared_ids`` fails closed with an empty ``KnowledgeScope``. Otherwise
-    bindings, ``ready_document_ids`` and ``retrieval_profiles`` are filtered
-    by the declared logical selectors / their datasets.
-
-    ``revision_metadata`` is intentionally not carried over: the workflow
-    evidence path never populates it, and decision A (spec §2) keeps that
-    current behavior instead of fixing the gap here.
+    every scope field survives, filtered to the declared dependency range:
+    bindings by the declared logical selectors, and ``ready_document_ids``,
+    ``retrieval_profiles`` and ``revision_metadata`` by the datasets the kept
+    bindings resolve to (B1 — narrowing restricts the declared range; it never
+    drops scope fields the normal ``KnowledgeScope`` carries).
     """
     if scope is None:
         return None
@@ -242,6 +241,7 @@ def narrow_knowledge_scope(
         bindings,
         ready_document_ids={dataset: ids for dataset, ids in scope.ready_document_ids if dataset in datasets},
         retrieval_profiles={dataset: dict(profile) for dataset, profile in scope.retrieval_profiles if dataset in datasets},
+        revision_metadata={dataset: dict(metadata) for dataset, metadata in scope.revision_metadata if dataset in datasets},
     )
 
 

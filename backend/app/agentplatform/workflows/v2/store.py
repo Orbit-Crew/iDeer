@@ -35,7 +35,14 @@ class WorkflowConcurrencyExceeded(RuntimeError):
     """
 
 
-def _canonical_run_evidence(snapshots, actor, workflow_resource_id: str, knowledge_scope: dict[str, str] | None = None) -> dict:
+def _canonical_run_evidence(
+    snapshots,
+    actor,
+    workflow_resource_id: str,
+    knowledge_scope: dict[str, str] | None = None,
+    *,
+    ready_document_ids: dict[str, list[str]] | None = None,
+) -> dict:
     """Project immutable resource and caller identity into the Run snapshot.
 
     ``WorkflowV2RunRow.snapshot`` is also used for mutable recovery state, so
@@ -66,6 +73,30 @@ def _canonical_run_evidence(snapshots, actor, workflow_resource_id: str, knowled
         for snapshot in snapshots
         if snapshot.knowledge_revision_id
     }
+    # B1: dataset-keyed projections of the frozen scope next to the bindings,
+    # so the compiled workflow scope keeps the frozen revision data instead of
+    # degrading to bindings-only.  Only the effective bindings' datasets are
+    # projected; the provider-keyed fields stay backend-only (the run payload
+    # projection strips them like ``bindings``).
+    bindings = dict(knowledge_scope or {})
+    effective_datasets = set(bindings.values())
+    retrieval_profiles: dict[str, dict] = {}
+    revision_metadata: dict[str, dict] = {}
+    for snapshot in snapshots:
+        dataset = bindings.get(snapshot.resource_id)
+        if dataset is None or getattr(snapshot, "provider_dataset_id", None) != dataset:
+            continue
+        profile = getattr(snapshot, "retrieval_profile_json", None)
+        if isinstance(profile, dict) and profile:
+            retrieval_profiles[dataset] = dict(profile)
+        if snapshot.knowledge_revision_id:
+            revision_metadata[dataset] = {
+                "knowledge_base_id": snapshot.resource_id,
+                "revision_id": snapshot.knowledge_revision_id,
+                "revision_no": snapshot.knowledge_revision_no,
+                "manifest_hash": snapshot.manifest_hash,
+                "configuration_source": "frozen_run_snapshot",
+            }
     fingerprint_payload = {
         "workflow_resource_id": workflow_resource_id,
         "resource_snapshots": resource_snapshots,
@@ -88,6 +119,9 @@ def _canonical_run_evidence(snapshots, actor, workflow_resource_id: str, knowled
             "bindings": dict(knowledge_scope or {}),
             "logical_selectors": sorted(knowledge_scope or {}),
             "revisions": knowledge_revisions,
+            "ready_document_ids": {dataset: list(ids) for dataset, ids in (ready_document_ids or {}).items() if dataset in effective_datasets},
+            "retrieval_profiles": retrieval_profiles,
+            "revision_metadata": revision_metadata,
         },
     }
 
@@ -119,6 +153,36 @@ async def _frozen_knowledge_scope(session, snapshots, actor) -> dict[str, str]:
         # Unread policy or undeclared tool denies; see deployment_allowed_datasets.
         deployment_allowed=deployment_allowed_datasets(tool_config),
     )
+
+
+async def _frozen_ready_document_ids(session, snapshots, bindings: dict[str, str]) -> dict[str, list[str]]:
+    """Freeze the per-dataset provider document allowlist from the KB revisions.
+
+    B1: mirrors the canonical Run preparation's frozen document allowlist — a
+    workflow Run may only retrieve from the documents its frozen revision
+    mapped at creation time.  Only revisions behind an effective binding are
+    read; a revision without a usable provider document map stays unlisted
+    (unavailable, not empty), which keeps the former unfiltered behavior for
+    those legacy bindings instead of denying every retrieval.
+    """
+
+    from app.agentplatform.knowledge.models import KnowledgeRevision
+
+    scoped = [snapshot for snapshot in snapshots if getattr(snapshot, "knowledge_revision_id", None) and snapshot.resource_id in bindings]
+    revision_ids = {snapshot.knowledge_revision_id for snapshot in scoped}
+    if not revision_ids:
+        return {}
+    rows = (await session.execute(select(KnowledgeRevision).where(KnowledgeRevision.id.in_(sorted(revision_ids))))).scalars()
+    snapshot_by_revision = {snapshot.knowledge_revision_id: snapshot for snapshot in scoped}
+    ready: dict[str, list[str]] = {}
+    for revision in rows:
+        snapshot = snapshot_by_revision.get(revision.id)
+        if snapshot is None:
+            continue
+        document_ids = [str(value) for value in (revision.provider_doc_map_json or {}).values()]
+        if document_ids:
+            ready[bindings[snapshot.resource_id]] = sorted(document_ids)
+    return ready
 
 
 # Kernel-pinned snapshot keys (unified-kernel tickets 02/03): immutable at
@@ -440,6 +504,7 @@ class WorkflowV2Store:
                 actor.user_id,
             )
             knowledge_scope = await _frozen_knowledge_scope(session, snapshots, actor)
+            ready_document_ids = await _frozen_ready_document_ids(session, snapshots, knowledge_scope)
 
             # Soft quota, same semantics as create_run (report 02-M7): the
             # count and insert are not serialized, so concurrent creations may
@@ -481,7 +546,7 @@ class WorkflowV2Store:
                 status="queued",
                 inputs=inputs,
                 model_name=model_name,
-                snapshot={**(intake_snapshot or {}), "run_evidence": _canonical_run_evidence(snapshots, actor, workflow_resource_id, knowledge_scope)},
+                snapshot={**(intake_snapshot or {}), "run_evidence": _canonical_run_evidence(snapshots, actor, workflow_resource_id, knowledge_scope, ready_document_ids=ready_document_ids)},
                 runner_tool_groups=sorted(actor.tool_groups) if actor.tool_groups is not None else None,
                 created_by=actor.user_id,
                 department_id=actor.department_id,
@@ -581,6 +646,7 @@ class WorkflowV2Store:
                 validate_roots=False,
             )
             knowledge_scope = await _frozen_knowledge_scope(session, snapshots, actor)
+            ready_document_ids = await _frozen_ready_document_ids(session, snapshots, knowledge_scope)
 
             active = ("queued", "running", "paused")
             if user_concurrency is not None:
@@ -619,7 +685,7 @@ class WorkflowV2Store:
                 status="paused",
                 inputs=dict(inputs),
                 model_name=model_name,
-                snapshot={**(intake_snapshot or {}), "run_evidence": _canonical_run_evidence(snapshots, actor, workflow_resource_id, knowledge_scope)},
+                snapshot={**(intake_snapshot or {}), "run_evidence": _canonical_run_evidence(snapshots, actor, workflow_resource_id, knowledge_scope, ready_document_ids=ready_document_ids)},
                 runner_tool_groups=sorted(actor.tool_groups) if actor.tool_groups is not None else None,
                 created_by=actor.user_id,
                 department_id=actor.department_id,

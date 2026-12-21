@@ -33,12 +33,15 @@ def _knowledge_scope_from_state(state: dict[str, Any]) -> KnowledgeScope | None:
         return None
     ready = value.get("ready_document_ids")
     profiles = value.get("retrieval_profiles")
+    revisions = value.get("revision_metadata")
     ready_ids = ready if isinstance(ready, dict) else None
     retrieval_profiles = profiles if isinstance(profiles, dict) else None
+    revision_metadata = revisions if isinstance(revisions, dict) else None
     return KnowledgeScope.from_bindings(
         {str(logical): str(dataset) for logical, dataset in bindings.items()},
         ready_document_ids=ready_ids,
         retrieval_profiles=retrieval_profiles,
+        revision_metadata=revision_metadata,
     )
 
 

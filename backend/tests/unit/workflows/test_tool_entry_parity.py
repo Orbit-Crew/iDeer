@@ -22,10 +22,12 @@ Declared pre-existing differences (A2/A3 scope — declared, not fixed here):
 
 - workflow nodes never mount device-local tools: the parity config carries no
   local authorization/executor pair on either entry;
-- the workflow request does not pass ``model_name`` / ``subagent_enabled`` /
-  ``include_*`` and relies on the stock defaults; the parity config uses a
-  single non-vision model, no MCP catalog and no subagent tools so the
-  defaults agree with the canonical lead call;
+- the workflow request does not pass ``subagent_enabled`` / ``include_*`` and
+  relies on the stock defaults; the parity config uses a single non-vision
+  model, no MCP catalog and no subagent tools so the defaults agree with the
+  canonical lead call. The node's effective ``model_name`` *is* passed (B2):
+  ``test_workflow_node_view_image_follows_node_model`` pins that the stock
+  vision gating follows the node model;
 - workflow nodes do not eagerly filter assembled tools by frozen-skill
   ``allowed_tools`` policies while the canonical assembly does — pinned by
   ``test_frozen_skill_eager_filtering_divergence_is_declared``.
@@ -481,6 +483,65 @@ async def test_frozen_skill_eager_filtering_divergence_is_declared(
 
     assert canonical == [READ]
     assert workflow == STOCK_READ_NAMES
+
+
+@pytest.mark.asyncio
+async def test_workflow_node_view_image_follows_node_model(env: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    """B2: the node assembly passes the node's effective model to the stock
+    factory, so ``view_image`` visibility follows the node model instead of
+    always the first configured model. The first configured model stays
+    vision-less: a node bound to the vision model gains ``view_image``, a node
+    on the text model does not, and a node without an explicit model keeps the
+    stock first-model default (the former equivalent behavior)."""
+    app_config = AppConfig(
+        models=[
+            ModelConfig(
+                name="text-model",
+                display_name="text-model",
+                description=None,
+                use="langchain_openai:ChatOpenAI",
+                model="text-model",
+                supports_thinking=False,
+                supports_vision=False,
+            ),
+            ModelConfig(
+                name="vision-model",
+                display_name="vision-model",
+                description=None,
+                use="langchain_openai:ChatOpenAI",
+                model="vision-model",
+                supports_thinking=False,
+                supports_vision=True,
+            ),
+        ],
+        tools=[
+            ToolConfig(name=READ, group="read", use=f"parity:{READ}"),
+            ToolConfig(name=KNOWLEDGE, group="read", use=f"parity:{KNOWLEDGE}"),
+            ToolConfig(name=WRITE, group="write", use=f"parity:{WRITE}"),
+        ],
+        sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"),
+        loop_detection=LoopDetectionConfig(),
+    )
+    monkeypatch.setattr(deerflow.config, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(executor_module, "WorkflowSubagentExecutor", _CapturingExecutor)
+    adapter = _CanonicalAgentAdapter(_definition(), [], "runner", allowed_tool_groups=frozenset({"read"}))
+    context = ActionContext(
+        workflow_name="parity",
+        run_id="run-parity",
+        node_id="agent_node",
+        inputs={},
+        state={},
+        outputs={},
+    )
+
+    async def _assembled_model_names(model_name: str | None) -> list[str]:
+        _CapturingExecutor.captured = []
+        await adapter._build_executor(context, {"prompt": "work"}, model_name=model_name)
+        return [tool.name for tool in _CapturingExecutor.captured]
+
+    assert "view_image" in await _assembled_model_names("vision-model")
+    assert "view_image" not in await _assembled_model_names("text-model")
+    assert "view_image" not in await _assembled_model_names(None)
 
 
 def test_tool_node_effective_tool_follows_the_seam_scope() -> None:
