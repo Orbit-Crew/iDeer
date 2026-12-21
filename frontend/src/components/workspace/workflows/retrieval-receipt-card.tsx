@@ -1,5 +1,10 @@
 "use client";
 
+import type { Translations } from "@/core/i18n";
+import { useI18n } from "@/core/i18n/hooks";
+
+type RetrievalReceiptCopy = Translations["workflows"]["retrievalReceipt"];
+
 interface RetrievalItem {
   display_name?: string | null;
   content?: string | null;
@@ -33,12 +38,15 @@ function extractReceipts(
   );
 }
 
-function location(item: RetrievalItem): string | null {
+function location(
+  item: RetrievalItem,
+  text: RetrievalReceiptCopy,
+): string | null {
   const position = item.position;
   if (!position || typeof position !== "object") return null;
   const page = position.page ?? position.page_number;
   if (typeof page === "string" || typeof page === "number") {
-    return `Page ${page}`;
+    return text.page(page);
   }
   if (typeof position.section === "string") return position.section;
   return null;
@@ -46,16 +54,21 @@ function location(item: RetrievalItem): string | null {
 
 // Issue 114: a failed local source must never render as "no matching
 // content" — the failure and its meaning stay visible next to the answer.
-const FAILURE_STATUSES: Record<string, string> = {
-  source_unavailable:
-    "Source unavailable — results from the remaining sources are incomplete.",
-  paused_local_required:
-    "Retrieval paused — this task requires local knowledge that is currently unavailable.",
-};
+function failureMessage(
+  status: string | undefined,
+  text: RetrievalReceiptCopy,
+): string | undefined {
+  if (status === "source_unavailable") return text.sourceUnavailable;
+  if (status === "paused_local_required") return text.pausedLocalRequired;
+  return undefined;
+}
 
-function engineLabel(engine?: string): string | null {
-  if (engine === "local_device") return "device retrieval";
-  if (engine === "server_provider") return "server retrieval";
+function engineLabel(
+  engine: string | undefined,
+  text: RetrievalReceiptCopy,
+): string | null {
+  if (engine === "local_device") return text.engineDevice;
+  if (engine === "server_provider") return text.engineServer;
   return null;
 }
 
@@ -68,15 +81,15 @@ export function RetrievalReceiptCard({
   loading?: boolean;
   error?: string | null;
 }) {
+  const { t } = useI18n();
+  const text = t.workflows.retrievalReceipt;
   if (loading) {
     return (
       <section
         className="rounded-lg border p-4"
         data-testid="retrieval-receipts-loading"
       >
-        <p className="type-body text-muted-foreground">
-          Loading retrieval evidence…
-        </p>
+        <p className="type-body text-muted-foreground">{text.loading}</p>
       </section>
     );
   }
@@ -95,11 +108,11 @@ export function RetrievalReceiptCard({
 
   return (
     <section className="rounded-lg border p-4" data-testid="retrieval-receipts">
-      <h2 className="type-section-title font-medium">Retrieval evidence</h2>
+      <h2 className="type-section-title font-medium">{text.title}</h2>
       <div className="mt-3 space-y-4">
         {receipts.map((receipt) => {
-          const failure = FAILURE_STATUSES[receipt.result_status ?? ""];
-          const engine = engineLabel(receipt.engine);
+          const failure = failureMessage(receipt.result_status, text);
+          const engine = engineLabel(receipt.engine, text);
           return (
             <article
               key={
@@ -108,14 +121,16 @@ export function RetrievalReceiptCard({
               }
             >
               <p className="type-body text-muted-foreground">
-                KB {receipt.knowledge_base_id?.slice(0, 8) ?? "?"} · v
-                {receipt.revision_no ?? "?"}
+                {text.receiptLine(
+                  receipt.knowledge_base_id?.slice(0, 8) ?? "?",
+                  receipt.revision_no ?? "?",
+                )}
                 {engine ? ` · ${engine}` : ""} ·{" "}
-                {receipt.result_status ?? "unknown"}
+                {receipt.result_status ?? text.statusUnknown}
                 {receipt.configuration_source
                   ? ` · ${receipt.configuration_source}`
                   : ""}
-                {receipt.truncated ? " · results truncated" : ""}
+                {receipt.truncated ? ` · ${text.truncated}` : ""}
               </p>
               {failure ? (
                 <p
@@ -126,33 +141,36 @@ export function RetrievalReceiptCard({
                 </p>
               ) : receipt.items?.length ? (
                 <ul className="mt-2 space-y-2">
-                  {receipt.items.map((item, index) => (
-                    <li
-                      key={`${receipt.receipt_id ?? "receipt"}-${index}`}
-                      className="rounded border p-2"
-                    >
-                      <p className="type-body font-medium">
-                        {item.display_name ?? "Unnamed document"}
-                        {location(item) ? ` · ${location(item)}` : ""}
-                        {typeof item.score === "number"
-                          ? ` · retrieval score ${item.score}`
-                          : ""}
-                      </p>
-                      {item.content ? (
-                        <p className="type-body text-muted-foreground mt-1 break-words whitespace-pre-wrap">
-                          {item.content}
+                  {receipt.items.map((item, index) => {
+                    const itemLocation = location(item, text);
+                    return (
+                      <li
+                        key={`${receipt.receipt_id ?? "receipt"}-${index}`}
+                        className="rounded border p-2"
+                      >
+                        <p className="type-body font-medium">
+                          {item.display_name ?? text.unnamedDocument}
+                          {itemLocation ? ` · ${itemLocation}` : ""}
+                          {typeof item.score === "number"
+                            ? ` · ${text.retrievalScore(item.score)}`
+                            : ""}
                         </p>
-                      ) : (
-                        <p className="type-body text-muted-foreground mt-1">
-                          Snippet unavailable
-                        </p>
-                      )}
-                    </li>
-                  ))}
+                        {item.content ? (
+                          <p className="type-body text-muted-foreground mt-1 break-words whitespace-pre-wrap">
+                            {item.content}
+                          </p>
+                        ) : (
+                          <p className="type-body text-muted-foreground mt-1">
+                            {text.snippetUnavailable}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="type-body text-muted-foreground mt-2">
-                  No matching content.
+                  {text.noMatches}
                 </p>
               )}
             </article>

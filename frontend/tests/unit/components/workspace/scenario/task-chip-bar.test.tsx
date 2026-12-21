@@ -35,9 +35,16 @@ const defaultSkills = [
   },
 ];
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ t: {}, locale: mockLocaleState.locale }),
-}));
+vi.mock("@/core/i18n/hooks", async () => {
+  const { enUS } = await import("@/core/i18n/locales/en-US");
+  const { zhCN } = await import("@/core/i18n/locales/zh-CN");
+  return {
+    useI18n: () => ({
+      locale: mockLocaleState.locale,
+      t: mockLocaleState.locale === "zh-CN" ? zhCN : enUS,
+    }),
+  };
+});
 
 vi.mock("@/core/skills/hooks", () => ({
   useSkills: () => ({
@@ -61,6 +68,7 @@ vi.mock("@/components/workspace/tooltip", () => ({
 }));
 
 import { TaskChipBar } from "@/components/workspace/scenario/task-chip-bar";
+import { getChipsByPill } from "@/core/scenarios/config";
 import type { TaskChip } from "@/core/scenarios/types";
 
 afterEach(() => {
@@ -154,6 +162,43 @@ describe("TaskChipBar", () => {
       expect.stringContaining('unique "key"'),
     );
     consoleError.mockRestore();
+  });
+
+  it("renders localized chip labels from the active locale dictionary", () => {
+    const officeChips = getChipsByPill("daily", "office-docs");
+    mockLocaleState.locale = "en-US";
+    render(
+      <TaskChipBar
+        chips={officeChips}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("tab", { name: "Create & Edit Word" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Process & Merge PDF" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Read & Write Excel" }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    mockLocaleState.locale = "zh-CN";
+    render(
+      <TaskChipBar
+        chips={officeChips}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("tab", { name: "Word 创建编辑" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "PDF 处理合并" }),
+    ).toBeInTheDocument();
   });
 
   it("selected chip has aria-selected=true", () => {

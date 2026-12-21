@@ -50,7 +50,8 @@ import {
   buildScenarioSubmissionBinding,
   useScenarioBinding,
 } from "@/core/scenarios/binding";
-import { getChipsByPill } from "@/core/scenarios/config";
+import { getChipsByPill, getPillsByScenario } from "@/core/scenarios/config";
+import { scenarioChipLabel, scenarioPillLabel } from "@/core/scenarios/labels";
 import type { ScenarioId } from "@/core/scenarios/types";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { resolveThreadContext } from "@/core/settings/store";
@@ -192,6 +193,11 @@ export default function ChatPage() {
         (item) => item.taskId === selectedChip.taskId,
       )
     : undefined;
+  const selectedPillConfig = selectedPill
+    ? getPillsByScenario(selectedPill.scenarioId).find(
+        (pill) => pill.agentSlug === selectedPill.agentSlug,
+      )
+    : undefined;
   const selectedSkill = selectedChip
     ? (resolveSkill(skills, selectedTask?.skillName) ?? undefined)
     : undefined;
@@ -232,8 +238,12 @@ export default function ChatPage() {
     id: tag.id,
     label:
       tag.kind === "task"
-        ? (selectedSkill?.name ?? selectedTask?.label ?? tag.text)
-        : tag.text,
+        ? (selectedSkill?.name ??
+          (selectedTask ? scenarioChipLabel(t, selectedTask) : undefined) ??
+          tag.text)
+        : selectedPillConfig
+          ? scenarioPillLabel(t, selectedPillConfig)
+          : tag.text,
   }));
 
   useEffect(() => {
@@ -263,15 +273,24 @@ export default function ChatPage() {
         agentDetails: selectedAgentDetails,
         skills,
         connectorName: selectedConnector,
+        labels: {
+          agent: selectedPillConfig
+            ? scenarioPillLabel(t, selectedPillConfig)
+            : undefined,
+          task: selectedTask ? scenarioChipLabel(t, selectedTask) : undefined,
+        },
       }),
     [
       selectedAgent,
       selectedAgentDetails,
-      settings.context,
-      selectedPill,
       selectedChip,
       selectedConnector,
+      selectedPill,
+      selectedPillConfig,
+      selectedTask,
+      settings.context,
       skills,
+      t,
     ],
   );
   const selectionContext = selectionBinding.valid

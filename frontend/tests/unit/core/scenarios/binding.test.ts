@@ -257,6 +257,50 @@ describe("useScenarioBinding", () => {
     expect(result.current.selectedChip).toBeNull();
   });
 
+  it("writes localized label fields while keeping stable submission identity", () => {
+    const binding = buildScenarioSubmissionBinding({
+      baseContext: { mode: "flash" },
+      selectedPill: {
+        scenarioId: "professional",
+        agentSlug: "mattpocock-skills",
+      },
+      selectedChip: {
+        scenarioId: "professional",
+        agentSlug: "mattpocock-skills",
+        taskId: "spec-implementation",
+      },
+      agent: {
+        resource_id: "matt-agent-id",
+        slug: "mattpocock-skills",
+      },
+      agentDetails: { skills: ["implement-skill-id"] },
+      skills: [
+        {
+          resource_id: "implement-skill-id",
+          slug: "implement",
+          name: "Implement from spec",
+        },
+      ],
+      labels: {
+        agent: "Code Development",
+        task: "Implement to Spec",
+      },
+    });
+
+    expect(binding.valid).toBe(true);
+    if (!binding.valid) throw new Error("expected valid binding");
+    expect(binding.context).toMatchObject({
+      scenario_id: "professional",
+      agent_name: "mattpocock-skills",
+      agent_resource_id: "matt-agent-id",
+      agent_label: "Code Development",
+      skill_name: "implement",
+      skill_resource_id: "implement-skill-id",
+      task_id: "spec-implementation",
+      task_label: "Implement to Spec",
+    });
+  });
+
   it("binds the daily data-analysis data-report chip through the agent closure", () => {
     const binding = buildScenarioSubmissionBinding({
       baseContext: { mode: "flash" },

@@ -19,6 +19,7 @@ const {
   mockCreateThread,
   mockToastError,
   mockInfiniteThreadsQueryKey,
+  mockScenarioDictionary,
 } = vi.hoisted(() => ({
   mockUseThreadChat: vi.fn().mockReturnValue({
     threadId: "test-thread",
@@ -42,6 +43,21 @@ const {
   mockCreateThread: vi.fn(),
   mockToastError: vi.fn(),
   mockInfiniteThreadsQueryKey: ["threads", "infinite-test-prefix"],
+  mockScenarioDictionary: {
+    daily: "日常办公",
+    creative: "创意设计",
+    professional: "专业任务",
+    pills: {
+      "office-docs": "办公文档",
+      "data-analysis": "数据分析",
+      "fault-zeroing": "故障归零",
+      "mattpocock-skills": "代码开发",
+    },
+    chips: {
+      "word-editor": "Word 创建编辑",
+      "data-report": "数据分析报告",
+    },
+  },
 }));
 
 let mockSearchParams = new URLSearchParams();
@@ -85,11 +101,7 @@ vi.mock("@/core/i18n/hooks", () => ({
         archivedChats: "已归档",
         restoreChat: "恢复会话",
       },
-      scenarios: {
-        daily: "日常办公",
-        creative: "创意设计",
-        professional: "专业任务",
-      },
+      scenarios: mockScenarioDictionary,
     },
   }),
 }));
@@ -986,6 +998,106 @@ describe("ChatPage", () => {
       agent_resource_id: "agent-resource-id",
       skill_resource_id: "skill-resource-id",
     });
+  });
+
+  test("localizes selected tags and binding label fields while keeping identity stable", () => {
+    mockScenarioDictionary.pills["office-docs"] = "Office Documents";
+    mockScenarioDictionary.chips["word-editor"] = "Create & Edit Word";
+    try {
+      mockUseThreadChat.mockReturnValue({
+        threadId: "test-thread",
+        setThreadId: vi.fn(),
+        isNewThread: true,
+        setIsNewThread: vi.fn(),
+        isMock: false,
+      });
+      mockUseAgents.mockReturnValue({
+        agents: [{ slug: "office-docs", resource_id: "agent-resource-id" }],
+      });
+      mockUseSkills.mockReturnValue({
+        skills: [
+          {
+            slug: "anthropic-docx",
+            name: "Word 文档助手",
+            resource_id: "skill-resource-id",
+          },
+        ],
+      });
+      mockUseAgent.mockReturnValue({
+        agent: { skills: ["skill-resource-id"] },
+      });
+      mockUseThreadPage.mockReturnValue(
+        threadPageFixture({ isWelcomeMode: true }),
+      );
+
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatPage />
+        </QueryClientProvider>,
+      );
+      act(() => screen.getByRole("tab", { name: "日常办公" }).click());
+      act(() => screen.getByTestId("scenario-cascade-bar").click());
+
+      expect(mockLastInputBoxProps.current.selectedTags).toEqual([
+        { id: "agent:office-docs", label: "Office Documents" },
+      ]);
+
+      act(() => {
+        mockLastScenarioCascadeProps.current.onToggleChip("word-editor");
+      });
+
+      expect(mockLastInputBoxProps.current.selectedTags).toEqual([
+        { id: "agent:office-docs", label: "Office Documents" },
+        { id: "task:word-editor", label: "Word 文档助手" },
+      ]);
+      expect(mockLastInputBoxProps.current.context).toMatchObject({
+        agent_name: "office-docs",
+        agent_resource_id: "agent-resource-id",
+        agent_label: "Office Documents",
+        skill_name: "anthropic-docx",
+        skill_resource_id: "skill-resource-id",
+        task_id: "word-editor",
+        task_label: "Create & Edit Word",
+      });
+    } finally {
+      mockScenarioDictionary.pills["office-docs"] = "办公文档";
+      mockScenarioDictionary.chips["word-editor"] = "Word 创建编辑";
+    }
+  });
+
+  test("falls back to the localized chip label when a selected task has no resolved skill", () => {
+    mockScenarioDictionary.chips["word-editor"] = "Create & Edit Word";
+    try {
+      mockUseThreadChat.mockReturnValue({
+        threadId: "test-thread",
+        setThreadId: vi.fn(),
+        isNewThread: true,
+        setIsNewThread: vi.fn(),
+        isMock: false,
+      });
+      mockUseSkills.mockReturnValue({ skills: [] });
+      mockUseThreadPage.mockReturnValue(
+        threadPageFixture({ isWelcomeMode: true }),
+      );
+
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatPage />
+        </QueryClientProvider>,
+      );
+      act(() => screen.getByRole("tab", { name: "日常办公" }).click());
+      act(() => screen.getByTestId("scenario-cascade-bar").click());
+      act(() => {
+        mockLastScenarioCascadeProps.current.onToggleChip("word-editor");
+      });
+
+      expect(mockLastInputBoxProps.current.selectedTags).toContainEqual({
+        id: "task:word-editor",
+        label: "Create & Edit Word",
+      });
+    } finally {
+      mockScenarioDictionary.chips["word-editor"] = "Word 创建编辑";
+    }
   });
 
   test("preserves a connector selected from the capability center", () => {
