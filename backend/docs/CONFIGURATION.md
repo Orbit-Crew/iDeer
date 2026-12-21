@@ -204,9 +204,13 @@ models:
     use: langchain_openai:ChatOpenAI  # LangChain class path
     model: gpt-4                   # Model identifier for API
     api_key: $OPENAI_API_KEY       # API key (use env var)
-    max_tokens: 4096               # Max tokens per request
+    max_tokens: 16384              # Per-call output cap (factory default: 16384; raise to 32768 for 1M/high-cap models)
     temperature: 0.7               # Sampling temperature
 ```
+
+> **Per-call output cap (`max_tokens`)**: When omitted on providers that declare `max_tokens` (excluding Codex and callers specifying `max_tokens_to_sample` / `max_completion_tokens`), `create_chat_model()` injects `16384` only when the model has no known provider output profile (unprofiled ChatAnthropic falls back to `4096`; ChatOpenAI sends no cap), so those defaults do not truncate long scripts or reports. Known provider profiles are honored: `max_output_tokens < 16384` is clamped to that limit (legacy Claude 3.5 `8192`, GPT-4 Turbo `4096`), while `max_output_tokens >= 16384` leaves the native cap untouched (Claude Sonnet 4 `64000`, Opus 4 `32000`). Injection is skipped when the known context/input window is `<= 32768` (`16385..32768` and smaller, preserving input headroom so summarization triggers do not collapse). Explicit `max_tokens` / `max_tokens_to_sample` (config or `model_overrides`) always wins — for high-capacity / 1M-context models generating very long reports, configure `max_tokens: 32768` per model.
+>
+> **Example cap note**: Provider examples below that pin `max_tokens: 4096` / `8192` are conservative caps for low-output-limit models or gateways and override the default. Native Gemini (`langchain_google_genai:ChatGoogleGenerativeAI`) declares `max_output_tokens` (constructor alias `max_tokens`), not a `max_tokens` field, so the factory default injection does not apply — set `max_output_tokens` explicitly if needed.
 
 **Supported Providers**:
 - OpenAI (`langchain_openai:ChatOpenAI`)
@@ -335,6 +339,25 @@ models:
       extra_body:
         thinking:
           type: enabled
+```
+
+**Explicitly disabling thinking on default-thinking endpoints (`when_thinking_disabled`)**:
+
+`when_thinking_disabled` is applied independently of `supports_thinking` and `when_thinking_enabled`. Setting `supports_thinking: false` alone does **not** inject `thinking: {type: disabled}` (by design, to avoid sending unsupported parameters to non-thinking gateways or always-thinking profiles). On Anthropic-compatible endpoints that enable thinking by default (for example OpenCode `deepseek-v4.1-flash`), omitting `when_thinking_disabled` lets thinking blocks exhaust `max_tokens` and produce empty terminal responses (see D3 root-cause analysis). Configure it explicitly:
+
+```yaml
+models:
+  - name: deepseek-v4.1-flash
+    use: langchain_anthropic:ChatAnthropic
+    model: deepseek-v4.1-flash
+    api_key: $ANTHROPIC_API_KEY
+    base_url: $ANTHROPIC_BASE_URL
+    max_tokens: 16384              # Or 32768 for high-capacity / forced-thinking endpoints
+    context_window: 200000
+    supports_thinking: false       # Or true with when_thinking_enabled to allow UI toggle
+    when_thinking_disabled:
+      thinking:
+        type: disabled
 ```
 
 **Gemini with thinking via OpenAI-compatible gateway**:

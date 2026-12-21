@@ -1380,6 +1380,325 @@ def test_context_size_accepts_boundary_values() -> None:
     assert ContextSize(type="messages", value=20).to_tuple() == ("messages", 20)
 
 
+def test_context_size_validates_min_tokens() -> None:
+    cs = ContextSize(type="fraction", value=0.5, min_tokens=64000)
+    assert cs.min_tokens == 64000
+    assert cs.to_tuple() == ("fraction", 0.5)
+
+    with pytest.raises(ValidationError, match="min_tokens"):
+        ContextSize(type="tokens", value=64000, min_tokens=64000)
+    with pytest.raises(ValidationError, match="min_tokens"):
+        ContextSize(type="messages", value=50, min_tokens=64000)
+    with pytest.raises(ValidationError, match="min_tokens"):
+        ContextSize(type="fraction", value=0.5, min_tokens=0)
+    with pytest.raises(ValidationError, match="min_tokens"):
+        ContextSize(type="fraction", value=0.5, min_tokens=-100)
+    with pytest.raises(ValidationError, match="min_tokens"):
+        ContextSize(type="fraction", value=0.5, min_tokens=True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="min_tokens"):
+        ContextSize(type="fraction", value=0.5, min_tokens=64000.5)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="min_tokens"):
+        ContextSize(type="fraction", value=0.5, min_tokens="64000")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="min_tokens"):
+        SummarizationConfig(keep=ContextSize(type="fraction", value=0.3, min_tokens=1000))
+
+
+class _WindowedChatModel(_StaticChatModel):
+    max_tokens: int | None = None
+
+
+@pytest.mark.parametrize(
+    ("context_window", "max_tokens", "expected_trigger", "expected_effective_threshold", "expect_warning"),
+    [
+        pytest.param(128_000, 16_384, ("fraction", 0.5), 64_000, False, id="128k-to-64k"),
+        pytest.param(200_000, 16_384, ("fraction", 0.5), 100_000, False, id="200k-to-100k"),
+        pytest.param(1_000_000, 32_768, ("fraction", 0.5), 500_000, False, id="1m-to-500k"),
+        pytest.param(100_000, 16_384, ("tokens", 64_000), 64_000, False, id="100k-floor-64k"),
+        pytest.param(65_536, 16_384, ("fraction", 0.5), 32_768, True, id="64k-bin-with-output-reserve-degrades"),
+        pytest.param(64_000, None, ("fraction", 0.5), 32_000, True, id="64k-dec-degrades"),
+        pytest.param(32_768, 16_384, ("fraction", 0.5), 16_384, True, id="32k-with-output-reserve-degrades"),
+        pytest.param(32_000, 16_384, ("tokens", 15_616), 15_616, True, id="32k-with-explicit-output-reserve-clamps-to-available-input"),
+        pytest.param(32_000, None, ("fraction", 0.5), 16_000, True, id="32k-degrades"),
+    ],
+)
+def test_factory_fraction_min_tokens_resolution_and_safe_degradation(
+    monkeypatch,
+    caplog: pytest.LogCaptureFixture,
+    context_window: int,
+    max_tokens: int | None,
+    expected_trigger: tuple[str, int | float],
+    expected_effective_threshold: int,
+    expect_warning: bool,
+) -> None:
+    model = _WindowedChatModel(profile={"max_input_tokens": context_window}, max_tokens=max_tokens)
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = _factory_app_config(
+        ("models0",),
+        summarization_kwargs={"trigger": [ContextSize(type="fraction", value=0.5, min_tokens=64_000)]},
+    )
+
+    with caplog.at_level("WARNING", logger="deerflow.agents.middlewares.summarization_middleware"):
+        middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0", keep=("messages", 2))
+
+    assert middleware is not None
+    assert middleware.trigger == [expected_trigger]
+    if expect_warning:
+        assert "min_tokens" in caplog.text
+    else:
+        assert "min_tokens" not in caplog.text
+
+    # Verify effective runtime trigger behavior (1M must NOT compress at 64K!)
+    assert middleware._should_summarize([HumanMessage(content="x")], expected_effective_threshold - 1) is False
+    assert middleware._should_summarize([HumanMessage(content="x")], expected_effective_threshold) is True
+
+
+def test_factory_fraction_min_tokens_without_context_window_preserves_degradation(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    fake_model = _profileless_anchor_stub()
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: fake_model)
+    cfg = _factory_app_config(
+        ("models0",),
+        summarization_kwargs={"trigger": [ContextSize(type="fraction", value=0.5, min_tokens=64_000)]},
+    )
+
+    with caplog.at_level("WARNING", logger="deerflow.agents.middlewares.summarization_middleware"):
+        middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0", keep=("messages", 2))
+
+    assert middleware is not None
+    assert middleware.trigger is None
+    assert "context_window" in caplog.text
+    assert "Manual compaction" in caplog.text
+
+
+def test_factory_fraction_min_tokens_without_context_window_keeps_absolute_clause(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Without context_window the fraction min_tokens clause is dropped, but an
+    absolute tokens clause in the same OR list survives."""
+    fake_model = _profileless_anchor_stub()
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: fake_model)
+    cfg = _factory_app_config(
+        ("models0",),
+        summarization_kwargs={
+            "trigger": [
+                ContextSize(type="fraction", value=0.5, min_tokens=64_000),
+                ContextSize(type="tokens", value=32_000),
+            ]
+        },
+    )
+
+    with caplog.at_level("WARNING", logger="deerflow.agents.middlewares.summarization_middleware"):
+        middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0", keep=("messages", 2))
+
+    assert middleware is not None
+    assert middleware.trigger == [("tokens", 32_000)]
+    assert "context_window" in caplog.text
+    assert middleware._should_summarize([HumanMessage(content="x")], 31_999) is False
+    assert middleware._should_summarize([HumanMessage(content="x")], 32_000) is True
+
+
+@pytest.mark.parametrize(
+    ("max_input_tokens", "min_tokens", "expected_warning_fragment"),
+    [
+        (0, 64_000, "effective threshold 1 tokens"),
+        (-100, 64_000, "effective threshold 1 tokens"),
+        (0, 1, "clamping trigger to 1 tokens"),
+    ],
+)
+def test_factory_fraction_min_tokens_non_positive_profile_logs_effective_one(
+    monkeypatch,
+    caplog: pytest.LogCaptureFixture,
+    max_input_tokens: int,
+    min_tokens: int,
+    expected_warning_fragment: str,
+) -> None:
+    model = _WindowedChatModel(profile={"max_input_tokens": max_input_tokens}, max_tokens=None)
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = _factory_app_config(
+        ("models0",),
+        summarization_kwargs={"trigger": [ContextSize(type="fraction", value=0.5, min_tokens=min_tokens)]},
+    )
+
+    with caplog.at_level("WARNING", logger="deerflow.agents.middlewares.summarization_middleware"):
+        middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0", keep=("messages", 2))
+
+    assert middleware is not None
+    assert middleware.trigger == [("tokens", 1)]
+    assert expected_warning_fragment in caplog.text
+    assert "clamping trigger to 0 tokens" not in caplog.text
+    assert "clamping trigger to -100 tokens" not in caplog.text
+    assert "effective threshold 0 tokens" not in caplog.text
+    assert "effective threshold -100 tokens" not in caplog.text
+
+
+def test_factory_fraction_trigger_treats_bool_profile_limit_as_unusable(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A bool max_input_tokens is not a usable profile window (S3)."""
+    model = MagicMock()
+    model.profile = {"max_input_tokens": True}
+    model.with_config.return_value = model
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = _factory_app_config(
+        ("models0",),
+        summarization_kwargs={"trigger": [ContextSize(type="fraction", value=0.5, min_tokens=64_000)]},
+    )
+
+    with caplog.at_level("WARNING", logger="deerflow.agents.middlewares.summarization_middleware"):
+        middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0", keep=("messages", 2))
+
+    assert middleware is not None
+    assert middleware.trigger is None
+    assert "context_window" in caplog.text
+    assert "Manual compaction" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("fraction", "context_window", "max_tokens", "min_tokens", "expected_effective_threshold", "warning_text"),
+    [
+        pytest.param(0.5, 32_000, 16_384, 64_000, 15_616, "Cannot apply", id="32k-50pct-floor-clamps-to-available"),
+        pytest.param(0.8, 32_000, 16_384, 64_000, 15_616, "Cannot apply", id="32k-80pct-floor-clamps-to-available"),
+        pytest.param(0.8, 32_000, 16_384, 1_000, 15_616, "clamping trigger", id="32k-80pct-direct-fraction-clamp"),
+        pytest.param(0.9, 100_000, 20_000, 64_000, 80_000, "clamping trigger", id="100k-90pct-20k-clamps-to-80k"),
+        pytest.param(0.8, 64_000, 16_384, 64_000, 47_616, "Cannot apply", id="64k-80pct-floor-clamps-to-available"),
+    ],
+)
+def test_factory_fraction_min_tokens_clamps_fraction_above_available_input(
+    monkeypatch,
+    caplog: pytest.LogCaptureFixture,
+    fraction: float,
+    context_window: int,
+    max_tokens: int,
+    min_tokens: int,
+    expected_effective_threshold: int,
+    warning_text: str,
+) -> None:
+    """The ``fraction_threshold > available_input`` branch clamps to the usable
+    input window instead of producing a threshold above the model limit (or
+    collapsing to 1 token)."""
+    model = _WindowedChatModel(profile={"max_input_tokens": context_window}, max_tokens=max_tokens)
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = _factory_app_config(
+        ("models0",),
+        summarization_kwargs={"trigger": [ContextSize(type="fraction", value=fraction, min_tokens=min_tokens)]},
+    )
+
+    with caplog.at_level("WARNING", logger="deerflow.agents.middlewares.summarization_middleware"):
+        middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0", keep=("messages", 2))
+
+    assert middleware is not None
+    assert middleware.trigger == [("tokens", expected_effective_threshold)]
+    assert warning_text in caplog.text
+    assert middleware._should_summarize([HumanMessage(content="x")], expected_effective_threshold - 1) is False
+    assert middleware._should_summarize([HumanMessage(content="x")], expected_effective_threshold) is True
+
+
+def test_factory_fraction_min_tokens_mixed_with_messages_trigger(monkeypatch) -> None:
+    model = _WindowedChatModel(profile={"max_input_tokens": 1_000_000}, max_tokens=32_768)
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = _factory_app_config(
+        ("models0",),
+        summarization_kwargs={
+            "trigger": [
+                ContextSize(type="fraction", value=0.5, min_tokens=64_000),
+                ContextSize(type="messages", value=100),
+            ]
+        },
+    )
+
+    middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0", keep=("messages", 2))
+
+    assert middleware is not None
+    assert middleware.trigger == [("fraction", 0.5), ("messages", 100)]
+    assert middleware._should_summarize([HumanMessage(content="x")], 64_000) is False
+    assert middleware._should_summarize([HumanMessage(content="x")], 500_000) is True
+    assert middleware._should_summarize([HumanMessage(content="x")] * 99, 1) is False
+    assert middleware._should_summarize([HumanMessage(content="x")] * 100, 1) is True
+
+
+def test_factory_fraction_min_tokens_single_trigger_object(monkeypatch) -> None:
+    """The non-list ``trigger: {type: fraction, value: 0.5, min_tokens: ...}`` form
+    resolves the same way as the list form."""
+    model = _WindowedChatModel(profile={"max_input_tokens": 1_000_000}, max_tokens=32_768)
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = _factory_app_config(
+        ("models0",),
+        summarization_kwargs={"trigger": ContextSize(type="fraction", value=0.5, min_tokens=64_000)},
+    )
+
+    middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0", keep=("messages", 2))
+
+    assert middleware is not None
+    assert middleware.trigger == ("fraction", 0.5)
+    assert middleware._should_summarize([HumanMessage(content="x")], 499_999) is False
+    assert middleware._should_summarize([HumanMessage(content="x")], 500_000) is True
+
+
+@pytest.mark.parametrize("context_window", [16_385, 20_000, 24_000, 32_000, 32_767, 32_768])
+def test_small_context_window_skips_default_max_tokens_and_keeps_usable_trigger(context_window: int) -> None:
+    """Real factory -> middleware: on 16385..32767 windows the default
+    max_tokens must not squeeze available input to 1..token threshold and make
+    summarization fire almost every turn."""
+    model = ModelConfig(
+        name="small-window-summary",
+        display_name="Small Window Summary",
+        description=None,
+        use="langchain_openai:ChatOpenAI",
+        model="unlisted-small-window-summary-model",
+        api_key="test-key",
+        context_window=context_window,
+    )
+    cfg = AppConfig(
+        models=[model],
+        sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"),
+        summarization=SummarizationConfig(
+            enabled=True,
+            trigger=[ContextSize(type="fraction", value=0.5, min_tokens=64_000)],
+        ),
+        memory=MemoryConfig(enabled=False),
+    )
+
+    middleware = create_summarization_middleware(app_config=cfg, run_model_name="small-window-summary")
+
+    assert middleware is not None
+    assert middleware.model.max_tokens is None
+    assert middleware.trigger == [("fraction", 0.5)]
+    effective_threshold = int(context_window * 0.5)
+    assert effective_threshold > 1
+    assert middleware._should_summarize([HumanMessage(content="x")], effective_threshold - 1) is False
+    assert middleware._should_summarize([HumanMessage(content="x")], effective_threshold) is True
+
+
+def test_real_factory_32000_with_explicit_max_tokens_clamps_summarization_trigger(caplog: pytest.LogCaptureFixture) -> None:
+    """Real factory -> middleware with explicit max_tokens 16384 on a 32000
+    window: available input is 15616, so the fraction floor triggers the clamp
+    branch to ("tokens", 15616) with a warning (S4)."""
+    model = ModelConfig(
+        name="small-window-explicit",
+        display_name="Small Window Explicit",
+        description=None,
+        use="langchain_openai:ChatOpenAI",
+        model="unlisted-small-window-explicit-model",
+        api_key="test-key",
+        max_tokens=16_384,
+        context_window=32_000,
+    )
+    cfg = AppConfig(
+        models=[model],
+        sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"),
+        summarization=SummarizationConfig(
+            enabled=True,
+            trigger=[ContextSize(type="fraction", value=0.5, min_tokens=64_000)],
+        ),
+        memory=MemoryConfig(enabled=False),
+    )
+
+    with caplog.at_level("WARNING", logger="deerflow.agents.middlewares.summarization_middleware"):
+        middleware = create_summarization_middleware(app_config=cfg, run_model_name="small-window-explicit")
+
+    assert middleware is not None
+    assert middleware.model.max_tokens == 16_384
+    assert middleware.trigger == [("tokens", 15_616)]
+    assert "15616" in caplog.text
+    assert middleware._should_summarize([HumanMessage(content="x")], 15_615) is False
+    assert middleware._should_summarize([HumanMessage(content="x")], 15_616) is True
+
+
 def test_factory_wiring_context_window_to_fraction_trigger_end_to_end() -> None:
     """Pins the two halves of the fix together without monkeypatching
     ``create_chat_model``: a ``context_window``-declared model gets a profile from

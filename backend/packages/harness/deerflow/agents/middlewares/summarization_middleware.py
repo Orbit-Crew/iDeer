@@ -856,7 +856,7 @@ def _anchor_profile_max_input_tokens(model: Any) -> int | None:
     if not isinstance(profile, Mapping):
         return None
     max_input_tokens = profile.get("max_input_tokens")
-    return max_input_tokens if isinstance(max_input_tokens, int) else None
+    return max_input_tokens if isinstance(max_input_tokens, int) and not isinstance(max_input_tokens, bool) else None
 
 
 def _drop_unusable_fraction_clauses(
@@ -910,6 +910,88 @@ def _drop_unusable_fraction_clauses(
         # never-firing middleware, exactly as it does outside this degradation path.
         return None, new_keep, not clauses
     return (kept if isinstance(trigger, list) else kept[0]), new_keep, True
+
+
+def _anchor_available_input_tokens(model: Any, max_input_tokens: int) -> int:
+    """Return usable input tokens after reserving the model's explicit output cap.
+
+    When a model declares ``max_tokens`` strictly below ``max_input_tokens``,
+    reserving it prevents a ``min_tokens`` floor from sitting at/above the
+    window that remains for prompt + history. When unset (or mock/non-int), the
+    full ``max_input_tokens`` is used.
+    """
+    raw_max_tokens = getattr(model, "max_tokens", None)
+    if isinstance(raw_max_tokens, int) and not isinstance(raw_max_tokens, bool) and 0 < raw_max_tokens < max_input_tokens:
+        return max_input_tokens - raw_max_tokens
+    return max_input_tokens
+
+
+def _resolve_fraction_min_tokens(anchor_model: Any, raw_trigger: Any, resolved_trigger: Any) -> Any:
+    """Resolve optional ``min_tokens`` floors on fraction trigger clauses.
+
+    LangChain treats a list of trigger tuples as OR, so combining
+    ``("fraction", 0.5)`` with ``("tokens", 64000)`` would fire at 64K even on a
+    1M model. Instead, each fraction clause with ``min_tokens`` is resolved once
+    against the anchor model's profile:
+
+    - Effective threshold is ``max(int(max_input_tokens * value), min_tokens)``.
+    - When ``min_tokens`` meets or exceeds the model's available input window
+      (small windows such as <=64K/32K), log a warning and fall back to the
+      fraction threshold so auto-compaction fires safely before overflow.
+    - When ``fraction_threshold`` itself exceeds the available input window
+      (e.g. a very high fraction paired with a large ``max_tokens``), clamp to
+      ``available_input``.
+    """
+    if raw_trigger is None or resolved_trigger is None:
+        return resolved_trigger
+    max_input_tokens = _anchor_profile_max_input_tokens(anchor_model)
+    if max_input_tokens is None:
+        return resolved_trigger
+
+    raw_items = list(raw_trigger) if isinstance(raw_trigger, list) else [raw_trigger]
+    has_min_tokens = any(item.type == "fraction" and item.min_tokens is not None for item in raw_items)
+    if not has_min_tokens:
+        return resolved_trigger
+
+    resolved_items = list(resolved_trigger) if isinstance(resolved_trigger, list) else [resolved_trigger]
+    available_input = _anchor_available_input_tokens(anchor_model, max_input_tokens)
+    # Clamp target and logged effective threshold always use the same >=1 floor
+    # as the runtime trigger, so non-positive profile windows log the real 1.
+    clamped_available_input = max(1, available_input)
+    updated: list[Any] = []
+    for raw_item, resolved_clause in zip(raw_items, resolved_items, strict=True):
+        if raw_item.type != "fraction" or raw_item.min_tokens is None:
+            updated.append(resolved_clause)
+            continue
+        fraction_threshold = max(1, int(max_input_tokens * raw_item.value))
+        floor = raw_item.min_tokens
+        if fraction_threshold >= floor:
+            if fraction_threshold > available_input:
+                logger.warning(
+                    "Summarization fraction trigger %s resolves to %d tokens, exceeding available input window %d (max_input_tokens=%d); clamping trigger to %d tokens.",
+                    raw_item.to_tuple(),
+                    fraction_threshold,
+                    clamped_available_input,
+                    max_input_tokens,
+                    clamped_available_input,
+                )
+                updated.append(("tokens", clamped_available_input))
+            else:
+                updated.append(("fraction", raw_item.value))
+        elif floor < available_input:
+            updated.append(("tokens", floor))
+        else:
+            clamped = ("fraction", raw_item.value) if fraction_threshold <= available_input else ("tokens", clamped_available_input)
+            logger.warning(
+                "Cannot apply summarization min_tokens=%d for model with max_input_tokens=%d (available_input=%d); falling back to %s (effective threshold %d tokens).",
+                floor,
+                max_input_tokens,
+                clamped_available_input,
+                clamped,
+                min(fraction_threshold, clamped_available_input),
+            )
+            updated.append(clamped)
+    return updated if isinstance(resolved_trigger, list) else updated[0]
 
 
 def create_summarization_middleware(
@@ -990,6 +1072,7 @@ def create_summarization_middleware(
     # attaches a profile from a declared ``context_window``, so this path is
     # reached only when the model's capacity is genuinely unknown.
     trigger, keep_tuple, has_usable_trigger = _drop_unusable_fraction_clauses(anchor_model, trigger, keep or config.keep.to_tuple())
+    trigger = _resolve_fraction_min_tokens(anchor_model, config.trigger, trigger)
     if not has_usable_trigger:
         logger.warning(
             "Every configured summarization trigger is fraction-based but anchor model %r "

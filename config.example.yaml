@@ -20,7 +20,10 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 46
+# `make config-upgrade` only fills missing keys; it does not recursively merge
+# list-valued keys such as `summarization.trigger`, so migrate those manually
+# (see backend/docs/summarization.md Upgrade Notes).
+config_version: 47
 
 # Optional per-model request pacing (inside a models[] entry):
 # request_admission:
@@ -136,7 +139,27 @@ max_recursion_limit: 1000
 # Configure available LLM models for the agent to use.
 #
 # Two token fields look similar but mean different things:
-# - `max_tokens` is the per-call OUTPUT cap passed to the provider.
+# - `max_tokens` is the per-call OUTPUT cap passed to the provider. When omitted
+#   on providers that declare `max_tokens` (excluding Codex), the model factory
+#   injects 16384 only when no provider output profile is known, so unprofiled
+#   defaults (e.g. ChatAnthropic's 4096 fallback for unknown model names;
+#   ChatOpenAI sends no cap) do not truncate long reports/scripts. Known
+#   provider profiles are honored: `max_output_tokens < 16384` is clamped to
+#   that limit (e.g. legacy Claude 3.5 8192 / GPT-4 Turbo 4096), while known
+#   `max_output_tokens >= 16384` leaves the native cap untouched (e.g. Claude
+#   Sonnet 4 64000 / Opus 4 32000). Injection is skipped when the known
+#   context/input window is <= 32768 (16385..32768 and smaller) so input
+#   headroom stays usable and summarization triggers do not collapse. Explicit
+#   `max_tokens` / `max_tokens_to_sample` / `max_completion_tokens` (or
+#   `model_overrides`) always win — raise it per model (e.g. `max_tokens:
+#   32768`) for high-capacity / 1M-context models generating very long reports.
+#   Native `langchain_google_genai:ChatGoogleGenerativeAI` declares
+#   `max_output_tokens` (constructor alias `max_tokens`), not a `max_tokens`
+#   field, so the factory default does not apply; set `max_output_tokens`
+#   explicitly if needed.
+#   Commented examples below that pin `max_tokens: 4096` / `8192` are
+#   conservative caps for low-output-limit models or gateways; omit the field
+#   to use the factory default where the provider supports it.
 # - `context_window` is a positive integer for the total context capacity
 #   (prompt + completion). It drives the real-time "% context used" indicator
 #   in the chat UI and feeds the model's langchain profile, which fraction-based
@@ -146,6 +169,16 @@ max_recursion_limit: 1000
 #   (dropped with a warning) instead of crashing the agent build.
 # Leave `context_window` unset if the provider limit is unknown; the percentage
 # will not render. Verify configured values against the provider's model docs.
+#
+# Thinking disable note:
+# `when_thinking_disabled` applies independently of `supports_thinking` and
+# `when_thinking_enabled`. For Anthropic-compatible endpoints that turn thinking
+# on by default (e.g. OpenCode `deepseek-v4.1-flash`), setting only
+# `supports_thinking: false` does NOT send `thinking: {type: disabled}` and can
+# exhaust `max_tokens` on thinking blocks; explicitly add:
+#   when_thinking_disabled:
+#     thinking:
+#       type: disabled
 #
 # Optional per-model pricing (powers the real-cost display on the workspace
 # console). Add a `pricing` block to any model entry; use ONE currency across
@@ -341,7 +374,7 @@ models:
   #   api_key: $ANTHROPIC_API_KEY
   #   default_request_timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 16000         # Per-call output cap
+  #   max_tokens: 16384         # Per-call output cap (factory default: 16384; raise to 32768 for 1M/high-cap models)
   #   context_window: 200000    # Total prompt + completion capacity
   #   supports_vision: true
   #   supports_thinking: true
@@ -361,7 +394,7 @@ models:
   #   gemini_api_key: $GEMINI_API_KEY
   #   timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 8192
+  #   max_output_tokens: 8192  # Native Gemini field (not `max_tokens`; factory default injection skipped)
   #   context_window: 1048576
   #   supports_vision: true
 
@@ -711,7 +744,7 @@ models:
   #   cumulative_stream_usage: true
   #   request_timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 8192
+  #   max_tokens: 16384
   #   supports_thinking: true
   #   supports_vision: false
   #   when_thinking_enabled:
@@ -2048,25 +2081,42 @@ summarization:
   model_name: null
 
   # Trigger conditions - at least one required
-  # Summarization runs when ANY threshold is met (OR logic)
-  # You can specify a single trigger or a list of triggers
+  # Summarization runs when ANY list entry is met (OR logic across entries).
+  # You can specify a single trigger or a list of triggers.
+  #
+  # Default policy: 50% of the model's context_window with a 64K floor:
+  #   effective threshold = max(int(context_window * value), min_tokens)
+  # Use `min_tokens` on the `fraction` clause itself — do NOT add a separate
+  # `{type: tokens, value: 64000}` list entry, because OR logic across entries
+  # would compress a 1M model at 64K instead of 500K.
+  # Examples:
+  #   128K -> 64K, 200K -> 100K, 1M -> 500K, 100K -> 64K (floor).
+  # Small windows whose available input (context_window minus explicit
+  # max_tokens) cannot fit `min_tokens` (e.g. <=64K / 32K) safely fall back to
+  # the fraction threshold with a warning. If even the fraction threshold
+  # exceeds available input (e.g. context_window 32000 with explicit
+  # max_tokens 16384 leaves 15616; fraction 0.5 -> 16000 > 15616), the trigger
+  # is clamped to ("tokens", available_input) with a warning (15616 here).
+  # The factory default max_tokens is skipped for known windows <= 32768, so a
+  # 32000-window model with omitted max_tokens resolves fraction 0.5 = 16000
+  # instead of reserving 16384 output tokens unless max_tokens is explicit.
+  # The percentage resolves from the SUMMARY model's declared `context_window`
+  # (summarization.model_name when set, else the run's own model): declare it
+  # on that models entry — third-party OpenAI-compatible models carry no
+  # built-in profile. Without it the fraction clause is dropped with a warning
+  # (manual /compact remains available) and any remaining absolute clauses keep
+  # working. If a separate summary model with a larger window is configured,
+  # prefer absolute `tokens` thresholds sized for the run model instead.
   trigger:
-    # Trigger when token count reaches 32000
-    - type: tokens
-      value: 32000
-    # Uncomment to also trigger when message count reaches 50
+    - type: fraction
+      value: 0.5
+      min_tokens: 64000
+    # Uncomment to also trigger when message count reaches 50 (OR with above)
     # - type: messages
     #   value: 50
-    # Uncomment to trigger when 80% of model's max input tokens is reached.
-    # The percentage resolves from the SUMMARY model's declared `context_window`
-    # (summarization.model_name when set, else the run's own model): declare it
-    # on that models entry — third-party OpenAI-compatible models carry no
-    # built-in profile. Without it the fraction clause is dropped with a warning
-    # and any remaining absolute clauses keep working. If a separate summary
-    # model with a larger window is configured, prefer absolute `tokens`
-    # thresholds sized for the run model instead.
-    # - type: fraction
-    #   value: 0.8
+    # Alternative absolute token trigger (only when context_window is unknown)
+    # - type: tokens
+    #   value: 32000
 
   # Context retention policy after summarization
   # Specifies how much recent history to preserve
@@ -3141,7 +3191,7 @@ authorization:
 # AgentPlatform Enterprise Configuration
 # ============================================================================
 # The keys below are AgentPlatform product additions on top of the DeerFlow
-# runtime schema (config_version 46). They live in their own namespace or are
+# runtime schema (config_version 47). They live in their own namespace or are
 # explicit additions to upstream blocks and are read by the AgentPlatform
 # gateway / extension layer.
 

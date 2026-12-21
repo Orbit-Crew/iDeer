@@ -17,7 +17,11 @@ models:
   base_url: http://vllm.internal.com:8000/v1
   request_timeout: 600.0
   max_retries: 2
-  max_tokens: 8192
+  max_tokens: 16384  # Explicit per-model cap wins over factory default (raise to 32768 for high-capacity / 1M models)
+  # PRE-LAUNCH OPS CHECK: set context_window to the actual served vLLM
+  # --max-model-len (verify with ops; do not guess). Required for the fraction
+  # summarization trigger below; if omitted, auto-compaction drops the fraction
+  # clause with a warning and only manual /compact remains available.
   supports_thinking: true
   supports_vision: false
   when_thinking_enabled:
@@ -112,9 +116,16 @@ title:
 summarization:
   enabled: true
   model_name: null
+  # Effective threshold = max(50% * context_window, 64K). On <=64K / 32K
+  # windows whose available input cannot fit 64K, it safely falls back to 50%
+  # with a warning. If the fraction threshold exceeds available input too
+  # (e.g. context_window 32000 + explicit max_tokens 16384 -> available 15616),
+  # it clamps to ("tokens", 15616) with a warning. Do NOT add a separate OR
+  # `tokens: 64000` clause.
   trigger:
-  - type: tokens
-    value: 32000
+  - type: fraction
+    value: 0.5
+    min_tokens: 64000
   keep:
     type: messages
     value: 10

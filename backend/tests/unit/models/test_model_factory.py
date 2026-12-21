@@ -1796,3 +1796,443 @@ def test_codex_still_strips_overridden_max_tokens(monkeypatch):
     factory_module.create_chat_model(name="codex", model_overrides={"max_tokens": 9999})
 
     assert "max_tokens" not in captured
+
+
+# ---------------------------------------------------------------------------
+# Default max_tokens (16384) & per-model override (32768)
+# ---------------------------------------------------------------------------
+
+
+def test_default_max_tokens_injected_for_models_accepting_it(monkeypatch):
+    """Models declaring max_tokens default to >= 16384 when omitted from config."""
+    from langchain_anthropic import ChatAnthropic
+    from langchain_openai import ChatOpenAI
+
+    for cls, use_path in (
+        (ChatOpenAI, "langchain_openai:ChatOpenAI"),
+        (ChatAnthropic, "langchain_anthropic:ChatAnthropic"),
+    ):
+        cfg = _make_app_config([_make_model("default-out", use=use_path, max_tokens=None)])
+        captured: dict = {}
+        monkeypatch.setattr(factory_module, "get_app_config", lambda _cfg=cfg: _cfg)
+        monkeypatch.setattr(factory_module, "resolve_class", lambda path, base, _cls=cls, _cap=captured: _capturing_class(_cls, _cap))
+        monkeypatch.setattr(factory_module, "build_tracing_callbacks", lambda: [])
+
+        factory_module.create_chat_model(name="default-out", attach_tracing=False)
+
+        assert captured.get("max_tokens") == 16384
+        assert factory_module._DEFAULT_MAX_TOKENS >= 16384
+
+
+def test_explicit_max_tokens_32768_override_preserved():
+    """High-capacity / 1M models can raise max_tokens to 32768 per model."""
+    model = ModelConfig(
+        name="long-ctx",
+        display_name="long-ctx",
+        description=None,
+        use="langchain_openai:ChatOpenAI",
+        model="gpt-5",
+        api_key="test-key",
+        max_tokens=32768,
+        context_window=1_000_000,
+    )
+    cfg = _make_app_config([model])
+
+    chat_model = factory_module.create_chat_model(name="long-ctx", app_config=cfg, attach_tracing=False)
+
+    assert chat_model.max_tokens == 32768
+    assert chat_model.profile["max_input_tokens"] == 1_000_000
+    assert chat_model._get_request_payload([HumanMessage(content="ping")]).get("max_completion_tokens") == 32768
+
+    claude_cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="claude-explicit-32768",
+                display_name="Claude Explicit 32768",
+                description=None,
+                use="langchain_anthropic:ChatAnthropic",
+                model="claude-sonnet-4-20250514",
+                api_key="test-key",
+                max_tokens=32768,
+            )
+        ]
+    )
+    claude = factory_module.create_chat_model(name="claude-explicit-32768", app_config=claude_cfg, attach_tracing=False)
+    assert claude.max_tokens == 32768
+    assert claude._get_request_payload([HumanMessage(content="ping")]).get("max_tokens") == 32768
+
+
+def test_default_max_tokens_clamped_to_low_output_profile():
+    """Omitted max_tokens must not exceed a provider-known output limit.
+
+    Regression for M1: old Claude 3.5 (8192) / GPT-4 Turbo (4096) profiles used
+    to receive the 16384 default in the request payload and be rejected by the
+    provider. The factory clamps the default to profile["max_output_tokens"].
+    """
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="claude-sonnet-35",
+                display_name="Claude Sonnet 3.5",
+                description=None,
+                use="langchain_anthropic:ChatAnthropic",
+                model="claude-3-5-sonnet-20241022",
+                api_key="test-key",
+            ),
+            ModelConfig(
+                name="gpt-4-turbo",
+                display_name="GPT-4 Turbo",
+                description=None,
+                use="langchain_openai:ChatOpenAI",
+                model="gpt-4-turbo",
+                api_key="test-key",
+            ),
+            ModelConfig(
+                name="claude-haiku-3",
+                display_name="Claude Haiku 3",
+                description=None,
+                use="langchain_anthropic:ChatAnthropic",
+                model="claude-3-haiku-20240307",
+                api_key="test-key",
+            ),
+        ]
+    )
+
+    sonnet = factory_module.create_chat_model(name="claude-sonnet-35", app_config=cfg, attach_tracing=False)
+    assert sonnet.max_tokens == 8192
+    assert sonnet._get_request_payload([HumanMessage(content="ping")]).get("max_tokens") == 8192
+
+    turbo = factory_module.create_chat_model(name="gpt-4-turbo", app_config=cfg, attach_tracing=False)
+    assert turbo.max_tokens == 4096
+    assert turbo._get_request_payload([HumanMessage(content="ping")]).get("max_completion_tokens") == 4096
+
+    haiku = factory_module.create_chat_model(name="claude-haiku-3", app_config=cfg, attach_tracing=False)
+    assert haiku.max_tokens == 4096
+    assert haiku._get_request_payload([HumanMessage(content="ping")]).get("max_tokens") == 4096
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected_cap"),
+    [
+        ("claude-sonnet-4-20250514", 64000),
+        ("claude-opus-4-20250514", 32000),
+    ],
+)
+def test_default_max_tokens_preserves_higher_provider_output_limit(model_id: str, expected_cap: int):
+    """Known profiles above 16384 must not be silently downgraded (S1)."""
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="claude-high-cap",
+                display_name="Claude High Cap",
+                description=None,
+                use="langchain_anthropic:ChatAnthropic",
+                model=model_id,
+                api_key="test-key",
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="claude-high-cap", app_config=cfg, attach_tracing=False)
+
+    assert chat_model.max_tokens == expected_cap
+    assert chat_model._get_request_payload([HumanMessage(content="ping")]).get("max_tokens") == expected_cap
+
+
+def test_default_max_tokens_injected_for_unprofiled_deepseek():
+    """Unknown provider profile keeps the documented 16384 default."""
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="deepseek-unprofiled",
+                display_name="DeepSeek Unprofiled",
+                description=None,
+                use="langchain_deepseek:ChatDeepSeek",
+                model="unlisted-deepseek-model",
+                api_key="test-key",
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="deepseek-unprofiled", app_config=cfg, attach_tracing=False)
+
+    assert chat_model.max_tokens == 16384
+    assert chat_model._get_request_payload([HumanMessage(content="ping")]).get("max_tokens") == 16384
+
+
+def test_explicit_max_tokens_to_sample_alias_prevents_default_injection():
+    """ChatAnthropic/ClaudeChatModel alias max_tokens_to_sample is an explicit cap."""
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="claude-alias-cap",
+                display_name="Claude Alias Cap",
+                description=None,
+                use="langchain_anthropic:ChatAnthropic",
+                model="claude-sonnet-4-20250514",
+                api_key="test-key",
+                max_tokens_to_sample=8192,
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="claude-alias-cap", app_config=cfg, attach_tracing=False)
+
+    assert chat_model.max_tokens == 8192
+    assert chat_model._get_request_payload([HumanMessage(content="ping")]).get("max_tokens") == 8192
+
+
+@pytest.mark.parametrize(
+    ("use_path", "payload_key"),
+    [
+        ("langchain_openai:ChatOpenAI", "max_completion_tokens"),
+        ("langchain_anthropic:ChatAnthropic", "max_tokens"),
+    ],
+)
+def test_default_max_tokens_keeps_16384_when_profile_unknown(use_path: str, payload_key: str):
+    """No known profile still gets the documented 16384 default."""
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="profileless-new-model",
+                display_name="Profileless New Model",
+                description=None,
+                use=use_path,
+                model="unlisted-model-for-profile-test",
+                api_key="test-key",
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="profileless-new-model", app_config=cfg, attach_tracing=False)
+
+    assert chat_model.max_tokens == 16384
+    assert chat_model._get_request_payload([HumanMessage(content="ping")]).get(payload_key) == 16384
+
+
+@pytest.mark.parametrize("context_window", [16384, 16385, 20000, 24000, 32000, 32767, 32768, 32769])
+def test_default_max_tokens_skipped_for_small_context_windows(context_window: int):
+    """A known context window below twice the default (32768) skips injection.
+
+    Injection on 16385..32767 squeezed available input to 1..16383 tokens and
+    collapsed the summarization trigger; 32768 still leaves 16384 input tokens
+    and retains the default.
+    """
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="small-window",
+                display_name="Small Window",
+                description=None,
+                use="langchain_openai:ChatOpenAI",
+                model="unlisted-small-window-model",
+                api_key="test-key",
+                context_window=context_window,
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="small-window", app_config=cfg, attach_tracing=False)
+    payload = chat_model._get_request_payload([HumanMessage(content="ping")])
+
+    assert chat_model.profile["max_input_tokens"] == context_window
+    if context_window <= 32768:
+        assert chat_model.max_tokens is None
+        assert "max_completion_tokens" not in payload
+        assert "max_tokens" not in payload
+    else:
+        assert chat_model.max_tokens == 16384
+        assert payload.get("max_completion_tokens") == 16384
+
+
+def test_default_max_tokens_skipped_for_provider_profile_small_input_window():
+    """A provider-inferred small input window also skips the 16384 default."""
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="small-profile",
+                display_name="Small Profile",
+                description=None,
+                use="langchain_openai:ChatOpenAI",
+                model="gpt-4",
+                api_key="test-key",
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="small-profile", app_config=cfg, attach_tracing=False)
+
+    assert chat_model.profile["max_input_tokens"] == 8192
+    assert chat_model.max_tokens is None
+    assert "max_completion_tokens" not in chat_model._get_request_payload([HumanMessage(content="ping")])
+
+
+def test_explicit_max_tokens_wins_over_profile_output_limit():
+    """An explicit per-model max_tokens is never clamped by profile metadata."""
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="explicit-cap",
+                display_name="Explicit Cap",
+                description=None,
+                use="langchain_anthropic:ChatAnthropic",
+                model="claude-3-5-sonnet-20241022",
+                api_key="test-key",
+                max_tokens=16384,
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="explicit-cap", app_config=cfg, attach_tracing=False)
+
+    assert chat_model.max_tokens == 16384
+    assert chat_model._get_request_payload([HumanMessage(content="ping")]).get("max_tokens") == 16384
+
+
+def test_model_overrides_max_tokens_prevents_default_injection():
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="override-cap",
+                display_name="Override Cap",
+                description=None,
+                use="langchain_openai:ChatOpenAI",
+                model="unlisted-override-model",
+                api_key="test-key",
+                context_window=200000,
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(
+        name="override-cap",
+        app_config=cfg,
+        attach_tracing=False,
+        model_overrides={"max_tokens": 32768},
+    )
+
+    assert chat_model.max_tokens == 32768
+    assert chat_model._get_request_payload([HumanMessage(content="ping")]).get("max_completion_tokens") == 32768
+
+
+def test_default_max_tokens_skipped_for_provider_without_max_tokens_field():
+    """Native Gemini declares max_output_tokens, not max_tokens; skip injection."""
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="gemini-native",
+                display_name="Gemini Native",
+                description=None,
+                use="langchain_google_genai:ChatGoogleGenerativeAI",
+                model="gemini-2.5-pro",
+                google_api_key="test-key",
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="gemini-native", app_config=cfg, attach_tracing=False)
+
+    assert "max_tokens" not in type(chat_model).model_fields
+    assert "max_output_tokens" in type(chat_model).model_fields
+    assert chat_model.max_output_tokens is None
+    assert getattr(chat_model, "max_tokens", None) is None
+
+
+def test_default_max_tokens_skipped_for_dify_provider_without_max_tokens_field():
+    cfg = _make_app_config(
+        [
+            ModelConfig(
+                name="dify-app",
+                display_name="Dify App",
+                description=None,
+                use="deerflow.models.dify_app_provider:DifyAppChatModel",
+                model="dify-app",
+                base_url="https://example.invalid/v1",
+                api_key="test-key",
+                email="test@example.invalid",
+            )
+        ]
+    )
+
+    chat_model = factory_module.create_chat_model(name="dify-app", app_config=cfg, attach_tracing=False)
+
+    assert "max_tokens" not in type(chat_model).model_fields
+    assert getattr(chat_model, "max_tokens", None) is None
+
+
+def test_default_max_tokens_skipped_for_codex_and_max_completion_tokens(monkeypatch):
+    """Codex rejects max_tokens and max_completion_tokens callers keep their own cap."""
+    from langchain_openai import ChatOpenAI
+
+    codex_cfg = _make_app_config([_make_model("codex", use="deerflow.models.openai_codex_provider:CodexChatModel")])
+    codex_captured: dict = {}
+    monkeypatch.setattr(factory_module, "get_app_config", lambda: codex_cfg)
+    monkeypatch.setattr(factory_module, "resolve_class", lambda path, base: _capturing_class(codex_provider_module.CodexChatModel, codex_captured))
+    monkeypatch.setattr(factory_module, "build_tracing_callbacks", lambda: [])
+    factory_module.create_chat_model(name="codex", attach_tracing=False)
+    assert "max_tokens" not in codex_captured
+
+    oai_model = ModelConfig(
+        name="reasoning-cap",
+        display_name="reasoning-cap",
+        description=None,
+        use="langchain_openai:ChatOpenAI",
+        model="o3-mini",
+        api_key="sk-test",
+        max_completion_tokens=20000,
+    )
+    oai_cfg = _make_app_config([oai_model])
+    oai_captured: dict = {}
+    monkeypatch.setattr(factory_module, "get_app_config", lambda: oai_cfg)
+    monkeypatch.setattr(factory_module, "resolve_class", lambda path, base: _capturing_class(ChatOpenAI, oai_captured))
+    factory_module.create_chat_model(name="reasoning-cap", attach_tracing=False)
+    assert "max_tokens" not in oai_captured
+    assert oai_captured.get("max_completion_tokens") == 20000
+
+
+def test_default_max_tokens_skipped_when_context_window_not_larger():
+    """Do not inject max_tokens=16384 onto a model whose declared window is <= 16384."""
+    model = ModelConfig(
+        name="tiny",
+        display_name="tiny",
+        description=None,
+        use="langchain_openai:ChatOpenAI",
+        model="tiny-model",
+        api_key="test-key",
+        context_window=16384,
+    )
+    cfg = _make_app_config([model])
+
+    chat_model = factory_module.create_chat_model(name="tiny", app_config=cfg, attach_tracing=False)
+
+    assert chat_model.max_tokens is None
+
+
+def test_anthropic_when_thinking_disabled_applies_even_when_supports_thinking_false():
+    """Contract from D3 root-cause §2.2: on Anthropic-compatible endpoints that
+    enable thinking by default, ``when_thinking_disabled`` must be sent even when
+    ``supports_thinking: false``, whereas omitting it leaves ``thinking`` unset."""
+    base = dict(
+        display_name="Anthropic Compat",
+        description=None,
+        use="langchain_anthropic:ChatAnthropic",
+        model="deepseek-v4.1-flash",
+        api_key="test-key",
+        base_url="https://example.invalid/v1",
+        supports_thinking=False,
+        supports_vision=False,
+    )
+    without_wtd = ModelConfig(name="no-wtd", **base)
+    with_wtd = ModelConfig(name="with-wtd", when_thinking_disabled={"thinking": {"type": "disabled"}}, **base)
+    cfg = _make_app_config([without_wtd, with_wtd])
+
+    m_without = factory_module.create_chat_model(name="no-wtd", thinking_enabled=False, app_config=cfg, attach_tracing=False)
+    m_with = factory_module.create_chat_model(name="with-wtd", thinking_enabled=False, app_config=cfg, attach_tracing=False)
+
+    payload_without = m_without._get_request_payload([HumanMessage(content="ping")])
+    payload_with = m_with._get_request_payload([HumanMessage(content="ping")])
+
+    assert payload_without.get("thinking") is None
+    assert payload_without.get("max_tokens") == 16384
+    assert payload_with.get("thinking") == {"type": "disabled"}
+    assert payload_with.get("max_tokens") == 16384

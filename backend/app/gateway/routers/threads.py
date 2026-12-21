@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.types import Overwrite
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError
 
 from app.gateway.authz import require_permission
@@ -544,6 +544,12 @@ class ThreadCompactRequest(BaseModel):
     keep: ContextSize | None = Field(default=None, description="Optional retention policy for this compaction only")
     agent_name: str | None = Field(default=None, max_length=128, description="Optional legacy agent hint for model selection; memory policy is bound to checkpoint metadata")
     model_name: str | None = Field(default=None, max_length=128, description="Optional model to summarize with; resolved request override -> custom-agent model -> default, mirroring run model selection")
+
+    @model_validator(mode="after")
+    def _reject_keep_min_tokens(self) -> ThreadCompactRequest:
+        if self.keep is not None and self.keep.min_tokens is not None:
+            raise ValueError("min_tokens is only supported on summarization.trigger, not /compact keep")
+        return self
 
 
 class ThreadCompactResponse(BaseModel):
