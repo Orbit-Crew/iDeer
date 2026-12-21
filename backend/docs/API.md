@@ -4,8 +4,8 @@ kind: reference
 status: current
 owner: repository maintainers
 scope: backend HTTP API reference: LangGraph-compatible threads/runs/streaming, resources, uploads, artifacts, projects/documents/trash, authentication, personal access tokens, and error conventions
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ 00f4e3b85
+last-verified: 2026-12-22
+verified-against: worktree Neowyh/ticket-42 @ caf0aac09
 ---
 
 # API Reference
@@ -506,6 +506,23 @@ Content-Type: multipart/form-data
 ```
 
 > 更多端点（workflow-draft、archive-draft、fork、archive、suspend、restore、transfer、visibility、dependencies、favorite、notifications）见 FastAPI 自述文档（`/docs`）与 `backend/app/gateway/routers/resources.py`。技能启用状态经 `extensions_config.json` 管理，`/api/skills` 下仅保留上游能力页所需的自定义技能管理端点（`backend/app/gateway/routers/skills.py`）。
+
+#### Import Skill
+
+Three entry points share one canonical Skill package contract: `POST /api/resources/import/skill` (publish as the first version), `POST /api/resources/import/skill/preview` (read-only projection of what a confirmed import would upload), and `POST /api/resources/import/skill/confirm` (land a private draft bound to the preview's `package_hash`). All three validate `SKILL.md` front matter with the same enterprise validator (`backend/app/agentplatform/resources/skill_validation.py::_validate_skill_frontmatter`), so a package is never accepted by one entry point and refused by another.
+
+**Front-matter rules (identical for all three entry points):**
+
+- `SKILL.md` must exist and start with a YAML front-matter block that parses to a mapping.
+- `name` (required): non-empty string, hyphen-case (`^[a-z0-9-]+$`, no leading/trailing hyphen, no `--`), at most 64 characters.
+- `description` (required): string; no angle brackets (`<`/`>`), at most 1024 characters.
+- `allowed-tools`: a YAML list of strings; a scalar string (e.g. `allowed-tools: Bash`) is refused.
+- Only keys in the enterprise allowlist `ALLOWED_FRONTMATTER_PROPERTIES` are accepted; any unknown key is refused.
+- `execution-environment`, when declared, must parse (see `backend/app/agentplatform/resources/skill_environment.py`).
+
+A refusal is a `400` whose `detail` names the offending field (e.g. `Missing 'description' in frontmatter`, `Unexpected key(s) in SKILL.md frontmatter: required-secrets`, `Name 'Report Skill' should be hyphen-case ...`), so the package can be fixed and re-uploaded.
+
+> **Tightening note (ticket 42):** `/import/skill` used to validate with the harness parser (`deerflow.skills.parser`), which accepted packages the preview/confirm legs refused. Those packages are now refused at every entry point: unexpected front-matter keys (for example `required-secrets`, `secrets-autonomous`, `argument-hint`), non-hyphen-case names, descriptions containing angle brackets or longer than 1024 characters, and scalar `allowed-tools`. The `400` detail names the rejected field. The response shapes, audit events, and publication/cleanup contracts are unchanged.
 
 #### Export a Custom Skill
 
