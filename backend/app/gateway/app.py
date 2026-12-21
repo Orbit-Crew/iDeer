@@ -33,6 +33,7 @@ from app.gateway.routers import (
     audit_logs,
     auth,
     automations,
+    channel_connections,
     channels,
     connectors,
     desktop_artifacts,
@@ -1240,6 +1241,9 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(trash.router)
     # Suggestions API is mounted at /api/threads/{thread_id}/suggestions
     app.include_router(suggestions.router)
+
+    # User-facing IM channel connection API is mounted at /api/channels
+    app.include_router(channel_connections.router)
 
     # Channels API is mounted at /api/channels
     app.include_router(channels.router)
