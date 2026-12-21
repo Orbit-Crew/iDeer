@@ -317,6 +317,27 @@ _kill_repo_nginx() {
     fi
 }
 
+_cleanup_sandbox_containers() {
+    local config_file
+    local sandbox_mode
+    local cleanup_prefix
+
+    config_file="$(bash "$REPO_ROOT/scripts/_sandbox_config.sh" resolve-config "$REPO_ROOT")"
+    sandbox_mode="$(bash "$REPO_ROOT/scripts/_sandbox_config.sh" mode "$config_file")"
+
+    if [ -z "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX+x}" ] && [ "$sandbox_mode" != "aio" ]; then
+        return 0
+    fi
+
+    if [ -n "${DEER_FLOW_SANDBOX_CLEANUP_PREFIX+x}" ]; then
+        cleanup_prefix="$DEER_FLOW_SANDBOX_CLEANUP_PREFIX"
+    else
+        cleanup_prefix="$(bash "$REPO_ROOT/scripts/_sandbox_config.sh" prefix "$config_file")"
+    fi
+
+    bash ./scripts/cleanup-containers.sh "$cleanup_prefix"
+}
+
 stop_all() {
     echo "Stopping all services..."
     _report_reclaimed_ports
@@ -334,7 +355,7 @@ stop_all() {
     _kill_repo_port 8001
     _kill_repo_port 3000
     _kill_repo_port 2026
-    bash ./scripts/cleanup-containers.sh deer-flow-sandbox 2>/dev/null || true
+    _cleanup_sandbox_containers || return $?
     if _report_remaining_ports; then
         echo "✓ All services stopped"
     else

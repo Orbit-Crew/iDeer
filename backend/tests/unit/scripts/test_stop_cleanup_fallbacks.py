@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from support.fake_container_cli import install_fake_container_clis
 from support.shell import require_script_bash
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -77,19 +78,27 @@ def _make_sandbox(script_name: str, tmp_path: Path) -> Path:
     sandbox = tmp_path / "repo"
     (sandbox / "scripts").mkdir(parents=True)
     shutil.copy2(REPO_ROOT / "scripts" / script_name, sandbox / "scripts" / script_name)
+    if script_name == "serve.sh":
+        shutil.copy2(REPO_ROOT / "scripts" / "_sandbox_config.sh", sandbox / "scripts" / "_sandbox_config.sh")
+        shutil.copy2(REPO_ROOT / "scripts" / "cleanup-containers.sh", sandbox / "scripts" / "cleanup-containers.sh")
     return sandbox
 
 
 def _run_stop(script_name: str, tmp_path: Path, listener: subprocess.Popen[str]) -> subprocess.CompletedProcess[str]:
     sandbox = tmp_path / "repo"
     environment = _fake_commands(tmp_path, fake_nginx=script_name == "run-local-services.sh")
+    clis = install_fake_container_clis(tmp_path)
+    environment["PATH"] = f"{clis.bin_dir}:{environment['PATH']}"
     environment["TEST_LISTENER_PID"] = str(listener.pid)
     environment["TEST_LISTENER_PORT"] = "3000" if script_name == "serve.sh" else "2026"
+    run_env = {**os.environ, **environment}
+    run_env.pop("DEER_FLOW_CONFIG_PATH", None)
+    run_env.pop("DEER_FLOW_SANDBOX_CLEANUP_PREFIX", None)
     bash = require_script_bash()
     return subprocess.run(
         [bash, str(sandbox / "scripts" / script_name), "--stop" if script_name == "serve.sh" else "stop"],
         cwd=sandbox,
-        env={**os.environ, **environment},
+        env=run_env,
         text=True,
         capture_output=True,
         check=False,
@@ -175,3 +184,97 @@ def test_local_services_stop_only_kills_repo_nginx_listener(tmp_path: Path, owne
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+def test_serve_stop_skips_sandbox_cleanup_for_non_aio_config(tmp_path: Path) -> None:
+    sandbox = _make_sandbox("serve.sh", tmp_path)
+    (sandbox / "config.yaml").write_text(
+        "sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n",
+        encoding="utf-8",
+    )
+    environment = _fake_commands(tmp_path)
+    clis = install_fake_container_clis(
+        tmp_path,
+        docker_containers=[{"id": "cid-live", "name": "deer-flow-sandbox-live", "labels": {}}],
+    )
+    environment["PATH"] = f"{clis.bin_dir}:{environment['PATH']}"
+    bash = require_script_bash()
+    run_env = {**os.environ, **environment}
+    run_env.pop("DEER_FLOW_CONFIG_PATH", None)
+    run_env.pop("DEER_FLOW_SANDBOX_CLEANUP_PREFIX", None)
+    result = subprocess.run(
+        [bash, str(sandbox / "scripts" / "serve.sh"), "--stop"],
+        cwd=sandbox,
+        env=run_env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = clis.docker_log.read_text(encoding="utf-8") if clis.docker_log.exists() else ""
+    assert "stop " not in calls, calls
+
+
+def test_serve_stop_prefers_root_config_over_backend_config_and_handles_bom(tmp_path: Path) -> None:
+    """Root config.yaml must win over backend/config.yaml (matching Gateway & detect_uv_extras.py)."""
+    sandbox = _make_sandbox("serve.sh", tmp_path)
+    (sandbox / "backend").mkdir()
+    (sandbox / "backend" / "config.yaml").write_text(
+        "sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n",
+        encoding="utf-8",
+    )
+    (sandbox / "config.yaml").write_text(
+        "\ufeffsandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  container_prefix: serve-smoke\n",
+        encoding="utf-8",
+    )
+    environment = _fake_commands(tmp_path)
+    clis = install_fake_container_clis(
+        tmp_path,
+        docker_containers=[
+            {"id": "cid-serve", "name": "serve-smoke-01", "labels": {}},
+            {"id": "cid-other", "name": "deer-flow-sandbox-other", "labels": {}},
+        ],
+    )
+    environment["PATH"] = f"{clis.bin_dir}:{environment['PATH']}"
+    bash = require_script_bash()
+    run_env = {**os.environ, **environment}
+    run_env.pop("DEER_FLOW_CONFIG_PATH", None)
+    run_env.pop("DEER_FLOW_SANDBOX_CLEANUP_PREFIX", None)
+    result = subprocess.run(
+        [bash, str(sandbox / "scripts" / "serve.sh"), "--stop"],
+        cwd=sandbox,
+        env=run_env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = clis.docker_log.read_text(encoding="utf-8").splitlines()
+    assert [line for line in calls if line.startswith("stop ")] == ["stop cid-serve"], calls
+
+
+def test_serve_stop_fails_closed_on_empty_cleanup_prefix(tmp_path: Path) -> None:
+    sandbox = _make_sandbox("serve.sh", tmp_path)
+    environment = _fake_commands(tmp_path)
+    clis = install_fake_container_clis(
+        tmp_path,
+        docker_containers=[{"id": "cid-live", "name": "deer-flow-sandbox-live", "labels": {}}],
+    )
+    environment["PATH"] = f"{clis.bin_dir}:{environment['PATH']}"
+    bash = require_script_bash()
+    run_env = {**os.environ, **environment, "DEER_FLOW_SANDBOX_CLEANUP_PREFIX": ""}
+    run_env.pop("DEER_FLOW_CONFIG_PATH", None)
+    result = subprocess.run(
+        [bash, str(sandbox / "scripts" / "serve.sh"), "--stop"],
+        cwd=sandbox,
+        env=run_env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode != 0, result.stdout + result.stderr
+    calls = clis.docker_log.read_text(encoding="utf-8") if clis.docker_log.exists() else ""
+    assert "stop " not in calls, calls

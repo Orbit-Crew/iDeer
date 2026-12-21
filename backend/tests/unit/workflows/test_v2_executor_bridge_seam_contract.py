@@ -122,6 +122,16 @@ def _scoped_loader(monkeypatch: pytest.MonkeyPatch) -> None:
     config.skill_evolution.enabled = False
     config.acp_agents = {}
     monkeypatch.setattr(deerflow.tools.tools, "get_app_config", lambda: config)
+    # ``get_available_tools`` reads the ambient ACP registry when no explicit
+    # ``app_config`` is passed (the ``app_config is None`` branch calls
+    # ``get_acp_agents()``), so the ``config.acp_agents`` stub above alone
+    # cannot isolate ACP inclusion. Pin the ambient source empty: process-wide
+    # ACP state leaked from another test module (or a background thread that
+    # loads a config with agents) must not add ``invoke_acp_agent`` to the
+    # fail-closed matrix. Observed in CI: backend-standard shard 3 failed
+    # ``test_registry_seam_scoping_matrix[scoped-lead]`` with an ambient
+    # ``codex`` agent leaking into the registry result.
+    monkeypatch.setattr("deerflow.config.acp_config.get_acp_agents", lambda: {})
     monkeypatch.setattr(deerflow.tools.tools, "is_host_bash_allowed", lambda app_config: True)
     monkeypatch.setattr(deerflow.tools.tools, "resolve_variable", lambda use, base: knowledge_tool)
     monkeypatch.setattr(deerflow.tools.tools, "BUILTIN_TOOLS", [plain_tool])
@@ -184,6 +194,28 @@ def test_registry_seam_scoping_matrix(monkeypatch: pytest.MonkeyPatch, stock_sea
         assert _names(registry_result) == ["knowledge_search", "write_file"]
         assert getattr(registry_result[0], "args_schema", None) is not None, "scoped loading must rebind the knowledge tool"
     assert registry_result[_names(registry_result).index("write_file")] is deerflow.tools.tools.BUILTIN_TOOLS[0]
+
+
+def test_registry_matrix_is_hermetic_under_ambient_acp_agents(monkeypatch: pytest.MonkeyPatch, stock_seam_state) -> None:
+    """Regression for the CI backend-standard shard 3 failure: an ambient ACP
+    agent (``codex``) configured process-wide leaked into the fail-closed
+    matrix because ``get_available_tools`` reads ``get_acp_agents()`` whenever
+    no explicit ``app_config`` is passed. The scoped loader must stub the
+    ambient ACP source so the matrix holds regardless of process-global state.
+    """
+    from deerflow.config import acp_config
+
+    acp_config.load_acp_config_from_dict({"codex": {"command": "codex-acp", "args": [], "description": "Codex CLI"}})
+    try:
+        assert set(acp_config.get_acp_agents()) == {"codex"}, "test precondition: ambient ACP agents configured"
+        _scoped_loader(monkeypatch)
+        with bind_workflow_tool_scope(_SCOPE):
+            install_tool_scopes()
+            registry_result = deerflow.tools.tools.get_available_tools(subagent_enabled=True, include_mcp=False, include_upload_tool=False)
+        assert _names(registry_result) == ["knowledge_search", "write_file"], "ambient ACP state must not widen the scoped matrix"
+    finally:
+        reset_default_extension_seams()
+        acp_config.load_acp_config_from_dict({})
 
 
 def test_stock_behavior_without_provider(monkeypatch: pytest.MonkeyPatch, stock_seam_state) -> None:

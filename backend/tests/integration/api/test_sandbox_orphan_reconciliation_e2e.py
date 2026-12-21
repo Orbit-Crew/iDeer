@@ -14,7 +14,9 @@ Run with: PYTHONPATH=. uv run pytest tests/test_sandbox_orphan_reconciliation_e2
 Requires: Docker running locally
 """
 
+import os
 import subprocess
+import uuid
 
 import pytest
 from _eventual import wait_until
@@ -42,31 +44,52 @@ def _stop_container(container_name: str) -> None:
     subprocess.run(["docker", "stop", container_name], capture_output=True, timeout=15)
 
 
-# Use a lightweight image for testing to avoid pulling the heavy sandbox image
+# Use a lightweight image for testing to avoid pulling the heavy sandbox image.
+# Scope every container to a unique per-run prefix (non-overlapping with the
+# default deer-flow-sandbox prefix) and label so concurrent pytest workers and
+# default AIO stacks sharing a Docker daemon never collide or stop each other's
+# containers.
 E2E_TEST_IMAGE = "busybox:latest"
-E2E_PREFIX = "deer-flow-sandbox-e2e-test"
+E2E_RUN_ID = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+E2E_PREFIX = f"ideer-e2e-orphan-{E2E_RUN_ID}"
+E2E_UNRELATED_NAME = f"unrelated-e2e-{E2E_RUN_ID}"
+E2E_RUN_LABEL = f"deerflow.test_run={E2E_RUN_ID}"
 
 
-@pytest.fixture(autouse=True)
-def cleanup_test_containers():
-    """Ensure all test containers are cleaned up after the test."""
-    yield
-    # Cleanup: stop any remaining test containers
+def _cleanup_run_containers(prefix: str, run_label: str, unrelated_name: str | None = None) -> None:
+    """Remove only containers carrying this run's label and expected names."""
     result = subprocess.run(
-        ["docker", "ps", "-a", "--filter", f"name={E2E_PREFIX}-", "--format", "{{.Names}}"],
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--filter",
+            f"label={run_label}",
+            "--format",
+            "{{.Names}}",
+        ],
         capture_output=True,
         text=True,
         timeout=10,
     )
-    for name in result.stdout.strip().splitlines():
-        name = name.strip()
-        if name:
+    name_prefix = f"{prefix}-"
+    for line in result.stdout.strip().splitlines():
+        name = line.strip()
+        if not name:
+            continue
+        if name.startswith(name_prefix) or (unrelated_name is not None and name == unrelated_name):
             subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10)
 
 
 @pytest.mark.skipif(not _docker_available(), reason="Docker not available")
 class TestOrphanReconciliationE2E:
     """E2E tests for orphan container reconciliation."""
+
+    @pytest.fixture(autouse=True)
+    def cleanup_test_containers(self):
+        """Ensure only containers created by this test run are cleaned up."""
+        yield
+        _cleanup_run_containers(E2E_PREFIX, E2E_RUN_LABEL, unrelated_name=E2E_UNRELATED_NAME)
 
     def test_orphan_container_destroyed_on_startup(self):
         """Core issue scenario: container from a previous process is destroyed on new process init.
@@ -81,7 +104,7 @@ class TestOrphanReconciliationE2E:
 
         # Step 1: Start a container (simulating previous process lifecycle)
         result = subprocess.run(
-            ["docker", "run", "--rm", "-d", "--name", container_name, E2E_TEST_IMAGE, "sleep", "3600"],
+            ["docker", "run", "--rm", "-d", "--name", container_name, "--label", E2E_RUN_LABEL, E2E_TEST_IMAGE, "sleep", "3600"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -134,7 +157,7 @@ class TestOrphanReconciliationE2E:
             for i in range(3):
                 name = f"{E2E_PREFIX}-multi{i:02d}"
                 result = subprocess.run(
-                    ["docker", "run", "--rm", "-d", "--name", name, E2E_TEST_IMAGE, "sleep", "3600"],
+                    ["docker", "run", "--rm", "-d", "--name", name, "--label", E2E_RUN_LABEL, E2E_TEST_IMAGE, "sleep", "3600"],
                     capture_output=True,
                     text=True,
                     timeout=30,
@@ -176,19 +199,19 @@ class TestOrphanReconciliationE2E:
 
     def test_list_running_ignores_unrelated_containers(self):
         """Containers with different prefixes should not be listed."""
-        unrelated_name = "unrelated-test-container"
+        unrelated_name = E2E_UNRELATED_NAME
         our_name = f"{E2E_PREFIX}-ours001"
 
         try:
             # Start an unrelated container
             subprocess.run(
-                ["docker", "run", "--rm", "-d", "--name", unrelated_name, E2E_TEST_IMAGE, "sleep", "3600"],
+                ["docker", "run", "--rm", "-d", "--name", unrelated_name, "--label", E2E_RUN_LABEL, E2E_TEST_IMAGE, "sleep", "3600"],
                 capture_output=True,
                 timeout=30,
             )
             # Start our container
             subprocess.run(
-                ["docker", "run", "--rm", "-d", "--name", our_name, E2E_TEST_IMAGE, "sleep", "3600"],
+                ["docker", "run", "--rm", "-d", "--name", our_name, "--label", E2E_RUN_LABEL, E2E_TEST_IMAGE, "sleep", "3600"],
                 capture_output=True,
                 timeout=30,
             )
@@ -208,7 +231,6 @@ class TestOrphanReconciliationE2E:
 
             # Should find ours but not unrelated
             assert "ours001" in found_ids
-            # "unrelated-test-container" doesn't match "deer-flow-sandbox-e2e-test-" prefix
             for info in running:
                 assert not info.sandbox_id.startswith("unrelated")
 

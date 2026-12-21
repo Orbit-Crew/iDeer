@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ from pathlib import Path
 from shutil import which
 
 import pytest
+from support.fake_container_cli import install_fake_container_clis
 from support.shell import find_script_bash
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -115,20 +117,200 @@ def _seed_env_examples(tmp_root: Path) -> None:
     (frontend / ".env.example").write_text("# test\n", encoding="utf-8")
 
 
-def _run_docker_sh(tmp_root: Path, body: str) -> None:
-    """Run docker.sh against a temp checkout, stubbing the real Compose version probe.
+def _isolated_shell_env(bin_dir: Path, extra_env: dict[str, str] | None = None) -> dict[str, str]:
+    env = os.environ.copy()
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    env.pop("DEER_FLOW_SANDBOX_CLEANUP_PREFIX", None)
+    env.pop("COMPOSE_PROJECT_NAME", None)
+    if extra_env:
+        env.update(extra_env)
+    return env
+
+
+def _run_docker_sh(
+    tmp_root: Path,
+    body: str,
+    *,
+    containers: list[dict[str, object]] | None = None,
+    extra_env: dict[str, str] | None = None,
+    check: bool = True,
+) -> tuple[Path, subprocess.CompletedProcess[str]]:
+    """Run docker.sh against a temp checkout in a non-login shell with stubbed CLIs.
 
     Keep SCRIPT_DIR at the real scripts/ directory so stop's cleanup-containers.sh
-    path still resolves; only PROJECT_ROOT / DOCKER_DIR are redirected.
+    and _sandbox_config.sh paths resolve; export fake bin_dir inside the script
+    using ``bash -c`` so login profiles cannot override PATH to hit host Docker.
     """
+    clis = install_fake_container_clis(tmp_root, docker_containers=containers)
+    env = _isolated_shell_env(clis.bin_dir, extra_env=extra_env)
     command = f"""
-source '{SCRIPT_PATH}'
-PROJECT_ROOT='{tmp_root}'
-DOCKER_DIR='{tmp_root}'
+export PATH={shlex.quote(str(clis.bin_dir))}:"$PATH"
+source {shlex.quote(str(SCRIPT_PATH))}
+PROJECT_ROOT={shlex.quote(str(tmp_root))}
+DOCKER_DIR={shlex.quote(str(tmp_root))}
 require_compose_version() {{ :; }}
 {body}
 """
-    subprocess.check_call([BASH_EXECUTABLE, "-lc", command])
+    proc = subprocess.run(
+        [BASH_EXECUTABLE, "-c", command],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=check,
+    )
+    return clis.docker_log, proc
+
+
+def test_detect_mode_handles_utf8_bom_and_empty_provisioner_url():
+    """UTF-8 BOM, empty quotes, and inline comments must not misclassify AIO mode."""
+    configs = [
+        "\ufeffsandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n",
+        'sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  provisioner_url: ""\n',
+        "sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  provisioner_url: # comment\n",
+        "sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  provisioner_url: null\n",
+    ]
+    for config in configs:
+        assert _detect_mode_with_config(config) == "aio", repr(config)
+
+
+def test_detect_sandbox_prefix_handles_bom_quotes_and_inline_comment():
+    """container_prefix parser must handle UTF-8 BOM, quotes, and bare inline comments."""
+    cases = [
+        ("\ufeffsandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  container_prefix: bom-smoke\n", "bom-smoke"),
+        ("sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  container_prefix: # optional\n", "deer-flow-sandbox"),
+        ('sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  container_prefix: "smoke-q" # comment\n', "smoke-q"),
+        ('sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  container_prefix: ""\n', "deer-flow-sandbox"),
+    ]
+    for config_content, expected in cases:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_root = Path(tmpdir)
+            (tmp_root / "config.yaml").write_text(config_content, encoding="utf-8")
+            _, proc = _run_docker_sh(tmp_root, "detect_sandbox_prefix")
+            assert proc.stdout.strip() == expected, (config_content, proc.stdout)
+
+
+@pytest.mark.parametrize(
+    "config_content",
+    [
+        None,
+        "sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n",
+        "sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  provisioner_url: http://provisioner:8002\n",
+    ],
+    ids=["missing-config-local", "explicit-local", "provisioner"],
+)
+def test_stop_skips_sandbox_cleanup_in_non_aio_modes(config_content):
+    """Non-AIO stacks create no local Docker sandbox containers and must not stop any."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_root = Path(tmpdir)
+        _seed_compose_file(tmp_root)
+        if config_content is not None:
+            (tmp_root / "config.yaml").write_text(config_content, encoding="utf-8")
+
+        docker_log, _ = _run_docker_sh(
+            tmp_root,
+            "COMPOSE_CMD=true\nstop",
+            containers=[{"id": "cid-other", "name": "deer-flow-sandbox-other", "labels": {}}],
+        )
+
+        calls = docker_log.read_text(encoding="utf-8") if docker_log.exists() else ""
+        assert "stop " not in calls, f"non-AIO stop must not stop sandbox containers: {calls}"
+
+
+def test_stop_uses_configured_prefix_in_aio_mode():
+    """stop in AIO mode must scope cleanup to config.yaml's container_prefix."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_root = Path(tmpdir)
+        _seed_compose_file(tmp_root)
+        (tmp_root / "config.yaml").write_text(
+            "sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  container_prefix: 'smoke-custom' # inline comment\n",
+            encoding="utf-8",
+        )
+
+        docker_log, _ = _run_docker_sh(
+            tmp_root,
+            "COMPOSE_CMD=true\nstop",
+            containers=[
+                {"id": "cid-custom", "name": "smoke-custom-01", "labels": {}},
+                {"id": "cid-default", "name": "deer-flow-sandbox-other", "labels": {}},
+            ],
+        )
+
+        calls = docker_log.read_text(encoding="utf-8").splitlines()
+        stop_calls = [line for line in calls if line.startswith("stop ")]
+        assert stop_calls == ["stop cid-custom"], calls
+
+
+def test_stop_defaults_to_deer_flow_sandbox_prefix_in_aio_mode():
+    """stop in AIO mode preserves default deer-flow-sandbox cleanup when container_prefix is unset."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_root = Path(tmpdir)
+        _seed_compose_file(tmp_root)
+        (tmp_root / "config.yaml").write_text(
+            "sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n",
+            encoding="utf-8",
+        )
+
+        docker_log, _ = _run_docker_sh(
+            tmp_root,
+            "COMPOSE_CMD=true\nstop",
+            containers=[
+                {"id": "cid-default", "name": "deer-flow-sandbox-01", "labels": {}},
+                {"id": "cid-unrelated", "name": "other-app-01", "labels": {}},
+            ],
+        )
+
+        calls = docker_log.read_text(encoding="utf-8").splitlines()
+        stop_calls = [line for line in calls if line.startswith("stop ")]
+        assert stop_calls == ["stop cid-default"], calls
+
+
+def test_stop_explicit_cleanup_prefix_overrides_non_aio_mode_and_empty_fails_closed():
+    """Explicit DEER_FLOW_SANDBOX_CLEANUP_PREFIX targets only that prefix and fails closed when empty."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_root = Path(tmpdir)
+        _seed_compose_file(tmp_root)
+
+        docker_log, proc = _run_docker_sh(
+            tmp_root,
+            "COMPOSE_CMD=true\nstop",
+            containers=[
+                {"id": "cid-target", "name": "override-prefix-1", "labels": {}},
+                {"id": "cid-other", "name": "deer-flow-sandbox-2", "labels": {}},
+            ],
+            extra_env={"DEER_FLOW_SANDBOX_CLEANUP_PREFIX": "override-prefix"},
+        )
+        assert proc.returncode == 0
+        calls = docker_log.read_text(encoding="utf-8").splitlines()
+        assert [line for line in calls if line.startswith("stop ")] == ["stop cid-target"], calls
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_root = Path(tmpdir)
+        _seed_compose_file(tmp_root)
+
+        docker_log, proc = _run_docker_sh(
+            tmp_root,
+            "COMPOSE_CMD=true\nstop",
+            containers=[{"id": "cid-live", "name": "deer-flow-sandbox-live", "labels": {}}],
+            extra_env={"DEER_FLOW_SANDBOX_CLEANUP_PREFIX": ""},
+            check=False,
+        )
+        assert proc.returncode != 0, f"empty cleanup prefix must fail closed, got stdout={proc.stdout!r}"
+        calls = docker_log.read_text(encoding="utf-8") if docker_log.exists() else ""
+        assert "stop " not in calls, calls
+
+
+def test_docker_sh_supports_compose_project_name_override():
+    """COMPOSE_PROJECT_NAME lets concurrent docker.sh stacks isolate Compose resources."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_root = Path(tmpdir)
+        _seed_compose_file(tmp_root)
+        _, proc = _run_docker_sh(
+            tmp_root,
+            'printf "%s\\n" "${COMPOSE_CMD[*]}"',
+            extra_env={"COMPOSE_PROJECT_NAME": "deer-flow-worker-42"},
+        )
+        assert "-p deer-flow-worker-42" in proc.stdout, proc.stdout
 
 
 @pytest.mark.parametrize("docker_command", ["logs --gateway", "stop", "restart"])
@@ -255,17 +437,23 @@ def test_require_compose_version_falls_back_to_hyphenated_binary():
         tmp_root = Path(tmpdir)
         _seed_compose_file(tmp_root)
         marker = tmp_root / "hyphenated_invoke.txt"
+        bin_dir, docker_log = (
+            (clis := install_fake_container_clis(tmp_root, docker_containers=[{"id": "cid-host", "name": "deer-flow-sandbox-host", "labels": {}}])).bin_dir,
+            clis.docker_log,
+        )
+        env = _isolated_shell_env(bin_dir)
 
         command = f"""
-source '{SCRIPT_PATH}'
-PROJECT_ROOT='{tmp_root}'
-DOCKER_DIR='{tmp_root}'
+export PATH={shlex.quote(str(bin_dir))}:"$PATH"
+source {shlex.quote(str(SCRIPT_PATH))}
+PROJECT_ROOT={shlex.quote(str(tmp_root))}
+DOCKER_DIR={shlex.quote(str(tmp_root))}
 docker() {{
   if [ "$1" = compose ]; then
     echo "docker: unknown command" >&2
     return 1
   fi
-  command docker "$@"
+  return 0
 }}
 docker-compose() {{
   if [ "$1" = version ]; then
@@ -273,13 +461,14 @@ docker-compose() {{
     return 0
   fi
   # Real wrapper ops (down/logs/...) must hit this binary, not `docker compose`.
-  printf '%s\n' "$*" > '{marker}'
+  printf '%s\n' "$*" > {shlex.quote(str(marker))}
 }}
 unset DEER_FLOW_ROOT
 stop
 """
         result = subprocess.run(
-            [BASH_EXECUTABLE, "-lc", command],
+            [BASH_EXECUTABLE, "-c", command],
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -288,6 +477,8 @@ stop
         assert result.returncode == 0, result.stdout + result.stderr
         assert marker.is_file(), "stop never invoked docker-compose for the compose operation"
         assert "down" in marker.read_text(encoding="utf-8")
+        calls = docker_log.read_text(encoding="utf-8") if docker_log.exists() else ""
+        assert "stop " not in calls, f"fallback test must never stop sandbox containers: {calls}"
 
 
 def test_require_compose_version_rejects_old_hyphenated_binary():

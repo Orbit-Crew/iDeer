@@ -31,6 +31,22 @@ synchronized environment with `uv run --no-sync`. Production Compose probes
 Gateway `/health`, and `deploy.sh` waits for all services before reporting
 success; failures print Compose status and recent Gateway logs.
 
+`cleanup-containers.sh` accepts repeatable `--label key=value` flags for
+caller-labeled containers and fails closed on empty prefixes, empty label keys
+or values, malformed flags, or extra positional arguments without stopping any
+container. `scripts/_sandbox_config.sh` is the single shared config resolver
+and parser for `docker.sh` and `serve.sh` (precedence: `DEER_FLOW_CONFIG_PATH`
+→ `config.yaml` → `backend/config.yaml`, stripping UTF-8 BOM, quotes, inline
+comments, and YAML `null`/`~`). `docker.sh` honors `COMPOSE_PROJECT_NAME`
+(default `deer-flow-dev`); `docker.sh stop` and `serve.sh --stop` skip sandbox
+cleanup outside `aio` mode unless `DEER_FLOW_SANDBOX_CLEANUP_PREFIX` is set,
+and fail visibly if `cleanup-containers.sh` rejects its arguments. Because
+`LocalContainerBackend` does not inject custom run labels, AIO stack isolation
+uses `sandbox.container_prefix` and `COMPOSE_PROJECT_NAME`. Tests invoking
+`docker.sh stop` or `serve.sh --stop` must stub `docker`/`container` on `PATH`
+inside a non-login shell (`bash -c` with explicit `PATH`) so login profiles
+cannot target the shared host Docker daemon.
+
 ## Shell Script Invocation Contract
 
 Root Makefile recipes must invoke repository `.sh` files through
