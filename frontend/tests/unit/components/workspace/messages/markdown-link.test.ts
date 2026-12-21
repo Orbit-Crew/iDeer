@@ -1,11 +1,18 @@
 import { describe, expect, it } from "@rstest/core";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import {
   createMarkdownLinkComponent,
   isSafeHref,
 } from "@/components/workspace/messages/markdown-link";
+import { I18nProvider } from "@/core/i18n/context";
+
+function renderWithI18n(element: ReactElement) {
+  return renderToStaticMarkup(
+    createElement(I18nProvider, { initialLocale: "en-US", children: element }),
+  );
+}
 
 describe("isSafeHref", () => {
   it("allows web URLs and same-origin paths", () => {
@@ -43,7 +50,7 @@ describe("MarkdownLink rendering", () => {
   const MarkdownLink = createMarkdownLinkComponent();
 
   it("renders an unsafe href as a disabled span, never an anchor", () => {
-    const html = renderToStaticMarkup(
+    const html = renderWithI18n(
       createElement(MarkdownLink, { href: "javascript:alert(1)" }, "click me"),
     );
     expect(html).not.toContain("<a");
@@ -53,7 +60,7 @@ describe("MarkdownLink rendering", () => {
   });
 
   it("blocks unsafe hrefs before the citation branch", () => {
-    const html = renderToStaticMarkup(
+    const html = renderWithI18n(
       createElement(
         MarkdownLink,
         { href: "javascript:alert(1)" },
@@ -65,7 +72,7 @@ describe("MarkdownLink rendering", () => {
   });
 
   it("renders a safe https href as a hardened anchor", () => {
-    const html = renderToStaticMarkup(
+    const html = renderWithI18n(
       createElement(
         MarkdownLink,
         { href: "https://example.com/report" },
@@ -79,7 +86,7 @@ describe("MarkdownLink rendering", () => {
   });
 
   it("renders citation labels when children are React element arrays", () => {
-    const html = renderToStaticMarkup(
+    const html = renderWithI18n(
       createElement(
         MarkdownLink,
         { href: "https://example.com/report" },
@@ -94,9 +101,7 @@ describe("MarkdownLink rendering", () => {
   it("renders a scheme-less relative href as a navigable anchor", () => {
     const tests = ["report.md", "./report.md", "../assets/chart.png"];
     for (const href of tests) {
-      const html = renderToStaticMarkup(
-        createElement(MarkdownLink, { href }, "doc"),
-      );
+      const html = renderWithI18n(createElement(MarkdownLink, { href }, "doc"));
       expect(html).toContain("<a");
       expect(html).toContain(`href="${href}"`);
     }
