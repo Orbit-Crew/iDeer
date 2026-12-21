@@ -171,7 +171,7 @@ export function buildScenarioSubmissionBinding({
   return { valid: true, context };
 }
 
-function findPill(scenarioId: ScenarioId, agentSlug: string) {
+export function findPill(scenarioId: ScenarioId, agentSlug: string) {
   return getPillsByScenario(scenarioId).find(
     (pill) => pill.agentSlug === agentSlug,
   );

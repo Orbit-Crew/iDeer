@@ -1,54 +1,29 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  t: undefined as unknown,
+  locale: "zh-CN" as "zh-CN" | "en-US",
 }));
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ t: state.t }),
-}));
-
-const enCopy = {
-  title: "Retrieval evidence",
-  loading: "Loading retrieval evidence…",
-  engineLocalDevice: "device retrieval",
-  engineServerProvider: "server retrieval",
-  sourceUnavailable:
-    "Source unavailable — results from the remaining sources are incomplete.",
-  pausedLocalRequired:
-    "Retrieval paused — this task requires local knowledge that is currently unavailable.",
-  unnamedDocument: "Unnamed document",
-  noMatchingContent: "No matching content.",
-  snippetUnavailable: "Snippet unavailable",
-  truncated: "results truncated",
-  score: "retrieval score",
-  page: (page: string | number) => `Page ${page}`,
-};
-
-const zhCopy = {
-  title: "检索证据",
-  loading: "正在加载检索证据…",
-  engineLocalDevice: "设备检索",
-  engineServerProvider: "服务端检索",
-  sourceUnavailable: "来源不可用——其余来源的结果不完整。",
-  pausedLocalRequired: "检索已暂停——该任务需要当前不可用的本地知识。",
-  unnamedDocument: "未命名文档",
-  noMatchingContent: "没有匹配内容。",
-  snippetUnavailable: "摘要不可用",
-  truncated: "结果已截断",
-  score: "检索得分",
-  page: (page: string | number) => `第 ${page} 页`,
-};
-
-const enT = { workflows: { retrievalReceipt: enCopy } };
-const zhT = { workflows: { retrievalReceipt: zhCopy } };
+// Real locale dictionaries via the shared helper, so the component tests
+// bind to the actual zh-CN/en-US copy instead of a hand-copied fixture.
+vi.mock("@/core/i18n/hooks", async () => {
+  const { createI18nMock } = await import("../../../helpers/i18n");
+  const en = createI18nMock("en-US");
+  const zh = createI18nMock("zh-CN");
+  return {
+    useI18n: () => (state.locale === "zh-CN" ? zh.useI18n() : en.useI18n()),
+  };
+});
 
 import { RetrievalReceiptCard } from "@/components/workspace/workflows/retrieval-receipt-card";
 
 describe("RetrievalReceiptCard", () => {
+  beforeEach(() => {
+    state.locale = "en-US";
+  });
+
   test("renders loading and error states without pretending evidence is empty", () => {
-    state.t = enT;
     const { rerender } = render(<RetrievalReceiptCard loading />);
     expect(screen.getByText("Loading retrieval evidence…")).toBeInTheDocument();
 
@@ -58,7 +33,6 @@ describe("RetrievalReceiptCard", () => {
   });
 
   test("renders bounded receipt content as text", () => {
-    state.t = enT;
     render(
       <RetrievalReceiptCard
         snapshot={{
@@ -84,6 +58,7 @@ describe("RetrievalReceiptCard", () => {
     );
 
     expect(screen.getByTestId("retrieval-receipts")).toBeInTheDocument();
+    expect(screen.getByText(/KB kb-12345 · v2 · success/)).toBeInTheDocument();
     expect(
       screen.getByText("<script>not executable</script>"),
     ).toBeInTheDocument();
@@ -91,7 +66,6 @@ describe("RetrievalReceiptCard", () => {
   });
 
   test("renders an empty result without fabricating an item", () => {
-    state.t = enT;
     render(
       <RetrievalReceiptCard
         snapshot={{
@@ -109,7 +83,6 @@ describe("RetrievalReceiptCard", () => {
   });
 
   test("a failed local source is shown as unavailable, never as no matching content", () => {
-    state.t = enT;
     render(
       <RetrievalReceiptCard
         snapshot={{
@@ -137,7 +110,6 @@ describe("RetrievalReceiptCard", () => {
   });
 
   test("a local-required pause is shown as paused, never as no matching content", () => {
-    state.t = enT;
     render(
       <RetrievalReceiptCard
         snapshot={{
@@ -164,7 +136,6 @@ describe("RetrievalReceiptCard", () => {
   });
 
   test("receipts name the serving engine next to the KB identity", () => {
-    state.t = enT;
     render(
       <RetrievalReceiptCard
         snapshot={{
@@ -195,9 +166,34 @@ describe("RetrievalReceiptCard", () => {
     expect(screen.getByText(/device retrieval/)).toBeInTheDocument();
     expect(screen.getByText(/server retrieval/)).toBeInTheDocument();
   });
+
+  test("falls back to the localized unknown status when result_status is missing", () => {
+    render(
+      <RetrievalReceiptCard
+        snapshot={{
+          run_evidence: {
+            retrieval_receipts: [
+              {
+                receipt_id: "rr-unknown",
+                knowledge_base_id: "kb-unknown1",
+                revision_no: 1,
+                items: [],
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/KB kb-unkno · v1 · unknown/)).toBeInTheDocument();
+  });
 });
 
 describe("RetrievalReceiptCard zh-CN", () => {
+  beforeEach(() => {
+    state.locale = "zh-CN";
+  });
+
   const snapshotWithItem = {
     run_evidence: {
       retrieval_receipts: [
@@ -222,10 +218,12 @@ describe("RetrievalReceiptCard zh-CN", () => {
   };
 
   test("renders the localized title, engine, location, score and truncation", () => {
-    state.t = zhT;
     render(<RetrievalReceiptCard snapshot={snapshotWithItem} />);
 
     expect(screen.getByText("检索证据")).toBeInTheDocument();
+    expect(
+      screen.getByText(/知识库 kb-zh-12 · v3 · 设备检索 · success/),
+    ).toBeInTheDocument();
     expect(screen.getByText(/设备检索/)).toBeInTheDocument();
     expect(screen.getByText(/第 2 页/)).toBeInTheDocument();
     expect(screen.getByText(/未命名文档/)).toBeInTheDocument();
@@ -235,7 +233,6 @@ describe("RetrievalReceiptCard zh-CN", () => {
   });
 
   test("renders the localized failure and empty-result copy", () => {
-    state.t = zhT;
     const { rerender } = render(
       <RetrievalReceiptCard
         snapshot={{
@@ -274,8 +271,28 @@ describe("RetrievalReceiptCard zh-CN", () => {
   });
 
   test("renders the localized loading state", () => {
-    state.t = zhT;
     render(<RetrievalReceiptCard loading />);
     expect(screen.getByText("正在加载检索证据…")).toBeInTheDocument();
+  });
+
+  test("falls back to the localized unknown status when result_status is missing", () => {
+    render(
+      <RetrievalReceiptCard
+        snapshot={{
+          run_evidence: {
+            retrieval_receipts: [
+              {
+                receipt_id: "rr-zh-unknown",
+                knowledge_base_id: "kb-zh-1234",
+                revision_no: 2,
+                items: [],
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/知识库 kb-zh-12 · v2 · 未知/)).toBeInTheDocument();
   });
 });

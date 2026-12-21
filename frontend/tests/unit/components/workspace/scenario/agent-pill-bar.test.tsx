@@ -13,9 +13,6 @@ type MockAgent = {
 const state = vi.hoisted(() => ({
   locale: "zh-CN" as "zh-CN" | "en-US",
   agents: [] as MockAgent[],
-  t: undefined as
-    | { scenarios?: { pills?: Record<string, string> } }
-    | undefined,
 }));
 
 const defaultAgents: MockAgent[] = [
@@ -39,9 +36,16 @@ const FAULT_ZEROING_CURATED =
 const SUMMARIZE_CURATED =
   "把长文档或对话压缩成重点、结论、行动项和便于复查的结构化摘要。";
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ locale: state.locale, t: state.t ?? {} }),
-}));
+// Real locale dictionaries via the shared helper, so the component tests
+// bind to the actual zh-CN/en-US copy instead of a hand-copied fixture.
+vi.mock("@/core/i18n/hooks", async () => {
+  const { createI18nMock } = await import("../../../helpers/i18n");
+  const en = createI18nMock("en-US");
+  const zh = createI18nMock("zh-CN");
+  return {
+    useI18n: () => (state.locale === "zh-CN" ? zh.useI18n() : en.useI18n()),
+  };
+});
 
 vi.mock("@/core/agents/hooks", () => ({
   useAgents: () => ({
@@ -81,7 +85,6 @@ describe("AgentPillBar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.locale = "zh-CN";
-    state.t = undefined;
     state.agents = defaultAgents.map((agent) => ({ ...agent }));
   });
 
@@ -174,7 +177,6 @@ describe("AgentPillBar descriptions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.locale = "zh-CN";
-    state.t = undefined;
     state.agents = defaultAgents.map((agent) => ({ ...agent }));
   });
 
@@ -259,32 +261,62 @@ describe("AgentPillBar descriptions", () => {
 });
 
 describe("AgentPillBar dictionary labels", () => {
+  // Real agent slugs from SCENARIOS: en-US must resolve through the
+  // dictionary, zh-CN must keep the configured Chinese label.
+  const realPills: AgentPill[] = [
+    { agentSlug: "office-docs", label: "办公文档" },
+    { agentSlug: "data-analysis", label: "数据分析" },
+    { agentSlug: "agent-unknown", label: "Agent Unknown" },
+  ];
+
   beforeEach(() => {
     vi.clearAllMocks();
     state.locale = "zh-CN";
-    state.t = undefined;
     state.agents = [];
   });
 
-  it("renders the scenarios.pills entry for the pill's agent slug", () => {
-    state.t = { scenarios: { pills: { "agent-b": "Pill B localized" } } };
+  it("en-US renders the dictionary label instead of the configured one", () => {
+    state.locale = "en-US";
     render(
-      <AgentPillBar pills={pills} selectedSlug={null} onSelect={vi.fn()} />,
+      <AgentPillBar pills={realPills} selectedSlug={null} onSelect={vi.fn()} />,
     );
 
     expect(
-      screen.getByRole("tab", { name: "Pill B localized" }),
+      screen.getByRole("tab", { name: "Office Documents" }),
     ).toBeInTheDocument();
-    // Pills without a dictionary entry keep their configured label.
-    expect(screen.getByRole("tab", { name: "Agent A" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Data Analysis" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "办公文档" }),
+    ).not.toBeInTheDocument();
   });
 
-  it("falls back to configured labels when the dictionary is absent", () => {
+  it("zh-CN keeps the configured Chinese label", () => {
     render(
-      <AgentPillBar pills={pills} selectedSlug={null} onSelect={vi.fn()} />,
+      <AgentPillBar pills={realPills} selectedSlug={null} onSelect={vi.fn()} />,
     );
 
+    expect(screen.getByRole("tab", { name: "办公文档" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "数据分析" })).toBeInTheDocument();
+  });
+
+  it("falls back to the configured label for slugs absent from the dictionary", () => {
+    state.locale = "en-US";
+    render(
+      <AgentPillBar
+        pills={[...pills, realPills[2]!]}
+        selectedSlug={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    // agent-a/b/c and agent-unknown are not in the real dictionary: the
+    // configured label wins.
     expect(screen.getByRole("tab", { name: "Agent A" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Agent B" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Agent Unknown" }),
+    ).toBeInTheDocument();
   });
 });

@@ -1799,6 +1799,9 @@ export const zhCN: Translations = {
       truncated: "结果已截断",
       score: "检索得分",
       page: (page: string | number) => `第 ${page} 页`,
+      // 回执身份行，与 knowledgeSnapshot entry 的本地化格式保持一致（item 38 审查）。
+      entry: (kb: string, no: number | string) => `知识库 ${kb} · v${no}`,
+      unknownStatus: "未知",
     },
     // Gallery
     title: "工作流",

@@ -1928,6 +1928,10 @@ export const enUS = {
       truncated: "results truncated",
       score: "retrieval score",
       page: (page: string | number) => `Page ${page}`,
+      // Receipt identity line, mirroring the knowledgeSnapshot entry format
+      // so adjacent cards use the same terminology (item 38 review).
+      entry: (kb: string, no: number | string) => `KB ${kb} · v${no}`,
+      unknownStatus: "unknown",
     },
     title: "Workflows",
     description: "Automate repeatable, step-by-step tasks with iDeer.",

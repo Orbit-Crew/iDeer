@@ -66,15 +66,10 @@ describe("welcome scenario tab labels", () => {
   });
 
   test("en-US localizes the three welcome-page categories", () => {
-    expect(enUS.scenarios.daily).not.toBe(zhCN.scenarios.daily);
-    expect(enUS.scenarios.creative).not.toBe(zhCN.scenarios.creative);
-    expect(enUS.scenarios.professional).not.toBe(zhCN.scenarios.professional);
-    for (const label of [
-      enUS.scenarios.daily,
-      enUS.scenarios.creative,
-      enUS.scenarios.professional,
-    ]) {
-      expect(label).not.toMatch(CJK);
-    }
+    // Pinned canonical terms — a weak "not zh and no CJK" check would let
+    // arbitrary English copy (or "Foo") pass without proving alignment.
+    expect(enUS.scenarios.daily).toBe("Daily Office");
+    expect(enUS.scenarios.creative).toBe("Creative Design");
+    expect(enUS.scenarios.professional).toBe("Professional Tasks");
   });
 });

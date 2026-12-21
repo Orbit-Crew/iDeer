@@ -121,10 +121,12 @@ export function RetrievalReceiptCard({
               }
             >
               <p className="type-body text-muted-foreground">
-                KB {receipt.knowledge_base_id?.slice(0, 8) ?? "?"} · v
-                {receipt.revision_no ?? "?"}
+                {copy.entry(
+                  receipt.knowledge_base_id?.slice(0, 8) ?? "?",
+                  receipt.revision_no ?? "?",
+                )}
                 {engine ? ` · ${engine}` : ""} ·{" "}
-                {receipt.result_status ?? "unknown"}
+                {receipt.result_status ?? copy.unknownStatus}
                 {receipt.configuration_source
                   ? ` · ${receipt.configuration_source}`
                   : ""}

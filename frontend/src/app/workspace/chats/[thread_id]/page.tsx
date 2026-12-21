@@ -48,9 +48,10 @@ import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import {
   buildScenarioSubmissionBinding,
+  findPill,
   useScenarioBinding,
 } from "@/core/scenarios/binding";
-import { getChipsByPill, getPillsByScenario } from "@/core/scenarios/config";
+import { getChipsByPill } from "@/core/scenarios/config";
 import { resolveChipLabel, resolvePillLabel } from "@/core/scenarios/labels";
 import type { ScenarioId } from "@/core/scenarios/types";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
@@ -245,9 +246,7 @@ export default function ChatPage() {
       };
     }
     const pill = selectedPill
-      ? getPillsByScenario(selectedPill.scenarioId).find(
-          (candidate) => candidate.agentSlug === selectedPill.agentSlug,
-        )
+      ? findPill(selectedPill.scenarioId, selectedPill.agentSlug)
       : undefined;
     return {
       id: tag.id,

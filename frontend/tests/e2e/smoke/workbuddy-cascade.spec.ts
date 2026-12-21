@@ -456,7 +456,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
   test("shows chips when pill is selected", async ({ page }) => {
     mockLangGraphAPI(page);
     await page.goto("/workspace/chats/new");
-    await selectAgent(page, /Creative Design/, /PPT 制作/);
+    await selectAgent(page, /Creative Design/, /PPT Creation/);
     await expect(page.getByTestId("task-chip-bar")).toBeVisible();
     const chips = page.getByTestId("task-chip-bar").getByRole("tab");
     await expect(chips).toHaveCount(3);
@@ -498,7 +498,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     const publishedDetail = page.waitForResponse((response) =>
       /\/api\/resources\/.+\/published/.test(response.url()),
     );
-    await page.getByRole("tab", { name: /PPT 制作/ }).click();
+    await page.getByRole("tab", { name: /PPT Creation/ }).click();
     await publishedDetail;
 
     // The entry stays available inside the expert session...
@@ -518,7 +518,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
   }) => {
     mockLangGraphAPI(page);
     await page.goto("/workspace/chats/new");
-    await selectAgent(page, /Creative Design/, /PPT 制作/);
+    await selectAgent(page, /Creative Design/, /PPT Creation/);
 
     const textarea = page.locator("textarea[name='message']");
     await textarea.click();
@@ -538,8 +538,8 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
   test("injects prompt template when chip is clicked", async ({ page }) => {
     mockLangGraphAPI(page);
     await page.goto("/workspace/chats/new");
-    await selectAgent(page, /Creative Design/, /PPT 制作/);
-    await page.getByRole("tab", { name: /网页 PPT/ }).click();
+    await selectAgent(page, /Creative Design/, /PPT Creation/);
+    await page.getByRole("tab", { name: /Web PPT/ }).click();
     const textarea = page.locator("textarea[name='message']");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await expect(textarea).toHaveValue(/请制作一套网页 PPT/);
@@ -567,11 +567,11 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     });
     mockLangGraphAPI(page);
     await page.goto("/workspace/chats/new");
-    await selectAgent(page, /Creative Design/, /创意探索/);
+    await selectAgent(page, /Creative Design/, /Creative Play/);
     await expect(
       page.getByTestId("task-chip-bar").getByRole("tab"),
     ).toHaveCount(3);
-    await page.getByRole("tab", { name: /深度追问/ }).click();
+    await page.getByRole("tab", { name: /Deep Inquiry/ }).click();
 
     await expect(page.locator("textarea[name='message']")).toHaveValue(
       /方案进行深度追问/,
@@ -586,10 +586,10 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
   test("deselects chip when clicked again", async ({ page }) => {
     mockLangGraphAPI(page);
     await page.goto("/workspace/chats/new");
-    await selectAgent(page, /Creative Design/, /PPT 制作/);
-    await page.getByRole("tab", { name: /网页 PPT/ }).click();
-    await page.getByRole("tab", { name: /网页 PPT/ }).click();
-    await expect(page.getByRole("tab", { name: /网页 PPT/ })).toHaveAttribute(
+    await selectAgent(page, /Creative Design/, /PPT Creation/);
+    await page.getByRole("tab", { name: /Web PPT/ }).click();
+    await page.getByRole("tab", { name: /Web PPT/ }).click();
+    await expect(page.getByRole("tab", { name: /Web PPT/ })).toHaveAttribute(
       "data-state",
       "inactive",
     );
@@ -631,7 +631,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     });
     await page.goto("/workspace/chats/new?agent=mattpocock-skills");
     await expect(page.getByTestId("task-chip-bar")).toBeVisible();
-    await page.getByRole("tab", { name: /按规格实现/ }).click();
+    await page.getByRole("tab", { name: /Implement by Spec/ }).click();
 
     await page.locator("textarea[name='message']").fill("implement the spec");
     await page.getByRole("button", { name: "Submit" }).click();
@@ -652,8 +652,12 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     await page.getByRole("tab", { name: /Creative Design/ }).click();
     const pills = page.getByTestId("agent-pill-bar").getByRole("tab");
     await expect(pills).toHaveCount(5);
-    await expect(page.getByRole("tab", { name: /创意探索/ })).toBeVisible();
-    await expect(page.getByRole("tab", { name: /技能工坊/ })).toBeVisible();
+    await expect(
+      page.getByRole("tab", { name: /Creative Play/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("tab", { name: /Skill Workshop/ }),
+    ).toBeVisible();
   });
 
   test("shows conflict dialog when input is non-empty", async ({ page }) => {
@@ -661,8 +665,8 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     await page.goto("/workspace/chats/new");
     const textarea = page.locator("textarea[name='message']");
     await textarea.fill("已有内容");
-    await selectAgent(page, /Creative Design/, /PPT 制作/);
-    await page.getByRole("tab", { name: /网页 PPT/ }).click();
+    await selectAgent(page, /Creative Design/, /PPT Creation/);
+    await page.getByRole("tab", { name: /Web PPT/ }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.getByText("Send suggestion?")).toBeVisible();
   });

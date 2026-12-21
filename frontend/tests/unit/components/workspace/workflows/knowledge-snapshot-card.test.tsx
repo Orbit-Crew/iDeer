@@ -1,36 +1,20 @@
 import { render, screen, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-const enSnapshotT = {
-  workflows: {
-    knowledgeSnapshot: {
-      title: "Knowledge used by this run",
-      entry: (kb: string, no: number | string, hash: string) =>
-        `KB ${kb} · v${no} · manifest ${hash}`,
-      scopeMissing:
-        "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
-    },
-  },
-};
-
 const state = vi.hoisted(() => ({
-  t: undefined as unknown,
+  locale: "zh-CN" as "zh-CN" | "en-US",
 }));
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ t: state.t }),
-}));
-
-const zhSnapshotT = {
-  workflows: {
-    knowledgeSnapshot: {
-      title: "本次运行使用的知识",
-      entry: (kb: string, no: number | string, hash: string) =>
-        `知识库 ${kb} · v${no} · manifest ${hash}`,
-      scopeMissing: "该历史 Run 未记录知识范围，检索能力已收起",
-    },
-  },
-};
+// Real locale dictionaries via the shared helper, so the component tests
+// bind to the actual zh-CN/en-US copy instead of a hand-copied fixture.
+vi.mock("@/core/i18n/hooks", async () => {
+  const { createI18nMock } = await import("../../../helpers/i18n");
+  const en = createI18nMock("en-US");
+  const zh = createI18nMock("zh-CN");
+  return {
+    useI18n: () => (state.locale === "zh-CN" ? zh.useI18n() : en.useI18n()),
+  };
+});
 
 const snapshot = {
   run_evidence: {
@@ -53,7 +37,7 @@ let KnowledgeSnapshotCard: typeof import("@/components/workspace/workflows/knowl
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  state.t = enSnapshotT;
+  state.locale = "en-US";
   const mod =
     await import("@/components/workspace/workflows/knowledge-snapshot-card");
   KnowledgeSnapshotCard = mod.KnowledgeSnapshotCard;
@@ -127,7 +111,7 @@ describe("KnowledgeSnapshotCard", () => {
 
 describe("KnowledgeSnapshotCard zh-CN", () => {
   test("renders the localized title and entry format from the dictionary", () => {
-    state.t = zhSnapshotT;
+    state.locale = "zh-CN";
     render(<KnowledgeSnapshotCard snapshot={snapshot} />);
 
     expect(screen.getByText("本次运行使用的知识")).toBeInTheDocument();
