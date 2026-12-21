@@ -1755,6 +1755,7 @@ export const zhCN: Translations = {
       title: "本次运行使用的知识",
       entry: (kb: string, no: number | string, hash: string) =>
         `知识库 ${kb} · v${no} · manifest ${hash}`,
+      scopeMissing: "该历史 Run 未记录知识范围，检索能力已收起",
     },
     // Gallery
     title: "工作流",

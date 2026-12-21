@@ -279,7 +279,10 @@ export default function WorkflowRunDetailPage() {
                 {t.workflows.definitionMismatchHint}
               </p>
             )}
-          <KnowledgeSnapshotCard snapshot={runStatus.snapshot} />
+          <KnowledgeSnapshotCard
+            snapshot={runStatus.snapshot}
+            knowledgeScopeMissing={runStatus.knowledge_scope_missing}
+          />
           <RetrievalReceiptCard snapshot={runStatus.snapshot} />
           <Card className="overflow-hidden">
             <CardHeader className="border-b">

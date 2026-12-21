@@ -400,18 +400,40 @@ def _archive_directory(source: Path, destination: Path) -> None:
                 archive.write(path, path.relative_to(source).as_posix())
 
 
+def _has_recorded_knowledge_scope(snapshot: Any) -> bool:
+    """Return whether the Run snapshot recorded a parseable knowledge scope.
+
+    A2: legacy Runs predating the frozen scope (or Runs without run evidence)
+    have no ``knowledge_scope.bindings`` mapping; they resolve to the empty
+    fail-closed scope at execution time and get an explicit UI marker.
+    """
+    if not isinstance(snapshot, dict):
+        return False
+    evidence = snapshot.get("run_evidence")
+    if not isinstance(evidence, dict):
+        return False
+    scope = evidence.get("knowledge_scope")
+    return isinstance(scope, dict) and isinstance(scope.get("bindings"), dict)
+
+
 def _run_payload(run: WorkflowV2RunRow, resource_id: str) -> dict[str, Any]:
     snapshot = run.snapshot
+    knowledge_scope_missing = not _has_recorded_knowledge_scope(snapshot)
     if isinstance(snapshot, dict):
         evidence = snapshot.get("run_evidence")
         if isinstance(evidence, dict):
+            response_evidence = dict(evidence)
             scope = evidence.get("knowledge_scope")
             backend_only = ("bindings", "ready_document_ids", "retrieval_profiles", "revision_metadata")
             if isinstance(scope, dict) and any(key in scope for key in backend_only):
                 # Provider dataset and document IDs stay backend-only; users see
                 # the KB UUIDs and frozen revision identities instead.
-                sanitized = {key: value for key, value in scope.items() if key not in backend_only}
-                snapshot = {**snapshot, "run_evidence": {**evidence, "knowledge_scope": sanitized}}
+                response_evidence["knowledge_scope"] = {key: value for key, value in scope.items() if key not in backend_only}
+            # Explicit non-secret marker for the run detail UI: legacy Runs
+            # without a recorded scope explain why knowledge retrieval is
+            # unavailable instead of silently hiding the knowledge tool.
+            response_evidence["knowledge_scope_missing"] = knowledge_scope_missing
+            snapshot = {**snapshot, "run_evidence": response_evidence}
     return {
         "run_id": run.run_id,
         "workflow": resource_id,
@@ -421,6 +443,7 @@ def _run_payload(run: WorkflowV2RunRow, resource_id: str) -> dict[str, Any]:
         "model_name": run.model_name,
         "definition_version": run.definition_version,
         "snapshot": snapshot,
+        "knowledge_scope_missing": knowledge_scope_missing,
         "error": run.error,
     }
 

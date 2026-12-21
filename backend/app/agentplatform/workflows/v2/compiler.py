@@ -24,13 +24,21 @@ from .file_roots import lookup_path, materialize_state, missing_written_artifact
 from .schema import EdgeV2, NodeV2, WorkflowV2
 
 
-def _knowledge_scope_from_state(state: dict[str, Any]) -> KnowledgeScope | None:
+def _knowledge_scope_from_state(state: dict[str, Any]) -> KnowledgeScope:
+    """Rebuild the frozen scope from graph state; missing scope fails closed.
+
+    A2: legacy Runs (or Runs without evidence) have no recorded
+    ``knowledge_scope``. They resolve to the empty ``KnowledgeScope`` — the
+    same semantics as a recorded empty scope — so every node drops the raw
+    ``knowledge_search`` tool instead of inheriting the old fail-open
+    passthrough.
+    """
     value = state.get("knowledge_scope")
     if not isinstance(value, dict):
-        return None
+        return KnowledgeScope()
     bindings = value.get("bindings")
     if not isinstance(bindings, dict):
-        return None
+        return KnowledgeScope()
     ready = value.get("ready_document_ids")
     profiles = value.get("retrieval_profiles")
     revisions = value.get("revision_metadata")

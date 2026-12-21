@@ -47,6 +47,13 @@ vi.mock("@/core/i18n/hooks", () => ({
     t: {
       common: { loading: "Loading", cancel: "Cancel", preview: "Preview" },
       workflows: {
+        knowledgeSnapshot: {
+          title: "Knowledge used by this run",
+          entry: (kb: string, no: number | string, hash: string) =>
+            `KB ${kb} · v${no} · manifest ${hash}`,
+          scopeMissing:
+            "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
+        },
         backToWorkflows: "Back to workflow",
         runStatus: "Run status",
         runId: "Run ID: ",
@@ -214,6 +221,20 @@ describe("WorkflowRunDetailPage", () => {
 
     await vi.waitFor(() =>
       expect(mockToastError).toHaveBeenCalledWith("HTTP 404"),
+    );
+  });
+
+  test("explains disabled knowledge retrieval on historical runs without a recorded scope", () => {
+    runStatus = {
+      ...runStatus,
+      status: "completed",
+      snapshot: {},
+      knowledge_scope_missing: true,
+    };
+    render(<WorkflowRunDetailPage />);
+
+    expect(screen.getByTestId("knowledge-scope-missing")).toHaveTextContent(
+      "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
     );
   });
 

@@ -185,11 +185,10 @@ def test_registry_seam_scoping_matrix(monkeypatch: pytest.MonkeyPatch, stock_sea
     finally:
         reset_default_extension_seams()
 
-    # The fail-closed matrix pins the shared behavior (both historical tracks).
-    if scope is None:
-        assert _names(registry_result) == ["knowledge_search", "write_file"]
-    elif subagent_enabled is False:
-        assert _names(registry_result) == ["write_file"], "native delegation must fail closed"
+    # A2: a workflow binding with a missing scope fails closed for both
+    # subagent and non-subagent assembly, exactly like the empty scope.
+    if scope is None or subagent_enabled is False:
+        assert _names(registry_result) == ["write_file"], "missing/native-delegation scope must fail closed"
     else:
         assert _names(registry_result) == ["knowledge_search", "write_file"]
         assert getattr(registry_result[0], "args_schema", None) is not None, "scoped loading must rebind the knowledge tool"

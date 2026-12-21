@@ -9,6 +9,8 @@ vi.mock("@/core/i18n/hooks", () => ({
           title: "Knowledge used by this run",
           entry: (kb: string, no: number | string, hash: string) =>
             `KB ${kb} · v${no} · manifest ${hash}`,
+          scopeMissing:
+            "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
         },
       },
     },
@@ -45,6 +47,41 @@ describe("KnowledgeSnapshotCard", () => {
       />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+
+  test("explains that retrieval was disabled for a historical run without a recorded scope", () => {
+    render(<KnowledgeSnapshotCard snapshot={{}} />);
+
+    expect(screen.getByTestId("knowledge-scope-missing")).toHaveTextContent(
+      "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
+    );
+  });
+
+  test("uses the explicit backend marker for legacy run snapshots", () => {
+    render(
+      <KnowledgeSnapshotCard
+        snapshot={{ run_evidence: { knowledge_scope_missing: true } }}
+      />,
+    );
+
+    expect(screen.getByTestId("knowledge-scope-missing")).toBeInTheDocument();
+  });
+
+  test("prefers the explicit missing-scope marker over inference", () => {
+    const { rerender } = render(
+      <KnowledgeSnapshotCard snapshot={{}} knowledgeScopeMissing={false} />,
+    );
+    expect(
+      screen.queryByTestId("knowledge-scope-missing"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <KnowledgeSnapshotCard
+        snapshot={{ run_evidence: { knowledge_scope: { revisions: {} } } }}
+        knowledgeScopeMissing
+      />,
+    );
+    expect(screen.getByTestId("knowledge-scope-missing")).toBeInTheDocument();
   });
 
   test("renders the frozen revision identities without provider identifiers", () => {

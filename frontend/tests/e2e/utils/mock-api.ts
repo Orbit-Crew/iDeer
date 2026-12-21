@@ -257,6 +257,7 @@ export type MockWorkflowRun = {
   status: string;
   definition_version?: number;
   snapshot?: Record<string, unknown>;
+  knowledge_scope_missing?: boolean;
   error?: string | null;
   steps?: Record<
     string,

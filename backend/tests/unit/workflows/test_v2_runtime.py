@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from agentplatform_extension.knowledge.scope import KnowledgeScope
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
@@ -178,8 +179,8 @@ edges:
 @pytest.mark.asyncio
 async def test_compiler_degrades_legacy_bindings_only_and_missing_knowledge_scope() -> None:
     """H1 compatibility: evidence persisted before B1 (bindings only) keeps
-    its binding scope with empty optional projections; a run without evidence
-    scope keeps the prior ``None`` pass-through."""
+    its binding scope with empty optional projections; A2: a run without a
+    recorded scope gets the empty fail-closed scope instead of ``None``."""
     definition = parse_workflow_v2(
         """
 schema_version: 2
@@ -217,14 +218,19 @@ edges: []
         {"inputs": {}, "state": {}, "outputs": {}},
         config={"configurable": {"thread_id": "wf:knowledge-scope-missing"}},
     )
+    await graph.ainvoke(
+        {"inputs": {}, "state": {}, "outputs": {}, "knowledge_scope": None},
+        config={"configurable": {"thread_id": "wf:knowledge-scope-explicit-none"}},
+    )
 
-    legacy, missing = seen
+    legacy, missing, explicit_none = seen
     assert legacy is not None
     assert legacy.bindings == (("kb-1", "dataset-1"),)
     assert legacy.ready_document_ids == ()
     assert legacy.retrieval_profiles == ()
     assert legacy.revision_metadata == ()
-    assert missing is None
+    assert missing == KnowledgeScope()
+    assert explicit_none == KnowledgeScope()
 
 
 @pytest.mark.asyncio
