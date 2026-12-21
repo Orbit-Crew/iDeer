@@ -339,16 +339,28 @@ class PublishedResourceReader:
 
         Fails closed on a corrupt stored key, an unreadable or non-mapping
         config, and a missing SOUL.md; the config mapping is returned verbatim
-        so callers can round-trip unknown fields.
+        so callers can round-trip unknown fields. Read failures keep fixed,
+        path-free wording — the server filesystem path stays server-side in
+        the exception chain only, mirroring ``load_validated_agent_definition``.
         """
         source = self.published_path("agent", resource_id, version, storage_key=storage_key)
         try:
-            raw = yaml.safe_load((source / "config.yaml").read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError) as exc:
+            config_text = (source / "config.yaml").read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            # Fail closed without echoing the server filesystem path.
+            raise StorageValidationError("Agent config is missing or unreadable") from exc
+        try:
+            raw = yaml.safe_load(config_text) or {}
+        except yaml.YAMLError as exc:
             raise StorageValidationError(f"Agent config is invalid: {exc}") from exc
         if not isinstance(raw, dict):
             raise StorageValidationError("Agent config must be a mapping")
-        soul = (source / "SOUL.md").read_text(encoding="utf-8")
+        try:
+            soul = (source / "SOUL.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            # Keep the historical hard-failure type for update flows while
+            # dropping the server path from the client-visible wording.
+            raise OSError("Agent SOUL is missing or unreadable") from exc
         return PublishedAgentSource(config=raw, soul=soul)
 
     def read_skill_definition(self, resource_id: str, path: Path) -> PublishedSkillDefinition | None:
