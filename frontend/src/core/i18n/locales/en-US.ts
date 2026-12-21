@@ -673,6 +673,8 @@ export const enUS = {
     missingSkillReferenceStatusHidden: "Hidden",
     missingSkillReferenceStatusUnresolvable: "Unresolvable",
     clearMissingSkillReferences: "Clear all",
+    skillsCatalogLoadError:
+      "Skill catalog failed to load. Missing skill references cannot be listed.",
   },
   // Breadcrumb
   breadcrumb: {

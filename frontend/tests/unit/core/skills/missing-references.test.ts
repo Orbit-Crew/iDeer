@@ -126,12 +126,26 @@ describe("findMissingSkillReferences", () => {
     ]);
   });
 
-  it("treats a missing catalog as an empty catalog: every real reference is deleted", () => {
-    expect(findMissingSkillReferences(["gone-skill"], null)).toEqual([
-      { reference: "gone-skill", status: "deleted" },
-    ]);
+  it("reports every real reference deleted against a confirmed empty catalog", () => {
+    // An empty array is a loaded catalog that contains no skills: absence is
+    // a confirmed fact, so every reference fails to resolve.
     expect(findMissingSkillReferences(["gone-skill"], [])).toEqual([
       { reference: "gone-skill", status: "deleted" },
     ]);
+    expect(findMissingSkillReferences(["web-search", ""], [])).toEqual([
+      { reference: "web-search", status: "deleted" },
+      { reference: "", status: "unresolvable" },
+    ]);
+  });
+
+  it("lists nothing when the catalog is unknown (null or undefined)", () => {
+    // A catalog that has not loaded yet — or failed to load — is unknown.
+    // Nothing can be confirmed missing against an unknown catalog, so the
+    // result stays empty; unknown must never degrade into "everything is
+    // deleted" (H-1 data-loss guard).
+    expect(findMissingSkillReferences(["gone-skill"], null)).toEqual([]);
+    expect(findMissingSkillReferences(["gone-skill"], undefined)).toEqual([]);
+    // Blank references are not listed either while the catalog is unknown.
+    expect(findMissingSkillReferences(["", "   "], null)).toEqual([]);
   });
 });

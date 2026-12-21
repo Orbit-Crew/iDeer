@@ -158,6 +158,8 @@ const skillsState = vi.hoisted(() => {
   return {
     defaults,
     skills: defaults(),
+    // Catalog query state: the page must fail closed while the catalog is
+    // loading or the load failed (H-1 data-loss guard).
     isLoading: false as boolean,
     error: null as Error | null,
   };
@@ -1522,6 +1524,128 @@ describe("AgentEditPage", () => {
       render(<AgentEditPage />);
 
       // Never silently dropped: saving without touching the list preserves it.
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["web-search", "gone-skill"],
+            }),
+          }),
+        );
+      });
+    });
+  });
+
+  // =========================================================================
+  // Form fields - skill catalog load states (H-1 data-loss guard)
+  //
+  // While the catalog query is loading or has failed, the catalog is unknown:
+  // no stored reference may be shown as missing, the cleanup controls must
+  // not appear, and saving must still preserve the stored references.
+  // =========================================================================
+  describe("skill catalog load states", () => {
+    test("hides the missing list and cleanup while the catalog is loading", () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      skillsState.skills = [];
+      skillsState.isLoading = true;
+
+      render(<AgentEditPage />);
+
+      // useSkills returns an empty catalog while loading: nothing may be
+      // classified as missing yet, and no cleanup control may be offered.
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("clear-missing-skill-references"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("skills-catalog-load-error"),
+      ).not.toBeInTheDocument();
+    });
+
+    test("shows a load failure notice and no cleanup when the catalog load failed", () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      skillsState.skills = [];
+      skillsState.error = new Error("catalog load failed");
+
+      render(<AgentEditPage />);
+
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("clear-missing-skill-references"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId("skills-catalog-load-error"),
+      ).toBeInTheDocument();
+    });
+
+    test("still saves other fields and preserves references when the catalog load failed", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        description: "Updated description",
+        skills: ["web-search", "gone-skill"],
+      };
+      skillsState.skills = [];
+      skillsState.error = new Error("catalog load failed");
+      const user = userEvent.setup();
+
+      render(<AgentEditPage />);
+
+      // The catalog outage must not block saving: the stored references are
+      // preserved untouched in the payload (fail-closed cleanup, open save).
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              description: "Updated description",
+              skills: ["web-search", "gone-skill"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("keeps every stored reference when the catalog recovers after a failed load", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      skillsState.skills = [];
+      skillsState.error = new Error("catalog load failed");
+
+      const { rerender } = render(<AgentEditPage />);
+      // Failed load: nothing is listed and cleanup is unavailable.
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+
+      // The catalog recovers: web-search resolves, gone-skill is genuinely gone.
+      skillsState.error = null;
+      skillsState.skills = skillsState.defaults();
+      rerender(<AgentEditPage />);
+
+      // Only the genuinely missing reference is listed after recovery; the
+      // resolved reference stays a checked catalog skill, and no reference
+      // was dropped during the outage.
+      expect(getSkillCheckbox("web-search").checked).toBe(true);
+      const row = getMissingSkillReferenceRow("gone-skill");
+      expect(row).toHaveTextContent("Deleted");
+      expect(
+        screen.queryByTestId("skills-catalog-load-error"),
+      ).not.toBeInTheDocument();
+
+      const user = userEvent.setup();
       await user.click(screen.getByText("Save Changes"));
       await waitFor(() => {
         expect(mocks.mutateAsync).toHaveBeenCalledWith(

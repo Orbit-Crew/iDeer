@@ -626,6 +626,7 @@ export const zhCN: Translations = {
     missingSkillReferenceStatusHidden: "不可见",
     missingSkillReferenceStatusUnresolvable: "无法解析",
     clearMissingSkillReferences: "全部清除",
+    skillsCatalogLoadError: "技能目录加载失败，无法列出缺失的技能引用。",
   },
   // Breadcrumb
   breadcrumb: {

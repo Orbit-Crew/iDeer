@@ -35,13 +35,24 @@ export interface MissingSkillReference {
  * their first occurrence. Matching reuses `resolveSkill` (resource_id, slug,
  * name, trim + case-fold); only the enabled check and the blank-reference
  * rule live here.
+ *
+ * The catalog parameter distinguishes "unknown" from "confirmed empty":
+ * `null` or `undefined` means the catalog has not loaded (or failed to
+ * load), so nothing can be confirmed missing and the result stays empty.
+ * A confirmed empty array `[]` is a loaded catalog with no skills, so
+ * every non-blank reference is genuinely missing. Degrading unknown into
+ * empty would mark every valid reference deleted and invite destructive
+ * cleanup of references that are merely unverifiable right now.
  */
 export function findMissingSkillReferences(
   references: readonly string[] | null | undefined,
   catalog: readonly Skill[] | null | undefined,
 ): MissingSkillReference[] {
   if (!references || references.length === 0) return [];
-  const skills = catalog ?? [];
+  // Unknown catalog (still loading or failed): list nothing. A reference can
+  // never be confirmed missing against a catalog that has not been seen.
+  if (!catalog) return [];
+  const skills = catalog;
 
   const seen = new Set<string>();
   const missing: MissingSkillReference[] = [];

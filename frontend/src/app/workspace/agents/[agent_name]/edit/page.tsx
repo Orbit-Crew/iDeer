@@ -249,14 +249,30 @@ export default function AgentEditPage() {
   const skillReferenceInvalid =
     skillReferenceNormalization !== null && !skillReferenceNormalization.ok;
 
+  // The catalog is only trustworthy for missing-reference classification
+  // once the query has loaded. While it is loading or after a failed load
+  // the catalog is unknown, so classification receives null and lists
+  // nothing (fail-closed): no reference may be confirmed missing, and no
+  // cleanup control offered, against an unknown catalog.
+  const skillsCatalogForClassification =
+    skillsLoading || skillsError ? null : skills;
+
   // Stored skill references that no longer resolve to an enabled catalog
   // skill. Unmatched references never appear in the catalog grid, so the
   // form lists them separately with their status instead of dropping them
   // silently on save.
   const missingSkillReferences = useMemo(
-    () => findMissingSkillReferences(formData.skills, skills),
-    [formData.skills, skills],
+    () =>
+      findMissingSkillReferences(
+        formData.skills,
+        skillsCatalogForClassification,
+      ),
+    [formData.skills, skillsCatalogForClassification],
   );
+  // Fail-closed render gate: the missing list and its cleanup controls
+  // only appear once the catalog has loaded and genuinely lists refs.
+  const showMissingSkillReferences =
+    !skillsLoading && !skillsError && missingSkillReferences.length > 0;
   const missingSkillReferenceStatusLabels: Record<
     MissingSkillReferenceStatus,
     string
@@ -434,13 +450,16 @@ export default function AgentEditPage() {
 
   // Bulk cleanup of the missing list. Computed from the latest form state
   // inside the updater, so it can only drop references that are still
-  // missing when the user clicks.
+  // missing when the user clicks. An unknown catalog classifies as an
+  // empty missing set, so this can never wipe references during a load
+  // outage.
   const clearMissingSkillReferences = () => {
     setFormData((prev) => {
       const missingRefs = new Set(
-        findMissingSkillReferences(prev.skills, skills).map(
-          (item) => item.reference,
-        ),
+        findMissingSkillReferences(
+          prev.skills,
+          skillsCatalogForClassification,
+        ).map((item) => item.reference),
       );
       return {
         ...prev,
@@ -881,7 +900,16 @@ export default function AgentEditPage() {
                 );
               })}
             </div>
-            {missingSkillReferences.length > 0 && (
+            {skillsError && (
+              <div
+                role="alert"
+                data-testid="skills-catalog-load-error"
+                className="text-destructive type-body"
+              >
+                {t.agents.skillsCatalogLoadError}
+              </div>
+            )}
+            {showMissingSkillReferences && (
               <div
                 data-testid="missing-skill-references"
                 className="space-y-2 rounded-md border border-dashed p-3"

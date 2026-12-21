@@ -397,8 +397,10 @@ describe("enUS locale comprehensive", () => {
       // missingSkillReferencesHint, missingSkillReferenceStatusDeleted,
       // missingSkillReferenceStatusHidden,
       // missingSkillReferenceStatusUnresolvable,
-      // clearMissingSkillReferences = 107
-      expect(Object.keys(enUS.agents)).toHaveLength(107);
+      // clearMissingSkillReferences = 107, plus the skill catalog
+      // load-failure notice for the fail-closed catalog guard
+      // (skillsCatalogLoadError) = 108
+      expect(Object.keys(enUS.agents)).toHaveLength(108);
     });
 
     it("nameStepBootstrapMessage contains {name} placeholder", () => {
