@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -477,6 +478,156 @@ class TestStartRun:
         config = run_agent.call_args.kwargs["config"]
         assert config["context"]["canonical_run_id"] == str(uuid.UUID(int=1))
         assert config["configurable"]["canonical_run_id"] == str(uuid.UUID(int=1))
+
+    @pytest.mark.asyncio
+    async def test_start_run_canonical_with_knowledge_scope_fails_closed_for_native_task_subagent(self, mock_deps, monkeypatch):
+        """A canonical Run prepared with a knowledge scope must bind the
+        run-level fail-closed tool scope around ``_execute_run``:
+        - lead assembly (even with ``subagent_enabled=False``) keeps its
+          adapted ``knowledge_search``;
+        - a subsequent native ``task`` subagent assembly via
+          ``deerflow.tools.get_available_tools(..., subagent_enabled=False)``
+          across ``run_assembly`` drops ``knowledge_search`` instead of
+          exposing the raw tool.
+        """
+        from agentplatform_extension.knowledge.scope import KnowledgeScope
+
+        import deerflow.tools
+        import deerflow.tools.tools
+        from app.agentplatform.runtime_adapter import build_canonical_agent_factory
+        from app.agentplatform.tool_adapter import install_tool_scopes
+        from deerflow.extensions import reset_default_extension_seams
+        from deerflow.utils.assembly_io import run_assembly
+
+        bridge, run_mgr, run_ctx, request = mock_deps
+        knowledge_tool = SimpleNamespace(name="knowledge_search")
+        plain_tool = SimpleNamespace(name="write_file")
+        stock_config = SimpleNamespace(
+            tools=[SimpleNamespace(name="knowledge_search", group="test", use="tests.fake:knowledge_search")],
+            models=[],
+        )
+        monkeypatch.setattr(deerflow.tools.tools, "is_host_bash_allowed", lambda _cfg: True)
+        monkeypatch.setattr(deerflow.tools.tools, "resolve_variable", lambda _use, _base: knowledge_tool)
+        monkeypatch.setattr(deerflow.tools.tools, "BUILTIN_TOOLS", [plain_tool])
+        monkeypatch.setattr(deerflow.tools.tools, "SUBAGENT_TOOLS", [])
+        monkeypatch.setattr(deerflow.tools.tools, "is_mcp_task_runtime_available", lambda: False)
+        monkeypatch.setattr(deerflow.tools.tools, "is_subagent_batch_runtime_available", lambda: False)
+
+        def fake_assemble(_config, *, app_config=None, frozen=None):
+            tools = deerflow.tools.get_available_tools(
+                app_config=stock_config,
+                subagent_enabled=False,
+                include_mcp=False,
+                include_upload_tool=False,
+            )
+            return SimpleNamespace(graph=tools)
+
+        monkeypatch.setattr("app.agentplatform.runtime_adapter.assemble_lead_agent", fake_assemble)
+
+        definition = SimpleNamespace(resource_id="11111111-1111-1111-1111-111111111111", version=1, content_hash="a" * 64, config=object(), soul="soul")
+        canonical_factory = build_canonical_agent_factory(
+            definition,
+            [],
+            runner_tool_groups=None,
+            knowledge_scope=KnowledgeScope.from_bindings({"kb-a": "ds-a"}),
+        )
+        record = MagicMock(run_id="canonical-run-scoped", task=None)
+        run_mgr.create_or_reject.return_value = record
+        body = SimpleNamespace(
+            assistant_id=definition.resource_id,
+            on_disconnect="cancel",
+            input={"messages": [{"role": "user", "content": "hi"}]},
+            config=None,
+            metadata=None,
+            multitask_strategy="reject",
+            stream_mode=None,
+            stream_subgraphs=False,
+            interrupt_before=None,
+            interrupt_after=None,
+            context=None,
+        )
+        observed: dict[str, Any] = {}
+
+        async def fake_run_agent(_bridge, _run_mgr, _record, *, agent_factory, **_kwargs):
+            observed["lead"] = await run_assembly(agent_factory, {"configurable": {}})
+            observed["subagent"] = await run_assembly(
+                deerflow.tools.get_available_tools,
+                app_config=stock_config,
+                subagent_enabled=False,
+                include_mcp=False,
+                include_upload_tool=False,
+            )
+
+        reset_default_extension_seams()
+        install_tool_scopes()
+        try:
+            with (
+                patch("app.gateway.services.get_stream_bridge", return_value=bridge),
+                patch("app.gateway.services.get_run_manager", return_value=run_mgr),
+                patch("app.gateway.services.get_run_context", return_value=run_ctx),
+                patch("app.gateway.run_preparation._prepare_canonical_agent_run", new_callable=AsyncMock) as prepare,
+                patch("app.gateway.services.resolve_agent_factory") as legacy_factory,
+                patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
+                patch("app.gateway.run_preparation.get_app_config") as mock_app_config,
+                patch("app.gateway.services.uuid.uuid4", return_value=uuid.UUID(int=3)),
+                patch("app.gateway.services.ensure_trace_id", return_value="trace-scoped"),
+            ):
+                prepare.return_value = canonical_factory
+                mock_app_config.return_value.get_model_config.return_value = None
+                from app.gateway.services import start_run
+
+                await start_run(body, "thread-1", request)
+                await record.task
+                legacy_factory.assert_not_called()
+        finally:
+            reset_default_extension_seams()
+
+        assert [tool.name for tool in observed["lead"]] == ["knowledge_search", "write_file"]
+        assert observed["lead"][0] is not knowledge_tool
+        assert [tool.name for tool in observed["subagent"]] == ["write_file"]
+
+    @pytest.mark.asyncio
+    async def test_start_run_non_canonical_does_not_bind_fail_closed_scope(self, mock_deps, monkeypatch):
+        """Stock (non-canonical) Runs must keep the existing passthrough behavior."""
+        from app.agentplatform import tool_adapter
+
+        bridge, run_mgr, run_ctx, request = mock_deps
+        record = MagicMock(run_id="stock-run", task=None)
+        run_mgr.create_or_reject.return_value = record
+        body = SimpleNamespace(
+            assistant_id="lead_agent",
+            on_disconnect="cancel",
+            input={"messages": [{"role": "user", "content": "hi"}]},
+            config=None,
+            metadata=None,
+            multitask_strategy="reject",
+            stream_mode=None,
+            stream_subgraphs=False,
+            interrupt_before=None,
+            interrupt_after=None,
+            context=None,
+        )
+        observed_binding: list[Any] = []
+
+        async def fake_run_agent(*_args, **_kwargs):
+            observed_binding.append(tool_adapter._PENDING_TOOL_ASSEMBLY.get())
+
+        with (
+            patch("app.gateway.services.get_stream_bridge", return_value=bridge),
+            patch("app.gateway.services.get_run_manager", return_value=run_mgr),
+            patch("app.gateway.services.get_run_context", return_value=run_ctx),
+            patch("app.gateway.services.resolve_agent_factory", return_value=MagicMock()),
+            patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
+            patch("app.gateway.run_preparation.get_app_config") as mock_app_config,
+            patch("app.gateway.services.ensure_trace_id", return_value="trace-stock"),
+        ):
+            mock_app_config.return_value.get_model_config.return_value = None
+            from app.gateway.services import start_run
+
+            await start_run(body, "thread-1", request)
+            await record.task
+
+        assert observed_binding == [None]
 
     @pytest.mark.asyncio
     async def test_start_run_uuid_discards_prepared_snapshot_when_run_is_rejected(self, mock_deps):

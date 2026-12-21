@@ -552,3 +552,72 @@ def test_binding_propagates_across_copy_context_boundary() -> None:
 
         copied.run(_bind_inner)
     assert tool_adapter._PENDING_TOOL_ASSEMBLY.get() is None
+
+
+def test_canonical_run_subagent_scope_fails_closed_and_restores_after_lead_assembly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under ``bind_canonical_run_subagent_scope``:
+    - native non-subagent assembly drops ``knowledge_search`` (fail-closed)
+      and never mounts parent local tools;
+    - an inner ``bind_lead_tool_assembly`` temporarily overrides it so a lead
+      agent with ``subagent_enabled=False`` keeps its scoped ``knowledge_search``
+      and local tools;
+    - exiting the lead binding restores the outer fail-closed binding;
+    - exiting the outer binding leaves no leaked ContextVar state.
+    """
+    _stub_local_tool_builder(monkeypatch)
+    original = _tool("knowledge_search")
+    tools = [original, _tool("write_file")]
+    assert tool_adapter._PENDING_TOOL_ASSEMBLY.get() is None
+
+    with tool_adapter.bind_canonical_run_subagent_scope():
+        outer_binding = tool_adapter._PENDING_TOOL_ASSEMBLY.get()
+        assert outer_binding is not None
+        assert outer_binding.knowledge_scope == KnowledgeScope()
+        assert outer_binding.fail_closed_on_non_subagent is True
+
+        # Before lead assembly: fail-closed for both subagent flags.
+        assert _names(assembler.apply_tool_scopes(tools, subagent_enabled=False)) == ["write_file"]
+        assert _names(assembler.apply_tool_scopes(tools, subagent_enabled=True)) == ["write_file"]
+
+        # During lead assembly: lead keeps adapted knowledge_search and local tools
+        # even when subagent_enabled=False (e.g. allowed_subagents=[]).
+        with bind_lead_tool_assembly(
+            knowledge_scope=_FULL_SCOPE,
+            local_authorization=object(),
+            local_tool_executor=object(),
+        ):
+            lead_tools = assembler.apply_tool_scopes(tools, subagent_enabled=False)
+            assert _names(lead_tools) == ["knowledge_search", "write_file", "local_device", "local_shell"]
+            assert lead_tools[0] is not original
+
+        # After lead assembly exits: outer fail-closed binding is restored, so
+        # subsequent native task subagent assembly drops knowledge_search and
+        # does not inherit the parent's local tools.
+        assert tool_adapter._PENDING_TOOL_ASSEMBLY.get() is outer_binding
+        copied = contextvars.copy_context()
+        subagent_tools = copied.run(assembler.apply_tool_scopes, tools, subagent_enabled=False)
+        assert _names(subagent_tools) == ["write_file"]
+
+    assert tool_adapter._PENDING_TOOL_ASSEMBLY.get() is None
+    assert assembler.apply_tool_scopes(tools, subagent_enabled=False) is tools
+
+
+def test_assemble_under_canonical_run_subagent_scope_keeps_request_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``TOOL_ASSEMBLER.assemble`` suspends the outer canonical fail-closed
+    binding during its stock call and restores it afterwards."""
+    observed: list[Any] = []
+
+    def fake_factory(**kwargs: Any) -> list[Any]:
+        observed.append(tool_adapter._PENDING_TOOL_ASSEMBLY.get())
+        return [_tool("knowledge_search"), _tool("write_file")]
+
+    monkeypatch.setattr(deerflow.tools.tools, "get_available_tools", fake_factory)
+    with tool_adapter.bind_canonical_run_subagent_scope():
+        outer_binding = tool_adapter._PENDING_TOOL_ASSEMBLY.get()
+        result = assembler.assemble(ToolAssemblyRequest(knowledge_scope=_FULL_SCOPE))
+        assert tool_adapter._PENDING_TOOL_ASSEMBLY.get() is outer_binding
+
+    assert observed == [None]
+    assert _names(result) == ["knowledge_search", "write_file"]
+    assert getattr(result[0], "args_schema", None) is not None
+    assert tool_adapter._PENDING_TOOL_ASSEMBLY.get() is None
