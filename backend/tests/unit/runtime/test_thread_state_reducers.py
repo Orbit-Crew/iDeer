@@ -11,6 +11,7 @@ import pytest
 
 from deerflow.agents import thread_state as thread_state_module
 from deerflow.agents.thread_state import (
+    _READ_MARKS_MAX_ENTRIES,
     _SKILL_CONTEXT_MAX_ENTRIES,
     TERMINAL_STATUSES,
     THREAD_STATE_REDUCER_FIELDS,
@@ -19,6 +20,7 @@ from deerflow.agents.thread_state import (
     merge_artifacts,
     merge_delegations,
     merge_goal,
+    merge_read_marks,
     merge_sandbox,
     merge_skill_context,
     merge_todos,
@@ -297,6 +299,76 @@ class TestMergeSkillContext:
         assert len(out[0]["description"]) <= 500
 
 
+class TestMergeReadMarks:
+    """Reducer for ThreadState.read_marks — the persisted read-before-write
+    marks that survive summarization dropping the stamped ToolMessages."""
+
+    def test_none_new_preserves_existing(self):
+        existing = {"/a.md": {"path": "/a.md", "hash": "h1"}}
+        assert merge_read_marks(existing, None) == existing
+
+    def test_none_existing_accepts_new(self):
+        new = {"/a.md": {"path": "/a.md", "hash": "h1"}}
+        assert merge_read_marks(None, new) == new
+
+    def test_both_none_returns_empty(self):
+        assert merge_read_marks(None, None) == {}
+
+    def test_empty_new_preserves_existing(self):
+        existing = {"/a.md": {"path": "/a.md", "hash": "h1"}}
+        assert merge_read_marks(existing, {}) == existing
+
+    def test_merges_per_path_latest_hash_wins(self):
+        existing = {
+            "/a.md": {"path": "/a.md", "hash": "h1"},
+            "/b.md": {"path": "/b.md", "hash": "h2"},
+        }
+        new = {"/a.md": {"path": "/a.md", "hash": "h1b"}}
+        out = merge_read_marks(existing, new)
+        assert out == {
+            "/a.md": {"path": "/a.md", "hash": "h1b"},
+            "/b.md": {"path": "/b.md", "hash": "h2"},
+        }
+
+    def test_updated_path_moves_to_tail_for_cap_eviction(self):
+        existing = {f"/s{i}.md": {"path": f"/s{i}.md", "hash": f"h{i}"} for i in range(_READ_MARKS_MAX_ENTRIES)}
+        new = {
+            "/s0.md": {"path": "/s0.md", "hash": "refreshed"},
+            "/brand-new.md": {"path": "/brand-new.md", "hash": "hn"},
+        }
+        out = merge_read_marks(existing, new)
+        assert len(out) == _READ_MARKS_MAX_ENTRIES
+        assert "/s1.md" not in out  # oldest untouched entry evicted
+        assert "/s0.md" in out and out["/s0.md"]["hash"] == "refreshed"
+        # The refreshed mark sits ahead of the newest entry, proving it moved
+        # to the tail instead of keeping its first-seen position.
+        assert list(out)[-2:] == ["/s0.md", "/brand-new.md"]
+
+    def test_over_cap_keeps_most_recent(self):
+        existing = {f"/s{i}.md": {"path": f"/s{i}.md", "hash": f"h{i}"} for i in range(_READ_MARKS_MAX_ENTRIES)}
+        new = {f"/new{i}.md": {"path": f"/new{i}.md", "hash": f"n{i}"} for i in range(5)}
+        out = merge_read_marks(existing, new)
+        assert len(out) == _READ_MARKS_MAX_ENTRIES
+        assert "/s4.md" not in out
+        assert "/s5.md" in out
+        assert all(f"/new{i}.md" in out for i in range(5))
+
+    def test_malformed_entries_are_dropped(self):
+        existing = {"/a.md": {"path": "/a.md", "hash": "h1"}}
+        new = {
+            "/bad-hash.md": {"path": "/bad-hash.md", "hash": 42},
+            "/no-hash.md": {"path": "/no-hash.md"},
+            "/good.md": {"path": "/good.md", "hash": "h2"},
+        }
+        out = merge_read_marks(existing, new)
+        assert set(out) == {"/a.md", "/good.md"}
+
+    def test_entry_path_is_the_mapping_key(self):
+        new = {"/a.md": {"path": "/elsewhere.md", "hash": "h1"}}
+        out = merge_read_marks(None, new)
+        assert out["/a.md"]["path"] == "/a.md"
+
+
 class TestThreadStateAnnotations:
     """Regression guards: ensure reducer wiring on ThreadState fields.
 
@@ -354,6 +426,17 @@ class TestThreadStateAnnotations:
         hints = get_type_hints(ThreadState, include_extras=True)
         assert merge_skill_context in hints["skill_context"].__metadata__
 
+    def test_read_marks_field_is_wired_to_merge_read_marks(self):
+        """ThreadState.read_marks must merge persisted read-before-write marks.
+
+        Without this Annotated binding, a concurrent or partial update could
+        replace the whole mark dictionary and drop marks captured in earlier
+        super-steps (the summarization-survival channel would silently lose
+        entries the gate still needs).
+        """
+        hints = get_type_hints(ThreadState, include_extras=True)
+        assert merge_read_marks in hints["read_marks"].__metadata__
+
     def test_public_reducer_field_names_match_thread_state_contract(self):
         assert THREAD_STATE_REDUCER_FIELDS == {
             "messages",
@@ -366,4 +449,5 @@ class TestThreadStateAnnotations:
             "delegations",
             "skill_context",
             "task_notes",
+            "read_marks",
         }

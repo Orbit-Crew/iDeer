@@ -206,6 +206,25 @@ class AioSandbox(Sandbox):
         return isinstance(message, str) and "session not found" in message.casefold()
 
     @staticmethod
+    def _is_missing_file_error(error: BaseException) -> bool:
+        """True when a read_file failure means the file simply does not exist.
+
+        The read-before-write gate probes for file existence on every write,
+        and every new-file write begins with a read of a missing path, so
+        these failures are expected noise rather than sandbox breakage — they
+        stay observable at debug level instead of flooding the ERROR log.
+        """
+        hints = ("not found", "no such file")
+        if getattr(error, "status_code", None) == 404:
+            return True
+        body = getattr(error, "body", None)
+        if isinstance(body, dict):
+            message = body.get("message")
+            if isinstance(message, str) and any(hint in message.casefold() for hint in hints):
+                return True
+        return any(hint in str(error).casefold() for hint in hints)
+
+    @staticmethod
     def _cleanup_bash_session_best_effort(client, session_id: str) -> None:
         try:
             client.bash.close_session(session_id)
@@ -580,7 +599,10 @@ class AioSandbox(Sandbox):
             result = self._client.file.read_file(file=path, **kwargs)
             return result.data.content if result.data else ""
         except Exception as e:
-            logger.error(f"Failed to read file in sandbox: {e}")
+            if self._is_missing_file_error(e):
+                logger.debug("Sandbox read_file hit a missing file at %s: %s", path, e)
+            else:
+                logger.error(f"Failed to read file in sandbox: {e}")
             return f"Error: {e}"
 
     def download_file(self, path: str) -> bytes:

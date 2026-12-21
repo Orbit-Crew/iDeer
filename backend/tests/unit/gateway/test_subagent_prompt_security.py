@@ -82,6 +82,18 @@ def test_general_purpose_subagent_prompt_mentions_workspace_relative_paths() -> 
     assert "`hello.txt`, `../uploads/input.csv`, and `../outputs/result.md`" in GENERAL_PURPOSE_CONFIG.system_prompt
 
 
+def test_general_purpose_subagent_prompt_mentions_read_before_write() -> None:
+    """The read-before-write guidance must reach subagents too: they run the
+    same deterministic gate, and prompt guidance keeps them from burning
+    turns on blocked writes. Mirrors the lead prompt's critical reminder."""
+    from deerflow.subagents.builtins.general_purpose import GENERAL_PURPOSE_CONFIG
+
+    prompt = GENERAL_PURPOSE_CONFIG.system_prompt
+    assert "Read Before Write" in prompt
+    assert "before modifying" in prompt
+    assert "re-read" in prompt
+
+
 def test_general_purpose_subagent_prompt_prohibits_task_tool() -> None:
     """The system prompt must explicitly tell the LLM that `task` is unavailable.
 

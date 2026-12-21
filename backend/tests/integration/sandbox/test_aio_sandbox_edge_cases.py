@@ -141,6 +141,43 @@ class TestReadFile:
         assert result.startswith("Error:")
         assert "file not found" in result
 
+    def test_read_file_missing_file_logs_below_error(self, sandbox, caplog):
+        """A missing file is expected noise — the read-before-write gate
+        probes for existence on every write — so it must not flood the log
+        at ERROR. Observability stays at debug with the path attached."""
+        import logging
+
+        sandbox._client.file.read_file = MagicMock(side_effect=OSError("No such file or directory: '/nonexistent.txt'"))
+        with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
+            result = sandbox.read_file("/nonexistent.txt")
+        assert result.startswith("Error:")
+        assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+        assert any("/nonexistent.txt" in record.getMessage() for record in caplog.records)
+
+    def test_read_file_api_error_404_logs_below_error(self, sandbox, caplog):
+        """The structured API 404 for a missing file takes the same quiet
+        path as the bare OSError."""
+        import logging
+
+        from agent_sandbox.core.api_error import ApiError
+
+        sandbox._client.file.read_file = MagicMock(side_effect=ApiError(status_code=404, body={"message": "file not found"}))
+        with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
+            result = sandbox.read_file("/nonexistent.txt")
+        assert result.startswith("Error:")
+        assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+
+    def test_read_file_unexpected_errors_still_log_error(self, sandbox, caplog):
+        """Non-missing failures (corrupt sandbox, auth, timeouts) keep ERROR
+        severity so real breakage stays visible."""
+        import logging
+
+        sandbox._client.file.read_file = MagicMock(side_effect=OSError("connection reset by peer"))
+        with caplog.at_level(logging.ERROR, logger="deerflow.community.aio_sandbox.aio_sandbox"):
+            result = sandbox.read_file("/whatever.txt")
+        assert result.startswith("Error:")
+        assert any(record.levelno >= logging.ERROR and "connection reset by peer" in record.getMessage() for record in caplog.records)
+
 
 # ===========================================================================
 # download_file max size exceeded (line 139)

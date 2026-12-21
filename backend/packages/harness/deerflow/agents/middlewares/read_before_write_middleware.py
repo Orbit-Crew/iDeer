@@ -7,10 +7,13 @@ middleware enforces a version gate: modifying an existing file requires a
 
 Design invariants:
 - Tools stay stateless. The read mark (``sha256`` of the full file content)
-  is stamped on the ``read_file`` ToolMessage's ``additional_kwargs``, so the
-  gate's state lives in ``state["messages"]``.
-- Summarization deleting the read result deletes the mark with it — the gate
-  can never pass while the read content is gone from context.
+  is stamped on the ``read_file`` ToolMessage's ``additional_kwargs``.
+- Marks are also persisted: ``before_model`` captures every live stamp into
+  the ``ThreadState.read_marks`` channel before summarization can compact
+  the stamped messages away, so a compaction drop no longer invalidates the
+  gate. The persisted record is the content hash, verified against a fresh
+  read of the file before every write — a changed file still requires a
+  re-read. Message stamps win over channel entries when both exist.
 - Writes never refresh marks: any successful write changes the file hash and
   therefore invalidates every earlier read, forcing a re-read between
   consecutive modifications.
@@ -51,6 +54,7 @@ from langgraph.types import Command
 
 from deerflow.agents.middlewares.tool_call_args import pair_tool_call_results, rewrite_messages_tool_call_args
 from deerflow.agents.middlewares.tool_result_meta import normalize_tool_result, stamp_exception_meta
+from deerflow.agents.thread_state import _READ_MARKS_MAX_ENTRIES
 from deerflow.config.read_before_write_config import ReadBeforeWriteConfig
 from deerflow.sandbox.exceptions import SandboxAuthorizationError
 from deerflow.sandbox.tools import (
@@ -168,7 +172,13 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         self._config = config if config is not None else ReadBeforeWriteConfig()
 
     def release_policy_parameters(self) -> dict[str, object]:
-        return {"config": self._config.model_dump(mode="python")}
+        return {
+            "config": self._config.model_dump(mode="python"),
+            # Persistence half of the gate's behaviour identity: the cap on
+            # marks kept in the ThreadState.read_marks channel that survives
+            # summarization.
+            "read_marks_max_entries": _READ_MARKS_MAX_ENTRIES,
+        }
 
     @override
     def wrap_tool_call(
@@ -331,17 +341,76 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
 
     @staticmethod
     def _latest_mark_hash(state: Any, norm_path: str) -> str | None:
+        """Resolve the newest known hash for ``norm_path``.
+
+        Message stamps win: they are the live record and can never lag. The
+        ``read_marks`` channel is the fallback for marks whose ToolMessage was
+        dropped by summarization — ``before_model`` captures every live stamp
+        into the channel before compaction runs, so a channel entry is always
+        at least as old as the newest surviving message mark and can only
+        lag, never lead.
+        """
+        messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
+        if messages:
+            for message in reversed(messages):
+                if not isinstance(message, ToolMessage):
+                    continue
+                mark = (message.additional_kwargs or {}).get(READ_MARK_KEY)
+                if isinstance(mark, dict) and mark.get("path") == norm_path:
+                    mark_hash = mark.get("hash")
+                    return mark_hash if isinstance(mark_hash, str) else None
+        channel = state.get("read_marks") if isinstance(state, dict) else getattr(state, "read_marks", None)
+        if isinstance(channel, dict):
+            entry = channel.get(norm_path)
+            if isinstance(entry, dict):
+                mark_hash = entry.get("hash")
+                return mark_hash if isinstance(mark_hash, str) else None
+        return None
+
+    # -- mark capture (persistence across summarization) -------------------
+
+    @override
+    def before_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        return self._capture_read_marks(state)
+
+    @override
+    async def abefore_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        return self._capture_read_marks(state)
+
+    @staticmethod
+    def _capture_read_marks(state: Any) -> dict[str, Any] | None:
+        """Publish live message marks into the ``read_marks`` channel.
+
+        ``before_model`` hooks run as graph nodes in middleware order, and
+        this middleware sits ahead of summarization, so the capture sees the
+        pre-compaction messages — the same pattern DurableContext's skill
+        capture relies on. Only changed or missing entries are emitted; an
+        unchanged channel returns ``None`` so repeated model calls do not
+        churn the checkpoint. The reducer merges per path, so unrelated
+        entries survive.
+        """
         messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
         if not messages:
             return None
-        for message in reversed(messages):
+        marks: dict[str, dict[str, str]] = {}
+        for message in messages:
             if not isinstance(message, ToolMessage):
                 continue
             mark = (message.additional_kwargs or {}).get(READ_MARK_KEY)
-            if isinstance(mark, dict) and mark.get("path") == norm_path:
-                mark_hash = mark.get("hash")
-                return mark_hash if isinstance(mark_hash, str) else None
-        return None
+            if not isinstance(mark, dict):
+                continue
+            path = mark.get("path")
+            mark_hash = mark.get("hash")
+            if isinstance(path, str) and path and isinstance(mark_hash, str) and mark_hash:
+                marks[path] = {"path": path, "hash": mark_hash}
+        if not marks:
+            return None
+        existing = state.get("read_marks") if isinstance(state, dict) else getattr(state, "read_marks", None)
+        existing = existing if isinstance(existing, dict) else {}
+        changed = {path: mark for path, mark in marks.items() if existing.get(path) != mark}
+        if not changed:
+            return None
+        return {"read_marks": changed}
 
     # -- model-bound payload elision --------------------------------------
 
