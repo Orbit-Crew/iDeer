@@ -375,6 +375,7 @@ Proxied through nginx: `/api/langgraph/*` → Gateway LangGraph-compatible runti
 **Concurrency**: `MAX_CONCURRENT_SUBAGENTS = 3` enforced by `SubagentLimitMiddleware` (truncates excess tool calls in `after_model`), 15-minute timeout
 **Flow**: `task()` tool → `SubagentExecutor` → background thread → poll 5s → SSE events → result
 **Events**: `task_started`, `task_running`, `task_completed`/`task_failed`/`task_timed_out`
+**Durable batch tool scope**: durable batch items execute outside the canonical Run task and persist no knowledge scope in their `execution_spec`, so every batch item assembly fails closed with an empty `KnowledgeScope` (no `knowledge_search`); the Gateway binds `bind_canonical_run_subagent_scope()` around each item's execution, and the harness batch service applies the same empty-scope adaptation so direct `run_once()` and `SubagentRuntime` workers match. Lead assembly writes the effective runner-intersected `tool_groups` into run metadata for delegated `task`/`batch_task` child assembly; any future RBAC actor-level `tool_groups` restriction must complete and preserve that effective-groups contract before actor groups are configured.
 
 ### Tool System (`packages/harness/deerflow/tools/`)
 
