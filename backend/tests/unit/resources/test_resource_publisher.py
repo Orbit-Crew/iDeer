@@ -193,6 +193,73 @@ async def test_database_commit_failure_leaves_reconcilable_unreferenced_version_
         assert report.missing_drafts == []
 
 
+class _InjectedLockFailureStorage(ResourceStorage):
+    """Storage seam with an injectable read-only lock failure.
+
+    ``fail_lock_on`` names a path segment whose read-only lock fails: the
+    root first becomes read-only (like a partially completed real lock
+    leaves it), then the lock raises. ``None`` disables the injection.
+    """
+
+    def __init__(self, base_dir: str | Path, **kwargs) -> None:
+        super().__init__(base_dir, **kwargs)
+        self.fail_lock_on: str | None = None
+
+    def _make_read_only(self, root: Path) -> None:
+        if self.fail_lock_on is not None and self.fail_lock_on in root.parts:
+            root.chmod(0o555)
+            raise OSError(13, "Permission denied", str(root))
+        super()._make_read_only(root)
+
+
+@pytest.mark.asyncio
+async def test_publish_filesystem_lock_failure_leaves_no_orphan_and_retry_succeeds(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """A half-failed version lock is a deterministic failure: no orphan directory, retry works.
+
+    The lock fails inside ``publish_staged`` before the catalog transaction,
+    so the draft row and directory survive and the next attempt at the same
+    revision must succeed instead of colliding with an orphan (#167).
+    """
+    resource_id = await _create_resource(session_factory)
+    storage = _InjectedLockFailureStorage(tmp_path)
+    async with session_factory() as session:
+        publisher = ResourcePublisher(ResourceService(session, _actor()), storage)
+        draft = await publisher.save_filesystem_draft(
+            resource_id,
+            source_dir=_source(tmp_path),
+            expected_revision=0,
+        )
+
+        storage.fail_lock_on = "versions"
+        with pytest.raises(OSError):
+            await publisher.publish_filesystem(
+                resource_id,
+                expected_draft_revision=draft.revision,
+                scan_result={"status": "clean"},
+            )
+
+        assert not (storage.resources_root / f"agents/{resource_id}/versions/1").exists()
+        resource = await session.get(Resource, resource_id)
+        assert resource is not None and resource.latest_version == 0
+        assert (storage.resources_root / f"agents/{resource_id}/draft/{draft.revision}").is_dir()
+
+        storage.fail_lock_on = None
+        version = await publisher.publish_filesystem(
+            resource_id,
+            expected_draft_revision=draft.revision,
+            scan_result={"status": "clean"},
+        )
+
+    async with session_factory() as verification:
+        resource = await verification.get(Resource, resource_id)
+        assert resource is not None and resource.latest_version == 1
+        assert version.storage_key == f"agents/{resource_id}/versions/1"
+        assert (storage.resources_root / version.storage_key).is_dir()
+
+
 @pytest.mark.asyncio
 async def test_workflow_database_publication_is_immutable_and_hashes_canonical_json(
     session_factory: async_sessionmaker[AsyncSession],
