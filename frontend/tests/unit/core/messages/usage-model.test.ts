@@ -1379,3 +1379,30 @@ test("sharedAttribution defaults to true when actionLabels.length > 1", () => {
   expect(steps[0]!.label).toBe("Step total");
   expect(steps[0]!.secondaryLabels).toHaveLength(2);
 });
+
+test("buildTokenDebugSteps maps per-call output speed from llm_response_timing", () => {
+  const messages = [
+    {
+      id: "ai-1",
+      type: "ai",
+      content: "Answer",
+      additional_kwargs: {
+        llm_response_timing: {
+          version: 1,
+          duration_ms: 2000,
+          output_tokens: 85,
+        },
+      },
+      usage_metadata: { input_tokens: 10, output_tokens: 85, total_tokens: 95 },
+    },
+    {
+      id: "ai-2",
+      type: "ai",
+      content: "Legacy answer",
+      usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    },
+  ] as Message[];
+  const steps = buildTokenDebugSteps(messages, enUS);
+  expect(steps[0]!.tokensPerSecond).toBeCloseTo(42.5);
+  expect(steps[1]!.tokensPerSecond).toBeUndefined();
+});

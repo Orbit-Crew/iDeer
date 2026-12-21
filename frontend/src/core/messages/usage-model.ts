@@ -2,7 +2,12 @@ import type { Message } from "@langchain/langgraph-sdk";
 
 import type { Translations } from "@/core/i18n/locales/types";
 
-import { getUsageMetadata, type TokenUsage } from "./usage";
+import {
+  getLlmResponseTiming,
+  getUsageMetadata,
+  tokensPerSecond,
+  type TokenUsage,
+} from "./usage";
 import { hasContent } from "./utils";
 
 export type TokenUsageInlineMode = "off" | "per_turn" | "step_debug";
@@ -21,6 +26,7 @@ export interface TokenDebugStep {
   secondaryLabels: string[];
   usage: TokenUsage | null;
   sharedAttribution: boolean;
+  tokensPerSecond?: number;
 }
 
 type TokenUsageAttributionAction =
@@ -113,6 +119,7 @@ export function buildTokenDebugSteps(
     }
 
     const usage = getUsageMetadata(message);
+    const responseSpeed = tokensPerSecond(getLlmResponseTiming(message));
     const attribution = getTokenUsageAttribution(message);
     const actionLabels: string[] = [];
 
@@ -141,6 +148,7 @@ export function buildTokenDebugSteps(
             sharedAttribution && actionLabels.length > 1 ? actionLabels : [],
           usage,
           sharedAttribution,
+          ...(responseSpeed !== null ? { tokensPerSecond: responseSpeed } : {}),
         });
         continue;
       }
@@ -181,6 +189,7 @@ export function buildTokenDebugSteps(
       secondaryLabels: actionLabels.length > 1 ? actionLabels : [],
       usage,
       sharedAttribution: actionLabels.length > 1,
+      ...(responseSpeed !== null ? { tokensPerSecond: responseSpeed } : {}),
     });
   }
 

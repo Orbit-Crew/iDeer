@@ -5,10 +5,13 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from langchain.agents.middleware.types import ExtendedModelResponse, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph.message import add_messages
 
+from deerflow.agents.middlewares import token_usage_middleware
 from deerflow.agents.middlewares.token_usage_middleware import (
+    LLM_RESPONSE_TIMING_KEY,
     SUBAGENT_TOKEN_USAGE_ATTRIBUTED_KEY,
     TOKEN_USAGE_ATTRIBUTION_KEY,
     TokenUsageMiddleware,
@@ -1126,3 +1129,138 @@ class TestBuildAttribution:
         )
         result = _build_attribution(msg, [])
         assert result["kind"] == "subagent_dispatch"
+
+
+def _make_model_request():
+    return ModelRequest(
+        model=MagicMock(),
+        messages=[HumanMessage(content="hi")],
+        tools=[],
+        state={"messages": []},
+        runtime=MagicMock(),
+    )
+
+
+def _set_clock(monkeypatch, *ticks):
+    clock = iter(ticks)
+    monkeypatch.setattr(token_usage_middleware, "monotonic", lambda: next(clock))
+
+
+class TestTokenUsageMiddlewareResponseTiming:
+    def test_wrap_model_call_stamps_response_timing_and_output_tokens(self, monkeypatch):
+        middleware = TokenUsageMiddleware()
+        message = AIMessage(
+            content="answer",
+            usage_metadata={"input_tokens": 10, "output_tokens": 40, "total_tokens": 50},
+        )
+        _set_clock(monkeypatch, 100.0, 101.5)
+
+        result = middleware.wrap_model_call(
+            _make_model_request(),
+            lambda request: ModelResponse(result=[message]),
+        )
+
+        stamped = result.result[0]
+        assert stamped.additional_kwargs[LLM_RESPONSE_TIMING_KEY] == {
+            "version": 1,
+            "duration_ms": 1500,
+            "output_tokens": 40,
+        }
+        assert LLM_RESPONSE_TIMING_KEY not in message.additional_kwargs
+
+    @pytest.mark.asyncio
+    async def test_awrap_model_call_stamps_response_timing_and_preserves_metadata(self, monkeypatch):
+        middleware = TokenUsageMiddleware()
+        message = AIMessage(
+            content="answer",
+            additional_kwargs={"existing": "value"},
+            usage_metadata={"input_tokens": 10, "output_tokens": 40, "total_tokens": 50},
+        )
+
+        async def handler(request):
+            return ModelResponse(result=[message])
+
+        _set_clock(monkeypatch, 200.0, 200.25)
+        result = await middleware.awrap_model_call(_make_model_request(), handler)
+
+        stamped = result.result[0]
+        assert stamped.additional_kwargs["existing"] == "value"
+        assert stamped.additional_kwargs[LLM_RESPONSE_TIMING_KEY] == {
+            "version": 1,
+            "duration_ms": 250,
+            "output_tokens": 40,
+        }
+
+    def test_wrap_model_call_skips_timing_without_output_tokens(self, monkeypatch):
+        middleware = TokenUsageMiddleware()
+        message = AIMessage(content="answer")
+        _set_clock(monkeypatch, 100.0, 101.0)
+
+        result = middleware.wrap_model_call(
+            _make_model_request(),
+            lambda request: ModelResponse(result=[message]),
+        )
+
+        assert result.result[0] is message
+        assert LLM_RESPONSE_TIMING_KEY not in result.result[0].additional_kwargs
+
+    def test_wrap_model_call_skips_timing_when_duration_is_zero(self, monkeypatch):
+        middleware = TokenUsageMiddleware()
+        message = AIMessage(
+            content="answer",
+            usage_metadata={"input_tokens": 10, "output_tokens": 40, "total_tokens": 50},
+        )
+        _set_clock(monkeypatch, 100.0, 100.0)
+
+        result = middleware.wrap_model_call(
+            _make_model_request(),
+            lambda request: ModelResponse(result=[message]),
+        )
+
+        assert result.result[0] is message
+        assert LLM_RESPONSE_TIMING_KEY not in result.result[0].additional_kwargs
+
+    def test_wrap_model_call_stamps_extended_model_response_timing(self, monkeypatch):
+        middleware = TokenUsageMiddleware()
+        message = AIMessage(
+            content="answer",
+            usage_metadata={"input_tokens": 10, "output_tokens": 40, "total_tokens": 50},
+        )
+        command = object()
+        _set_clock(monkeypatch, 100.0, 101.0)
+
+        result = middleware.wrap_model_call(
+            _make_model_request(),
+            lambda request: ExtendedModelResponse(
+                model_response=ModelResponse(result=[message]),
+                command=command,
+            ),
+        )
+
+        stamped = result.model_response.result[0]
+        assert stamped.additional_kwargs[LLM_RESPONSE_TIMING_KEY] == {
+            "version": 1,
+            "duration_ms": 1000,
+            "output_tokens": 40,
+        }
+        assert result.command is command
+
+    def test_wrap_model_call_stamps_bare_ai_message_timing(self, monkeypatch):
+        middleware = TokenUsageMiddleware()
+        message = AIMessage(
+            content="answer",
+            usage_metadata={"input_tokens": 10, "output_tokens": 40, "total_tokens": 50},
+        )
+        _set_clock(monkeypatch, 100.0, 101.0)
+
+        result = middleware.wrap_model_call(
+            _make_model_request(),
+            lambda request: message,
+        )
+
+        assert result is not message
+        assert result.additional_kwargs[LLM_RESPONSE_TIMING_KEY] == {
+            "version": 1,
+            "duration_ms": 1000,
+            "output_tokens": 40,
+        }
