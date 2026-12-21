@@ -340,4 +340,123 @@ describe("TaskChipBar descriptions", () => {
     expect(screen.getAllByTestId("tooltip")).toHaveLength(3);
     expect(screen.getByRole("tab", { name: "未知技能" })).toBeInTheDocument();
   });
+
+  it("matches chips by display name and by trimmed case-insensitive slug", () => {
+    mockLocaleState.locale = "zh-CN";
+    render(
+      <TaskChipBar
+        chips={[
+          {
+            taskId: "task-display-name",
+            label: "显示名引用",
+            skillName: "深度研究",
+            promptTemplate: "tpl",
+          },
+          {
+            taskId: "task-padded-slug",
+            label: "大写带空白 slug 引用",
+            skillName: "  DEEP-RESEARCH  ",
+            promptTemplate: "tpl",
+          },
+        ]}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toEqual([
+      "围绕一个问题开展多角度联网研究，整理高可信来源和证据链。",
+      "围绕一个问题开展多角度联网研究，整理高可信来源和证据链。",
+    ]);
+  });
+
+  it("resolves a name collision to the later slug match", () => {
+    mockLocaleState.locale = "en-US";
+    mockLocaleState.skills = [
+      {
+        slug: "name-hit-skill",
+        name: "deep-research",
+        description: "Name hit description",
+        category: "custom",
+      },
+      {
+        slug: "deep-research",
+        name: "其他技能",
+        description: "Slug hit description",
+        category: "custom",
+      },
+    ];
+    render(
+      <TaskChipBar
+        chips={[describedChips[0]!]}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toEqual(["Slug hit description"]);
+  });
+
+  it("uses the first catalog match within the same field layer", () => {
+    mockLocaleState.locale = "en-US";
+    mockLocaleState.skills = [
+      {
+        slug: "first-skill",
+        name: "同名技能",
+        description: "First catalog description",
+        category: "custom",
+      },
+      {
+        slug: "second-skill",
+        name: "同名技能",
+        description: "Second catalog description",
+        category: "custom",
+      },
+    ];
+    render(
+      <TaskChipBar
+        chips={[
+          {
+            taskId: "task-duplicate-name",
+            label: "同名技能",
+            skillName: "同名技能",
+            promptTemplate: "tpl",
+          },
+        ]}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toEqual(["First catalog description"]);
+  });
+
+  it("still resolves disabled skills because chip lookup does not filter enabled", () => {
+    mockLocaleState.locale = "zh-CN";
+    mockLocaleState.skills = [
+      {
+        slug: "disabled-skill",
+        name: "停用技能",
+        description: "Disabled raw description",
+        category: "custom",
+        enabled: false,
+      },
+    ];
+    render(
+      <TaskChipBar
+        chips={[
+          {
+            taskId: "task-disabled",
+            label: "停用技能",
+            skillName: "disabled-skill",
+            promptTemplate: "tpl",
+          },
+        ]}
+        selectedTaskId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toEqual(["Disabled raw description"]);
+  });
 });
