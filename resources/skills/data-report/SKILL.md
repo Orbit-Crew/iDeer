@@ -116,7 +116,7 @@ python "${SKILL_DIR}/scripts/html_report.py" --validate-html <output.html>
 |---|---|---|
 | `xlsx_reader.py <file> --inspect` | 数据陷阱 + 列画像 | Step 1 必跑 |
 | `xlsx_reader.py <file> --validate-columns ...` | 校验列名 (防 KeyError 死循环) | 写完脚本首跑前 |
-| `xlsx_analyze.py <file> [--profile-only / --head N]` | 全量统计 + raw_stats | Step 2 spot check 锚点 |
+| `xlsx_analyze.py <file> [--profile-only]` | 全量统计 + raw_stats（仅超大文件 >200MB 才用 `--head 100000`） | Step 2 spot check 锚点（先 `--inspect`） |
 | `html_report.py --embed-echarts <html>` | 内联本地 ECharts vendor (替换 `<!--__ECHARTS_INLINE__-->` 占位, sha256 校验, 原子写, 幂等, 离线) | Step 3 校验前必跑 |
 | `html_report.py --validate-html <html>` | 静态 + 无头浏览器真渲染校验 | Step 3 必跑 |
 

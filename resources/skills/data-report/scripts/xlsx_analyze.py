@@ -212,7 +212,7 @@ def _ensure_numeric_measures(df, measures):
     return valid
 
 
-def _classify_columns(df):
+def _classify_columns(df, sampled=False):
     """Classify columns into dimensions, measures, dates, and unclassified."""
     import pandas as pd
     dims = []
@@ -236,8 +236,10 @@ def _classify_columns(df):
                 if is_int and nunique > 0.9 * len(df) and nunique > 50 and looks_like_id_name:
                     unclassified.append(col)
                     continue
-                # Low cardinality integers might be categorical
-                if is_int and nunique <= 10 and df[col].min() >= 0:
+                # Low cardinality integers might be categorical.
+                # Skip this heuristic on tiny truncated samples (e.g. --head 3)
+                # where every column necessarily has low nunique.
+                if is_int and nunique <= 10 and df[col].min() >= 0 and not (sampled and len(df) <= 10):
                     dims.append(col)
                 else:
                     measures.append(col)
@@ -276,7 +278,7 @@ def _classify_columns(df):
 
 # ── Analysis Functions ─────────────────────────────────────────────────
 
-def _classify_sheet_role(df, sheet_name):
+def _classify_sheet_role(df, sheet_name, total_rows=None, sampled=False):
     """Infer sheet role based on row count and name heuristics.
 
     Returns one of:
@@ -289,26 +291,36 @@ def _classify_sheet_role(df, sheet_name):
     config_keywords = ('config', '配置', '参数', 'param', 'setting', '设置', '字典', 'dict', 'lookup')
     if any(k in name_lower for k in config_keywords):
         return 'config'
-    if df.shape[0] <= 3:
-        return 'config'
-    # Summary / aggregate sheets
+    # Summary / aggregate sheets (check before row-count heuristics so a large
+    # summary sheet sampled with e.g. --head 3 is not downgraded to 'config').
     summary_keywords = ('汇总', '总计', 'summary', 'total', 'overview', '概览', '合计')
     if any(k in name_lower for k in summary_keywords):
         return 'summary'
-    if df.shape[0] <= 5 and df.shape[1] >= 3:
+    # When --head/--sample truncates a larger sheet, df.shape[0] reflects only
+    # the sample size. Prefer the true sheet row count; if unavailable on a
+    # truncated sample, avoid downgrading solely on sampled row count.
+    if total_rows is not None:
+        effective_rows = max(int(total_rows), df.shape[0])
+    elif sampled:
+        return 'data'
+    else:
+        effective_rows = df.shape[0]
+    if effective_rows <= 3:
+        return 'config'
+    if effective_rows <= 5 and df.shape[1] >= 3:
         return 'summary'
     return 'data'
 
 
-def analyze_overview(df, sheet_name):
+def analyze_overview(df, sheet_name, total_rows=None, sampled=False):
     """Basic data profile."""
     import pandas as pd
     import warnings as _w
-    dims, measures, dates, unclassified = _classify_columns(df)
+    dims, measures, dates, unclassified = _classify_columns(df, sampled=sampled)
     missing = df.isnull().sum()
     missing_rate = {col: round(missing[col] / len(df) * 100, 1)
                     for col in df.columns if missing[col] > 0}
-    role = _classify_sheet_role(df, sheet_name)
+    role = _classify_sheet_role(df, sheet_name, total_rows=total_rows, sampled=sampled)
 
     # 数据质量标记 —— 供 _reader_guide must_honor 判定
     # ⚠️ 强信号识别：只信任已 classify 的日期列，且再做 80% 可解析兜底，
@@ -335,7 +347,7 @@ def analyze_overview(df, sheet_name):
             future_count = int((parsed > today).sum())
             data_quality_flags.append(f'future_date:{dc}({future_count})')
 
-    return {
+    profile = {
         'sheet': sheet_name,
         'role': role,
         'rows': len(df),
@@ -349,6 +361,9 @@ def analyze_overview(df, sheet_name):
         'duplicate_rows': int(df.duplicated().sum()),
         'data_quality_flags': data_quality_flags,
     }
+    if total_rows is not None and int(total_rows) > len(df):
+        profile['rows_total'] = int(total_rows)
+    return profile
 
 
 def compute_raw_stats(df, measures, dates=None):
@@ -1173,12 +1188,14 @@ def analyze_cross_dimension(df, dims, measures):
     return findings
 
 
-def _try_inspect_data_traps(filepath):
-    """Call xlsx_reader.inspect_file to get data_traps. Returns [] if fails or not xlsx."""
+def _try_inspect_metadata(filepath):
+    """Call xlsx_reader.inspect_file to get (data_traps, sheet_rows).
+
+    Returns ([], {}) if inspection fails or file is not xlsx/xlsm.
+    """
     try:
-        from pathlib import Path
         if Path(filepath).suffix.lower() not in ('.xlsx', '.xlsm'):
-            return []
+            return [], {}
         # 动态导入同级目录的 xlsx_reader
         script_dir = Path(__file__).resolve().parent
         if str(script_dir) not in sys.path:
@@ -1186,10 +1203,17 @@ def _try_inspect_data_traps(filepath):
         import xlsx_reader  # type: ignore
         result = xlsx_reader.inspect_file(str(filepath))
         if isinstance(result, dict):
-            return result.get('data_traps', []) or []
+            traps = result.get('data_traps', []) or []
+            sheet_dims = result.get('sheet_dims', {}) or {}
+            sheet_rows = {
+                name: int(dims[0])
+                for name, dims in sheet_dims.items()
+                if isinstance(dims, (list, tuple)) and len(dims) >= 1 and isinstance(dims[0], (int, float))
+            }
+            return traps, sheet_rows
     except Exception:
         pass
-    return []
+    return [], {}
 
 
 def analyze(filepath, sheet=None, encoding=None, profile_only=False,
@@ -1224,7 +1248,7 @@ def analyze(filepath, sheet=None, encoding=None, profile_only=False,
         'sampling': {mode: 'head'|'sample'|None, n: int, file_size_mb: float},
       }
     """
-    data_traps = _try_inspect_data_traps(filepath)
+    data_traps, sheet_rows = _try_inspect_metadata(filepath)
     sampling = {'mode': None, 'n': None, 'file_size_mb': 0.0}
 
     # Pre-flight size check — 显式 head/sample/profile_only 可绕过
@@ -1296,7 +1320,18 @@ def analyze(filepath, sheet=None, encoding=None, profile_only=False,
             continue
 
         try:
-            profile = analyze_overview(df, sheet_name)
+            total_rows = sheet_rows.get(sheet_name)
+            is_truncated = (
+                sampling['mode'] is not None
+                and sampling['n'] is not None
+                and (
+                    (total_rows is not None and total_rows > df.shape[0])
+                    or (total_rows is None and df.shape[0] >= sampling['n'])
+                )
+            )
+            profile = analyze_overview(
+                df, sheet_name, total_rows=total_rows, sampled=is_truncated
+            )
             all_profiles.append(profile)
         except Exception as e:
             skipped.append({'sheet': sheet_name, 'reason': f'profile 失败: {e}'})
@@ -1414,8 +1449,13 @@ def analyze(filepath, sheet=None, encoding=None, profile_only=False,
         )
 
     if sampling['mode']:
-        summary_parts.append(
-            f'采样模式={sampling["mode"]}(n={sampling["n"]})')
+        totals = [p['rows_total'] for p in all_profiles if 'rows_total' in p]
+        if totals:
+            summary_parts.append(
+                f'采样模式={sampling["mode"]}(n={sampling["n"]}，原表 {sum(totals)} 行)')
+        else:
+            summary_parts.append(
+                f'采样模式={sampling["mode"]}(n={sampling["n"]})')
 
     return {
         'ok': True,
@@ -1444,7 +1484,8 @@ def main():
     parser.add_argument('--profile-only', action='store_true',
                         help='Only output data profile, skip full analysis')
     parser.add_argument('--head', type=int,
-                        help='Read only first N rows (for fast preview of large files)')
+                        help='Read only first N rows (for oversized files > 200 MB; '
+                             'do not use small N for full-table spot checks)')
     parser.add_argument('--sample', type=int,
                         help='Random sample N rows (csv/tsv only; uses skiprows)')
     parser.add_argument('--max-size-mb', type=int, default=DEFAULT_MAX_SIZE_MB,

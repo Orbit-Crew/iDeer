@@ -25,10 +25,12 @@
 ### xlsx_analyze.py 能做什么(以及何时不必跑)
 
 ```bash
-python scripts/xlsx_analyze.py <file>                # 全量分析(默认)
+python scripts/xlsx_analyze.py <file>                # 全量分析(默认;先跑 xlsx_reader.py --inspect)
 python scripts/xlsx_analyze.py <file> --profile-only # 仅画像(最快路径,10x 快)
-python scripts/xlsx_analyze.py <file> --head 100000  # 大文件读前 N 行(见数据量章节)
+python scripts/xlsx_analyze.py <file> --head 100000  # 仅 > 200 MB 大文件读前 N 行(勿对普通表传 --head 3 等小值)
 ```
+
+> ⚠️ 普通表格（< 200 MB）请直接全量运行 `xlsx_analyze.py <file>`（或 `--profile-only`）；不要传 `--head 3` 等极小采样值做 spot check，否则 `raw_stats` 只反映前 N 行，无法对账全表总额。
 
 **返回结构(事实摘录器,不替你写报告)**:
 
