@@ -47,6 +47,47 @@ describe("KnowledgeBase API facade", () => {
     );
   });
 
+  test("loads every canonical KnowledgeBase page", async () => {
+    const firstPage = Array.from({ length: 200 }, (_, index) => ({
+      id: `kb-${index}`,
+      type: "knowledge_base",
+      slug: `kb-${index}`,
+      display_name: `KnowledgeBase ${index}`,
+      visibility: "private",
+      can_modify: true,
+    }));
+    const secondPage = {
+      id: "kb-200",
+      type: "knowledge_base",
+      slug: "last-kb",
+      display_name: "Last KnowledgeBase",
+      visibility: "private",
+      can_modify: true,
+    };
+    mockFetch
+      .mockResolvedValueOnce(response({ items: firstPage, total: 201 }))
+      .mockResolvedValueOnce(response({ items: [secondPage], total: 201 }));
+
+    const result = await listKnowledgeBases();
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8000/api/resources?type=knowledge_base&limit=200",
+    );
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      "http://localhost:8000/api/resources?type=knowledge_base&limit=200&offset=200",
+    );
+    expect(result).toHaveLength(201);
+    expect(result.at(-1)).toEqual(
+      expect.objectContaining({
+        id: "kb-200",
+        display_name: "Last KnowledgeBase",
+      }),
+    );
+  });
+
   test("creates a private canonical KnowledgeBase without provider fields", async () => {
     mockFetch.mockResolvedValueOnce(
       response({

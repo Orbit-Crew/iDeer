@@ -1,6 +1,7 @@
 import { extractError } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
+import { listAllResources } from "@/core/resources/catalog";
 
 import type {
   RunArtifact,
@@ -125,17 +126,13 @@ export async function listWorkflows(): Promise<{
   workflows: WorkflowSummary[];
   total: number;
 }> {
-  const res = await fetch(
-    `${getBackendBaseURL()}/api/resources?type=workflow&limit=200`,
-  );
-  if (!res.ok) return extractError(res, "Failed to load workflows");
-  const canonical = (await res.json()) as {
-    items: CanonicalWorkflowResource[];
-    total: number;
-  };
+  const result = await listAllResources<CanonicalWorkflowResource>({
+    type: "workflow",
+    errorMessage: "Failed to load workflows",
+  });
   return {
-    workflows: canonical.items.map(fromCanonicalResource),
-    total: canonical.total,
+    workflows: result.items.map(fromCanonicalResource),
+    total: result.total,
   };
 }
 

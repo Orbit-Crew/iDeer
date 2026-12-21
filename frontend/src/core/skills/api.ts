@@ -1,6 +1,7 @@
 import { extractError } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
+import { listAllResources } from "@/core/resources/catalog";
 
 import type { Skill } from "./type";
 
@@ -20,21 +21,10 @@ type CanonicalSkill = {
 };
 
 export async function loadSkills(): Promise<Skill[]> {
-  const items: CanonicalSkill[] = [];
-  const limit = 200;
-  for (let offset = 0; ; offset += limit) {
-    const response = await fetch(
-      `${getBackendBaseURL()}/api/resources?type=skill&limit=${limit}${offset ? `&offset=${offset}` : ""}`,
-    );
-    if (!response.ok)
-      await extractError(response, "Failed to load canonical skills");
-    const canonical = (await response.json()) as {
-      items: CanonicalSkill[];
-      total: number;
-    };
-    items.push(...canonical.items);
-    if (items.length >= canonical.total || canonical.items.length === 0) break;
-  }
+  const { items } = await listAllResources<CanonicalSkill>({
+    type: "skill",
+    errorMessage: "Failed to load canonical skills",
+  });
   return items.map(
     (resource): Skill => ({
       resource_id: resource.id,

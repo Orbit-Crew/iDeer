@@ -129,6 +129,69 @@ describe("skills api", () => {
       ]);
     });
 
+    test("loads every canonical Skill page and maps them without a summary", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      const firstPage = Array.from({ length: 200 }, (_, index) => ({
+        id: `skill-${index}`,
+        type: "skill",
+        slug: `skill-${index}`,
+        display_name: `Skill ${index}`,
+        description: `Skill description ${index}`,
+        owner_id: "owner",
+        visibility: "public",
+        scope_department_id: null,
+        system_owned: false,
+        can_modify: true,
+      }));
+      const secondPage = {
+        id: "skill-200",
+        type: "skill",
+        slug: "last-skill",
+        display_name: "Last Skill",
+        description: "Last description",
+        owner_id: "owner",
+        visibility: "public",
+        scope_department_id: null,
+        system_owned: false,
+        can_modify: false,
+      };
+      vi.mocked(fetcher)
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ items: firstPage, total: 201 }), {
+            status: 200,
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ items: [secondPage], total: 201 }), {
+            status: 200,
+          }),
+        );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const result = await loadSkills();
+
+      expect(result).toHaveLength(201);
+      expect(fetcher).toHaveBeenNthCalledWith(
+        1,
+        "http://localhost:8000/api/resources?type=skill&limit=200",
+      );
+      expect(fetcher).toHaveBeenNthCalledWith(
+        2,
+        "http://localhost:8000/api/resources?type=skill&limit=200&offset=200",
+      );
+      expect(result.at(-1)).toEqual(
+        expect.objectContaining({
+          resource_id: "skill-200",
+          slug: "last-skill",
+          name: "Last Skill",
+          description: "Last description",
+          category: "public",
+          read_only: true,
+        }),
+      );
+      expect(result.every((skill) => !("summary" in skill))).toBe(true);
+    });
+
     test("calls extractError on non-ok response", async () => {
       const { fetch: fetcher } = await import("@/core/api/fetcher");
       const errorResponse = new Response(
