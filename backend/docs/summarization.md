@@ -188,6 +188,7 @@ The default LangChain prompt instructs the model to:
    - Recent messages are preserved
 6. **AI/Tool Pair Protection**: The system ensures AI messages and their corresponding tool messages stay together
 7. **Skill Durability**: Loaded skill files (tool results whose tool name is in `skill_file_read_tool_names` and whose target path is under `skills.container_path`) are captured by `DurableContextMiddleware` into the checkpointed `skill_context` channel before summarization can compact them, and re-injected with each model call. The compaction step also preserves the latest real user message and locks the currently-in-flight request by id so the active turn is not summarized away.
+8. **Read Mark Durability**: The read-before-write gate (`ReadBeforeWriteMiddleware`, ordered ahead of summarization in the middleware chain) captures every live read mark from stamped `read_file` ToolMessages into the checkpointed `ThreadState.read_marks` channel in its `before_model` hook, before summarization can compact the stamped messages away — writes to files read before a compaction stay gateable without a forced re-read. Manual `/compact` (`runtime/context_compaction.py`) carries the same marks into its compaction write-back.
 
 ### Token Counting
 

@@ -144,15 +144,30 @@ class TestReadFile:
     def test_read_file_missing_file_logs_below_error(self, sandbox, caplog):
         """A missing file is expected noise — the read-before-write gate
         probes for existence on every write — so it must not flood the log
-        at ERROR. Observability stays at debug with the path attached."""
+        at ERROR. Observability stays at debug with the path attached. The
+        errno-confirmed OSError is the missing-file signal; a bare
+        message-text match would be too broad (see the sandbox-not-found
+        and mount-not-found cases below)."""
+        import errno
         import logging
 
-        sandbox._client.file.read_file = MagicMock(side_effect=OSError("No such file or directory: '/nonexistent.txt'"))
+        sandbox._client.file.read_file = MagicMock(side_effect=OSError(errno.ENOENT, "No such file or directory: '/nonexistent.txt'"))
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
             result = sandbox.read_file("/nonexistent.txt")
         assert result.startswith("Error:")
         assert not any(record.levelno >= logging.ERROR for record in caplog.records)
         assert any("/nonexistent.txt" in record.getMessage() for record in caplog.records)
+
+    def test_read_file_file_not_found_logs_below_error(self, sandbox, caplog):
+        """FileNotFoundError is the type-level missing-file signal and stays
+        on the quiet path."""
+        import logging
+
+        sandbox._client.file.read_file = MagicMock(side_effect=FileNotFoundError(2, "No such file or directory"))
+        with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
+            result = sandbox.read_file("/nonexistent.txt")
+        assert result.startswith("Error:")
+        assert not any(record.levelno >= logging.ERROR for record in caplog.records)
 
     def test_read_file_api_error_404_logs_below_error(self, sandbox, caplog):
         """The structured API 404 for a missing file takes the same quiet
@@ -166,6 +181,43 @@ class TestReadFile:
             result = sandbox.read_file("/nonexistent.txt")
         assert result.startswith("Error:")
         assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+
+    def test_read_file_api_error_404_sandbox_not_found_still_logs_error(self, sandbox, caplog):
+        """A 404 naming the sandbox, not the file, is breakage: the broad
+        "not found" substring match used to silence it at debug level and
+        hide a real failure."""
+        import logging
+
+        from agent_sandbox.core.api_error import ApiError
+
+        sandbox._client.file.read_file = MagicMock(side_effect=ApiError(status_code=404, body={"message": "sandbox not found"}))
+        with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
+            result = sandbox.read_file("/whatever.txt")
+        assert result.startswith("Error:")
+        assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+    def test_read_file_api_error_404_without_file_hint_logs_error(self, sandbox, caplog):
+        """An empty 404 body cannot prove the file is missing either."""
+        import logging
+
+        from agent_sandbox.core.api_error import ApiError
+
+        sandbox._client.file.read_file = MagicMock(side_effect=ApiError(status_code=404, body={}))
+        with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
+            result = sandbox.read_file("/whatever.txt")
+        assert result.startswith("Error:")
+        assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+    def test_read_file_permission_error_logs_error(self, sandbox, caplog):
+        """PermissionError("mount not found") must not be silenced: the old
+        substring match treated any "not found" text as missing-file noise."""
+        import logging
+
+        sandbox._client.file.read_file = MagicMock(side_effect=PermissionError("mount not found"))
+        with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
+            result = sandbox.read_file("/whatever.txt")
+        assert result.startswith("Error:")
+        assert any(record.levelno >= logging.ERROR for record in caplog.records)
 
     def test_read_file_unexpected_errors_still_log_error(self, sandbox, caplog):
         """Non-missing failures (corrupt sandbox, auth, timeouts) keep ERROR

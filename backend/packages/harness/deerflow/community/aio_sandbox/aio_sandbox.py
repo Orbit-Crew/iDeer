@@ -22,6 +22,11 @@ _MAX_DOWNLOAD_SIZE = 100 * 1024 * 1024  # 100 MB
 
 _ERROR_OBSERVATION_SIGNATURE = "'ErrorObservation' object has no attribute 'exit_code'"
 
+# File-specific message hints for a structured read_file 404. A bare
+# "not found" is deliberately absent: it also matches unrelated failures
+# such as "sandbox not found", which must keep ERROR visibility.
+_MISSING_FILE_MESSAGE_HINTS = ("no such file", "file not found", "file does not exist")
+
 # Env-bearing commands require the bash.exec API (POST /v1/bash/exec), which the
 # all-in-one-sandbox image only ships since 1.9.x. Older images (including any
 # ``latest`` tag frozen on the 1.0.0.x line) answer 404 for the whole /v1/bash/*
@@ -213,16 +218,24 @@ class AioSandbox(Sandbox):
         and every new-file write begins with a read of a missing path, so
         these failures are expected noise rather than sandbox breakage — they
         stay observable at debug level instead of flooding the ERROR log.
+
+        Deliberately narrow: errno-confirmed missing-file errors, or a
+        structured 404 whose message names the file. Broad substring matching
+        on "not found" also silences real breakage such as "sandbox not
+        found" or a permission-denied mount, so those stay at ERROR.
         """
-        hints = ("not found", "no such file")
-        if getattr(error, "status_code", None) == 404:
+        if isinstance(error, FileNotFoundError):
             return True
-        body = getattr(error, "body", None)
-        if isinstance(body, dict):
-            message = body.get("message")
-            if isinstance(message, str) and any(hint in message.casefold() for hint in hints):
-                return True
-        return any(hint in str(error).casefold() for hint in hints)
+        if isinstance(error, OSError) and error.errno == errno.ENOENT:
+            return True
+        if getattr(error, "status_code", None) == 404:
+            body = getattr(error, "body", None)
+            if isinstance(body, dict):
+                message = body.get("message")
+                if isinstance(message, str):
+                    folded = message.casefold()
+                    return any(hint in folded for hint in _MISSING_FILE_MESSAGE_HINTS)
+        return False
 
     @staticmethod
     def _cleanup_bash_session_best_effort(client, session_id: str) -> None:

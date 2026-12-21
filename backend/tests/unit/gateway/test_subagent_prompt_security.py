@@ -75,6 +75,19 @@ def test_bash_subagent_prompt_mentions_workspace_relative_paths() -> None:
     assert "`hello.txt`, `../uploads/input.csv`, and `../outputs/result.md`" in BASH_AGENT_CONFIG.system_prompt
 
 
+def test_bash_subagent_prompt_mentions_read_before_write() -> None:
+    """The read-before-write guidance must reach the bash subagent too: it
+    runs the same deterministic gate on write_file/str_replace, and prompt
+    guidance keeps it from burning turns on blocked writes. Mirrors the
+    general-purpose anchor."""
+    from deerflow.subagents.builtins.bash_agent import BASH_AGENT_CONFIG
+
+    prompt = BASH_AGENT_CONFIG.system_prompt
+    assert "Read Before Write" in prompt
+    assert "before modifying" in prompt
+    assert "re-read" in prompt
+
+
 def test_general_purpose_subagent_prompt_mentions_workspace_relative_paths() -> None:
     from deerflow.subagents.builtins.general_purpose import GENERAL_PURPOSE_CONFIG
 

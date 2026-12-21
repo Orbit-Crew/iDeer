@@ -196,6 +196,12 @@ def _make_system_message_coalescing_middleware():
     return SystemMessageCoalescingMiddleware()
 
 
+def _make_read_before_write_middleware():
+    from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
+
+    return ReadBeforeWriteMiddleware()
+
+
 def _make_dynamic_context_middleware():
     from deerflow.agents.middlewares.dynamic_context_middleware import DynamicContextMiddleware
 
@@ -230,6 +236,9 @@ _MIDDLEWARE_DECLARATIONS = [
     ("deerflow.agents.middlewares.tool_output_budget_middleware", "ToolOutputBudgetMiddleware", _make_tool_output_budget_middleware),
     ("deerflow.agents.middlewares.skill_activation_middleware", "SkillActivationMiddleware", _make_skill_activation_middleware),
     ("deerflow.agents.middlewares.system_message_coalescing_middleware", "SystemMessageCoalescingMiddleware", _make_system_message_coalescing_middleware),
+    # The gate's release identity includes the read_marks channel cap: the
+    # persistence half of its behaviour is part of what it fingerprints.
+    ("deerflow.agents.middlewares.read_before_write_middleware", "ReadBeforeWriteMiddleware", _make_read_before_write_middleware),
     # The date middlewares declare the effective timezone the injected
     # <current_date> follows, so differently-anchored deployments fingerprint
     # differently.

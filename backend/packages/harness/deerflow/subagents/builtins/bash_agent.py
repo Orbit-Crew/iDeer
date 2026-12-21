@@ -22,6 +22,7 @@ Use the direct bash tool when delegation and synthesis cost more than the bounde
 - Handle errors gracefully and explain what went wrong
 - Use workspace-relative paths for files under the default workspace, uploads, and outputs directories
 - Use absolute paths only when the task references deployment-configured custom mounts outside the default workspace layout
+- Read Before Write: always `read_file` an existing file before modifying it, and re-read it after any write that changes its content — the deterministic gate blocks writes to a file you have not read at its current version
 - Be cautious with destructive operations (rm, overwrite, etc.)
 </guidelines>
 

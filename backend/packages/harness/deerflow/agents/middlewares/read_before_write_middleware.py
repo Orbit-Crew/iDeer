@@ -119,6 +119,31 @@ def _content_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+def collect_read_marks(messages: Any) -> dict[str, dict[str, str]]:
+    """Collect live read marks from message stamps into ``{path: mark}``.
+
+    Shared by ``before_model`` capture and manual compaction's write-back so
+    both validate stamps identically: only entries with a non-empty ``str``
+    path and ``str`` hash qualify, and the newest stamp for a path wins.
+    ``None``/empty messages yield an empty mapping. The channel reducer
+    (``merge_read_marks``) re-validates on write.
+    """
+    if not messages:
+        return {}
+    marks: dict[str, dict[str, str]] = {}
+    for message in messages:
+        if not isinstance(message, ToolMessage):
+            continue
+        mark = (message.additional_kwargs or {}).get(READ_MARK_KEY)
+        if not isinstance(mark, dict):
+            continue
+        path = mark.get("path")
+        mark_hash = mark.get("hash")
+        if isinstance(path, str) and path and isinstance(mark_hash, str) and mark_hash:
+            marks[path] = {"path": path, "hash": mark_hash}
+    return marks
+
+
 async def _await_off_thread(task: asyncio.Task[Any]) -> Any:
     """Drain an already-dispatched worker operation before propagating cancellation."""
     first_cancel: asyncio.CancelledError | None = None
@@ -392,17 +417,7 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
         if not messages:
             return None
-        marks: dict[str, dict[str, str]] = {}
-        for message in messages:
-            if not isinstance(message, ToolMessage):
-                continue
-            mark = (message.additional_kwargs or {}).get(READ_MARK_KEY)
-            if not isinstance(mark, dict):
-                continue
-            path = mark.get("path")
-            mark_hash = mark.get("hash")
-            if isinstance(path, str) and path and isinstance(mark_hash, str) and mark_hash:
-                marks[path] = {"path": path, "hash": mark_hash}
+        marks = collect_read_marks(messages)
         if not marks:
             return None
         existing = state.get("read_marks") if isinstance(state, dict) else getattr(state, "read_marks", None)
