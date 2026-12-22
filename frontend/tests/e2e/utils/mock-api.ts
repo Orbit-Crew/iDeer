@@ -1530,6 +1530,7 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
       description_zh?: string;
     },
     canModify = true,
+    provenance = "user",
   ) => {
     const resource = {
       id: `00000000-0000-0000-0000-${`${type}-${item.name}`.slice(-12).padStart(12, "0")}`,
@@ -1543,6 +1544,9 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
       draft_revision: 1,
       system_owned: false,
       can_modify: canModify,
+      // The canonical API always declares origin; keep it explicit in mocks so
+      // display category (derived from provenance) stays honest in e2e.
+      provenance,
     };
     if (type !== "skill") return resource;
     // Mirror the canonical list contract: `description` stays zh-first while
@@ -1629,7 +1633,12 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
           : type === "workflow"
             ? workflows.map((w) => canonicalResourceOf("workflow", w))
             : skills.map((s) =>
-                canonicalResourceOf("skill", s, s.category === "custom"),
+                canonicalResourceOf(
+                  "skill",
+                  s,
+                  s.category === "custom",
+                  s.category === "custom" ? "user" : "bundled",
+                ),
               );
       return route.fulfill({
         status: 200,

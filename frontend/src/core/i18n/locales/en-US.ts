@@ -597,7 +597,7 @@ export const enUS = {
       "Display name must be at most 100 Unicode code points.",
     settingsDisplayNameHint:
       "Supports Unicode. Leave blank to use the agent identifier",
-    template: "Template",
+    readOnly: "Read-only",
     detailChat: "Chat",
     visibility: "Visibility",
     visibilityPrivate: "Private",

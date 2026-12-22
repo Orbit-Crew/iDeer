@@ -82,7 +82,7 @@ vi.mock("@/core/i18n/hooks", () => ({
         delete: "Delete",
         deleteConfirm: "Are you sure?",
         deleteSuccess: "Agent deleted",
-        template: "Template",
+        readOnly: "Read-only",
         exportSuccess: "Agent exported",
         favoriteAdded: "Added to favorites",
         favoriteRemoved: "Removed from favorites",
@@ -220,12 +220,12 @@ describe("AgentCard", () => {
 
   test("renders read-only badge when read_only is true", () => {
     render(<AgentCard agent={makeAgent({ read_only: true })} />);
-    expect(screen.getByText("Template")).toBeInTheDocument();
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
   });
 
   test("does not render read-only badge when read_only is false", () => {
     render(<AgentCard agent={makeAgent({ read_only: false })} />);
-    expect(screen.queryByText("Template")).not.toBeInTheDocument();
+    expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
   });
 
   // ── Tool groups & skills badges ──────────────────────────────────────────
@@ -278,7 +278,7 @@ describe("AgentCard", () => {
       "href",
       "/workspace/agents/11111111-1111-1111-1111-111111111111",
     );
-    expect(screen.getByText("Template")).toBeInTheDocument();
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
     expect(mockUseAgent).not.toHaveBeenCalled();
   });
 
@@ -852,6 +852,7 @@ describe("AgentCard presentation", () => {
       name: "fault-zeroing",
       display_name: "故障归零专家",
       description: "Raw agent description",
+      provenance: "bundled",
     });
 
   test("uses display_name title and curated zh-CN description keyed by slug", () => {
@@ -866,7 +867,7 @@ describe("AgentCard presentation", () => {
     expect(screen.queryByText("Raw agent description")).not.toBeInTheDocument();
   });
 
-  test("does not shadow a custom agent when can_modify is true", () => {
+  test("keeps curated copy for bundled origin even when can_modify is true", () => {
     i18nState.locale = "zh-CN";
     render(<AgentCard agent={canonicalAgent()} />);
     expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
@@ -874,6 +875,17 @@ describe("AgentCard presentation", () => {
     cleanup();
     i18nState.locale = "zh-CN";
     render(<AgentCard agent={{ ...canonicalAgent(), can_modify: true }} />);
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText("Raw agent description")).not.toBeInTheDocument();
+  });
+
+  test("does not apply curated copy to user-origin agents", () => {
+    i18nState.locale = "zh-CN";
+    render(
+      <AgentCard
+        agent={{ ...canonicalAgent(), provenance: "user", can_modify: false }}
+      />,
+    );
     expect(screen.getByText("Raw agent description")).toBeInTheDocument();
     expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
   });

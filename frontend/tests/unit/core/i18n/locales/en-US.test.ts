@@ -225,7 +225,7 @@ describe("en-US translations", () => {
       expectNonEmptyString(enUS.agents.delete, "agents.delete");
       expectNonEmptyString(enUS.agents.deleteConfirm, "agents.deleteConfirm");
       expectNonEmptyString(enUS.agents.deleteSuccess, "agents.deleteSuccess");
-      expectNonEmptyString(enUS.agents.template, "agents.template");
+      expectNonEmptyString(enUS.agents.readOnly, "agents.readOnly");
       expectNonEmptyString(enUS.agents.newChat, "agents.newChat");
     });
 

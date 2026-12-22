@@ -21,7 +21,18 @@ type CanonicalSkill = {
   is_favorited?: boolean;
   latest_version?: number;
   draft_revision?: number;
+  /** Server-declared origin; "bundled" marks manifest-seeded official resources. */
+  provenance?: string;
 };
+
+/**
+ * Display category follows the server-declared origin, never can_modify:
+ * bundled resources stay "public" (official) for every viewer, including
+ * owners who may edit them. Editability is carried separately by can_modify.
+ */
+function categoryFromProvenance(provenance: string | undefined): string {
+  return provenance === "bundled" ? "public" : "custom";
+}
 
 export async function loadSkills(): Promise<Skill[]> {
   const { items } = await listAllResources<CanonicalSkill>({
@@ -40,7 +51,8 @@ export async function loadSkills(): Promise<Skill[]> {
         resource.description ??
         resource.display_name,
       description_zh: resource.description_zh ?? null,
-      category: resource.can_modify ? "custom" : "public",
+      category: categoryFromProvenance(resource.provenance),
+      provenance: resource.provenance,
       license: "",
       enabled: true,
       visibility: resource.visibility,
@@ -80,7 +92,8 @@ export async function getSkill(resourceId: string): Promise<Skill> {
     name: resource.display_name,
     description: payload.content.description,
     description_zh: payload.content.description_zh ?? null,
-    category: resource.can_modify ? "custom" : "public",
+    category: categoryFromProvenance(resource.provenance),
+    provenance: resource.provenance,
     license: payload.content.license ?? "",
     enabled: true,
     visibility: resource.visibility,

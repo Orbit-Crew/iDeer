@@ -27,6 +27,7 @@ function agent(overrides: Partial<AgentInput> = {}): AgentInput {
     name: "fault-zeroing",
     display_name: "故障归零专家",
     description: "Source agent description",
+    provenance: "bundled",
     ...overrides,
   };
 }
@@ -305,22 +306,32 @@ describe("presentAgent", () => {
     ).toBe("");
   });
 
-  it("applies curated copy only when can_modify is not true", () => {
-    expect(
-      presentAgent(agent({ can_modify: false }), "zh-CN").description,
-    ).toContain("故障树");
-    expect(
-      presentAgent(agent({ can_modify: undefined }), "zh-CN").description,
-    ).toContain("故障树");
+  it("applies curated copy by bundled origin alone", () => {
+    // Bundled agents keep curated copy for every viewer — including owners
+    // who can modify them (the old can_modify gate dropped it there). The
+    // presentation input carries no edit-permission field at all, so
+    // curated copy structurally cannot key off can_modify.
+    expect(presentAgent(agent(), "zh-CN").description).toContain("故障树");
 
-    const custom = presentAgent(
+    // User-created agents never get curated copy.
+    const userOwned = presentAgent(
       agent({
-        can_modify: true,
-        description: "Custom agent description",
+        provenance: "user",
+        description: "User agent description",
       }),
       "zh-CN",
     );
-    expect(custom.description).toBe("Custom agent description");
+    expect(userOwned.description).toBe("User agent description");
+
+    // Missing origin does not unlock curated copy either.
+    const unknownOrigin = presentAgent(
+      agent({
+        provenance: undefined,
+        description: "Unknown origin agent description",
+      }),
+      "zh-CN",
+    );
+    expect(unknownOrigin.description).toBe("Unknown origin agent description");
   });
 
   it("ignores curated copy for en-US and falls back to source description", () => {

@@ -235,7 +235,7 @@ describe("zhCN locale", () => {
       delete: "删除",
       deleteConfirm: "确定要归档该专家吗？",
       deleteSuccess: "专家已归档",
-      template: "模板",
+      readOnly: "只读",
       newChat: "新对话",
       createPageTitle: "设计你的专家",
       createPageSubtitle: "描述你想要的专家，我来帮你通过对话创建。",

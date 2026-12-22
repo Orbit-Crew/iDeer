@@ -558,7 +558,7 @@ export const zhCN: Translations = {
     settingsDisplayName: "显示名称",
     settingsDisplayNameTooLong: "显示名称不能超过 100 个 Unicode 码点。",
     settingsDisplayNameHint: "支持中文等 Unicode 字符，留空时使用智能体标识",
-    template: "模板",
+    readOnly: "只读",
     detailChat: "对话",
     visibility: "可见性",
     visibilityPrivate: "私有",

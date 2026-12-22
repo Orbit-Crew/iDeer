@@ -440,6 +440,7 @@ describe("AgentChatPage", () => {
         name: "fault-zeroing",
         display_name: "故障归零专家",
         description: "Raw agent description",
+        provenance: "bundled",
       },
     });
 
@@ -474,6 +475,7 @@ describe("AgentChatPage", () => {
         name: "fault-zeroing",
         display_name: "故障归零专家",
         description: "Raw agent description",
+        provenance: "bundled",
       },
     });
 

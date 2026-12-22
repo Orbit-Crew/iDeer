@@ -359,7 +359,10 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
                   {selectedSkill.license || sourceLabel(selectedSkill)}
                 </span>
                 <div className="flex gap-2">
-                  {isAdmin && selectedSkill.category === "custom" && (
+                  {/* Export is a permission action, not an origin display:
+                      gate on can_modify (the backend export endpoint only
+                      requires visibility), matching the detail page. */}
+                  {isAdmin && selectedSkill.can_modify && (
                     <Button
                       size="sm"
                       variant="outline"

@@ -96,6 +96,9 @@ async function mockCatalog(page: Page, catalog: typeof skills = skills) {
       draft_revision: 1,
       system_owned: false,
       can_modify: false,
+      // Catalog entries are official built-ins; the mapper derives the
+      // display category from provenance, never from can_modify.
+      provenance: "bundled",
     }));
     return route.fulfill({ json: { items, total: items.length } });
   });
