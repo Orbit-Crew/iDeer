@@ -4355,7 +4355,7 @@
       {
         "path": "docs/identity-resolution.md",
         "registration": "post-baseline-addition",
-        "sha256": "13de920991523dcd2373918d51e68f383dfd87fca6b2a2d678466dd91a0ff322",
+        "sha256": "37a0be22a179c869268a00cdb0ead60bf14db823ebcdc71edaf46fe5e1ad9688",
         "lines": 128,
         "classification": "engineering-body-review",
         "protected": false,

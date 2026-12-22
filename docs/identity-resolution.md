@@ -26,7 +26,7 @@ Skill 身份模块：[frontend/src/core/skills/identity.ts](../frontend/src/core
 - `skillInvocationName`：slash 调用身份（composer 线格式的前导 `/name`）。
 - `skillIdentityKey`：规范身份键（去重与稳定渲染键）。
 
-已核实的主要消费者：[core/skills/slash.ts](../frontend/src/core/skills/slash.ts) 的 `resolveSlashSkillDisplay`（`fields: ["slug", "name"]` + `enabledOnly`，resource_id 不作为 slash 引用）；[core/skills/selection.ts](../frontend/src/core/skills/selection.ts) 的 `offerableSkills`（`skillMatchesReference` 准入）、`matchSkills`（`skillInvocationName` 生成建议行）与 `fromDraft`（`resolveSkill` + `enabledOnly` 恢复芯片）；`core/scenarios/binding.ts`、`components/workspace/scenario/task-chip-bar.tsx`、`core/agents/badges.ts`（场景芯片与 Agent 技能徽章解析）；工作区聊天页与 Agent 编辑页（`skillIdentityKey` 作稳定键）。
+已核实的主要消费者：[core/skills/slash.ts](../frontend/src/core/skills/slash.ts) 的 `resolveSlashSkillDisplay`（`fields: ["slug", "name"]` + `enabledOnly`，resource_id 不作为 slash 引用）；[core/skills/selection.ts](../frontend/src/core/skills/selection.ts) 的 `offerableSkills`（`skillMatchesReference` 准入）、`matchSkills`（`skillInvocationName` 生成建议行）与 `fromDraft`（`resolveSkill` + `enabledOnly` 恢复芯片）；`core/scenarios/binding.ts`、`components/workspace/scenario/task-chip-bar.tsx`、`core/agents/badges.ts`（场景芯片与 Agent 技能徽章解析）；Agent 编辑页（`skillIdentityKey` 作 allowlist 规范键与稳定渲染键，`skillMatchesReference` 做选中匹配）；工作区聊天页只用 `resolveSkill` 解析所选场景芯片技能，不使用 `skillIdentityKey`。
 
 Agent 身份模块：[frontend/src/core/agents/identity.ts](../frontend/src/core/agents/identity.ts)（PR #227 将散落解析收拢至此，纯收拢、不改规则）
 
