@@ -106,8 +106,8 @@ rejected → pending（重新提交，生成新申请记录）
 - rejected 后重新提交视为新申请，保留历次记录。
 - withdrawn 后可重新提交。
 - 撤回与审批均通过原子条件 UPDATE（`WHERE status='pending'`，审批另含 version 匹配）认领状态，rowcount=0 时刷新后分类为版本冲突（409）或非 pending 状态（400/409），失败路径不产生副作用。
-- 审批成功后写入 `visibility_change` 审计、撤回成功后写入 `visibility_application_withdrawn` 审计（均在事务提交后记录）；审批或撤回失败不写审计。
-- 用户删除/禁用触发的批量撤回同样递增 version，避免旧凭据复用。
+- 审批成功后写入 `visibility_change` 审计、撤回成功后写入 `visibility_application_withdrawn` 审计（手工审批/撤回在事务提交后记录；资源生命周期或用户删除触发的自动撤回在同一事务内写入同形状审计行）；审批或撤回失败不写审计。
+- 用户删除及资源归档、暂停、收紧、转移、部门治理触发的批量撤回同样递增 version 并写入 `visibility_application_withdrawn` 审计行，避免旧凭据复用并保留撤回轨迹。
 
 ### 审批流程表
 
@@ -299,7 +299,7 @@ rejected → pending（重新提交，生成新申请记录）
 | 操作 | 方法 | 路径 | 请求体 | 响应体 | 权限 |
 |------|------|------|--------|--------|------|
 | 提交申请 | POST | `/api/visibility-applications` | `{ resource_type, resource_id, target_visibility, reason }` | 申请详情 | 所有可写角色；`resource_id` 为 canonical 资源 ID，`resource_type` 仅为 schema 兼容字段（不参与查找，tool 类型请求因非 canonical 资源返回 404）；仅接受放宽方向；重复 pending 返回 409 |
-| 撤回申请 | PUT | `/api/visibility-applications/{id}/withdraw` | `{ version }` | 申请详情 | 申请人或超级管理员（可撤回所有待审批申请） |
+| 撤回申请 | PUT | `/api/visibility-applications/{id}/withdraw` | `{ version }` | `{ success: true }` | 申请人或超级管理员（可撤回所有待审批申请） |
 | 审批 | PUT | `/api/visibility-applications/{id}` | `{ action: approved/rejected, comment, version }` | 申请详情 | department 级：同部门 dept_admin / super_admin；public 级：super_admin only（含驳回）；legacy 申请不可审批 |
 | 查看申请 | GET | `/api/visibility-applications` | `?status=pending` | `{ applications: [...] }` | dept_admin / super_admin；响应含 `canonical_resource_id`，null 标记 legacy 申请 |
 | 提交申请（canonical 路由） | POST | `/api/resources/{resource_id}/visibility-applications` | 同上 | 申请详情 | 所有可写角色 |

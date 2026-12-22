@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 
 import pytest
@@ -15,6 +16,7 @@ import app.agentplatform.resource_models  # noqa: F401 - register resource table
 import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
 from app.agentplatform import rbac_models as _rbac_models  # noqa: F401
 from app.agentplatform import resource_models as _resource_models  # noqa: F401
+from app.agentplatform.audit_model import AuditLog
 from app.agentplatform.knowledge.models import KnowledgeBase, KnowledgeRevision
 from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.resource_models import (
@@ -916,3 +918,45 @@ async def test_review_visibility_application_classification(session: AsyncSessio
             approve=False,
             comment="late",
         )
+    # A duplicate approve on the committed outcome classifies as the same
+    # invalid-state ValueError, not the ResourceConflict stale-anchor conflict:
+    # the resource visibility moving to the target is the approval's own
+    # effect, not evidence that a pending row went stale.
+    with pytest.raises(ValueError, match="not pending"):
+        await ResourceService(session, super_admin).review_visibility_application(
+            application.id,
+            approve=True,
+            comment="late duplicate",
+        )
+
+
+@pytest.mark.asyncio
+async def test_auto_withdraw_records_withdrawal_audit_row(session: AsyncSession) -> None:
+    """Lifecycle-triggered auto-withdraw writes the same withdrawal audit row."""
+    resource = _resource("auto-withdraw-audit")
+    session.add_all([resource, _version(resource)])
+    await session.commit()
+    owner_service = ResourceService(session, _actor("owner"))
+    application = await owner_service.request_visibility(
+        resource.id,
+        target_visibility="public",
+        scope_department_id=None,
+        reason="needs public",
+    )
+    await session.commit()
+
+    await owner_service.archive(resource.id)
+    await session.commit()
+
+    stored = await session.get(VisibilityApplication, application.id)
+    assert (stored.status, stored.version) == ("withdrawn", 2)
+    audit = (await session.execute(select(AuditLog).where(AuditLog.action == "visibility_application_withdrawn"))).scalar_one()
+    assert audit.actor_id == "owner"
+    assert audit.resource_type == "agent"
+    assert audit.resource_id == resource.id
+    detail = json.loads(audit.detail)
+    assert detail["application_id"] == application.id
+    assert detail["resource_type"] == "agent"
+    assert detail["resource_id"] == resource.id
+    assert detail["status"] == "withdrawn"
+    assert detail["trigger"] == "resource_archived"

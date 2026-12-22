@@ -1548,11 +1548,19 @@ production code, skip rule, coverage threshold, or public API changed.
 | `chat-flow.spec.ts`: new-chat load and send/receive | `chat.spec.ts`: input-page and streamed reply contracts | New-chat input and mocked stream response; chat export remains in `chat-flow.spec.ts` | Same frontend collection |
 | `settings-management.spec.ts`: Skills tabs and public Skills list | `skill-management.spec.ts`: Settings Page cases | Public/custom tabs and public skill content; non-Skills settings remain in source | Same frontend collection |
 | `backend/tests/unit/channels/test_channel_file_attachments.py`: base receive/send/default/outbound checks, all `_make_inbound` cases, and base channel properties | `test_channel_base.py::{TestReceiveFile,TestSendFileDefault,TestOnOutbound,TestMakeInbound,TestInit,TestProperties}` | Base-channel behavior; attachment file retains upload ordering, failure continuation, false return, and send-failure behavior | `UV_CACHE_DIR=/tmp/uv-cache uv run pytest tests/unit/channels/test_channel_base.py tests/unit/channels/test_channel_file_attachments.py -q` (78 passed; exactly 17 fewer than the 95-test baseline) |
-| `backend/tests/contracts/test_visibility_applications_e2e.py`: invalid type, unknown/terminal/stale/self review, unknown/foreign/terminal withdraw, non-admin list, super-admin and regular-user review duplicates | `test_visibility_applications.py` matching router tests | Mock-router error/RBAC boundary; e2e file retains resource-metadata approval, rejection, cross-department rules, withdraw mutation/conflict, and submit-to-approve/withdraw/reject workflows | `PYTHONPATH=. uv run pytest tests/contracts/test_visibility_applications.py tests/contracts/test_visibility_applications_e2e.py -v` (41 passed) |
+| `backend/tests/contracts/test_visibility_applications_e2e.py`: invalid type, unknown/terminal/stale/self review, unknown/foreign/terminal withdraw, non-admin list, super-admin and regular-user review duplicates | `test_visibility_applications.py` matching router tests | e2e file retains canonical approval/rejection, cross-department rules, withdraw mutation/conflict, race transitions, and submit-to-approve/withdraw/reject workflows | `PYTHONPATH=. uv run pytest tests/contracts/test_visibility_applications.py tests/contracts/test_visibility_applications_e2e.py -q` (test count refreshed below) |
 
-The isolated real-browser visibility lane remains the primary SQLite-backed UI
-proof for approval and rejection. The similarly named backend `*_e2e.py` file
-uses mocked sessions; it is not presented as SQLite coverage.
+Correction (2026-12-21): PR #185 (`41bc85131`, `4200435e4`) rewrote both
+visibility contract files onto real SQLite persistence and removed the legacy
+`ResourceMetadata` dual-write, so the 2026-07-13 wording about a
+"resource-metadata approval" contract and mocked sessions no longer described
+the tree. The e2e file now retains canonical-only approval/rejection,
+cross-department, withdraw/race, and workflow contracts; both files use real
+SQLite-backed sessions. Current validation: `cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=. uv run --no-sync pytest tests/contracts/test_visibility_applications.py tests/contracts/test_visibility_applications_e2e.py -q` → 81 passed (counts refreshed in the PR).
+
+The isolated real-browser visibility lane remains the primary UI proof for
+approval and rejection; the backend contract/e2e files use real SQLite
+persistence and are not the browser lane.
 
 ## Batch 2026-07-12: Isolated Real E2E Lane
 

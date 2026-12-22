@@ -26,6 +26,7 @@ from app.agentplatform.resource_models import (
     ResourceVersion,
     RunResourceSnapshot,
 )
+from app.agentplatform.visibility_audit import build_visibility_withdrawal_audit_row
 from app.agentplatform.visibility_models import VisibilityApplication
 from deerflow.persistence.models.workflow_v2 import WorkflowCommandRow, WorkflowTaskRow, WorkflowV2RunRow
 
@@ -341,15 +342,32 @@ class ResourceService:
         if resource.system_owned or resource.owner_id != self.actor.user_id:
             raise ResourcePermissionDenied("Only the resource owner may modify owner content")
 
-    async def _withdraw_pending_applications(self, resource_id: str) -> None:
-        await self.session.execute(
+    async def _withdraw_pending_applications(self, resource_id: str, *, trigger: str = "resource_lifecycle") -> None:
+        result = await self.session.execute(
             update(VisibilityApplication)
             .where(
                 VisibilityApplication.canonical_resource_id == resource_id,
                 VisibilityApplication.status == "pending",
             )
             .values(status="withdrawn", version=VisibilityApplication.version + 1)
+            .returning(
+                VisibilityApplication.id,
+                VisibilityApplication.resource_type,
+                VisibilityApplication.resource_id,
+                VisibilityApplication.canonical_resource_id,
+            )
         )
+        for row in result.all():
+            self.session.add(
+                build_visibility_withdrawal_audit_row(
+                    actor_id=self.actor.user_id,
+                    application_id=row.id,
+                    resource_type=row.resource_type,
+                    resource_id=row.resource_id,
+                    canonical_resource_id=row.canonical_resource_id,
+                    trigger=trigger,
+                )
+            )
 
     async def _notify_dependent_owners(
         self,
@@ -445,7 +463,7 @@ class ResourceService:
         resource.visibility = visibility
         resource.scope_department_id = scope_department_id if visibility == "department" else None
         resource.authz_revision += 1
-        await self._withdraw_pending_applications(resource.id)
+        await self._withdraw_pending_applications(resource.id, trigger="visibility_reduced")
         await self._notify_dependent_owners(
             resource,
             event="visibility_reduced",
@@ -609,7 +627,7 @@ class ResourceService:
             dependent.visibility = "private"
             dependent.scope_department_id = None
             dependent.authz_revision += 1
-            await self._withdraw_pending_applications(dependent.id)
+            await self._withdraw_pending_applications(dependent.id, trigger="visibility_reduced_cascade")
             repaired_ids.add(dependent.id)
             repaired_rows.append((dependent, previous_visibility))
         for dependent, previous_visibility in repaired_rows:
@@ -923,6 +941,18 @@ class ResourceService:
             # Public-level review is super_admin only (docs/permission-matrix.md);
             # the guard covers reject as well as approve.
             raise ResourcePermissionDenied("Only a super admin may review applications targeting public visibility")
+        if application.status != "pending":
+            # Duplicate review of an already-committed outcome must classify as
+            # the shared invalid-state error (400 at the HTTP boundary), matching
+            # duplicate reject/withdraw semantics. This runs before the approve
+            # staleness check below on purpose: an approved application's
+            # resource visibility already differs from the frozen submission
+            # anchor by design, which would otherwise misreport as a 409 stale
+            # conflict. Mirror the claim-path order for optimistic locking: a
+            # stale expected_version is still a 409 version conflict.
+            if expected_version is not None and application.version != expected_version:
+                raise ResourceConflict(f"Visibility application version changed from {expected_version}")
+            raise ValueError("Application is not pending")
         resource = await self.session.get(Resource, application.canonical_resource_id)
         if resource is None or resource.lifecycle_status != "active":
             raise ResourceConflict("Visibility application resource is not active")
@@ -1036,7 +1066,7 @@ class ResourceService:
         if resource.lifecycle_status != "archived":
             resource.lifecycle_status = "archived"
             resource.authz_revision += 1
-            await self._withdraw_pending_applications(resource.id)
+            await self._withdraw_pending_applications(resource.id, trigger="resource_archived")
             await self._notify_dependent_owners(
                 resource,
                 event="resource_archived",
@@ -1055,7 +1085,7 @@ class ResourceService:
         if resource.lifecycle_status != "suspended":
             resource.lifecycle_status = "suspended"
             resource.authz_revision += 1
-            await self._withdraw_pending_applications(resource.id)
+            await self._withdraw_pending_applications(resource.id, trigger="resource_suspended")
             await self._cancel_snapshotted_workflow_runs(resource.id)
             await self._notify_dependent_owners(
                 resource,
@@ -1147,7 +1177,7 @@ class ResourceService:
         resource.visibility = "private"
         resource.scope_department_id = None
         resource.authz_revision += 1
-        await self._withdraw_pending_applications(resource.id)
+        await self._withdraw_pending_applications(resource.id, trigger="ownership_transferred")
         await self._notify_dependent_owners(
             resource,
             event="ownership_transferred",
@@ -1203,7 +1233,7 @@ class ResourceService:
                 resource.visibility = "private"
                 resource.scope_department_id = None
                 resource.authz_revision += 1
-                await self._withdraw_pending_applications(resource.id)
+                await self._withdraw_pending_applications(resource.id, trigger="owner_deleted_resource_transferred")
                 await self._notify_dependent_owners(
                     resource,
                     event="owner_deleted_resource_transferred",
@@ -1218,7 +1248,7 @@ class ResourceService:
                 if resource.lifecycle_status != "archived":
                     resource.lifecycle_status = "archived"
                     resource.authz_revision += 1
-                await self._withdraw_pending_applications(resource.id)
+                await self._withdraw_pending_applications(resource.id, trigger="owner_deleted_resource_archived")
                 await self._notify_dependent_owners(
                     resource,
                     event="owner_deleted_resource_archived",
@@ -1246,7 +1276,7 @@ class ResourceService:
             else:
                 resource.scope_department_id = target_department_id
             resource.authz_revision += 1
-            await self._withdraw_pending_applications(resource.id)
+            await self._withdraw_pending_applications(resource.id, trigger="department_scope_changed")
             await self._notify_dependent_owners(
                 resource,
                 event="department_scope_changed",

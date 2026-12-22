@@ -610,6 +610,30 @@ class TestCanonicalOnly:
             stored = await session.get(VisibilityApplication, legacy.id)
             assert stored.status == "withdrawn"
 
+    @pytest.mark.asyncio
+    async def test_archive_auto_withdraw_commits_audit_row(self, session_factory, monkeypatch):
+        """Archiving a resource withdraws pending applications with an audit row."""
+        async with session_factory() as session:
+            resource, application = await _seed_pending_application(session, resource_id="archive-audit")
+
+        owner_app = _build_app(_make_user(user_id="user-1"), monkeypatch, session_factory)
+        async with _client(owner_app) as client:
+            archived = await client.post(f"/api/resources/{resource.id}/archive")
+            assert archived.status_code == 200
+
+        async with session_factory() as session:
+            stored = await session.get(VisibilityApplication, application.id)
+            assert (stored.status, stored.version) == ("withdrawn", 2)
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_application_withdrawn"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].actor_id == "user-1"
+            assert audits[0].resource_type == "skill"
+            assert audits[0].resource_id == resource.id
+            detail = json.loads(audits[0].detail)
+            assert detail["application_id"] == application.id
+            assert detail["status"] == "withdrawn"
+            assert detail["trigger"] == "resource_archived"
+
 
 # ---------------------------------------------------------------------------
 # Submit conflicts (pending-uniqueness contract)

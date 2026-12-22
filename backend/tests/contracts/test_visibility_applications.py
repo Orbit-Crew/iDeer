@@ -762,6 +762,85 @@ class TestReviewApplication:
         assert "not pending" in second.json()["detail"].lower()
 
     @pytest.mark.asyncio
+    async def test_duplicate_approve_returns_400_not_stale(self, session_factory, monkeypatch):
+        """Repeating approve on an already-approved application is the shared
+        duplicate-operation 400, not the 409 stale-anchor conflict: the stale
+        classification stays reserved for pending rows whose resource moved."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource)
+
+        admin_client = _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1"))
+        async with admin_client as client:
+            first = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+            second = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 2},
+            )
+
+        assert first.status_code == 200
+        assert second.status_code == 400
+        assert "not pending" in second.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_duplicate_approve_with_stale_version_conflicts_on_version(self, session_factory, monkeypatch):
+        """A duplicate approve carrying the old version is an optimistic-lock
+        conflict (409 version changed), never the misleading stale-anchor
+        conflict that implies the pending row's resource moved."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource)
+
+        admin_client = _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1"))
+        async with admin_client as client:
+            first = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+            second = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+
+        assert first.status_code == 200
+        assert second.status_code == 409
+        assert "version changed from 1" in second.json()["detail"].lower()
+
+    @pytest.mark.asyncio
+    async def test_review_pending_application_with_moved_resource_conflicts(self, session_factory, monkeypatch):
+        """A pending application whose published anchor moved underneath (the
+        owner published a newer version after submission) is a genuine 409
+        stale conflict — distinct from the duplicate-operation 400 above."""
+        async with session_factory() as session:
+            resource = await _seed_resource(session)
+            application = await _submit_via_service(session, resource=resource)
+            session.add(
+                ResourceVersion(
+                    id=f"version-{resource.id}-2",
+                    resource_id=resource.id,
+                    version=2,
+                    content_hash="b" * 64,
+                    storage_key=f"skills/{resource.id}/versions/2",
+                    scan_result={"status": "clean"},
+                    created_by="user-1",
+                )
+            )
+            resource.latest_version = 2
+            await session.commit()
+
+        async with _client(monkeypatch, session_factory, _make_user(role="super_admin", user_id="admin-1")) as client:
+            resp = await client.put(
+                f"/api/visibility-applications/{application.id}",
+                json={"action": "approved", "comment": "", "version": 1},
+            )
+
+        assert resp.status_code == 409
+        assert "stale" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
     async def test_dept_admin_cannot_review_own_application(self, session_factory, monkeypatch):
         user = _make_user(role="department_admin", dept_id="dept-1", user_id="dept-admin-1")
         async with session_factory() as session:
