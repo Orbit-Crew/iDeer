@@ -316,10 +316,10 @@ rejected → pending（重新提交，生成新申请记录）
 
 ### 7.3 禁用/删除时的 pending 申请处理
 
-用户被禁用或删除时，该用户有 pending 的 visibility 变更申请：
-- **作为申请人**：申请自动驳回，通知审批人。
-- **作为审批人**：申请自动重新分配给同部门其他 dept_admin 或 super_admin，通知新审批人处理。
-- 如无其他合适审批人，申请自动驳回，通知申请人。
+- **用户被禁用时**：不处理 pending 的 visibility 变更申请。禁用只切换 `UserModel.disabled` 标记，不触发任何撤回或审计，pending 申请保持 pending。
+- **用户被删除时**：pending 的 visibility 变更申请被批量撤回（withdrawn），而非自动驳回：
+  - **作为申请人**：所有 pending 申请批量更新为 `status='withdrawn'` 并递增 `version`（仍持有旧 version 的客户端会得到冲突，而不会在已撤回的行上继续操作）；同一事务内为每条被撤回的申请写入 `visibility_application_withdrawn` 审计行（trigger 为 `user_deleted`）。
+  - **作为审批人**：仅清除该用户作为审批人的申请上的 `reviewed_by` 引用；申请不重新分配、也不自动驳回，保持 pending。
 
 ---
 
