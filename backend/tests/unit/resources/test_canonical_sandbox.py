@@ -514,10 +514,10 @@ def test_chat_canonical_run_end_to_end_local_provider_with_flat_legacy_layout(
     base = _isolated_backend_paths(monkeypatch, tmp_path)
     flat_skills = base / "skills"
     (flat_skills / "data-report").mkdir(parents=True)
-    (flat_skills / "data-report" / "SKILL.md").write_text("# legacy flat copy\n", encoding="utf-8")
-    # The bundled-intranet layout has no legacy category directories, so the
-    # legacy filesystem SkillStorage discovers zero runtime skills.
-    assert LocalSkillStorage(host_path=str(flat_skills)).load_skills() == []
+    (flat_skills / "data-report" / "SKILL.md").write_text("---\nname: data-report\ndescription: legacy flat copy\n---\n", encoding="utf-8")
+    # Flat discovery finds the legacy copy, but the canonical run still mounts
+    # only its frozen run-skill view at /mnt/skills.
+    assert [skill.name for skill in LocalSkillStorage(host_path=str(flat_skills)).load_skills()] == ["data-report"]
     config = _skills_config(flat_skills)
     monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
     monkeypatch.setattr(

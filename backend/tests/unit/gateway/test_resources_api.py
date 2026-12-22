@@ -1025,3 +1025,90 @@ class TestCanonicalRunRecordDownload:
         assert response.headers["content-type"].startswith("text/markdown")
         assert response.headers["content-disposition"].endswith('filename="run_run-1.md"')
         assert response.text == "# 运行记录 `run-1`\n"
+
+
+@pytest.mark.asyncio
+async def test_resources_offline_hides_and_blocks_internet_skills(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'offline-skills.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    base_dir = tmp_path / "runtime"
+    storage = ResourceStorage(base_dir)
+    skills = {
+        "skill-local": "name: local-skill\ndescription: Works offline\nrequires-internet: false\n",
+        "skill-internet": "name: image-generation\ndescription: Needs internet\nrequires-internet: true\n",
+    }
+    async with factory() as session:
+        session.add(UserModel(id="owner", username="owner@test.com", role=UserRole.SUPER_ADMIN, disabled=False))
+        for resource_id, frontmatter in skills.items():
+            _write_skill_md(storage, resource_id, frontmatter)
+            source = storage.resources_root / f"skills/{resource_id}/versions/1"
+            session.add(
+                Resource(
+                    id=resource_id,
+                    type="skill",
+                    slug=frontmatter.split("name: ", 1)[1].split("\n", 1)[0],
+                    display_name=resource_id,
+                    owner_id="owner",
+                    visibility="private",
+                    lifecycle_status="active",
+                    latest_version=1,
+                    draft_revision=0,
+                    storage_kind="filesystem",
+                    storage_key=f"skills/{resource_id}",
+                    system_owned=False,
+                    authz_revision=1,
+                )
+            )
+            session.add(
+                ResourceVersion(
+                    id=f"version-{resource_id}",
+                    resource_id=resource_id,
+                    version=1,
+                    content_hash=storage.inspect_directory("skill", source).content_hash,
+                    storage_key=f"skills/{resource_id}/versions/1",
+                    scan_result={},
+                    content={},
+                    created_by="owner",
+                )
+            )
+        await session.commit()
+
+    monkeypatch.setattr(resources, "_factory", lambda: factory)
+    monkeypatch.setattr(resources, "get_paths", lambda: SimpleNamespace(base_dir=base_dir))
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: SimpleNamespace(base_dir=base_dir))
+    user = UserModel(id="owner", username="owner@test.com", role=UserRole.SUPER_ADMIN, disabled=False)
+
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+    offline = await resources.list_resources(
+        resource_type="skill",
+        offset=0,
+        limit=50,
+        current_user=user,
+    )
+    assert [item["slug"] for item in offline["items"]] == ["local-skill"]
+    assert offline["total"] == 1
+    assert (await resources.get_resource("skill-local", current_user=user))["slug"] == "local-skill"
+    with pytest.raises(HTTPException) as detail_error:
+        await resources.get_resource("skill-internet", current_user=user)
+    assert detail_error.value.status_code == 404
+    with pytest.raises(HTTPException) as published_error:
+        await resources.get_published_resource("skill-internet", version=None, current_user=user)
+    assert published_error.value.status_code == 404
+
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "online")
+    online = await resources.list_resources(
+        resource_type="skill",
+        offset=0,
+        limit=50,
+        current_user=user,
+    )
+    assert {item["slug"] for item in online["items"]} == {"local-skill", "image-generation"}
+    assert online["total"] == 2
+    published = await resources.get_published_resource("skill-internet", version=None, current_user=user)
+    assert published["content"]["requires_internet"] is True
+    await engine.dispose()

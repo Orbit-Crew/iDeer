@@ -126,6 +126,7 @@ class ResourceSummary:
     description_source: str | None = None
     description_zh: str | None = None
     agent: AgentConfigSummary | None = None
+    requires_internet: bool = False
 
 
 @dataclass(frozen=True)
@@ -272,8 +273,10 @@ class PublishedResourceReader:
             return ResourceSummary()
         description_source: str | None = None
         description_zh: str | None = None
+        requires_internet = False
         metadata = block.mapping
         if metadata is not None:
+            requires_internet = bool(metadata.get("requires-internet", False))
             raw_zh = metadata.get("description_zh")
             if isinstance(raw_zh, str) and raw_zh.strip():
                 description_zh = raw_zh.strip()
@@ -286,7 +289,12 @@ class PublishedResourceReader:
                 None,
             )
         description = description_zh if description_zh is not None else description_source
-        return ResourceSummary(description=description, description_source=description_source, description_zh=description_zh)
+        return ResourceSummary(
+            description=description,
+            description_source=description_source,
+            description_zh=description_zh,
+            requires_internet=requires_internet,
+        )
 
     def _agent_summary(self, source: Path) -> ResourceSummary:
         config_path = source / "config.yaml"

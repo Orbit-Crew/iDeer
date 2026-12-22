@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 
 from sqlalchemy import Select, delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
@@ -122,9 +124,23 @@ class VisibilityClosureError(ResourceConflict):
 class ResourceService:
     """Single authorization and lifecycle boundary for canonical resources."""
 
-    def __init__(self, session: AsyncSession, actor: ResourceActor) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        actor: ResourceActor,
+        *,
+        storage_base_dir: str | Path | None = None,
+    ) -> None:
         self.session = session
         self.actor = actor
+        self._storage_base_dir = storage_base_dir
+
+    def _resolve_storage_base_dir(self):
+        if self._storage_base_dir is not None:
+            return self._storage_base_dir
+        from deerflow.config.paths import get_paths
+
+        return get_paths().base_dir
 
     def _require_action(self, action: ResourceAction) -> None:
         if not self.actor.can(action):
@@ -276,6 +292,25 @@ class ResourceService:
             query = query.where(Resource.type == resource_type)
         if not include_archived:
             query = query.where(Resource.lifecycle_status == "active")
+
+        from app.agentplatform.config.network_mode import is_offline
+
+        if is_offline() and resource_type in {None, "skill"}:
+            # Network-blocked Skills are filtered out of the catalog in offline
+            # mode before pagination so ``total`` and page slicing stay exact.
+            from app.agentplatform.resources.published_reader import PublishedResourceReader
+            from app.agentplatform.resources.storage import ResourceStorage
+            from app.agentplatform.skills.storage import is_skill_blocked_offline
+
+            result = await self.session.execute(query.order_by(Resource.created_at, Resource.id))
+            resources = list(result.scalars())
+            reader = PublishedResourceReader(ResourceStorage(self._resolve_storage_base_dir()))
+            skill_summaries = await asyncio.to_thread(
+                lambda: {item.id: reader.summarize(item) for item in resources if item.type == "skill"},
+            )
+            filtered = [item for item in resources if not (item.type == "skill" and is_skill_blocked_offline(requires_internet=skill_summaries[item.id].requires_internet))]
+            total = len(filtered)
+            return ResourcePage(items=filtered[offset : offset + limit], total=total, offset=offset, limit=limit)
 
         count_query = select(func.count()).select_from(query.order_by(None).subquery())
         total = int((await self.session.execute(count_query)).scalar_one())
@@ -1706,6 +1741,15 @@ class ResourceService:
         visited: set[str] = set()
         visiting: set[str] = set()
 
+        from app.agentplatform.config.network_mode import is_offline
+
+        offline_reader = None
+        if is_offline():
+            from app.agentplatform.resources.published_reader import PublishedResourceReader
+            from app.agentplatform.resources.storage import ResourceStorage
+
+            offline_reader = PublishedResourceReader(ResourceStorage(self._resolve_storage_base_dir()))
+
         async def visit(resource_id: str, forced_revision_id: str | None = None) -> None:
             if resource_id in visiting:
                 raise ResourceConflict(f"Resource dependency cycle includes {resource_id}")
@@ -1753,6 +1797,14 @@ class ResourceService:
                 )
             if version is None:
                 raise ResourceConflict(f"Resource {resource_id} latest version is missing")
+            if offline_reader is not None and resource.type == "skill":
+                from app.agentplatform.skills.storage import is_skill_blocked_offline
+
+                summary = await asyncio.to_thread(offline_reader.summarize_version, "skill", resource.id, version.version)
+                if is_skill_blocked_offline(requires_internet=summary.requires_internet):
+                    visiting.remove(resource_id)
+                    visited.add(resource_id)
+                    return
             resolved.append(ResolvedResource(resource=resource, version=version, knowledge_revision=knowledge_revision))
             edges = list((await self.session.execute(select(ResourceDependency).where(ResourceDependency.source_resource_id == resource.id).order_by(ResourceDependency.target_resource_id))).scalars())
             for edge in edges:

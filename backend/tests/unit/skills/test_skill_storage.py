@@ -347,12 +347,11 @@ class TestLoadSkills:
         assert skills[0].name == "skill-a"
 
     def test_load_skills_offline_filters_internet_skills(self, tmp_path, monkeypatch):
-        """Enterprise intranet mode (IDEER_NETWORK_MODE=offline) hides skills
-        declaring `requires-internet: true` (EnterpriseSkillStorage policy)."""
-        from app.agentplatform.skills.storage import EnterpriseSkillStorage
+        """Offline network mode hides skills declaring `requires-internet: true`."""
+        from deerflow.skills.storage.local_skill_storage import LocalSkillStorage
 
         monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
-        storage = EnterpriseSkillStorage(host_path=str(tmp_path))
+        storage = LocalSkillStorage(host_path=str(tmp_path))
 
         public_dir = tmp_path / "public"
         (public_dir / "online-skill").mkdir(parents=True)
@@ -369,6 +368,45 @@ class TestLoadSkills:
         skills = storage.load_skills()
 
         assert [s.name for s in skills] == ["offline-skill"]
+
+        monkeypatch.setenv("IDEER_NETWORK_MODE", "online")
+        assert [s.name for s in storage.load_skills()] == ["offline-skill", "online-skill"]
+
+    def test_shared_policy_wrapper_applies_to_plain_skill_lists(self, tmp_path, monkeypatch):
+        from app.agentplatform.skills.storage import apply_offline_skill_policy
+        from deerflow.skills.types import Skill, SkillCategory
+
+        skill_dir = tmp_path / "image-generation"
+        skill_dir.mkdir()
+        skill = Skill(
+            name="image-generation",
+            description="needs internet",
+            license=None,
+            skill_dir=skill_dir,
+            skill_file=skill_dir / SKILL_MD_FILE,
+            relative_path=Path("image-generation"),
+            category=SkillCategory.PUBLIC,
+            enabled=True,
+        )
+        (skill_dir / SKILL_MD_FILE).write_text(
+            "---\nname: image-generation\ndescription: needs internet\nrequires-internet: true\n---\n",
+            encoding="utf-8",
+        )
+        offline_skill = Skill(
+            name="summarize",
+            description="local",
+            license=None,
+            skill_dir=tmp_path / "summarize",
+            skill_file=tmp_path / "summarize" / SKILL_MD_FILE,
+            relative_path=Path("summarize"),
+            category=SkillCategory.PUBLIC,
+            enabled=True,
+        )
+
+        monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+        assert apply_offline_skill_policy([skill, offline_skill]) == [offline_skill]
+        monkeypatch.setenv("IDEER_NETWORK_MODE", "online")
+        assert apply_offline_skill_policy([skill, offline_skill]) == [skill, offline_skill]
 
     def test_load_skills_extensions_config_failure_continues(self, tmp_path):
         storage = _FakeSkillStorage(tmp_path)

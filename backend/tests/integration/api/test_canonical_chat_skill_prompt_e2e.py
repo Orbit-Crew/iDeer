@@ -1,8 +1,8 @@
 """Canonical Chat skill prompt, requested-skill hint, and slash activation (D2).
 
 Runs the real Gateway preparation + lead assembly over a flat ``resources/skills``
-layout (where ``LocalSkillStorage`` discovers zero skills) and verifies the
-system prompt and slash activation come from the run's frozen skill closure.
+layout and verifies the system prompt and slash activation come from the run's
+frozen skill closure rather than the legacy filesystem catalog.
 """
 
 from __future__ import annotations
@@ -199,8 +199,10 @@ def test_canonical_chat_prompt_renders_frozen_skills_and_requested_skill_over_fl
     from deerflow.agents.lead_agent import agent as lead_agent_module
     from deerflow.skills.storage.local_skill_storage import LocalSkillStorage
 
-    # Flat deployment layout: legacy category discovery finds zero skills.
-    assert LocalSkillStorage(host_path=str(flat_skills_root), container_path="/mnt/skills").load_skills(enabled_only=False) == []
+    # Flat deployment layout: legacy discovery now finds the same flat skills,
+    # while the frozen run still renders only its own closure.
+    flat_names = {skill.name for skill in LocalSkillStorage(host_path=str(flat_skills_root), container_path="/mnt/skills").load_skills(enabled_only=False)}
+    assert flat_names == {"data-report", "data-analysis", UNBOUND_SKILL_SLUG}
 
     real_apply_prompt_template = lead_agent_module.apply_prompt_template
     captured_prompts: list[str] = []

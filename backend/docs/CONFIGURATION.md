@@ -992,6 +992,8 @@ skills:
   container_path: /mnt/skills
 ```
 
+**Upgrade note (skills storage)**: the offline skill policy (skills declaring `requires-internet: true` are hidden when `IDEER_NETWORK_MODE=offline`) is now built into the default `LocalSkillStorage` and the canonical resource/catalog paths. Deployments whose `config.yaml` still pins `use: app.agentplatform.skills.storage:EnterpriseSkillStorage` (copied from older `config.example.yaml` files) keep working through a deprecated one-release-cycle alias that logs a deprecation warning; remove the `use:` line at your next configuration upgrade.
+
 **How Skills Work**:
 - Skills live in the configured skills directory (`skills.path`, `DEER_FLOW_SKILLS_PATH`, or the project-root `skills/` default), with committed public skills under `public/` and per-user custom skills under the user's `skills/custom/` directory
 - Each skill has a `SKILL.md` file with metadata

@@ -189,10 +189,13 @@ def test_runtime_adapter_keeps_non_skill_test_doubles_untouched(monkeypatch) -> 
 # ── Prompt rendering over a flat legacy layout ───────────────────────────────
 
 
-def test_flat_legacy_storage_discovers_zero_skills(tmp_path: Path) -> None:
+def test_flat_legacy_storage_discovers_public_skills(tmp_path: Path) -> None:
     flat_root = _make_flat_skills_root(tmp_path)
     storage = LocalSkillStorage(host_path=str(flat_root), container_path="/mnt/skills")
-    assert storage.load_skills(enabled_only=False) == []
+    skills = storage.load_skills(enabled_only=False)
+    assert [skill.name for skill in skills] == ["data-analysis", "data-report", "unbound-skill"]
+    assert all(skill.category == SkillCategory.PUBLIC for skill in skills)
+    assert skills[0].get_container_file_path("/mnt/skills") == "/mnt/skills/public/data-analysis/SKILL.md"
 
 
 def test_frozen_skills_render_only_closure_without_legacy_storage(tmp_path: Path, monkeypatch) -> None:
@@ -411,8 +414,8 @@ def test_assemble_lead_agent_renders_frozen_prompt_and_wires_slash_over_flat_lay
 
     config = _app_config(tmp_path)
     report = _harness_skill(tmp_path, "data-report", body="# Data Report\n\nRun xlsx_reader.py first.\n")
-    # The flat deployment catalog has no discoverable skills; any legacy
-    # storage read would raise or return an empty section.
+    # The frozen override must resolve the closure without consulting legacy
+    # filesystem storage (which may hold unrelated flat skills).
     monkeypatch.setattr(prompt_module, "get_or_new_skill_storage", lambda **kwargs: (_ for _ in ()).throw(AssertionError("legacy prompt storage must not load")))
     monkeypatch.setattr(prompt_module, "get_or_new_user_skill_storage", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("legacy prompt storage must not load")))
 
@@ -458,3 +461,31 @@ def test_assemble_lead_agent_renders_frozen_prompt_and_wires_slash_over_flat_lay
     assert is_slash_skill_activation_reminder(reminder)
     assert "Run xlsx_reader.py first." in reminder.content
     assert 'path="/mnt/skills/custom/data-report/SKILL.md"' in reminder.content
+
+
+def test_legacy_slash_activation_resolves_flat_catalog_and_hides_offline_skills(tmp_path: Path, monkeypatch) -> None:
+    from deerflow.agents.middlewares import skill_activation_middleware as activation_module
+
+    flat_root = tmp_path / "flat-skills"
+    for name, extra in (("data-report", ""), ("image-generation", "requires-internet: true\n")):
+        skill_dir = flat_root / name
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Flat layout {name}\n{extra}---\n\n# {name}\n",
+            encoding="utf-8",
+        )
+    storage = LocalSkillStorage(host_path=str(flat_root), container_path="/mnt/skills")
+    monkeypatch.setattr(activation_module, "get_or_new_skill_storage", lambda **kwargs: storage)
+    monkeypatch.setattr("deerflow.skills.storage.skill_storage.skill_network_is_offline", lambda: False)
+    middleware = SkillActivationMiddleware(
+        app_config=_app_config(tmp_path),
+        slash_source_owner_token=_SLASH_OWNER_TOKEN,
+    )
+    online = middleware._resolve_activation("/data-report 生成报告")
+    assert online is not None and online.activation is not None
+    assert online.activation.skill_name == "data-report"
+
+    monkeypatch.setattr("deerflow.skills.storage.skill_storage.skill_network_is_offline", lambda: True)
+    blocked = middleware._resolve_activation("/image-generation 生成图片")
+    assert blocked is not None and blocked.failure_message is not None
+    assert "not installed" in blocked.failure_message

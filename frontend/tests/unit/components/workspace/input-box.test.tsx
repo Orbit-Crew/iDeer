@@ -1962,6 +1962,30 @@ describe("InputBox", () => {
       ).not.toBeInTheDocument();
     });
 
+    test("offers the full skill catalog from the slash overlay without a six-item cap", () => {
+      const skills = Array.from({ length: 8 }, (_, index) => ({
+        ...skill,
+        name: `skill-${index + 1}`,
+        description: `Skill ${index + 1}`,
+      }));
+      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+        skills,
+        isLoading: false,
+        error: null,
+      });
+      mockTextInputContext.value = "/";
+
+      render(<InputBox {...defaultProps()} />);
+      fireEvent.focus(screen.getByTestId("chat-input"));
+
+      const options = screen
+        .getByTestId("slash-overlay")
+        .querySelectorAll('[role="option"]');
+      expect(options).toHaveLength(skills.length + 2);
+      expect(screen.getByTestId("slash-option-skill-8")).toBeInTheDocument();
+      expect(screen.getByTestId("slash-option-skill-1")).toBeInTheDocument();
+    });
+
     test("hides the skill button and ignores slash invocation when disabled", async () => {
       const user = userEvent.setup();
       (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({

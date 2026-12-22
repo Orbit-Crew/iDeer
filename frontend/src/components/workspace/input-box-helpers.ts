@@ -7,8 +7,6 @@ import type { Message } from "@langchain/langgraph-sdk";
 
 import type { SidecarContext } from "@/core/sidecar";
 
-export const MAX_SKILL_SUGGESTIONS = 6;
-
 export type InputMode = "flash" | "thinking" | "pro" | "ultra";
 
 /** Resolve the effective mode against what the selected model supports. */

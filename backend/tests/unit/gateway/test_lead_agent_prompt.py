@@ -769,3 +769,64 @@ def test_apply_prompt_template_treats_requested_skill_as_preferred(monkeypatch):
     prompt = prompt_module.apply_prompt_template(requested_skill_name="research")
 
     assert "preferred skill" in prompt
+
+
+def test_get_skills_prompt_section_hides_internet_skills_offline(monkeypatch, tmp_path):
+    image_dir = tmp_path / "image-generation"
+    image_dir.mkdir()
+    (image_dir / "SKILL.md").write_text(
+        "---\nname: image-generation\ndescription: Generate images with an external API\nrequires-internet: true\n---\n",
+        encoding="utf-8",
+    )
+    local_dir = tmp_path / "summarize"
+    local_dir.mkdir()
+    (local_dir / "SKILL.md").write_text(
+        "---\nname: summarize\ndescription: Summarize local documents\n---\n",
+        encoding="utf-8",
+    )
+    image_skill = Skill(
+        name="image-generation",
+        description="Generate images with an external API",
+        license=None,
+        skill_dir=image_dir,
+        skill_file=image_dir / "SKILL.md",
+        relative_path=Path("image-generation"),
+        category=SkillCategory.PUBLIC,
+        enabled=True,
+    )
+    local_skill = Skill(
+        name="summarize",
+        description="Summarize local documents",
+        license=None,
+        skill_dir=local_dir,
+        skill_file=local_dir / "SKILL.md",
+        relative_path=Path("summarize"),
+        category=SkillCategory.PUBLIC,
+        enabled=True,
+    )
+    storage = SimpleNamespace(load_skills=lambda enabled_only=False: [image_skill, local_skill])
+    config = SimpleNamespace(
+        skills=SimpleNamespace(container_path="/mnt/skills"),
+        skill_evolution=SimpleNamespace(enabled=False),
+    )
+    monkeypatch.setattr(prompt_module, "get_or_new_user_skill_storage", lambda user_id, **kwargs: storage)
+    monkeypatch.setattr(prompt_module, "get_or_new_skill_storage", lambda app_config=None: storage)
+    _set_skills_cache_state()
+    prompt_module._get_cached_skills_prompt_section.cache_clear()
+
+    try:
+        monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+        offline_prompt = prompt_module.get_skills_prompt_section(app_config=config, user_id="user-1")
+        assert "<available_skills>" in offline_prompt
+        assert "summarize" in offline_prompt
+        assert "image-generation" not in offline_prompt
+
+        _set_skills_cache_state()
+        prompt_module._get_cached_skills_prompt_section.cache_clear()
+        monkeypatch.setenv("IDEER_NETWORK_MODE", "online")
+        online_prompt = prompt_module.get_skills_prompt_section(app_config=config, user_id="user-1")
+        assert "image-generation" in online_prompt
+        assert "summarize" in online_prompt
+    finally:
+        _set_skills_cache_state()
+        prompt_module._get_cached_skills_prompt_section.cache_clear()

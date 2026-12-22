@@ -21,6 +21,7 @@ from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.runtime.secret_context import SKILL_TOOL_POLICY_DECISION_CONTEXT_KEY, read_slash_skill_source_path
 from deerflow.skills.slash import build_snapshot_skill_registry
 from deerflow.skills.storage import get_or_new_skill_storage, get_or_new_user_skill_storage
+from deerflow.skills.storage.skill_storage import apply_offline_skill_policy
 from deerflow.skills.tool_policy import ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES, allowed_tool_names_for_skills
 from deerflow.skills.types import Skill
 
@@ -117,13 +118,13 @@ class SkillToolPolicyMiddleware(AgentMiddleware[AgentState]):
 
         if self._skills_override is not None:
             registry = build_snapshot_skill_registry(
-                list(self._skills_override),
+                apply_offline_skill_policy(self._skills_override),
                 container_base_path=self._container_base_path(),
             )
         else:
             try:
                 storage = self._storage()
-                skills = storage.load_skills(enabled_only=False)
+                skills = apply_offline_skill_policy(storage.load_skills(enabled_only=False))
                 container_root = storage.get_container_root()
             except Exception:
                 logger.exception("Failed to load active skills for allowed-tools policy")

@@ -68,7 +68,6 @@ import {
   getGoalObjectiveCounter,
   getLeadingSlashSkillQuery,
   getResolvedMode,
-  MAX_SKILL_SUGGESTIONS,
   type InputMode,
 } from "./input-box-helpers";
 import {
@@ -318,7 +317,6 @@ export function InputBox({
         skills: offerable,
         locale,
         builtins: builtinSlashCommands,
-        limit: MAX_SKILL_SUGGESTIONS,
       },
       slashSkillQuery,
       builtinSlashCommands.map(({ name }) => name),

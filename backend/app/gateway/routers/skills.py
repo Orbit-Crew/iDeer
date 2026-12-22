@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import FormData, Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.agentplatform.skills.storage import get_or_new_enterprise_user_skill_storage
+from app.agentplatform.skills.storage import apply_offline_skill_policy
 from app.gateway.deps import get_config, require_admin_user
 from app.gateway.path_utils import resolve_thread_virtual_path
 from app.gateway.skill_export import ExportClientDisconnected, SkillExportManifestResponse, SkillExportResponse, export_http_error, run_export_work
@@ -38,16 +38,11 @@ from deerflow.skills.security_static_scanner import (
     StaticScannerError,
     enforce_static_scan,
 )
-from deerflow.skills.storage import SkillStorage
+from deerflow.skills.storage import SkillStorage, get_or_new_user_skill_storage
 from deerflow.skills.types import SKILL_MD_FILE, SkillCategory
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
-
-# Compatibility seam for integrations and tests that patch the upstream
-# factory name.  The default remains the enterprise factory so offline-mode
-# filtering and user-scoped isolation are unchanged.
-get_or_new_user_skill_storage = get_or_new_enterprise_user_skill_storage
 
 router = APIRouter(prefix="/api", tags=["skills"])
 
@@ -184,9 +179,13 @@ def _get_user_skill_storage(config: AppConfig) -> SkillStorage:
 
     Uses the effective user_id from the request context (set by auth middleware).
     For public skill reads, the global singleton storage is still used.
-    The enterprise storage applies the offline (intranet) skill policy.
     """
     return get_or_new_user_skill_storage(get_effective_user_id(), app_config=config)
+
+
+def _load_user_skills(config: AppConfig, *, enabled_only: bool = False) -> list[Skill]:
+    """Load user-scoped skills through the shared offline filter."""
+    return apply_offline_skill_policy(_get_user_skill_storage(config).load_skills(enabled_only=enabled_only))
 
 
 def _copy_uploaded_skill_archive(source: BinaryIO) -> Path:
@@ -284,7 +283,7 @@ async def _install_skill_archive(archive_path: Path, config: AppConfig) -> Skill
 async def list_skills(config: AppConfig = Depends(get_config)) -> SkillsListResponse:
     try:
         # Use user-scoped storage: loads public (global) + custom (user-level + fallback)
-        skills = _get_user_skill_storage(config).load_skills(enabled_only=False)
+        skills = _load_user_skills(config)
         return SkillsListResponse(skills=[_skill_to_response(skill) for skill in skills])
     except Exception as e:
         logger.error(f"Failed to load skills: {e}", exc_info=True)
@@ -392,7 +391,7 @@ async def list_custom_skills(config: AppConfig = Depends(get_config)) -> SkillsL
     skills including legacy ones.
     """
     try:
-        skills = [skill for skill in _get_user_skill_storage(config).load_skills(enabled_only=False) if skill.category == SkillCategory.CUSTOM]
+        skills = [skill for skill in _load_user_skills(config) if skill.category == SkillCategory.CUSTOM]
         return SkillsListResponse(skills=[_skill_to_response(skill) for skill in skills])
     except Exception as e:
         logger.error("Failed to list custom skills: %s", e, exc_info=True)
@@ -450,7 +449,7 @@ async def _read_custom_skill_response(skill_name: str, config: AppConfig) -> Cus
     try:
         skill_name = skill_name.replace("\r\n", "").replace("\n", "")
         storage = _get_user_skill_storage(config)
-        skills = storage.load_skills(enabled_only=False)
+        skills = apply_offline_skill_policy(storage.load_skills(enabled_only=False))
         skill = next((s for s in skills if s.name == skill_name and s.category == SkillCategory.CUSTOM), None)
         if skill is None:
             raise HTTPException(status_code=404, detail=f"Custom skill '{skill_name}' not found")
@@ -616,7 +615,7 @@ async def rollback_custom_skill(skill_name: str, body: SkillRollbackRequest, req
 async def get_skill(skill_name: str, config: AppConfig = Depends(get_config)) -> SkillResponse:
     try:
         skill_name = skill_name.replace("\r\n", "").replace("\n", "")
-        skills = _get_user_skill_storage(config).load_skills(enabled_only=False)
+        skills = _load_user_skills(config)
         skill = next((s for s in skills if s.name == skill_name), None)
 
         if skill is None:
@@ -698,7 +697,7 @@ async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Reque
             # Worker thread: storage construction and skill enumeration both walk
             # the filesystem.
             storage = _get_user_skill_storage(config)
-            return storage, storage.load_skills(enabled_only=False)
+            return storage, apply_offline_skill_policy(storage.load_skills(enabled_only=False))
 
         storage, skills = await asyncio.to_thread(_load_storage_and_skills)
         skill = next((s for s in skills if s.name == skill_name), None)
@@ -749,7 +748,7 @@ async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Reque
             await refresh_user_skills_system_prompt_cache_async(get_effective_user_id())
 
         def _reload_skills() -> list[Skill]:
-            return _get_user_skill_storage(config).load_skills(enabled_only=False)
+            return _load_user_skills(config)
 
         skills = await asyncio.to_thread(_reload_skills)
         updated_skill = next((s for s in skills if s.name == skill_name), None)

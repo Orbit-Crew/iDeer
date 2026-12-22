@@ -58,12 +58,15 @@ def resolve_slash_skill(
     container_base_path: str = DEFAULT_SKILLS_CONTAINER_PATH,
 ) -> ResolvedSlashSkill | None:
     """Resolve text into an enabled, whitelisted skill activation if possible."""
+    from deerflow.skills.storage.skill_storage import apply_offline_skill_policy
+
     reference = parse_slash_skill_reference(text)
     if reference is None:
         return None
     if available_skills is not None and reference.name not in available_skills:
         return None
 
+    skills = apply_offline_skill_policy(skills)
     skill = next((candidate for candidate in skills if candidate.name == reference.name and candidate.enabled), None)
     if skill is None:
         return None

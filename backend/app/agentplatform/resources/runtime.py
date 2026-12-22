@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -198,6 +199,10 @@ class CanonicalResourceLoader:
         if definition is None:
             raise ResourceRuntimeError(f"Skill definition is invalid for {resource.id}@{version.version}")
         skill = definition.skill
+        from app.agentplatform.skills.storage import is_skill_blocked_offline
+
+        if is_skill_blocked_offline(requires_internet=skill.requires_internet):
+            raise ResourceRuntimeError(f"Skill {resource.slug} requires internet access and is unavailable in offline mode")
         skill.enabled = True
         skill.visibility = ResourceVisibility(resource.visibility)
         skill.owner_id = resource.owner_id
@@ -244,8 +249,20 @@ class CanonicalResourceLoader:
         missing = [] if requested is None else [name for name in requested if _match(name) is None]
         if missing:
             raise ResourceRuntimeError(f"Agent {agent_resource_id} has unresolved Skill dependencies: {', '.join(missing)}")
+        from app.agentplatform.config.network_mode import is_offline
+        from app.agentplatform.skills.storage import is_skill_blocked_offline
+
+        offline = is_offline()
+        if offline and selected:
+            summaries = await asyncio.to_thread(
+                lambda: {target.id: self._reader.summarize(target) for target in selected},
+            )
+            selected = [target for target in selected if not is_skill_blocked_offline(requires_internet=summaries[target.id].requires_internet)]
         definitions = [await self.load_skill(run_id, target.id) for target in selected]
         _translate_requested_skills_to_names(definition.config, definitions)
+        if offline and definition.config.skills:
+            allowed_names = {value.skill.name for value in definitions}
+            definition.config.skills = [name for name in definition.config.skills if name in allowed_names]
         return definitions
 
     async def load_agent_skills(self, run_id: str, agent_resource_id: str) -> list[Skill]:

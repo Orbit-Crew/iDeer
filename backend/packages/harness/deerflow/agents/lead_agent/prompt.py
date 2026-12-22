@@ -18,6 +18,7 @@ from deerflow.config.subagents_config import (
 )
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.skills.storage import get_or_new_skill_storage, get_or_new_user_skill_storage
+from deerflow.skills.storage.skill_storage import apply_offline_skill_policy
 from deerflow.skills.types import Skill, SkillCategory
 from deerflow.subagents import get_available_subagent_names
 from deerflow.tools.builtins.tool_search import get_deferred_tools_prompt_section
@@ -164,7 +165,7 @@ def get_cached_enabled_skills() -> list[Skill]:
         cached = _enabled_skills_cache
 
     if cached is not None:
-        return list(cached)
+        return apply_offline_skill_policy(cached)
 
     _ensure_enabled_skills_cache()
     return []
@@ -183,7 +184,7 @@ def get_enabled_skills_for_config(app_config: AppConfig | None = None, user_id: 
     global storage (public + global custom fallback).
     """
     if app_config is None:
-        return _get_enabled_skills()
+        return apply_offline_skill_policy(_get_enabled_skills())
 
     cache_key = (id(app_config), user_id or "default")
     with _enabled_skills_lock:
@@ -194,7 +195,7 @@ def get_enabled_skills_for_config(app_config: AppConfig | None = None, user_id: 
                 # LRU touch: move the entry to the end so it survives the
                 # next eviction cycle.
                 _enabled_skills_by_config_cache.move_to_end(cache_key)
-                return list(cached_skills)
+                return apply_offline_skill_policy(cached_skills)
         load_version = _enabled_skills_refresh_version
 
     if user_id:
@@ -209,7 +210,7 @@ def get_enabled_skills_for_config(app_config: AppConfig | None = None, user_id: 
             # cannot leak one entry per distinct (config, user) pair seen.
             while len(_enabled_skills_by_config_cache) > _ENABLED_SKILLS_BY_CONFIG_CACHE_MAXSIZE:
                 _enabled_skills_by_config_cache.popitem(last=False)
-    return list(skills)
+    return apply_offline_skill_policy(skills)
 
 
 def _skill_mutability_label(category: SkillCategory | str) -> str:
@@ -950,14 +951,14 @@ def get_skills_prompt_section(
     if skills_override is not None:
         # Canonical/frozen snapshot: never consult SkillStorage. Frozen skills
         # are enabled by construction and only the closure is visible.
-        skills = [skill for skill in skills_override if getattr(skill, "enabled", True)]
+        skills = apply_offline_skill_policy([skill for skill in skills_override if getattr(skill, "enabled", True)])
         disabled_skills: list[Skill] = []
     else:
         if user_id:
             storage = get_or_new_user_skill_storage(user_id, app_config=app_config)
         else:
             storage = get_or_new_skill_storage(app_config=app_config)
-        all_skills = storage.load_skills(enabled_only=False)
+        all_skills = apply_offline_skill_policy(storage.load_skills(enabled_only=False))
         disabled_skills = [s for s in all_skills if not s.enabled]
         skills = get_enabled_skills_for_config(app_config, user_id=user_id)
 

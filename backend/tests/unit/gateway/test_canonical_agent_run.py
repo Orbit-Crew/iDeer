@@ -468,3 +468,100 @@ async def test_prepare_canonical_agent_run_maps_preferred_skill_to_requested_ski
     unselected_run = str(uuid.uuid4())
     await prepare_canonical_agent_run(agent_id, request, unselected_run, thread_id="thread-1")
     assert captured[-1]["requested_skill_name"] is None
+
+
+@pytest.mark.asyncio
+async def test_prepare_canonical_agent_run_filters_internet_skills_offline(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent_source = tmp_path / "agent-source"
+    agent_source.mkdir()
+    (agent_source / "config.yaml").write_text("name: offline-agent\n", encoding="utf-8")
+    (agent_source / "SOUL.md").write_text("frozen soul\n", encoding="utf-8")
+    skill_sources = {
+        "local-skill": "---\nname: local-skill\ndescription: Works offline\n---\n",
+        "image-generation": "---\nname: image-generation\ndescription: Needs internet\nrequires-internet: true\n---\n",
+    }
+    async with session_factory() as session:
+        session.add_all(
+            [
+                UserModel(id="owner", username="owner@test.com", role="user", department_id=None, disabled=False),
+                UserModel(id="runner", username="runner@test.com", role="user", department_id=None, disabled=False),
+            ]
+        )
+        await session.commit()
+        service = ResourceService(session, _actor("owner"))
+        publisher = ResourcePublisher(service, ResourceStorage(tmp_path))
+        skill_ids: dict[str, str] = {}
+        for slug, content in skill_sources.items():
+            source = tmp_path / f"skill-{slug}"
+            source.mkdir()
+            (source / "SKILL.md").write_text(content, encoding="utf-8")
+            skill = await service.create_resource(
+                resource_type="skill",
+                slug=slug,
+                display_name=slug,
+                storage_kind="filesystem",
+            )
+            await session.commit()
+            await publisher.save_filesystem_draft(skill.id, source_dir=source, expected_revision=0)
+            await publisher.publish_filesystem(skill.id, expected_draft_revision=1, scan_result={})
+            skill.visibility = "public"
+            skill_ids[slug] = skill.id
+        agent = await service.create_resource(
+            resource_type="agent",
+            slug="offline-agent",
+            display_name="Offline Agent",
+            storage_kind="filesystem",
+        )
+        await session.commit()
+        await publisher.save_filesystem_draft(agent.id, source_dir=agent_source, expected_revision=0)
+        await publisher.publish_filesystem(agent.id, expected_draft_revision=1, scan_result={})
+        await service.replace_dependencies(agent.id, list(skill_ids.values()))
+        agent.visibility = "public"
+        await session.commit()
+        agent_id = agent.id
+
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("app.gateway.audit.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: SimpleNamespace(base_dir=tmp_path))
+    captured: list = []
+
+    def fake_assemble(config, *, app_config=None, frozen=None):
+        captured.append(frozen)
+        return SimpleNamespace(graph="graph")
+
+    monkeypatch.setattr("app.agentplatform.runtime_adapter.assemble_lead_agent", fake_assemble)
+    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="runner")))
+
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+    with pytest.raises(HTTPException) as rejected:
+        await prepare_canonical_agent_run(
+            agent_id,
+            request,
+            str(uuid.uuid4()),
+            preferred_skill=skill_ids["image-generation"],
+        )
+    assert rejected.value.status_code == 409
+
+    offline_run_id = str(uuid.uuid4())
+    factory = await prepare_canonical_agent_run(agent_id, request, offline_run_id)
+    factory({"configurable": {}})
+    assert [skill.name for skill in captured[-1].skills] == ["local-skill"]
+    async with session_factory() as session:
+        snapshots = list((await session.execute(select(RunResourceSnapshot).where(RunResourceSnapshot.run_id == offline_run_id))).scalars())
+        assert sorted(item.resource_id for item in snapshots) == sorted([agent_id, skill_ids["local-skill"]])
+
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "online")
+    online_run_id = str(uuid.uuid4())
+    online_factory = await prepare_canonical_agent_run(
+        agent_id,
+        request,
+        online_run_id,
+        preferred_skill=skill_ids["image-generation"],
+    )
+    assert callable(online_factory)
+    online_factory({"configurable": {}})
+    assert {skill.name for skill in captured[-1].skills} == {"local-skill", "image-generation"}
