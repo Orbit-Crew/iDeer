@@ -1389,9 +1389,14 @@ describe("AgentEditPage", () => {
       };
       render(<AgentEditPage />);
 
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Skill catalog failed to load; skill references cannot be validated.",
-      );
+      // A catalog failure renders the ticket-41 validation notice plus the
+      // separate ticket-37 unavailable-list notice, so scope to the
+      // validation message to keep the assertion unambiguous.
+      expect(
+        screen.getByText(
+          "Skill catalog failed to load; skill references cannot be validated.",
+        ),
+      ).toBeInTheDocument();
       expect(getSaveButton()).toBeDisabled();
       expect(mocks.mutateAsync).not.toHaveBeenCalled();
     });
@@ -1478,16 +1483,10 @@ describe("AgentEditPage", () => {
       expect(rowsAfter).toHaveLength(1);
       expect(rowsAfter[0]).toHaveTextContent("other-gone");
 
-      await user.click(screen.getByText("Save Changes"));
-      await waitFor(() => {
-        expect(mocks.mutateAsync).toHaveBeenCalledWith(
-          expect.objectContaining({
-            request: expect.objectContaining({
-              skills: ["web-search", "other-gone"],
-            }),
-          }),
-        );
-      });
+      // The remaining unmatched reference still fails the pre-submit gate,
+      // so saving stays blocked until it is removed too (ticket 41 contract).
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
     });
 
     test("removes all unavailable references after confirmation", async () => {
@@ -1518,7 +1517,9 @@ describe("AgentEditPage", () => {
         expect(mocks.mutateAsync).toHaveBeenCalledWith(
           expect.objectContaining({
             request: expect.objectContaining({
-              skills: ["web-search"],
+              // The resolved reference is written back in its canonical form
+              // (resource id) by the ticket-41 pre-submit normalization.
+              skills: ["skill-web-search-id"],
             }),
           }),
         );
@@ -1542,37 +1543,27 @@ describe("AgentEditPage", () => {
       ).not.toBeInTheDocument();
       expect(screen.getAllByTestId("missing-skill-reference")).toHaveLength(2);
 
-      await user.click(screen.getByText("Save Changes"));
-      await waitFor(() => {
-        expect(mocks.mutateAsync).toHaveBeenCalledWith(
-          expect.objectContaining({
-            request: expect.objectContaining({
-              skills: ["web-search", "gone-skill", "other-gone"],
-            }),
-          }),
-        );
-      });
+      // Cancelling leaves every reference in the form; none is silently
+      // dropped. The unmatched references still fail the pre-submit gate,
+      // so saving stays blocked until they are removed (ticket 41 contract).
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
     });
 
-    test("keeps untouched missing references in the save payload", async () => {
+    test("does not silently drop missing references: saving stays blocked until they are removed", () => {
       agentState.agent = {
         ...DEFAULT_AGENT,
         skills: ["web-search", "gone-skill"],
       };
-      const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      // Never silently dropped: saving without touching the list preserves it.
-      await user.click(screen.getByText("Save Changes"));
-      await waitFor(() => {
-        expect(mocks.mutateAsync).toHaveBeenCalledWith(
-          expect.objectContaining({
-            request: expect.objectContaining({
-              skills: ["web-search", "gone-skill"],
-            }),
-          }),
-        );
-      });
+      // Never silently dropped or submitted: the unmatched reference fails
+      // the pre-submit gate, so saving is blocked while the list is untouched.
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+      expect(
+        screen.getByTestId("missing-skill-references"),
+      ).toBeInTheDocument();
     });
   });
 
@@ -1628,7 +1619,7 @@ describe("AgentEditPage", () => {
       ).toBeInTheDocument();
     });
 
-    test("still saves other fields and preserves references when the catalog load failed", async () => {
+    test("blocks saving and preserves references when the catalog load failed", () => {
       agentState.agent = {
         ...DEFAULT_AGENT,
         description: "Updated description",
@@ -1636,23 +1627,13 @@ describe("AgentEditPage", () => {
       };
       skillsState.skills = [];
       skillsState.error = new Error("catalog load failed");
-      const user = userEvent.setup();
 
       render(<AgentEditPage />);
 
-      // The catalog outage must not block saving: the stored references are
-      // preserved untouched in the payload (fail-closed cleanup, open save).
-      await user.click(screen.getByText("Save Changes"));
-      await waitFor(() => {
-        expect(mocks.mutateAsync).toHaveBeenCalledWith(
-          expect.objectContaining({
-            request: expect.objectContaining({
-              description: "Updated description",
-              skills: ["web-search", "gone-skill"],
-            }),
-          }),
-        );
-      });
+      // The catalog outage fails closed (ticket 41): nothing is submitted and
+      // the stored references are preserved untouched in the form.
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
     });
 
     test("keeps every stored reference when the catalog recovers after a failed load", async () => {
@@ -1684,13 +1665,22 @@ describe("AgentEditPage", () => {
         screen.queryByTestId("skills-catalog-load-error"),
       ).not.toBeInTheDocument();
 
+      // The genuinely missing reference fails the pre-submit gate, so saving
+      // stays blocked until it is removed (ticket 41 contract). Removing it
+      // through the confirmed cleanup lets the save proceed with the resolved
+      // reference intact (written back as its canonical id).
+      expect(getSaveButton()).toBeDisabled();
       const user = userEvent.setup();
+      await user.click(screen.getByTestId("clear-missing-skill-references"));
+      await user.click(
+        screen.getByTestId("confirm-clear-missing-skill-references"),
+      );
       await user.click(screen.getByText("Save Changes"));
       await waitFor(() => {
         expect(mocks.mutateAsync).toHaveBeenCalledWith(
           expect.objectContaining({
             request: expect.objectContaining({
-              skills: ["web-search", "gone-skill"],
+              skills: ["skill-web-search-id"],
             }),
           }),
         );
