@@ -2009,6 +2009,11 @@ skills:
   # Skills declaring `requires-internet: true` in their SKILL.md frontmatter
   # are hidden when IDEER_NETWORK_MODE=offline; this policy is built into the
   # default storage and canonical resource/catalog paths.
+  # Upgrade note: config.yaml files installed from older examples may still pin
+  #   use: app.agentplatform.skills.storage:EnterpriseSkillStorage
+  # That class is now a deprecated one-release-cycle alias of the default
+  # LocalSkillStorage (it logs a deprecation warning on first use); remove the
+  # `use:` line from config.yaml at your next configuration upgrade.
 
   # Path where skills are mounted in the sandbox container
   # This is used by the agent to access skills in both local and Docker sandbox
