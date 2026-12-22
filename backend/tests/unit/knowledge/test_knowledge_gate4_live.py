@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deerflow.community.ragflow import tools as ragflow_tools
+from app.agentplatform.knowledge.ragflow import configured_admin_client
 
 pytestmark = pytest.mark.live
 
@@ -39,9 +39,8 @@ async def _wait_for(predicate, *, expected: bool, timeout: float = 180) -> None:
 
 @pytest.mark.asyncio
 async def test_ragflow_gate4_provider_lifecycle() -> None:
-    settings, error = ragflow_tools._settings_or_error()
-    assert settings is not None, error
-    client = ragflow_tools._build_client(settings)
+    client = configured_admin_client()
+    assert client is not None
     dataset_id = os.environ["RAGFLOW_GATE4_DATASET_ID"]
     marker = f"knowledge-gate4-{uuid.uuid4().hex}"
 
