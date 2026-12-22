@@ -1,4 +1,4 @@
-"""Tests for the Dify-style app service API provider (deerflow.models.dify_app_provider).
+"""Tests for the Dify-style app service API provider (app.agentplatform.models.dify_app_provider).
 
 Covers the integration contract for app-level chat APIs (e.g. the 临空智言
 "档案全文智能检索" chatflow): stateless message flattening into a single
@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.outputs import ChatGenerationChunk
 from langchain_core.runnables import RunnableBinding
 
-from deerflow.models.dify_app_provider import DifyAppChatModel
+from app.agentplatform.models.dify_app_provider import DifyAppChatModel
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -69,7 +69,7 @@ def _patch_sync_stream(events: list[dict]):
         captured["client_kwargs"] = kwargs
         return client_ctx
 
-    return patch("deerflow.models.dify_app_provider.httpx.Client", side_effect=fake_client_cls), captured
+    return patch("app.agentplatform.models.dify_app_provider.httpx.Client", side_effect=fake_client_cls), captured
 
 
 class _FakeAsyncStreamResponse:
@@ -101,7 +101,7 @@ def _patch_async_stream(events: list[dict]):
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
     mock_client.stream = MagicMock(return_value=_FakeAsyncStreamCtx(_FakeAsyncStreamResponse(lines)))
-    return patch("deerflow.models.dify_app_provider.httpx.AsyncClient", return_value=mock_client)
+    return patch("app.agentplatform.models.dify_app_provider.httpx.AsyncClient", return_value=mock_client)
 
 
 _CHAT_EVENTS = [
@@ -281,7 +281,7 @@ class TestRequestContract:
 class TestBindTools:
     def test_bind_tools_warns_and_returns_binding_without_tools(self):
         model = _make_model()
-        with patch("deerflow.models.dify_app_provider.logger") as mock_logger:
+        with patch("app.agentplatform.models.dify_app_provider.logger") as mock_logger:
             binding = model.bind_tools([{"type": "function", "function": {"name": "web_search", "parameters": {}}}])
         assert isinstance(binding, RunnableBinding)
         assert binding.bound is model
@@ -295,3 +295,22 @@ class TestBindTools:
             result = binding.invoke([HumanMessage(content="你好")])
         assert isinstance(result, AIMessage)
         assert result.content == "你好"
+
+
+class TestAgentPlatformHomeMigration:
+    """Wave 0-B (PATCH-045 retirement, master Decision 6): the provider lives
+    outside the harness under ``app.agentplatform.models`` and the config
+    ``use:`` reflection seam resolves it from there."""
+
+    def test_factory_use_path_resolves_to_moved_provider(self):
+        from langchain_core.language_models.chat_models import BaseChatModel
+
+        from deerflow.reflection.resolvers import resolve_class
+
+        resolved = resolve_class("app.agentplatform.models.dify_app_provider:DifyAppChatModel", BaseChatModel)
+        assert resolved is DifyAppChatModel
+
+    def test_harness_copy_is_gone(self):
+        import importlib.util
+
+        assert importlib.util.find_spec("deerflow.models.dify_app_provider") is None

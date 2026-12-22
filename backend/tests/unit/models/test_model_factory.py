@@ -2145,7 +2145,7 @@ def test_default_max_tokens_skipped_for_dify_provider_without_max_tokens_field()
                 name="dify-app",
                 display_name="Dify App",
                 description=None,
-                use="deerflow.models.dify_app_provider:DifyAppChatModel",
+                use="app.agentplatform.models.dify_app_provider:DifyAppChatModel",
                 model="dify-app",
                 base_url="https://example.invalid/v1",
                 api_key="test-key",

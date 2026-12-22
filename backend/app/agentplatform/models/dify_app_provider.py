@@ -52,7 +52,7 @@ class DifyAppChatModel(BaseChatModel):
 
         - name: linkong-archive-qa
           display_name: 档案全文智能检索
-          use: deerflow.models.dify_app_provider:DifyAppChatModel
+          use: app.agentplatform.models.dify_app_provider:DifyAppChatModel
           model: linkong-archive-qa
           base_url: https://10.20.10.88/v1
           api_key: $DIFY_APP_API_KEY
