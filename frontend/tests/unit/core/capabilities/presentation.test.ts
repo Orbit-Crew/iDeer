@@ -306,24 +306,17 @@ describe("presentAgent", () => {
     ).toBe("");
   });
 
-  it("applies curated copy by bundled origin, independent of can_modify", () => {
+  it("applies curated copy by bundled origin alone", () => {
     // Bundled agents keep curated copy for every viewer — including owners
-    // who can modify them (the old can_modify gate dropped it there).
-    expect(
-      presentAgent(agent({ can_modify: false }), "zh-CN").description,
-    ).toContain("故障树");
-    expect(
-      presentAgent(agent({ can_modify: undefined }), "zh-CN").description,
-    ).toContain("故障树");
-    expect(
-      presentAgent(agent({ can_modify: true }), "zh-CN").description,
-    ).toContain("故障树");
+    // who can modify them (the old can_modify gate dropped it there). The
+    // presentation input carries no edit-permission field at all, so
+    // curated copy structurally cannot key off can_modify.
+    expect(presentAgent(agent(), "zh-CN").description).toContain("故障树");
 
-    // User-created agents never get curated copy, even when read-only.
+    // User-created agents never get curated copy.
     const userOwned = presentAgent(
       agent({
         provenance: "user",
-        can_modify: false,
         description: "User agent description",
       }),
       "zh-CN",
@@ -334,7 +327,6 @@ describe("presentAgent", () => {
     const unknownOrigin = presentAgent(
       agent({
         provenance: undefined,
-        can_modify: false,
         description: "Unknown origin agent description",
       }),
       "zh-CN",

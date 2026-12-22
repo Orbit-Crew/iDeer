@@ -25,7 +25,7 @@ type SkillPresentationInput = Pick<Skill, "slug" | "name"> &
 type AgentPresentationInput = Pick<
   Agent,
   "slug" | "name" | "display_name" | "description" | "provenance"
-> & { can_modify?: boolean };
+>;
 
 function pickText(value: string | null | undefined): string | undefined {
   const text = value?.trim();

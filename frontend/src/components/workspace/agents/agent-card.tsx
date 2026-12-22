@@ -134,7 +134,7 @@ export function AgentCard({ agent }: AgentCardProps) {
                   {agent.read_only && (
                     <Badge variant="outline" className="type-body ml-1.5">
                       <LockIcon className="mr-0.5 h-2.5 w-2.5" />
-                      {t.agents.template}
+                      {t.agents.readOnly}
                     </Badge>
                   )}
                 </CardTitle>

@@ -82,7 +82,7 @@ vi.mock("@/core/i18n/hooks", () => ({
         delete: "Delete",
         deleteConfirm: "Are you sure?",
         deleteSuccess: "Agent deleted",
-        template: "Template",
+        readOnly: "Read-only",
         exportSuccess: "Agent exported",
         favoriteAdded: "Added to favorites",
         favoriteRemoved: "Removed from favorites",
@@ -220,12 +220,12 @@ describe("AgentCard", () => {
 
   test("renders read-only badge when read_only is true", () => {
     render(<AgentCard agent={makeAgent({ read_only: true })} />);
-    expect(screen.getByText("Template")).toBeInTheDocument();
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
   });
 
   test("does not render read-only badge when read_only is false", () => {
     render(<AgentCard agent={makeAgent({ read_only: false })} />);
-    expect(screen.queryByText("Template")).not.toBeInTheDocument();
+    expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
   });
 
   // ── Tool groups & skills badges ──────────────────────────────────────────
@@ -278,7 +278,7 @@ describe("AgentCard", () => {
       "href",
       "/workspace/agents/11111111-1111-1111-1111-111111111111",
     );
-    expect(screen.getByText("Template")).toBeInTheDocument();
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
     expect(mockUseAgent).not.toHaveBeenCalled();
   });
 

@@ -114,6 +114,7 @@ describe("skills api", () => {
                 scope_department_id: null,
                 system_owned: false,
                 can_modify: true,
+                provenance: "user",
               },
               {
                 id: "22222222-2222-2222-2222-222222222222",
@@ -128,6 +129,7 @@ describe("skills api", () => {
                 scope_department_id: null,
                 system_owned: false,
                 can_modify: false,
+                provenance: "bundled",
               },
               {
                 id: "33333333-3333-3333-3333-333333333333",
@@ -140,6 +142,7 @@ describe("skills api", () => {
                 scope_department_id: null,
                 system_owned: false,
                 can_modify: false,
+                provenance: "bundled",
               },
             ],
             total: 3,
@@ -201,6 +204,7 @@ describe("skills api", () => {
                 scope_department_id: null,
                 system_owned: false,
                 can_modify: false,
+                provenance: "bundled",
               },
             ],
             total: 1,
@@ -432,6 +436,7 @@ describe("skills api", () => {
               scope_department_id: null,
               system_owned: false,
               can_modify: false,
+              provenance: "bundled",
               is_favorited: false,
               latest_version: 2,
               draft_revision: 0,
@@ -483,6 +488,7 @@ describe("skills api", () => {
               scope_department_id: null,
               system_owned: false,
               can_modify: true,
+              provenance: "user",
               latest_version: 1,
               draft_revision: 0,
             },
@@ -505,6 +511,67 @@ describe("skills api", () => {
       expect(presentSkill(skill, "zh-CN").description).toBe(
         "English only description",
       );
+    });
+
+    function publishedResponse(resource: Record<string, unknown>) {
+      return new Response(
+        JSON.stringify({
+          resource: {
+            id: "22222222-2222-2222-2222-222222222222",
+            type: "skill",
+            slug: "academic-paper-review",
+            display_name: "学术论文评审",
+            owner_id: "someone-else",
+            visibility: "public",
+            scope_department_id: null,
+            system_owned: false,
+            ...resource,
+          },
+          content: {
+            name: "学术论文评审",
+            description: "Published description",
+          },
+          skill_md: "---\nname: demo\n---",
+          version: { version: 1 },
+        }),
+        { status: 200 },
+      );
+    }
+
+    test("maps bundled provenance to the public category independently of can_modify", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        publishedResponse({ can_modify: true, provenance: "bundled" }),
+      );
+
+      const { getSkill } = await import("@/core/skills/api");
+      const skill = await getSkill("22222222-2222-2222-2222-222222222222");
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(skill.category).toBe("public");
+      expect(skill.provenance).toBe("bundled");
+      // Origin stays independent of edit rights: the owner keeps the public
+      // display bucket and can_modify carries editability separately.
+      expect(skill.can_modify).toBe(true);
+      expect(skill.read_only).toBe(false);
+      expect(skill.editable).toBe(true);
+    });
+
+    test("maps user provenance to the custom category without edit rights", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        publishedResponse({ can_modify: false, provenance: "user" }),
+      );
+
+      const { getSkill } = await import("@/core/skills/api");
+      const skill = await getSkill("22222222-2222-2222-2222-222222222222");
+
+      // A user-created resource is custom even when the viewer cannot edit it.
+      expect(skill.category).toBe("custom");
+      expect(skill.provenance).toBe("user");
+      expect(skill.can_modify).toBe(false);
+      expect(skill.read_only).toBe(true);
+      expect(skill.editable).toBe(false);
     });
   });
 
