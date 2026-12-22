@@ -45,6 +45,7 @@ import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb
 import { useAgent, useUpdateAgent } from "@/core/agents";
 import type { ReasoningEffort, UpdateAgentRequest } from "@/core/agents";
 import { TOOL_GROUP_IDS } from "@/core/agents/badges";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { useModels } from "@/core/models/hooks";
@@ -58,6 +59,10 @@ import {
   skillMatchesReference,
   type SkillIdentity,
 } from "@/core/skills/identity";
+import {
+  normalizeSkillReferencesForSubmit,
+  type SkillReferenceIssue,
+} from "@/core/skills/reference-normalization";
 import { useSubagents } from "@/core/subagents";
 
 const REASONING_EFFORTS: ReasoningEffort[] = ["low", "medium", "high"];
@@ -66,13 +71,35 @@ const REASONING_EFFORTS: ReasoningEffort[] = ["low", "medium", "high"];
 const SELECT_CLASS =
   "border-input bg-background ring-offset-background placeholder:text-muted-foreground focus:ring-ring type-body flex h-10 w-full rounded-md border px-3 py-2 file:border-0 file:bg-transparent file:font-medium focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
 
+/** Render one pre-submit skill reference issue in the user's locale. */
+function formatSkillReferenceIssue(
+  issue: SkillReferenceIssue,
+  messages: {
+    empty: string;
+    unmatched: string;
+    ambiguous: string;
+  },
+): string {
+  switch (issue.reason) {
+    case "empty":
+      // Function replacers keep `$` patterns inside a reference literal
+      // (same precedent as use-input-box-commands' `{goal}` interpolation).
+      return messages.empty.replace("{index}", () => String(issue.index + 1));
+    case "unmatched":
+      return messages.unmatched.replace("{ref}", () => issue.reference);
+    case "ambiguous":
+      return messages.ambiguous.replace("{ref}", () => issue.reference);
+  }
+}
+
 export default function AgentEditPage() {
   const { locale, t } = useI18n();
   const router = useRouter();
   const { agent_name } = useParams<{ agent_name: string }>();
   const { agent, isLoading: isLoadingAgent } = useAgent(agent_name);
+  const { user } = useAuth();
   const { models } = useModels();
-  const { skills } = useSkills();
+  const { skills, isLoading: skillsLoading, error: skillsError } = useSkills();
   const { subagents } = useSubagents();
   const updateAgent = useUpdateAgent();
 
@@ -201,6 +228,23 @@ export default function AgentEditPage() {
     return selectedSubagents.filter((name) => !selectableNames.has(name));
   }, [selectableSubagents, selectedSubagents]);
 
+  // Ticket 41 pre-submit gate: every skill reference must be written back in
+  // the exact form the backend's agent-draft resolution accepts (resource id,
+  // or an exact slug resolved with the backend's owner-preference rules).
+  // Validation stays off while the catalog is still loading (save stays
+  // disabled) and fails closed when the catalog failed to load — a failed
+  // read must never be saved, same as the knowledge-dependency error below.
+  const skillReferenceNormalization = useMemo(() => {
+    if (skillsLoading || skillsError) return null;
+    return normalizeSkillReferencesForSubmit(
+      formData.skills ?? [],
+      skills,
+      user?.id ?? null,
+    );
+  }, [formData.skills, skills, skillsLoading, skillsError, user?.id]);
+  const skillReferenceInvalid =
+    skillReferenceNormalization !== null && !skillReferenceNormalization.ok;
+
   const handleSave = useCallback(async () => {
     if (
       formData.visibility !== undefined &&
@@ -215,6 +259,29 @@ export default function AgentEditPage() {
         // selection on screen is not proven to match the stored edges.
         toast.error(
           "Knowledge dependencies could not be loaded. Reload before saving.",
+        );
+        return;
+      }
+      if (skillsError) {
+        // Fail closed like the dependency read above: without a catalog the
+        // references cannot be validated, so nothing is saved blind.
+        toast.error(t.agents.settingsSkillCatalogLoadFailed);
+        return;
+      }
+      if (skillReferenceNormalization && !skillReferenceNormalization.ok) {
+        // Never submit references the backend would reject: report each one
+        // before the request goes out.
+        toast.error(
+          [
+            t.agents.settingsInvalidSkillReferencesTitle,
+            ...skillReferenceNormalization.issues.map((issue) =>
+              formatSkillReferenceIssue(issue, {
+                empty: t.agents.skillReferenceEmpty,
+                unmatched: t.agents.skillReferenceUnmatched,
+                ambiguous: t.agents.skillReferenceAmbiguous,
+              }),
+            ),
+          ].join(" "),
         );
         return;
       }
@@ -246,6 +313,9 @@ export default function AgentEditPage() {
         : formData;
       const request = {
         ...baseRequest,
+        skills: skillReferenceNormalization?.ok
+          ? skillReferenceNormalization.references
+          : baseRequest.skills,
         display_name: displayName.trim() || null,
         model_settings: parsedSettings.modelSettings,
         thinking_enabled: supportsThinking
@@ -281,8 +351,16 @@ export default function AgentEditPage() {
     subagentAccess,
     supportsReasoningEffort,
     supportsThinking,
+    skillReferenceNormalization,
+    skillsError,
+    t.agents.settingsDisplayNameTooLong,
     t.agents.settingsInvalidMaxTokens,
     t.agents.settingsInvalidTemperature,
+    t.agents.settingsInvalidSkillReferencesTitle,
+    t.agents.settingsSkillCatalogLoadFailed,
+    t.agents.skillReferenceEmpty,
+    t.agents.skillReferenceUnmatched,
+    t.agents.skillReferenceAmbiguous,
     temperature,
     thinking,
     originalVisibility,
@@ -315,6 +393,13 @@ export default function AgentEditPage() {
           : [...skills, skillIdentityKey(skill)],
       };
     });
+  };
+
+  const removeSkillReferenceAt = (index: number) => {
+    setFormData((prev) => ({
+      ...prev,
+      skills: (prev.skills ?? []).filter((_, position) => position !== index),
+    }));
   };
 
   if (isLoadingAgent) {
@@ -384,7 +469,15 @@ export default function AgentEditPage() {
           >
             Cancel
           </Button>
-          <Button onClick={handleSave} disabled={updateAgent.isPending}>
+          <Button
+            onClick={handleSave}
+            disabled={
+              updateAgent.isPending ||
+              skillsLoading ||
+              skillsError !== null ||
+              skillReferenceInvalid
+            }
+          >
             <SaveIcon className="mr-1.5 h-4 w-4" />
             {updateAgent.isPending ? "Saving..." : "Save Changes"}
           </Button>
@@ -669,6 +762,47 @@ export default function AgentEditPage() {
           {/* Skills */}
           <div className="space-y-2">
             <Label>Skills</Label>
+            {skillsError && (
+              <div
+                role="alert"
+                className="border-destructive/50 bg-destructive/5 rounded-md border p-3"
+              >
+                <p className="text-destructive type-compact font-medium">
+                  {t.agents.settingsSkillCatalogLoadFailed}
+                </p>
+              </div>
+            )}
+            {skillReferenceNormalization && !skillReferenceNormalization.ok && (
+              <div
+                role="alert"
+                className="border-destructive/50 bg-destructive/5 space-y-1 rounded-md border p-3"
+              >
+                <p className="text-destructive type-compact font-medium">
+                  {t.agents.settingsInvalidSkillReferencesTitle}
+                </p>
+                {skillReferenceNormalization.issues.map((issue) => (
+                  <div
+                    key={`${issue.index}-${issue.reason}`}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span className="text-destructive type-compact">
+                      {formatSkillReferenceIssue(issue, {
+                        empty: t.agents.skillReferenceEmpty,
+                        unmatched: t.agents.skillReferenceUnmatched,
+                        ambiguous: t.agents.skillReferenceAmbiguous,
+                      })}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => removeSkillReferenceAt(issue.index)}
+                    >
+                      {t.agents.skillReferenceRemove}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {skills.map((skill) => {
                 const presentation = presentSkill(skill, locale);
