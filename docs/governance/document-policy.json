@@ -36,17 +36,9 @@
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
         "baseline_sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
         "baseline_lines": 126,
-        "head_sha256": "3b53d22ac26ad0c27425fe02c4bd0485c77848f674adfa38922e17f7bd1ebff7",
+        "head_sha256": "bb1c96a9f25e3f5940eed7cff96e85f8251f6578d0235ca3279354d4f82afc09",
         "head_lines": 126,
-        "reason": "documented ReadBeforeWriteMiddleware mark persistence into the ThreadState.read_marks channel (marks survive summarization); protected fingerprint re-registered in the same change"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/agents/middlewares/CLAUDE.md",
-        "baseline_sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
-        "baseline_lines": 126,
-        "head_sha256": "3b53d22ac26ad0c27425fe02c4bd0485c77848f674adfa38922e17f7bd1ebff7",
-        "head_lines": 126,
-        "reason": "CLAUDE.md mirror of the ReadBeforeWriteMiddleware read_marks guidance update; protected fingerprint re-registered in the same change"
+        "reason": "residual Wave 0-A divergence: item-20 TokenUsageMiddleware llm_response_timing documentation line (PATCH-050) and item-11 ReadBeforeWriteMiddleware read_marks documentation line (PATCH-053) document local fork features; the three #85 test-path repoint lines were reverted to upstream (PATCH-042 retired); protected fingerprint re-registered in the same change"
       },
       {
         "path": "frontend/src/AGENTS.md",
@@ -92,17 +84,17 @@
     "delta_rule": "verify hashes at the baseline commit, or recompute at a new candidate and record the delta here before relying on the inventory; never overwrite rows silently"
   },
   "inventory": {
-    "count": 369,
+    "count": 349,
     "classification_counts": {
-      "agent-guidance": 57,
+      "agent-guidance": 37,
       "engineering-body-review": 252,
       "fixture-or-manual-inventory-only": 39,
       "protected-baseline": 21
     },
-    "protected_within_inventory": 61,
+    "protected_within_inventory": 41,
     "classification_notes": {
       "engineering-body-review": "locally maintained engineering bodies covered by the group-6 audit batches",
-      "agent-guidance": "AGENTS.md rule files and their generated CLAUDE.md mirrors",
+      "agent-guidance": "AGENTS.md rule files and their generated CLAUDE.md mirrors outside backend/packages/harness/; the harness tree is exempted upstream territory whose AGENTS.md files are tracked without mirrors",
       "fixture-or-manual-inventory-only": "evaluation fixtures, samples, and public manual bodies: counted for coverage, not scheduled for body review",
       "protected-baseline": "upstream-owned bodies, frozen upgrade records, and immutable evidence inside the seed filter"
     },
@@ -535,21 +527,7 @@
         "lines": 145
       },
       {
-        "path": "backend/packages/harness/deerflow/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "bf960bf1b1cc403d2d0d79b88f0d00045fc940a50cbd4cf16f745646ea0d5bc2",
-        "lines": 145
-      },
-      {
         "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "603e5e58bba15de0538a6dc1b52e511ca1efb264a1cd8ec66e775bfc3e110f2e",
-        "lines": 47
-      },
-      {
-        "path": "backend/packages/harness/deerflow/agents/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "603e5e58bba15de0538a6dc1b52e511ca1efb264a1cd8ec66e775bfc3e110f2e",
@@ -563,21 +541,7 @@
         "lines": 302
       },
       {
-        "path": "backend/packages/harness/deerflow/agents/memory/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "21d092c195265824a27a0c040564abaa1b9e4c28e3ba6b8d68d8d1c4c4dc6906",
-        "lines": 302
-      },
-      {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
-        "lines": 126
-      },
-      {
-        "path": "backend/packages/harness/deerflow/agents/middlewares/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
@@ -591,21 +555,7 @@
         "lines": 6
       },
       {
-        "path": "backend/packages/harness/deerflow/community/tavily/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "7c4b136d9aa64fdb60a1aacf4a156fbdcf17228353f10a92c020b707b51b2c3c",
-        "lines": 6
-      },
-      {
         "path": "backend/packages/harness/deerflow/config/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "57de0bd0a820972aa594d51a4c817f2dd200a755c324038c655c21097d358fbe",
-        "lines": 101
-      },
-      {
-        "path": "backend/packages/harness/deerflow/config/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "57de0bd0a820972aa594d51a4c817f2dd200a755c324038c655c21097d358fbe",
@@ -619,21 +569,7 @@
         "lines": 380
       },
       {
-        "path": "backend/packages/harness/deerflow/extensions/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "0a4f9cea989d5ce5a5dc4a25a729927915d82bcf6e43f97ea8de5ee0751cfae6",
-        "lines": 380
-      },
-      {
         "path": "backend/packages/harness/deerflow/mcp/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "7cb7244b1d1ddc7718098d279b12162180f599f57af6f0e41dcf5609fb853ccf",
-        "lines": 54
-      },
-      {
-        "path": "backend/packages/harness/deerflow/mcp/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "7cb7244b1d1ddc7718098d279b12162180f599f57af6f0e41dcf5609fb853ccf",
@@ -647,21 +583,7 @@
         "lines": 30
       },
       {
-        "path": "backend/packages/harness/deerflow/models/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "c3d6ac66dbd8e43fe6b6533f4a0536eb212dec2c4bb9daefde6c3fa54f8b09e8",
-        "lines": 30
-      },
-      {
         "path": "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "35accbe415a541dda56dea407a97b8351449b2c2e78d1bbce360274e2c58ad30",
-        "lines": 167
-      },
-      {
-        "path": "backend/packages/harness/deerflow/persistence/migrations/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "35accbe415a541dda56dea407a97b8351449b2c2e78d1bbce360274e2c58ad30",
@@ -675,21 +597,7 @@
         "lines": 12
       },
       {
-        "path": "backend/packages/harness/deerflow/persistence/user/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "8d11658ce03ad1368ac0de8ab789df99b3b67679984f8359df164dfd1c44b602",
-        "lines": 12
-      },
-      {
         "path": "backend/packages/harness/deerflow/reflection/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "43eb08b231dba8977321ff48353a5415029afbbd2deb266f59b9d2abb1fe5f83",
-        "lines": 4
-      },
-      {
-        "path": "backend/packages/harness/deerflow/reflection/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "43eb08b231dba8977321ff48353a5415029afbbd2deb266f59b9d2abb1fe5f83",
@@ -703,21 +611,7 @@
         "lines": 364
       },
       {
-        "path": "backend/packages/harness/deerflow/runtime/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "29519149425a388d76a0c665e50f4dd5c451360eaec5448f2598804584ec9ddd",
-        "lines": 364
-      },
-      {
         "path": "backend/packages/harness/deerflow/sandbox/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "b4bff8d1c3c86ffe3c8d53e4649131784c194dac4f3636af02bdb4d4c1cdcceb",
-        "lines": 105
-      },
-      {
-        "path": "backend/packages/harness/deerflow/sandbox/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "b4bff8d1c3c86ffe3c8d53e4649131784c194dac4f3636af02bdb4d4c1cdcceb",
@@ -731,21 +625,7 @@
         "lines": 40
       },
       {
-        "path": "backend/packages/harness/deerflow/skills/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "3581f608112b201e61dee784f157b4534f9617b209753f9227a142ca5b2160f3",
-        "lines": 40
-      },
-      {
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "ec966773ed0381a715509d33809de7ea0f9d7025e317d10984124cf0bdf5b5c4",
-        "lines": 43
-      },
-      {
-        "path": "backend/packages/harness/deerflow/subagents/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "ec966773ed0381a715509d33809de7ea0f9d7025e317d10984124cf0bdf5b5c4",
@@ -759,21 +639,7 @@
         "lines": 56
       },
       {
-        "path": "backend/packages/harness/deerflow/tools/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "17d8953c00d530e18ad916fff11b8bee8cb4c58990196b49ea54e7579317fb0f",
-        "lines": 56
-      },
-      {
         "path": "backend/packages/harness/deerflow/tracing/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "85964dc56e55bf6a4a8e2ed3b151ff53f1ebb8a0d65afcc8de1d9fa5bf9dee14",
-        "lines": 24
-      },
-      {
-        "path": "backend/packages/harness/deerflow/tracing/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "85964dc56e55bf6a4a8e2ed3b151ff53f1ebb8a0d65afcc8de1d9fa5bf9dee14",
@@ -787,21 +653,7 @@
         "lines": 15
       },
       {
-        "path": "backend/packages/harness/deerflow/tui/CLAUDE.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "2d4a33d6c3bbd0b34b714564c7e52077ad9845ebcfc09fe0565c5593495ba12a",
-        "lines": 15
-      },
-      {
         "path": "backend/packages/harness/deerflow/utils/AGENTS.md",
-        "classification": "agent-guidance",
-        "protected": true,
-        "sha256": "db4ea1813659b2a6fb9b6a325f6c34e8db3f2c9d1fb895f42005568814dd8229",
-        "lines": 3
-      },
-      {
-        "path": "backend/packages/harness/deerflow/utils/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": true,
         "sha256": "db4ea1813659b2a6fb9b6a325f6c34e8db3f2c9d1fb895f42005568814dd8229",
@@ -2826,33 +2678,21 @@
     ]
   },
   "protected_files": {
-    "count": 67,
+    "count": 47,
     "source": "dev-log/governance-baseline.json protected_sha256",
     "outside_inventory_count": 6,
     "rule": "bodies are preserved; applicability is described here, never by rewriting content; the checker compares these fingerprints",
     "fingerprints": [
       {
         "path": "backend/packages/harness/deerflow/AGENTS.md",
-        "sha256": "73d3fb76329d8065d29e53458a5f9db2649dcf0c9a29dbb4bc39907bf272f3b4"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/CLAUDE.md",
-        "sha256": "73d3fb76329d8065d29e53458a5f9db2649dcf0c9a29dbb4bc39907bf272f3b4"
+        "sha256": "bf960bf1b1cc403d2d0d79b88f0d00045fc940a50cbd4cf16f745646ea0d5bc2"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
         "sha256": "9bf6b20331cdc761ed7f0768366ee17f79c60d8bf2edc4108b92db350335256f"
       },
       {
-        "path": "backend/packages/harness/deerflow/agents/CLAUDE.md",
-        "sha256": "9bf6b20331cdc761ed7f0768366ee17f79c60d8bf2edc4108b92db350335256f"
-      },
-      {
         "path": "backend/packages/harness/deerflow/agents/memory/AGENTS.md",
-        "sha256": "21d092c195265824a27a0c040564abaa1b9e4c28e3ba6b8d68d8d1c4c4dc6906"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/agents/memory/CLAUDE.md",
         "sha256": "21d092c195265824a27a0c040564abaa1b9e4c28e3ba6b8d68d8d1c4c4dc6906"
       },
       {
@@ -2869,11 +2709,7 @@
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "sha256": "3b53d22ac26ad0c27425fe02c4bd0485c77848f674adfa38922e17f7bd1ebff7"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/agents/middlewares/CLAUDE.md",
-        "sha256": "3b53d22ac26ad0c27425fe02c4bd0485c77848f674adfa38922e17f7bd1ebff7"
+        "sha256": "bb1c96a9f25e3f5940eed7cff96e85f8251f6578d0235ca3279354d4f82afc09"
       },
       {
         "path": "backend/packages/harness/deerflow/community/boxlite/README.md",
@@ -2885,11 +2721,7 @@
       },
       {
         "path": "backend/packages/harness/deerflow/community/tavily/AGENTS.md",
-        "sha256": "b5592572efbb556e3e05a6f31d10c512510ec037f572ec88ed25d409563903a9"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/community/tavily/CLAUDE.md",
-        "sha256": "b5592572efbb556e3e05a6f31d10c512510ec037f572ec88ed25d409563903a9"
+        "sha256": "7c4b136d9aa64fdb60a1aacf4a156fbdcf17228353f10a92c020b707b51b2c3c"
       },
       {
         "path": "backend/packages/harness/deerflow/community/tenki/README.md",
@@ -2900,47 +2732,23 @@
         "sha256": "528bff2271aafd4a3c176e784abd63e61353a99875f02d1c345321cb6318c6e5"
       },
       {
-        "path": "backend/packages/harness/deerflow/config/CLAUDE.md",
-        "sha256": "528bff2271aafd4a3c176e784abd63e61353a99875f02d1c345321cb6318c6e5"
-      },
-      {
         "path": "backend/packages/harness/deerflow/extensions/AGENTS.md",
-        "sha256": "5a994537255a7ffa83dadb5e9f8f38213c76f8b4a3e170ca61d8d2f35c90d2ea"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/extensions/CLAUDE.md",
-        "sha256": "5a994537255a7ffa83dadb5e9f8f38213c76f8b4a3e170ca61d8d2f35c90d2ea"
+        "sha256": "0a4f9cea989d5ce5a5dc4a25a729927915d82bcf6e43f97ea8de5ee0751cfae6"
       },
       {
         "path": "backend/packages/harness/deerflow/mcp/AGENTS.md",
-        "sha256": "8b7feaf1270892da8eb089612b35c6c665d5f95db3ced3dd75314ae4c06a8c2d"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/mcp/CLAUDE.md",
-        "sha256": "8b7feaf1270892da8eb089612b35c6c665d5f95db3ced3dd75314ae4c06a8c2d"
+        "sha256": "7cb7244b1d1ddc7718098d279b12162180f599f57af6f0e41dcf5609fb853ccf"
       },
       {
         "path": "backend/packages/harness/deerflow/models/AGENTS.md",
-        "sha256": "7956720d76aca50ed5e97174d3f57632418bc8e9f25cc0bc28e9a12bd9afe018"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/models/CLAUDE.md",
-        "sha256": "7956720d76aca50ed5e97174d3f57632418bc8e9f25cc0bc28e9a12bd9afe018"
+        "sha256": "c3d6ac66dbd8e43fe6b6533f4a0536eb212dec2c4bb9daefde6c3fa54f8b09e8"
       },
       {
         "path": "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md",
-        "sha256": "9c67154296fb8c0593346b062b0eaee762f14085f6915b3e2f780dc39fa8540a"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/persistence/migrations/CLAUDE.md",
-        "sha256": "9c67154296fb8c0593346b062b0eaee762f14085f6915b3e2f780dc39fa8540a"
+        "sha256": "35accbe415a541dda56dea407a97b8351449b2c2e78d1bbce360274e2c58ad30"
       },
       {
         "path": "backend/packages/harness/deerflow/persistence/user/AGENTS.md",
-        "sha256": "8d11658ce03ad1368ac0de8ab789df99b3b67679984f8359df164dfd1c44b602"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/persistence/user/CLAUDE.md",
         "sha256": "8d11658ce03ad1368ac0de8ab789df99b3b67679984f8359df164dfd1c44b602"
       },
       {
@@ -2948,71 +2756,35 @@
         "sha256": "43eb08b231dba8977321ff48353a5415029afbbd2deb266f59b9d2abb1fe5f83"
       },
       {
-        "path": "backend/packages/harness/deerflow/reflection/CLAUDE.md",
-        "sha256": "43eb08b231dba8977321ff48353a5415029afbbd2deb266f59b9d2abb1fe5f83"
-      },
-      {
         "path": "backend/packages/harness/deerflow/runtime/AGENTS.md",
-        "sha256": "c23687f6e7d0fc02c23f9134b81e47459ecb73af0f651ac03468f27f9e8df1e5"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/runtime/CLAUDE.md",
-        "sha256": "c23687f6e7d0fc02c23f9134b81e47459ecb73af0f651ac03468f27f9e8df1e5"
+        "sha256": "29519149425a388d76a0c665e50f4dd5c451360eaec5448f2598804584ec9ddd"
       },
       {
         "path": "backend/packages/harness/deerflow/sandbox/AGENTS.md",
-        "sha256": "d41691d364fb82ab8c9907f99a0983004618eb2e4031424401da835b4f0cb2ce"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/sandbox/CLAUDE.md",
-        "sha256": "d41691d364fb82ab8c9907f99a0983004618eb2e4031424401da835b4f0cb2ce"
+        "sha256": "b4bff8d1c3c86ffe3c8d53e4649131784c194dac4f3636af02bdb4d4c1cdcceb"
       },
       {
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
-        "sha256": "2237103eab784cc1c09feeca0d4114512a8bc34f8699e013f4b9467ea00ca3a0"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/skills/CLAUDE.md",
-        "sha256": "2237103eab784cc1c09feeca0d4114512a8bc34f8699e013f4b9467ea00ca3a0"
+        "sha256": "3581f608112b201e61dee784f157b4534f9617b209753f9227a142ca5b2160f3"
       },
       {
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
-        "sha256": "95851d6051d906cd2ec05cc8ebf847dd282168e8cb1293198e3c99b7a7367701"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/subagents/CLAUDE.md",
-        "sha256": "95851d6051d906cd2ec05cc8ebf847dd282168e8cb1293198e3c99b7a7367701"
+        "sha256": "ec966773ed0381a715509d33809de7ea0f9d7025e317d10984124cf0bdf5b5c4"
       },
       {
         "path": "backend/packages/harness/deerflow/tools/AGENTS.md",
-        "sha256": "5eda989918da1ce3de90e0a8ab2ee18e885d3da5506615ad4d56870be46d6a95"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/tools/CLAUDE.md",
-        "sha256": "5eda989918da1ce3de90e0a8ab2ee18e885d3da5506615ad4d56870be46d6a95"
+        "sha256": "17d8953c00d530e18ad916fff11b8bee8cb4c58990196b49ea54e7579317fb0f"
       },
       {
         "path": "backend/packages/harness/deerflow/tracing/AGENTS.md",
-        "sha256": "5d4200bbbcc76bb95ddf288a301525fd113f42f71ac084ef81bd6f8e4d62aa9c"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/tracing/CLAUDE.md",
-        "sha256": "5d4200bbbcc76bb95ddf288a301525fd113f42f71ac084ef81bd6f8e4d62aa9c"
+        "sha256": "85964dc56e55bf6a4a8e2ed3b151ff53f1ebb8a0d65afcc8de1d9fa5bf9dee14"
       },
       {
         "path": "backend/packages/harness/deerflow/tui/AGENTS.md",
         "sha256": "2d4a33d6c3bbd0b34b714564c7e52077ad9845ebcfc09fe0565c5593495ba12a"
       },
       {
-        "path": "backend/packages/harness/deerflow/tui/CLAUDE.md",
-        "sha256": "2d4a33d6c3bbd0b34b714564c7e52077ad9845ebcfc09fe0565c5593495ba12a"
-      },
-      {
         "path": "backend/packages/harness/deerflow/utils/AGENTS.md",
-        "sha256": "db4ea1813659b2a6fb9b6a325f6c34e8db3f2c9d1fb895f42005568814dd8229"
-      },
-      {
-        "path": "backend/packages/harness/deerflow/utils/CLAUDE.md",
         "sha256": "db4ea1813659b2a6fb9b6a325f6c34e8db3f2c9d1fb895f42005568814dd8229"
       },
       {
@@ -3102,8 +2874,8 @@
     ]
   },
   "guidance": {
-    "pair_count": 28,
-    "definition": "28 AGENTS.md rule files, each with a generated CLAUDE.md mirror (56 inventory rows); synchronize with scripts/sync_agent_guidance.py --write then --check",
+    "pair_count": 8,
+    "definition": "8 AGENTS.md rule files outside backend/packages/harness/, each with a generated CLAUDE.md mirror; backend/packages/harness/ is exempt upstream territory (its AGENTS.md keep the upstream originals and get no mirrors, 2026-12-22 Wave 0-A / Decision 2); synchronize with scripts/sync_agent_guidance.py --write then --check",
     "bytes": [
       {
         "path": "AGENTS.md",
@@ -3120,86 +2892,6 @@
       {
         "path": "backend/app/gateway/AGENTS.md",
         "bytes": 26562
-      },
-      {
-        "path": "backend/packages/harness/deerflow/AGENTS.md",
-        "bytes": 12695
-      },
-      {
-        "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
-        "bytes": 5916
-      },
-      {
-        "path": "backend/packages/harness/deerflow/agents/memory/AGENTS.md",
-        "bytes": 14573
-      },
-      {
-        "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "bytes": 37129
-      },
-      {
-        "path": "backend/packages/harness/deerflow/community/tavily/AGENTS.md",
-        "bytes": 342
-      },
-      {
-        "path": "backend/packages/harness/deerflow/config/AGENTS.md",
-        "bytes": 12524
-      },
-      {
-        "path": "backend/packages/harness/deerflow/extensions/AGENTS.md",
-        "bytes": 29451
-      },
-      {
-        "path": "backend/packages/harness/deerflow/mcp/AGENTS.md",
-        "bytes": 25553
-      },
-      {
-        "path": "backend/packages/harness/deerflow/models/AGENTS.md",
-        "bytes": 5115
-      },
-      {
-        "path": "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md",
-        "bytes": 21644
-      },
-      {
-        "path": "backend/packages/harness/deerflow/persistence/user/AGENTS.md",
-        "bytes": 706
-      },
-      {
-        "path": "backend/packages/harness/deerflow/reflection/AGENTS.md",
-        "bytes": 247
-      },
-      {
-        "path": "backend/packages/harness/deerflow/runtime/AGENTS.md",
-        "bytes": 42439
-      },
-      {
-        "path": "backend/packages/harness/deerflow/sandbox/AGENTS.md",
-        "bytes": 41352
-      },
-      {
-        "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
-        "bytes": 27585
-      },
-      {
-        "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
-        "bytes": 40969
-      },
-      {
-        "path": "backend/packages/harness/deerflow/tools/AGENTS.md",
-        "bytes": 12104
-      },
-      {
-        "path": "backend/packages/harness/deerflow/tracing/AGENTS.md",
-        "bytes": 5792
-      },
-      {
-        "path": "backend/packages/harness/deerflow/tui/AGENTS.md",
-        "bytes": 3376
-      },
-      {
-        "path": "backend/packages/harness/deerflow/utils/AGENTS.md",
-        "bytes": 776
       },
       {
         "path": "backend/tests/AGENTS.md",
