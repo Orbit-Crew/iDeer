@@ -1,18 +1,25 @@
 import { expect, test } from "@rstest/core";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { artifactMarkdownPlugins } from "@/components/workspace/artifacts/markdown-preview-plugins";
 import { ArtifactLink } from "@/components/workspace/citations/artifact-link";
 import { createMarkdownLinkComponent } from "@/components/workspace/messages/markdown-link";
+import { I18nProvider } from "@/core/i18n/context";
 import {
   SafeStreamdown,
   streamdownPlugins,
   toStreamdownComponents,
 } from "@/core/streamdown";
 
-function renderArtifactMarkdown(content: string) {
+function renderWithI18n(element: ReactElement) {
   return renderToStaticMarkup(
+    createElement(I18nProvider, { initialLocale: "en-US", children: element }),
+  );
+}
+
+function renderArtifactMarkdown(content: string) {
+  return renderWithI18n(
     createElement(
       SafeStreamdown,
       {
@@ -25,7 +32,7 @@ function renderArtifactMarkdown(content: string) {
 }
 
 function renderSharedMarkdown(content: string) {
-  return renderToStaticMarkup(
+  return renderWithI18n(
     createElement(SafeStreamdown, streamdownPlugins, content),
   );
 }
@@ -33,7 +40,7 @@ function renderSharedMarkdown(content: string) {
 // Mirrors the memory settings page: shared preset plus the safe link
 // component it passes for stored/LLM-generated summary content.
 function renderMemorySummaryMarkdown(content: string) {
-  return renderToStaticMarkup(
+  return renderWithI18n(
     createElement(
       SafeStreamdown,
       {
@@ -207,7 +214,7 @@ test("sanitize step does not break KaTeX math rendering", () => {
 });
 
 test("sanitize step keeps evidence:// citation hrefs for the evidence panel", () => {
-  const html = renderToStaticMarkup(
+  const html = renderWithI18n(
     createElement(
       SafeStreamdown,
       {

@@ -116,6 +116,7 @@ export function buildScenarioSubmissionBinding({
   agentDetails,
   skills,
   connectorName,
+  labels,
 }: {
   baseContext: Record<string, unknown> & {
     mode: "flash" | "thinking" | "pro" | "ultra" | undefined;
@@ -126,6 +127,10 @@ export function buildScenarioSubmissionBinding({
   agentDetails?: AgentClosure | null;
   skills: readonly SkillIdentity[];
   connectorName?: string | null;
+  labels?: {
+    agent?: string;
+    task?: string;
+  };
 }): ScenarioSubmissionBinding {
   const context = withoutScenarioContext(baseContext);
   context.connector_name = connectorName ?? undefined;
@@ -143,7 +148,7 @@ export function buildScenarioSubmissionBinding({
     scenario_id: selectedPill.scenarioId,
     agent_name: selectedPill.agentSlug,
     agent_resource_id: agent.resource_id,
-    agent_label: pill?.label,
+    agent_label: labels?.agent ?? pill?.label,
   });
   if (!task) {
     return { valid: true, context };
@@ -165,7 +170,7 @@ export function buildScenarioSubmissionBinding({
     skill_name: skillInvocationName(skill),
     skill_resource_id: skill.resource_id,
     task_id: task.taskId,
-    task_label: task.label,
+    task_label: labels?.task ?? task.label,
     prompt_template: task.promptTemplate,
   });
   return { valid: true, context };

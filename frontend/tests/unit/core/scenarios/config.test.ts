@@ -3,12 +3,15 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 import {
   SCENARIOS,
   getScenarioById,
   getPillsByScenario,
   getChipsByPill,
 } from "@/core/scenarios/config";
+import { scenarioLabel } from "@/core/scenarios/labels";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../../..");
 
@@ -200,5 +203,67 @@ describe("getChipsByPill", () => {
       "代码库架构改进",
       "疑难故障诊断",
     ]);
+  });
+});
+
+describe("scenario localization dictionaries", () => {
+  const pills = SCENARIOS.flatMap((scenario) => scenario.agentPills);
+  const chips = pills.flatMap((pill) => pill.chips ?? []);
+
+  it("maps every configured pill and chip through both locale dictionaries", () => {
+    expect(Object.keys(enUS.scenarios.pills).sort()).toEqual(
+      pills.map((pill) => pill.agentSlug).sort(),
+    );
+    expect(Object.keys(zhCN.scenarios.pills).sort()).toEqual(
+      pills.map((pill) => pill.agentSlug).sort(),
+    );
+    expect(Object.keys(enUS.scenarios.chips).sort()).toEqual(
+      chips.map((chip) => chip.taskId).sort(),
+    );
+    expect(Object.keys(zhCN.scenarios.chips).sort()).toEqual(
+      chips.map((chip) => chip.taskId).sort(),
+    );
+
+    for (const scenario of SCENARIOS) {
+      expect(scenarioLabel(enUS, scenario.labelKey, "")).toBe(
+        enUS.scenarios[scenario.id],
+      );
+      expect(scenarioLabel(zhCN, scenario.labelKey, "")).toBe(
+        zhCN.scenarios[scenario.id],
+      );
+    }
+
+    for (const pill of pills) {
+      expect(pill.labelKey).toBe(`scenarios.pills.${pill.agentSlug}`);
+      const zh = scenarioLabel(zhCN, pill.labelKey, "");
+      const en = scenarioLabel(enUS, pill.labelKey, "");
+      expect(zh).toBe(pill.label);
+      expect(en.length).toBeGreaterThan(0);
+      expect(en).not.toBe(zh);
+      expect(en).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+
+    for (const chip of chips) {
+      expect(chip.labelKey).toBe(`scenarios.chips.${chip.taskId}`);
+      const zh = scenarioLabel(zhCN, chip.labelKey, "");
+      const en = scenarioLabel(enUS, chip.labelKey, "");
+      expect(zh).toBe(chip.label);
+      expect(en.length).toBeGreaterThan(0);
+      expect(en).not.toBe(zh);
+      expect(en).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+  });
+
+  it("keeps the three welcome-page scenario category labels aligned with CONTEXT.md", () => {
+    expect([
+      zhCN.scenarios.daily,
+      zhCN.scenarios.creative,
+      zhCN.scenarios.professional,
+    ]).toEqual(["日常办公", "创意设计", "专业任务"]);
+    expect([
+      enUS.scenarios.daily,
+      enUS.scenarios.creative,
+      enUS.scenarios.professional,
+    ]).toEqual(["Daily Office", "Creative Design", "Professional Tasks"]);
   });
 });

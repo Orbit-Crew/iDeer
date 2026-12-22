@@ -102,6 +102,7 @@ def test_skill_summary_prefers_description_zh(tmp_path: Path) -> None:
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "中文说明"
+    assert summary.description_source == "English description"
     assert summary.description_zh == "中文说明"
     assert summary.agent is None
 
@@ -112,6 +113,7 @@ def test_skill_summary_falls_back_to_english_description(tmp_path: Path) -> None
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "English description"
+    assert summary.description_source == "English description"
     assert summary.description_zh is None
 
 
@@ -121,6 +123,7 @@ def test_skill_summary_falls_back_to_first_non_heading_body_line(tmp_path: Path)
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "Summarize documents into concise findings."
+    assert summary.description_source == "Summarize documents into concise findings."
     assert summary.description_zh is None
 
 
@@ -130,6 +133,7 @@ def test_skill_summary_without_frontmatter_uses_body(tmp_path: Path) -> None:
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "First body line."
+    assert summary.description_source == "First body line."
     assert summary.description_zh is None
 
 
@@ -148,7 +152,18 @@ def test_skill_summary_blank_description_zh_falls_through(tmp_path: Path) -> Non
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "English description"
+    assert summary.description_source == "English description"
     assert summary.description_zh is None
+
+
+def test_skill_summary_with_only_description_zh_keeps_authored_source_null(tmp_path: Path) -> None:
+    storage = ResourceStorage(tmp_path)
+    _write_skill_md(storage, SKILL_ID, "---\nname: demo\ndescription_zh: 中文说明\n---\n")
+
+    summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
+    assert summary.description == "中文说明"
+    assert summary.description_source is None
+    assert summary.description_zh == "中文说明"
 
 
 def test_summarize_skips_non_file_types_and_unpublished_versions(tmp_path: Path) -> None:
@@ -167,6 +182,8 @@ def test_agent_summary_uses_config_description_then_soul(tmp_path: Path) -> None
 
     summary = _reader(storage).summarize(_resource("agent", AGENT_ID))
     assert summary.description == "Config summary"
+    assert summary.description_source == "Config summary"
+    assert summary.description_zh is None
     assert summary.agent == AgentConfigSummary()
 
 
@@ -176,6 +193,7 @@ def test_agent_summary_falls_back_to_first_non_empty_soul_line(tmp_path: Path) -
 
     summary = _reader(storage).summarize(_resource("agent", AGENT_ID))
     assert summary.description == "First soul line."
+    assert summary.description_source == "First soul line."
 
 
 def test_agent_summary_degrades_missing_config_and_badge_fields(tmp_path: Path) -> None:
@@ -187,6 +205,7 @@ def test_agent_summary_degrades_missing_config_and_badge_fields(tmp_path: Path) 
     _write_agent(storage, AGENT_ID, "not: yaml: [\n", soul="Soul saves the day\n")
     summary = _reader(storage).summarize(_resource("agent", AGENT_ID))
     assert summary.description == "Soul saves the day"
+    assert summary.description_source == "Soul saves the day"
     assert summary.agent == AgentConfigSummary()
 
 

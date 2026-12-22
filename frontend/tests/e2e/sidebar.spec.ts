@@ -150,6 +150,10 @@ test.describe("Sidebar navigation", () => {
     await expect(expertQuickEntry).toBeVisible();
     await expertQuickEntry.click();
     await expect(page.getByTestId("task-chip-bar")).toBeVisible();
+    await expect(
+      page.getByRole("tab", { name: "Word 创建编辑" }),
+    ).toBeVisible();
+    await expect(page.getByRole("tab", { name: "PDF 处理合并" })).toBeVisible();
 
     // The iDeer workbench welcome page has no mobile sidebar drawer. Verify
     // the selected quick entries stay within the phone layout, then confirm

@@ -309,7 +309,7 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
                   {t.capabilities.details}
                 </Button>
                 <Switch
-                  aria-label={`${t.capabilities.skillEnabled} ${skill.name}`}
+                  aria-label={`${t.capabilities.skillEnabled} ${presentation.title}`}
                   checked={skill.enabled}
                   disabled={
                     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
@@ -344,9 +344,12 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
                 <DialogTitle className="mt-3">
                   {selectedPresentation.title}
                 </DialogTitle>
-                <DialogDescription className="type-compact font-mono">
-                  {selectedSkill.name}
-                </DialogDescription>
+                {selectedSkill.slug &&
+                  selectedSkill.slug !== selectedPresentation.title && (
+                    <DialogDescription className="type-compact font-mono">
+                      {selectedSkill.slug}
+                    </DialogDescription>
+                  )}
               </DialogHeader>
               <div className="text-muted-foreground type-supporting leading-7 whitespace-pre-wrap">
                 {selectedPresentation.description}

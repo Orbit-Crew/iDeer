@@ -54,6 +54,24 @@ vi.mock("@/core/i18n/hooks", () => ({
           scopeMissing:
             "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
         },
+        retrievalReceipt: {
+          title: "Retrieval evidence",
+          loading: "Loading retrieval evidence…",
+          receiptLine: (kb: string, no: number | string) => `KB ${kb} · v${no}`,
+          engineDevice: "device retrieval",
+          engineServer: "server retrieval",
+          statusUnknown: "unknown",
+          sourceUnavailable:
+            "Source unavailable — results from the remaining sources are incomplete.",
+          pausedLocalRequired:
+            "Retrieval paused — this task requires local knowledge that is currently unavailable.",
+          truncated: "results truncated",
+          unnamedDocument: "Unnamed document",
+          page: (page: string | number) => `Page ${page}`,
+          retrievalScore: (score: number) => `retrieval score ${score}`,
+          snippetUnavailable: "Snippet unavailable",
+          noMatches: "No matching content.",
+        },
         backToWorkflows: "Back to workflow",
         runStatus: "Run status",
         runId: "Run ID: ",
@@ -236,6 +254,43 @@ describe("WorkflowRunDetailPage", () => {
     expect(screen.getByTestId("knowledge-scope-missing")).toHaveTextContent(
       "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
     );
+  });
+
+  test("renders retrieval receipts from the run snapshot", () => {
+    runStatus = {
+      ...runStatus,
+      status: "completed",
+      snapshot: {
+        run_evidence: {
+          retrieval_receipts: [
+            {
+              receipt_id: "rr-1",
+              knowledge_base_id: "kb-real-1234",
+              revision_no: 2,
+              engine: "server_provider",
+              result_status: "success",
+              items: [
+                {
+                  display_name: "Policy.pdf",
+                  content: "Policy fragment",
+                  position: { page: 3 },
+                  score: 0.8,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    render(<WorkflowRunDetailPage />);
+
+    expect(screen.getByText("Retrieval evidence")).toBeInTheDocument();
+    expect(
+      screen.getByText(/KB kb-real- · v2 · server retrieval/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Policy fragment")).toBeInTheDocument();
+    expect(screen.getByText(/Page 3/)).toBeInTheDocument();
+    expect(screen.getByText(/retrieval score 0\.8/)).toBeInTheDocument();
   });
 
   test("renders the event timeline with seq, type and edge labels", () => {
