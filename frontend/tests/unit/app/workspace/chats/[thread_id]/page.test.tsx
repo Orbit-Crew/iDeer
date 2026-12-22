@@ -582,6 +582,37 @@ describe("ChatPage", () => {
     ]);
   });
 
+  test("falls back to the URL reference when the requested Agent is not in the catalog", () => {
+    mockSearchParams = new URLSearchParams("agent=mattpocock-skills");
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: vi.fn(),
+      isNewThread: true,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    mockUseAgents.mockReturnValue({
+      agents: [{ slug: "office-docs", resource_id: "office-resource-id" }],
+    });
+
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+
+    // The catalog does not know the requested agent, so the pill identity
+    // falls back to the raw URL reference; the scenario config still offers
+    // it as a configured pill.
+    expect(mockLastInputBoxProps.current.selectedTags).toEqual([
+      { id: "agent:mattpocock-skills", label: "代码开发" },
+    ]);
+  });
+
   test("resolves a legacy resource UUID and selects its configured Agent", () => {
     mockSearchParams = new URLSearchParams("agent=fault-resource-id");
     mockUseThreadChat.mockReturnValue({

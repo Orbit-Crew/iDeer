@@ -48,7 +48,19 @@ const expectedHooksSymbols = [
   "useToggleAgentFavorite",
 ] as const;
 
-const expectedAll = [...expectedAPISymbols, ...expectedHooksSymbols];
+const expectedIdentitySymbols = [
+  "agentInvocationName",
+  "agentMatchesInvocation",
+  "agentMatchesReference",
+  "resolveAgent",
+  "resolveAgentByInvocation",
+] as const;
+
+const expectedAll = [
+  ...expectedAPISymbols,
+  ...expectedHooksSymbols,
+  ...expectedIdentitySymbols,
+];
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -66,6 +78,14 @@ describe("agents barrel — runtime exports", () => {
     for (const name of expectedHooksSymbols) {
       expect(agentsIndex).toHaveProperty(name);
     }
+  });
+
+  test("re-exports agent identity helpers", () => {
+    expect(agentsIndex).toHaveProperty("agentInvocationName");
+    expect(agentsIndex).toHaveProperty("agentMatchesInvocation");
+    expect(agentsIndex).toHaveProperty("agentMatchesReference");
+    expect(agentsIndex).toHaveProperty("resolveAgent");
+    expect(agentsIndex).toHaveProperty("resolveAgentByInvocation");
   });
 
   test("exports exactly the expected runtime symbols", () => {
