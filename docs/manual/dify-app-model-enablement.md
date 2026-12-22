@@ -3,11 +3,11 @@
 > audience: operators, developers<br>
 > status: current<br>
 > owner: models 域维护者<br>
-> last-verified: 2026-11-26<br>
+> last-verified: 2026-12-22<br>
 > canonical-path: `docs/manual/dify-app-model-enablement.md`
 
-> **适用版本**: develop ≥ `83eaf2fca`（PR #181 合入后）  
-> **更新日期**: 2026-11-26
+> **适用版本**: develop ≥ PR #231 合入后（PATCH-045 适配器已外移出 harness，`use:` 路径同步更新）  
+> **更新日期**: 2026-12-22
 
 ---
 
@@ -55,7 +55,7 @@
 
 ## 3. 前置条件
 
-1. **版本**：代码合入 PR #181（develop `83eaf2fca` 及之后）。
+1. **版本**：代码合入 PR #231 及之后（适配器已外移出 harness；模型本身最初由 PR #181 引入）。
 2. **凭据**（在临空智言平台获取）：
    - 应用「访问 API」页面的**访问密钥**（API Key）；
    - 平台**成员账号邮箱**（`X-Email` 头必填）。
@@ -173,11 +173,17 @@ curl -s http://localhost:8001/api/models | python3 -m json.tool | grep -A 3 arch
 
 ## 7. 变更与治理
 
-- 适配器文件属上游差异，已按台账治理规范登记为 **PATCH-045**
-  （见 [`UPSTREAM_PATCH_LEDGER.md`](../../UPSTREAM_PATCH_LEDGER.md)），
-  预算修正案 83→84（代码 49→50）；
-- 移除条件：上游（langchain 社区或 DeerFlow）提供等价 Dify 应用级 chat
-  model 适配器时，迁移 config `use:` 指向并删除补丁；
+- 2026-12-22，PR [#231](https://github.com/Orbit-Crew/iDeer/pull/231) 将适配器
+  外移出 harness（**PATCH-045 退役**）：文件现为
+  `backend/app/agentplatform/models/dify_app_provider.py`，属平台应用代码而非
+  上游差异；[`UPSTREAM_PATCH_LEDGER.md`](../../UPSTREAM_PATCH_LEDGER.md) 中的
+  登记已同步退役（见 2026-12-22 巡检记录），原「移除条件」（上游提供等价
+  Dify 应用级 chat model 适配器时迁移 config `use:` 指向并删除补丁）随之
+  失效，无需再按上游补丁口径维护；
+- config `use:` 指向新路径
+  `app.agentplatform.models.dify_app_provider:DifyAppChatModel`，启用无需任何
+  补丁登记。注意 PR #231 合入前的 develop 上该路径尚不存在（适配器仍在
+  harness 内、使用旧 `use:` 路径），照抄本手册会在模型工厂导入阶段失败；
 - 下线该模型：从 `config.yaml` 删除对应条目并重启 Gateway 即可，无需回滚
   代码。
 
