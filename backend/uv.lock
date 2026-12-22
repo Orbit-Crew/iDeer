@@ -516,13 +516,21 @@ wheels = [
 
 [[package]]
 name = "boxlite"
-version = "0.9.7"
+version = "0.17.3"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/77/34fe448e7a1411b95c33df673305d64bacdfb031a5faae9faec82a32eaf8/boxlite-0.9.7-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:715ba342a80432279115ad41edf42b92993134402a7f4c73f23eb1327aa7ec29", size = 35518202, upload-time = "2026-07-01T12:55:41.757Z" },
-    { url = "https://files.pythonhosted.org/packages/02/2f/8ebf72c81afd07b3779ce206e85b32cf7b7baed98b811e966508ab9509cc/boxlite-0.9.7-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:01a2dd8b871213beb037a0c332bd94d9568aea7db0c1d39385ae789b73610055", size = 37616271, upload-time = "2026-07-01T12:55:45.01Z" },
-    { url = "https://files.pythonhosted.org/packages/5f/32/6d9d8e9dca8f6e387dfe874a6872b49529b7795b75e814b2a75015a66036/boxlite-0.9.7-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:2281d4613af8f56e05856883aac2cbaf0028d50895a67299cd4932585661f13a", size = 33781989, upload-time = "2026-07-01T12:55:47.944Z" },
-    { url = "https://files.pythonhosted.org/packages/e0/79/068b8a7de1fc9724d89ca7086754f0e6c6c80f8c74f9d95267006c49fe33/boxlite-0.9.7-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:b8e68f2efe493112445f3150adac74de592974ba9c05025440e0ddf54870bc53", size = 35519183, upload-time = "2026-07-01T12:55:50.896Z" },
+    { url = "https://files.pythonhosted.org/packages/b1/49/0ff44a1f35a2252c56433a8b5b8c24b86f86eb21af799799d2b9ea09ff95/boxlite-0.17.3-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:e835f4fad607d67647c130b70bfce0ba25603467afbb5f4267652d16d5b55708", size = 38957344, upload-time = "2026-12-21T07:12:35.988Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/1e/d299afd94495fb10bd0e26bb4ad23efe6ec1930458aa5bd5a44938945fa7/boxlite-0.17.3-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:c5566a2a3f0021362b5ef4a81072e01cbc285be0733c0d67efd4b5c9b9f9a5a4", size = 39735785, upload-time = "2026-12-21T07:12:41.756Z" },
+    { url = "https://files.pythonhosted.org/packages/74/ba/3b37f3c3d54a7ff237b804a35fe3fdbb3bc34fdd230df91179b095030310/boxlite-0.17.3-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:609d872c0df2a9dd00ebd07736fd5d27a0370d5342098ce2ce49b3598ed08452", size = 38882869, upload-time = "2026-12-21T07:12:47.064Z" },
+    { url = "https://files.pythonhosted.org/packages/32/8e/c9cbefbb3b2b2ff247a1d7943a587195371b217f98053987f6412b2c3529/boxlite-0.17.3-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:0f898065b7932286f077e46f25e046487c7c9d906218588ce13ad51f65875518", size = 38955687, upload-time = "2026-12-21T07:12:51.849Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/04/21c970109e8de30e955d784c2e4b6ab72df9b0ba6b835215934f647f5376/boxlite-0.17.3-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:0d7d1cd1b741e5348d26823c3efbf318932a20112ced548ea69f155a2dcfe773", size = 39738338, upload-time = "2026-12-21T07:12:57.624Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/db/f6c2ccbdce84909a7c06eb4347203a118064e828afbbea64b020a18c9178/boxlite-0.17.3-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:c117e126dff1ccaa4221130ca2e69ea379210ec7ac1811a77b9df67ee8cc228e", size = 38883187, upload-time = "2026-12-21T07:13:03.763Z" },
+    { url = "https://files.pythonhosted.org/packages/58/c2/4f271979b48a3767c77ccfe8a988a5a4dead917a7839d6f9fe74e6bfabfb/boxlite-0.17.3-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:44d55e75e47909ca81f01c8550ed3c6ef325e9b24c0232a1adb7445903d85785", size = 38957649, upload-time = "2026-12-21T07:13:09.946Z" },
+    { url = "https://files.pythonhosted.org/packages/96/99/01b780a45c82521c1d73d5d10672113d2f9f603cfc2242c69db3e3f9bc85/boxlite-0.17.3-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:f3bba38d8f08e5d263bc590a983487db2723721e900a273dea7731f9835fa6a2", size = 39746087, upload-time = "2026-12-21T07:13:16.373Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/3c/f34e2141d167ba73c653311307974e01fcd3e5e84d63281eba2d7cb512e5/boxlite-0.17.3-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:0fcd9f243d94432ddc57a6d929ddf23cb9b54108067fd388a4b21fd5e10519e8", size = 38886250, upload-time = "2026-12-21T07:13:23.081Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/2c/178ac780fbb2cd66d7e8c19c4d3533f7eeadc79b6aa745e46c8797afd25b/boxlite-0.17.3-cp314-cp314t-macosx_14_0_arm64.whl", hash = "sha256:2a7b7c14dd648c9fa82a97c43c3578d86324e2c55662b99b0536171642c8f579", size = 38953708, upload-time = "2026-12-21T07:13:29.037Z" },
+    { url = "https://files.pythonhosted.org/packages/e0/a8/f94d9b783519d3601363a54320e764db24b0e646c98db721ff40e6cd4c22/boxlite-0.17.3-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:3dda0aa93bc5f7d38f6ca7577a1b6b3f3a0cb481d0fdb1c3443105b209d02696", size = 39757428, upload-time = "2026-12-21T07:13:35.203Z" },
+    { url = "https://files.pythonhosted.org/packages/09/4b/6ee325ce4ce7e80fdfbc85c39a56c7b8c447e569846d9d28cf286b26e6c0/boxlite-0.17.3-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:7bfc944ed1e232407a16435b82967fc0c267315883eaa7e853aa80090cb07edb", size = 38902929, upload-time = "2026-12-21T07:13:41.166Z" },
 ]
 
 [[package]]
@@ -946,6 +954,8 @@ dependencies = [
     { name = "lark-oapi" },
     { name = "markdown-to-mrkdwn" },
     { name = "pyjwt" },
+    { name = "pymupdf4llm" },
+    { name = "python-docx" },
     { name = "python-multipart" },
     { name = "python-telegram-bot" },
     { name = "ruff" },
@@ -995,7 +1005,6 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-split" },
     { name = "pytest-xdist" },
-    { name = "python-docx" },
     { name = "redis" },
     { name = "textual" },
     { name = "uvloop", marker = "sys_platform != 'win32'" },
@@ -1025,6 +1034,8 @@ requires-dist = [
     { name = "lark-oapi", specifier = ">=1.4.0" },
     { name = "markdown-to-mrkdwn", specifier = ">=0.3.1" },
     { name = "pyjwt", specifier = ">=2.13.0" },
+    { name = "pymupdf4llm", specifier = ">=0.0.17,<2" },
+    { name = "python-docx", specifier = ">=1.1.2" },
     { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "python-telegram-bot", specifier = ">=21.0" },
     { name = "ruff", specifier = ">=0.14.11" },
@@ -1049,7 +1060,6 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "pytest-split", specifier = ">=0.11.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "python-docx", specifier = ">=1.1.2" },
     { name = "redis", specifier = ">=5.0.0" },
     { name = "textual", specifier = ">=0.80" },
     { name = "uvloop", marker = "sys_platform != 'win32'", specifier = ">=0.22.1" },
@@ -1101,8 +1111,6 @@ dependencies = [
     { name = "markitdown", extra = ["all", "xlsx"] },
     { name = "packaging" },
     { name = "pydantic" },
-    { name = "pymupdf4llm" },
-    { name = "python-docx" },
     { name = "pyyaml" },
     { name = "readabilipy" },
     { name = "sqlalchemy", extra = ["asyncio"] },
@@ -1196,9 +1204,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.3.3" },
     { name = "psycopg-pool", marker = "extra == 'postgres'", specifier = ">=3.3.0" },
     { name = "pydantic", specifier = ">=2.12.5" },
-    { name = "pymupdf4llm", specifier = ">=0.0.17,<2" },
     { name = "pymupdf4llm", marker = "extra == 'pymupdf'", specifier = ">=0.0.17" },
-    { name = "python-docx", specifier = ">=1.1.2" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "readabilipy", specifier = ">=0.3.0" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0.0" },
@@ -4796,8 +4802,8 @@ name = "standard-aifc"
 version = "3.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "audioop-lts" },
-    { name = "standard-chunk" },
+    { name = "audioop-lts", marker = "python_full_version >= '3.13'" },
+    { name = "standard-chunk", marker = "python_full_version >= '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c4/53/6050dc3dde1671eb3db592c13b55a8005e5040131f7509cef0215212cb84/standard_aifc-3.13.0.tar.gz", hash = "sha256:64e249c7cb4b3daf2fdba4e95721f811bde8bdfc43ad9f936589b7bb2fae2e43", size = 15240, upload-time = "2024-10-30T16:01:31.772Z" }
 wheels = [
