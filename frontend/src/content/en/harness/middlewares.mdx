@@ -193,14 +193,17 @@ summarization:
   # A lightweight model like gpt-4o-mini is recommended to reduce cost.
   model_name: null
 
-  # Trigger conditions — summarization runs when ANY threshold is met
+  # Trigger conditions — summarization runs when ANY threshold is met (OR across entries)
+  # Default policy: trigger at 50% of the model's context_window, floored at 64K
+  # (effective threshold = max(int(context_window * value), min_tokens))
   trigger:
-    - type: tokens # trigger when context exceeds N tokens
-      value: 32000
+    - type: fraction # trigger when context reaches value (50%) of the model's context_window
+      value: 0.5
+      min_tokens: 64000 # 64K floor; must live inside the fraction object
     # - type: messages  # trigger when there are more than N messages
     #   value: 50
-    # - type: fraction  # trigger when context exceeds X% of model max
-    #   value: 0.8
+    # - type: tokens  # absolute token threshold (only when context_window is unknown)
+    #   value: 32000
 
   # How much recent history to keep after summarization
   keep:
@@ -221,9 +224,9 @@ summarization:
 
 - `tokens`: triggers when the total token count in the conversation exceeds `value`.
 - `messages`: triggers when the number of messages exceeds `value`.
-- `fraction`: triggers when the context reaches `value` fraction of the model's maximum input token limit.
+- `fraction`: triggers when the context reaches `value` fraction of the model's maximum input token limit; it accepts `min_tokens` for a floor (effective threshold = `max(int(context_window * value), min_tokens)`).
 
-Multiple triggers can be listed; summarization runs when **any** of them fires.
+Multiple triggers can be listed; summarization runs when **any** of them fires. Do **not** add a separate `{type: tokens, value: 64000}` entry to express the 64K floor — entries are OR-ed, so a 1M-context model would be compacted at 64K instead of 500K. Keep `min_tokens` inside the `fraction` object.
 
 **Keep types**:
 
