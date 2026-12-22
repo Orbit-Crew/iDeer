@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 from deerflow.community.ragflow import tools as ragflow_tools
 from deerflow.community.ragflow.client import RAGFlowAPIError, RAGFlowConnectionError, RAGFlowProtocolError
@@ -123,16 +124,13 @@ class RAGFlowKnowledgeProvider:
             raise KnowledgeProviderError("invalid_response") from exc
 
 
-def configured_admin_client() -> RAGFlowAdminClient | None:
-    """Build the management client from the configured knowledge_search settings.
+def build_admin_client_from_settings(settings: Any) -> RAGFlowAdminClient:
+    """Build the management client from validated knowledge_search settings.
 
     Mirrors the harness `tools._build_client` wiring (base_url/api_key/timeout)
     so the write/management endpoints share the same credential handling; the
     read-only harness client itself stays free of these endpoints.
     """
-    settings, _ = ragflow_tools._settings_or_error()
-    if settings is None:
-        return None
     api_key = ragflow_tools._api_key(settings)
     if api_key is None:  # Guarded by _settings_or_error; keeps this helper total.
         raise ValueError("RAGFlow API key is missing")
@@ -141,6 +139,14 @@ def configured_admin_client() -> RAGFlowAdminClient | None:
         api_key=api_key,
         timeout=settings.timeout,
     )
+
+
+def configured_admin_client() -> RAGFlowAdminClient | None:
+    """Build the management client from the configured knowledge_search settings."""
+    settings, _ = ragflow_tools._settings_or_error()
+    if settings is None:
+        return None
+    return build_admin_client_from_settings(settings)
 
 
 def configured_ragflow_provider() -> RAGFlowKnowledgeProvider | None:

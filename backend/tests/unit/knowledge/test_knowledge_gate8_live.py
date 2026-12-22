@@ -36,6 +36,8 @@ if _skip_reason():
 
 @pytest.mark.asyncio
 async def test_gate8_real_provider_probe_is_searchable_and_distinguishes_zero_hit() -> None:
+    settings, error = ragflow_tools._settings_or_error()
+    assert settings is not None, error
     client = configured_admin_client()
     assert client is not None
     dataset_id = os.environ["RAGFLOW_GATE8_DATASET_ID"]

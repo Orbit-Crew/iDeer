@@ -19,6 +19,7 @@ from agentplatform_extension.knowledge.runtime_adapter import KnowledgeRuntimeAd
 from agentplatform_extension.knowledge.scope import KnowledgeScope
 
 from app.agentplatform.knowledge.ragflow import configured_admin_client
+from deerflow.community.ragflow import tools as ragflow_tools
 from tests.gate7_acceptance import validate_gate7_matrix, validate_gate7_source_chain
 
 pytestmark = pytest.mark.live
@@ -69,6 +70,8 @@ def test_gate7_real_run_artifacts_prove_source_chain_and_matrix() -> None:
 
 @pytest.mark.asyncio
 async def test_gate7_real_provider_content_matches_archived_delivery() -> None:
+    settings, error = ragflow_tools._settings_or_error()
+    assert settings is not None, error
     client = configured_admin_client()
     assert client is not None
     dataset_id = os.environ["RAGFLOW_GATE7_DATASET_ID"]

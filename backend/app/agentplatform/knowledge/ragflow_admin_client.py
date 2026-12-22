@@ -6,6 +6,11 @@ upstream baseline (PATCH-001 retired, Wave 0-C item 70). The write and
 management endpoints — document upload/parse, dataset creation, document
 status/delete, and document listing — are AgentPlatform capabilities and
 live here, outside the harness.
+
+Retrieval runs through the extension-side
+`RAGFlowDocumentScopedClient`, which restores the `document_ids`
+request-body parameter the scoped-search and retrieval-test callers
+depend on; the upstream harness `retrieve` has no such parameter.
 """
 
 from __future__ import annotations
@@ -13,10 +18,10 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from agentplatform_extension.knowledge.ragflow_compat import RAGFlowDocumentScopedClient
 
 from deerflow.community.ragflow.client import (
     RAGFlowAPIError,
-    RAGFlowClient,
     RAGFlowConnectionError,
     RAGFlowProtocolError,
 )
@@ -32,13 +37,15 @@ __all__ = [
 ]
 
 
-class RAGFlowAdminClient(RAGFlowClient):
-    """Upstream read-only client plus the v0.27+ write/management endpoints.
+class RAGFlowAdminClient(RAGFlowDocumentScopedClient):
+    """Document-scoped read client plus the v0.27+ write/management endpoints.
 
-    Read methods (`retrieve`, `list_datasets`) are inherited unchanged from
-    the harness client. The write methods carry the endpoint shapes validated
-    against a real RAGFlow v0.27.1 isolated stack (M4 ticket 06): batch parse
-    via `/datasets/{id}/chunks`, single-document status resolved through the
+    `list_datasets` and the error contract are inherited from the harness
+    client; `retrieve(document_ids=...)` comes from the extension-side
+    document-scoped client shared with the scoped-search legacy path. The
+    write methods carry the endpoint shapes validated against a real
+    RAGFlow v0.27.1 isolated stack (M4 ticket 06): batch parse via
+    `/datasets/{id}/chunks`, single-document status resolved through the
     list endpoint (single-document GET returns non-JSON), and delete with a
     JSON body (the legacy `ids` query-parameter form is rejected).
     """

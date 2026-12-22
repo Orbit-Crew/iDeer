@@ -77,9 +77,11 @@ async def _official_retrieval_settings() -> Any | None:
 async def _ragflow_search(query: str, *, settings: Any, dataset_id: str, document_ids: list[str], applied: dict[str, Any]) -> dict[str, Any]:
     """Execute the retrieval through the official tool client and parameters."""
 
-    from deerflow.community.ragflow import tools as ragflow_tools
+    from app.agentplatform.knowledge.ragflow import build_admin_client_from_settings
 
-    client = ragflow_tools._build_client(settings)
+    # The management client keeps the `document_ids` retrieval parameter the
+    # frozen allowlist needs; the upstream harness `retrieve` has none.
+    client = build_admin_client_from_settings(settings)
     return await client.retrieve(
         query,
         dataset_ids=[dataset_id],
