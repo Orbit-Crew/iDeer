@@ -352,6 +352,54 @@ def test_read_agent_source_fails_closed_on_bad_key_bad_config_and_missing_soul(t
         reader.read_agent_source("55555555-5555-4111-8111-111111111111", 1)
 
 
+def test_read_agent_source_failure_wording_carries_no_server_storage_path(tmp_path: Path) -> None:
+    """Read failures on stored agent sources must not echo server filesystem paths.
+
+    Same rule as the PR #189 fix for ``load_validated_agent_definition``:
+    the read failure stays server-side in the exception chain only, and the
+    client-visible wording carries no temp/storage locations.
+    """
+    storage = ResourceStorage(tmp_path)
+    reader = _reader(storage)
+
+    def assert_no_server_path(message: str) -> None:
+        assert str(tmp_path) not in message
+        assert str(storage.resources_root) not in message
+        assert AGENT_ID not in message
+        assert "config.yaml" not in message
+        assert "SOUL.md" not in message
+
+    # Missing config.yaml: fixed wording; the path only remains server-side in the chain.
+    with pytest.raises(StorageValidationError) as excinfo:
+        reader.read_agent_source(AGENT_ID, 1)
+    assert str(excinfo.value) == "Agent config is missing or unreadable"
+    assert_no_server_path(str(excinfo.value))
+
+    root = storage.resources_root / f"agents/{AGENT_ID}/versions/1"
+    root.mkdir(parents=True)
+
+    # Undecodable config.yaml: the same fixed wording (a raw UnicodeError would leak the path).
+    (root / "config.yaml").write_bytes(b"\xff\xfe\xfd not utf-8")
+    with pytest.raises(StorageValidationError) as excinfo:
+        reader.read_agent_source(AGENT_ID, 1)
+    assert str(excinfo.value) == "Agent config is missing or unreadable"
+    assert_no_server_path(str(excinfo.value))
+
+    # Invalid YAML: the historical "invalid" wording stays; YAML parse errors never carry the path.
+    (root / "config.yaml").write_text("not: yaml: [\n", encoding="utf-8")
+    with pytest.raises(StorageValidationError) as excinfo:
+        reader.read_agent_source(AGENT_ID, 1)
+    assert str(excinfo.value).startswith("Agent config is invalid")
+    assert_no_server_path(str(excinfo.value))
+
+    # Missing SOUL.md: the historical hard failure keeps its OSError type, with fixed wording.
+    _write_agent(storage, AGENT_ID, "name: demo\n")
+    with pytest.raises(OSError) as excinfo:
+        reader.read_agent_source(AGENT_ID, 1)
+    assert str(excinfo.value) == "Agent SOUL is missing or unreadable"
+    assert_no_server_path(str(excinfo.value))
+
+
 def test_read_agent_definition_validates_credentials_fail_closed(tmp_path: Path) -> None:
     storage = ResourceStorage(tmp_path)
     _write_agent(storage, AGENT_ID, "name: demo\nmodel: gpt-4\n")

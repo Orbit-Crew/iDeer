@@ -28,6 +28,25 @@ def _skill_source(root: Path, text: str = "# Example\n") -> Path:
     return source
 
 
+class _InjectedLockFailureStorage(ResourceStorage):
+    """Storage seam with an injectable read-only lock failure.
+
+    ``fail_lock_on`` names a path segment whose read-only lock fails: the
+    root first becomes read-only (like a partially completed real lock
+    leaves it), then the lock raises. ``None`` disables the injection.
+    """
+
+    def __init__(self, base_dir: str | Path, **kwargs) -> None:
+        super().__init__(base_dir, **kwargs)
+        self.fail_lock_on: str | None = None
+
+    def _make_read_only(self, root: Path) -> None:
+        if self.fail_lock_on is not None and self.fail_lock_on in root.parts:
+            root.chmod(0o555)
+            raise OSError(13, "Permission denied", str(root))
+        super()._make_read_only(root)
+
+
 def test_stage_and_publish_use_uuid_layout_hash_and_read_only_versions(tmp_path: Path) -> None:
     resource_id = _uuid()
     storage = ResourceStorage(tmp_path)
@@ -42,6 +61,35 @@ def test_stage_and_publish_use_uuid_layout_hash_and_read_only_versions(tmp_path:
     assert stat.S_IMODE(published.path.stat().st_mode) == 0o555
     assert stat.S_IMODE((published.path / "SKILL.md").stat().st_mode) == 0o444
     assert not staged.path.exists()
+
+
+def test_publish_staged_lock_failure_leaves_no_orphan_version_directory(tmp_path: Path) -> None:
+    """A read-only lock that fails after the move must not leave an unregistered version directory.
+
+    An orphan would collide with the next publish at the same version number
+    (the #167 retry block), so the half-published directory must be discarded
+    before the failure surfaces.
+    """
+    storage = _InjectedLockFailureStorage(tmp_path)
+    resource_id = _uuid()
+    source = _skill_source(tmp_path)
+    version_dir = tmp_path / "resources" / "skills" / resource_id / "versions" / "1"
+
+    storage.fail_lock_on = "versions"
+    staged = storage.stage_directory(ResourceType.SKILL, resource_id, source)
+    with pytest.raises(OSError):
+        storage.publish_staged(staged, version=1)
+
+    # The half-published directory is gone and the consumed staging path is not recreated.
+    assert not version_dir.exists()
+    assert not staged.path.exists()
+
+    # The same version number stays publishable: the retry is not blocked.
+    storage.fail_lock_on = None
+    restaged = storage.stage_directory(ResourceType.SKILL, resource_id, source)
+    published = storage.publish_staged(restaged, version=1)
+    assert published.path.is_dir()
+    assert stat.S_IMODE(published.path.stat().st_mode) == 0o555
 
 
 def test_same_content_has_stable_hash_and_fork_is_an_independent_copy(tmp_path: Path) -> None:
@@ -141,6 +189,32 @@ def test_draft_is_canonical_and_publication_stages_an_independent_copy(tmp_path:
     assert draft.content_hash == staged.content_hash
     assert publication_staging.content_hash == draft.content_hash
     assert publication_staging.path != draft.path
+    assert draft.path.is_dir()
+
+
+def test_store_draft_lock_failure_leaves_no_orphan_draft_directory(tmp_path: Path) -> None:
+    """The draft counterpart of the version lock failure: no orphan draft directory.
+
+    The same os.replace-then-lock sequence powers ``store_draft``; a failed
+    lock must not leave an unregistered draft directory that would collide
+    with the next attempt at the same revision.
+    """
+    storage = _InjectedLockFailureStorage(tmp_path)
+    resource_id = _uuid()
+    source = _skill_source(tmp_path)
+    draft_dir = tmp_path / "resources" / "skills" / resource_id / "draft" / "1"
+
+    storage.fail_lock_on = "draft"
+    staged = storage.stage_directory(ResourceType.SKILL, resource_id, source)
+    with pytest.raises(OSError):
+        storage.store_draft(staged, revision=1)
+
+    assert not draft_dir.exists()
+    assert not staged.path.exists()
+
+    storage.fail_lock_on = None
+    restaged = storage.stage_directory(ResourceType.SKILL, resource_id, source)
+    draft = storage.store_draft(restaged, revision=1)
     assert draft.path.is_dir()
 
 
