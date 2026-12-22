@@ -15,10 +15,10 @@ scope: engineering document checks and reading evaluation
 | 字段 | 含义 |
 | --- | --- |
 | `baseline` | 基线提交、生成口径（`git ls-files *.md` 过滤规则）、哈希算法、行数口径，以及 `baseline_delta`：工作树与基线捕获之间已知的差异清单 |
-| `inventory` | 360 个跟踪 Markdown 路径，每条含 `path`、`classification`、`protected`、`sha256`、`lines`，按路径字节序排序。分类合计必须等于 360：246 `engineering-body-review` + 56 `agent-guidance` + 37 `fixture-or-manual-inventory-only` + 21 `protected-baseline` |
+| `inventory` | 349 个跟踪 Markdown 路径，每条含 `path`、`classification`、`protected`、`sha256`、`lines`，按路径字节序排序。分类合计必须等于 349：252 `engineering-body-review` + 37 `agent-guidance` + 39 `fixture-or-manual-inventory-only` + 21 `protected-baseline`（2026-12-22 Wave 0-A：harness 20 个 CLAUDE.md 镜像随 PATCH-035 退役移除，agent-guidance 57→37） |
 | `exclusions` | 基线捕获时按路径或目录前缀排除的文档。候选新增文档通过 supplements 登记；实际覆盖以检查器为准，不从旧计数推断 |
-| `protected_files` | 67 条保护指纹，来自基线捕获的 governance-baseline。其中 61 条在清单内（40 个上游轨规则文件 + 21 个 protected-baseline 文档），6 条在清单外（`backend/packages/harness/**` 的 README）。保护文件正文不改，适用性只在这里描述 |
-| `guidance` | 28 个 AGENTS.md 规则文件的字节数；每个都有同步生成的 CLAUDE.md 镜像（对应清单中 56 个 agent-guidance 行）。`check_documents.py` 校验字节数一致；同步命令：`python3 scripts/sync_agent_guidance.py --write` 后跑 `--check` |
+| `protected_files` | 47 条保护指纹，来自基线捕获的 governance-baseline。其中 41 条在清单内（20 个上游轨规则文件 + 21 个 protected-baseline 文档），6 条在清单外（`backend/packages/harness/**` 的 README）。保护文件正文不改，适用性只在这里描述 |
+| `guidance` | 8 个 harness 之外 AGENTS.md 规则文件的字节数；每个都有同步生成的 CLAUDE.md 镜像。`backend/packages/harness/` 为豁免的上游领地：不生成 CLAUDE.md 镜像，其 AGENTS.md 保留上游原版（2026-12-22 Wave 0-A / Decision 2，`scripts/sync_agent_guidance.py` 按路径前缀豁免）。`check_documents.py` 校验字节数一致；同步命令：`python3 scripts/sync_agent_guidance.py --write` 后跑 `--check` |
 | `import_baseline` | 导入基线工作树时保持不变的 10 个文件的哈希 |
 | `authority_topics` | 按主题登记的权威来源，只收录当前已声明的权威（`docs/README.md` 的 current-source 表及 AGENTS.md 任务文档图）。产品治理与上游实现按 `scope` 区分，允许同主题不同范围各有一个权威。未定主题不登记 |
 | `supplements` | 基线外登记文档，按 classification 参与正文检查；sha256/lines 是登记时快照，只有 protected_files 中的指纹用于不变性检查。当前数量从 policy 读取，避免另存易过期的计数 |
@@ -30,7 +30,7 @@ scope: engineering document checks and reading evaluation
 
 只读检查器 `scripts/check_documents.py` 已接入 CI。支持 `--repo-root`、`--revision`、`--json`；退出码 0 表示通过、1 表示发现问题、2 表示执行失败。工作树模式读取当前文件；`--revision` 读取指定候选。CI 只校验，不修复或改写文档。
 
-标准巡检入口：`scripts/check_doc_hygiene.sh` 一条命令依次运行上述检查器、guidance 镜像一致性（`sync_agent_guidance.py --check`）与保护指纹独立复核（对 `protected_files.fingerprints` 的 67 条重算 sha256），输出按入口前缀区分，任一失败即非零退出并输出聚合摘要；全绿输出一行 PASS。该脚本只检查工作树，指纹读自本 policy（受跟踪），不依赖 git-ignored 的基线捕获文件；候选修订核验仍用检查器的 `--revision`。
+标准巡检入口：`scripts/check_doc_hygiene.sh` 一条命令依次运行上述检查器、guidance 镜像一致性（`sync_agent_guidance.py --check`）与保护指纹独立复核（对 `protected_files.fingerprints` 的 47 条重算 sha256），输出按入口前缀区分，任一失败即非零退出并输出聚合摘要；全绿输出一行 PASS。该脚本只检查工作树，指纹读自本 policy（受跟踪），不依赖 git-ignored 的基线捕获文件；候选修订核验仍用检查器的 `--revision`。
 
 ## AGENTS.md GitNexus 豁免行
 
@@ -44,8 +44,8 @@ GitNexus 重索引会重新生成整个管理块，可能无声吞掉这条手�
 
 1. 路径集合：`git -c core.quotepath=off ls-files '*.md'`。用 policy 的 inventory、exclusions 与 supplements 核对覆盖；所有登记文档必须存在。基线 inventory 保持冻结，新文档登记在 supplements；两组正文执行相同分类规则，包含元数据、链接、唯一 ID、证据及 supersession 检查。
 2. 清单哈希与行数：`inventory.files` 行是基线时点的冻结快照，不随工作树后续漂移重写；`baseline_delta` 中登记的每条差异，其 `head_sha256` 与 `head_lines` 必须与候选一致（`baseline-delta-mismatch` 规则）。修改被 inventory 收录的文档时，将候选头哈希/行数记入 `baseline_delta`。
-3. 分类合计：246 + 56 + 37 + 21 必须等于 360。
-4. 保护指纹：对 `protected_files.fingerprints` 的 67 个路径重算 sha256，全部一致才算干净；指纹失配说明保护文件被改动，按补丁台账流程处理。受保护文档确需修改时（如引用路径重指、上游补丁落地），必须在**同一变更内**重算并刷新 policy 中对应指纹，否则所有 PR 的 `test-contracts` 会持续报 `protected-fingerprint-mismatch`（2026-10 的 #85 参考重指漏刷 29 条指纹，集成线 CI 因此对任何 PR 必红，见 #91）；指纹只允许跟随已确认的内容变更刷新，不允许为消除失败而未经确认改写登记值。
+3. 分类合计：252 + 37 + 39 + 21 必须等于 349。
+4. 保护指纹：对 `protected_files.fingerprints` 的 47 个路径重算 sha256，全部一致才算干净；指纹失配说明保护文件被改动，按补丁台账流程处理。受保护文档确需修改时（如引用路径重指、上游补丁落地），必须在**同一变更内**重算并刷新 policy 中对应指纹，否则所有 PR 的 `test-contracts` 会持续报 `protected-fingerprint-mismatch`（2026-10 的 #85 参考重指漏刷 29 条指纹，集成线 CI 因此对任何 PR 必红，见 #91）；指纹只允许跟随已确认的内容变更刷新，不允许为消除失败而未经确认改写登记值。
 5. 规则镜像：`python3 scripts/sync_agent_guidance.py --check` 应通过；`guidance.bytes` 与实际字节数一致（`guidance-bytes-mismatch` 规则），修改 AGENTS.md 后同步刷新 policy 中对应字节数。
 
 有 `--revision` 时，第 2、4 步用 `git show <rev>:<path>` 或 `git archive <rev>` 读内容，不读本地未提交修改，避免未提交内容掩盖候选问题。
@@ -64,7 +64,7 @@ GitNexus 重索引会重新生成整个管理块，可能无声吞掉这条手�
 
 ## 基线变化时
 
-接受的基线提交变化后：重新捕获清单与指纹，逐条比对旧行，把全部差异记入 `baseline_delta`（路径、旧/新哈希与行数、原因），同步更新分类合计；不得静默覆盖行或吞掉差异。保护文件变动必须先走对应补丁台账，再更新指纹。种子数保持 360；新增文档先进 `supplements`，随下一轮基线捕获决定是否入种子。
+接受的基线提交变化后：重新捕获清单与指纹，逐条比对旧行，把全部差异记入 `baseline_delta`（路径、旧/新哈希与行数、原因），同步更新分类合计；不得静默覆盖行或吞掉差异。保护文件变动必须先走对应补丁台账，再更新指纹。种子数保持 349；新增文档先进 `supplements`，随下一轮基线捕获决定是否入种子。
 
 ## 任务路由检查
 

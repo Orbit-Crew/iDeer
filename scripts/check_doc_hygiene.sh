@@ -9,7 +9,7 @@
 #                authority, routes, and its own protected-fingerprint rule).
 #   guidance     scripts/sync_agent_guidance.py --check --repo-root <root>:
 #                AGENTS.md / CLAUDE.md mirror consistency.
-#   fingerprints Independent sha256 re-verification of the 67 protected file
+#   fingerprints Independent sha256 re-verification of the 47 protected file
 #                fingerprints registered in the tracked durable policy
 #                docs/governance/document-policy.json
 #                (protected_files.fingerprints; captured from the governance
