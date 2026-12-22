@@ -542,6 +542,12 @@ export const zhCN: Translations = {
     settingsSaved: "智能体设置已保存",
     settingsInvalidTemperature: "温度必须在 0 到 2 之间",
     settingsInvalidMaxTokens: "最大输出 token 必须为不超过 200,000 的正整数",
+    settingsInvalidSkillReferencesTitle: "以下技能引用无法保存：",
+    skillReferenceEmpty: "第 {index} 个技能引用为空。",
+    skillReferenceUnmatched: "技能引用“{ref}”未匹配到任何可用技能。",
+    skillReferenceUnnormalizable:
+      "技能引用“{ref}”匹配到的技能缺少资源 ID 或 slug，无法提交。",
+    skillReferenceRemove: "移除",
     settingsDisplayName: "显示名称",
     settingsDisplayNameTooLong: "显示名称不能超过 100 个 Unicode 码点。",
     settingsDisplayNameHint: "支持中文等 Unicode 字符，留空时使用智能体标识",

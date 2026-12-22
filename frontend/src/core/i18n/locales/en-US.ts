@@ -579,6 +579,14 @@ export const enUS = {
     settingsInvalidTemperature: "Temperature must be between 0 and 2",
     settingsInvalidMaxTokens:
       "Max output tokens must be a positive integer up to 200,000",
+    settingsInvalidSkillReferencesTitle:
+      "Some skill references cannot be saved:",
+    skillReferenceEmpty: "Skill reference #{index} is empty.",
+    skillReferenceUnmatched:
+      'Skill reference "{ref}" does not match any available skill.',
+    skillReferenceUnnormalizable:
+      'Skill reference "{ref}" matches a skill without a resource id or slug.',
+    skillReferenceRemove: "Remove",
     settingsDisplayName: "Display name",
     settingsDisplayNameTooLong:
       "Display name must be at most 100 Unicode code points.",

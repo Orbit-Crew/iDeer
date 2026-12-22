@@ -387,8 +387,9 @@ describe("enUS locale comprehensive", () => {
       // the capability center (featureDisabledTitle/Description,
       // nameStepApiDisabledError) = 90, plus skilledAt for the agent-chat
       // welcome skills line = 94, plus toolGroupLabels for user-safe agent
-      // card badges = 95
-      expect(Object.keys(enUS.agents)).toHaveLength(95);
+      // card badges = 95, plus 5 skill-reference pre-validation keys
+      // (ticket 41) = 100
+      expect(Object.keys(enUS.agents)).toHaveLength(100);
     });
 
     it("nameStepBootstrapMessage contains {name} placeholder", () => {
