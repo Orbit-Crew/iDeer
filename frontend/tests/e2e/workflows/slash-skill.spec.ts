@@ -166,11 +166,16 @@ test.describe("Slash skill invocation", () => {
       await expect(page.getByTestId("slash-overlay")).toBeVisible({
         timeout: 8000,
       });
-      // The converged composer caps the typing-flow list at
-      // MAX_SKILL_SUGGESTIONS (6) even with more seeded skills.
+      // The typing-flow list is complete (not capped) and scrolls inside the
+      // overlay: all 8 seeded skills plus the 2 builtin commands are offered.
       await expect(
         page.getByTestId("slash-overlay").getByRole("option"),
-      ).toHaveCount(6);
+      ).toHaveCount(10);
+      await expect(
+        page
+          .getByTestId("slash-overlay")
+          .getByTestId("slash-option-ppt-generation"),
+      ).toBeVisible();
     });
 
     test("typing /res filters to matching skills", async ({ page }) => {

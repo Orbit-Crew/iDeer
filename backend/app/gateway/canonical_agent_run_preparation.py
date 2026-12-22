@@ -298,6 +298,9 @@ async def prepare_canonical_agent_run(
             loader = CanonicalResourceLoader(session, storage)
             definition = await loader.load_agent(run_id, resource_id)
             skill_definitions = await loader.load_agent_skill_definitions(run_id, resource_id, definition=definition)
+            from app.agentplatform.skills.storage import is_skill_blocked_offline
+
+            skill_definitions = [value for value in skill_definitions if not is_skill_blocked_offline(requires_internet=value.skill.requires_internet)]
             skills = [value.skill for value in skill_definitions]
             # Map the closure-selected preferred Skill to the frozen Skill's
             # actual display name (frontmatter name, also the run-view alias)

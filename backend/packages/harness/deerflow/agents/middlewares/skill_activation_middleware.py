@@ -37,7 +37,7 @@ from deerflow.skills.slash import (
     resolve_slash_skill,
 )
 from deerflow.skills.storage import get_or_new_skill_storage, get_or_new_user_skill_storage
-from deerflow.skills.storage.skill_storage import SkillStorage
+from deerflow.skills.storage.skill_storage import SkillStorage, apply_offline_skill_policy
 from deerflow.skills.types import SKILL_MD_FILE, SecretRequirement, Skill, SkillCategory
 from deerflow.utils.messages import get_original_user_content_text, is_real_user_message
 
@@ -167,12 +167,12 @@ class SkillActivationMiddleware(AgentMiddleware):
             return None
 
         if self._skills_override is not None:
-            skills = list(self._skills_override)
+            skills = apply_offline_skill_policy(self._skills_override)
             container_base_path = self._container_base_path()
             storage = None
         else:
             storage = self._storage()
-            skills = storage.load_skills(enabled_only=False)
+            skills = apply_offline_skill_policy(storage.load_skills(enabled_only=False))
             container_base_path = storage.get_container_root()
         skill = next((candidate for candidate in skills if candidate.name == reference.name), None)
         if skill is None:

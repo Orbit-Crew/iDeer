@@ -919,3 +919,23 @@ def test_concurrent_custom_skill_toggles_do_not_lose_state(projection_env) -> No
         "skill-b": {"enabled": False},
     }
     assert list(env.paths.user_custom_skills_view_dir("alice").iterdir()) == []
+
+
+def test_flat_layout_public_skills_project_and_respect_offline_policy(projection_env, monkeypatch) -> None:
+    env = projection_env
+    local = _write_skill(env.skills_root, "flat-local")
+    online = env.skills_root / "flat-online" / "SKILL.md"
+    online.parent.mkdir()
+    online.write_text(
+        "---\nname: flat-online\ndescription: needs internet\nrequires-internet: true\n---\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+    projected = rebuild_skill_projections(env.storage)
+    assert (projected.public / "flat-local" / "SKILL.md").read_text(encoding="utf-8") == local.read_text(encoding="utf-8")
+    assert not (projected.public / "flat-online").exists()
+
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "online")
+    ensure_skill_projections(env.storage)
+    assert (projected.public / "flat-online" / "SKILL.md").is_file()

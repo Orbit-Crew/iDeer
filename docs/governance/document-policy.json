@@ -41,6 +41,14 @@
         "reason": "residual Wave 0-A divergence: item-20 TokenUsageMiddleware llm_response_timing documentation line (PATCH-050) and item-11 ReadBeforeWriteMiddleware read_marks documentation line (PATCH-053) document local fork features; the three #85 test-path repoint lines were reverted to upstream (PATCH-042 retired); protected fingerprint re-registered in the same change"
       },
       {
+        "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
+        "baseline_sha256": "3581f608112b201e61dee784f157b4534f9617b209753f9227a142ca5b2160f3",
+        "baseline_lines": 40,
+        "head_sha256": "179f9234ddd2199d2a59d64e4654fae20ad3b41e3d66c6421331b501eaa8cb23",
+        "head_lines": 40,
+        "reason": "Wave 0-F (item 60/68, PATCH-055) extends the Loading bullet with the unified offline skill policy (requires-internet filtered under IDEER_NETWORK_MODE=offline) and flat resources/skills discovery documentation; the protected fingerprint is re-registered in the same change and the inventory row stays the frozen baseline snapshot"
+      },
+      {
         "path": "frontend/src/AGENTS.md",
         "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
         "baseline_lines": 177,
@@ -625,6 +633,7 @@
         "lines": 40
       },
       {
+
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
@@ -2765,7 +2774,7 @@
       },
       {
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
-        "sha256": "3581f608112b201e61dee784f157b4534f9617b209753f9227a142ca5b2160f3"
+        "sha256": "179f9234ddd2199d2a59d64e4654fae20ad3b41e3d66c6421331b501eaa8cb23"
       },
       {
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
@@ -2894,6 +2903,7 @@
         "bytes": 26562
       },
       {
+
         "path": "backend/tests/AGENTS.md",
         "bytes": 1415
       },

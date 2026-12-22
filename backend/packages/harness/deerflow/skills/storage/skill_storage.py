@@ -4,17 +4,91 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import os
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from pathlib import Path
 
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
+from deerflow.skills.frontmatter import split_skill_markdown
 from deerflow.skills.types import SKILL_MD_FILE, Skill, SkillCategory  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
 _SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_CATEGORY_DIRECTORY_NAMES = frozenset(category.value for category in SkillCategory)
+
+
+def skill_network_is_offline() -> bool:
+    """Whether the enterprise intranet network mode hides internet-only skills."""
+    return os.environ.get("IDEER_NETWORK_MODE", "").strip().lower() == "offline"
+
+
+def skill_requires_internet(skill: Skill) -> bool:
+    """Return whether *skill* declares ``requires-internet: true`` in its frontmatter."""
+    declared = getattr(skill, "requires_internet", None)
+    if declared is not None:
+        return bool(declared)
+    skill_file = getattr(skill, "skill_file", None)
+    if skill_file is None:
+        return False
+    try:
+        content = Path(skill_file).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    parts, _message = split_skill_markdown(content)
+    if parts is None:
+        return False
+    return bool(parts.metadata.get("requires-internet", False))
+
+
+def apply_offline_skill_policy(skills: Iterable[Skill], *, offline: bool | None = None) -> list[Skill]:
+    """Drop internet-dependent skills when the deployment runs offline."""
+    skills = list(skills)
+    if offline is None:
+        offline = skill_network_is_offline()
+    if not offline:
+        return skills
+    kept: list[Skill] = []
+    skipped: list[str] = []
+    for skill in skills:
+        if skill_requires_internet(skill):
+            skipped.append(skill.name)
+            continue
+        kept.append(skill)
+    if skipped:
+        logger.warning(
+            "Offline mode: skipping %d internet-dependent skill(s): %s",
+            len(skipped),
+            ", ".join(sorted(skipped)),
+        )
+    return kept
+
+
+def flat_public_skill_files(root: Path) -> list[Path]:
+    """List SKILL.md files in the deployed flat ``resources/skills`` layout.
+
+    The intranet image mounts ``resources/skills`` directly as the skills
+    root, so skill packages sit at ``<root>/<skill-name>/SKILL.md`` without a
+    ``public/`` category directory. Canonical agent run views keep their own
+    category directories and resource UUID trees (which have no top-level
+    ``SKILL.md``), so only direct skill packages are recognized here.
+    """
+    try:
+        entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        return []
+    files: list[Path] = []
+    for entry in entries:
+        if entry.name.startswith(".") or entry.name in _CATEGORY_DIRECTORY_NAMES:
+            continue
+        if not entry.is_dir():
+            continue
+        skill_md = entry / SKILL_MD_FILE
+        if skill_md.is_file():
+            files.append(skill_md)
+    return files
 
 
 class SkillStorage(ABC):
@@ -282,6 +356,17 @@ class SkillStorage(ABC):
         from deerflow.skills.parser import parse_skill_file
 
         skills_by_name: dict[str, Skill] = {}
+        skills_root = self.get_skills_root_path()
+        # Flat layout is the lowest-precedence PUBLIC source; category scans
+        # below keep their existing precedence (custom shadows public, etc.).
+        for md_path in flat_public_skill_files(skills_root):
+            skill = parse_skill_file(
+                md_path,
+                category=SkillCategory.PUBLIC,
+                relative_path=md_path.parent.relative_to(skills_root),
+            )
+            if skill:
+                skills_by_name[skill.name] = skill
         for category, category_root, md_path in self._iter_skill_files():
             skill = parse_skill_file(
                 md_path,
@@ -306,6 +391,8 @@ class SkillStorage(ABC):
             skills = [dataclasses.replace(s, enabled=extensions_config.is_skill_enabled(s.name, s.category)) for s in skills]
         except Exception as e:
             logger.warning("Failed to load extensions config: %s", e)
+
+        skills = apply_offline_skill_policy(skills)
 
         if enabled_only:
             skills = [s for s in skills if s.enabled]

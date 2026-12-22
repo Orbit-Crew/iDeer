@@ -53,6 +53,7 @@ from app.agentplatform.resources import skill_script_execution
 from app.agentplatform.resources.actors import actor_from_user
 from app.agentplatform.resources.canonical_sandbox import canonical_sandbox_scope
 from app.agentplatform.resources.skill_validation import _validate_skill_frontmatter
+from app.agentplatform.skills.storage import is_skill_blocked_offline
 from app.agentplatform.workflow_runtime import (
     WorkflowConcurrencyExceeded,
     WorkflowV2Store,
@@ -78,6 +79,16 @@ router = APIRouter(prefix="/api/resources", tags=["resources"])
 def _published_reader() -> PublishedResourceReader:
     """The gateway's published-read seam instance (process-wide summary cache)."""
     return PublishedResourceReader(ResourceStorage(get_paths().base_dir))
+
+
+def _offline_skill_blocked(resource: Resource, *, requires_internet: bool) -> bool:
+    if resource.type != "skill":
+        return False
+    return is_skill_blocked_offline(requires_internet=requires_internet)
+
+
+def _raise_skill_unavailable_offline(resource: Resource) -> None:
+    raise HTTPException(status_code=404, detail=f"Skill '{resource.slug}' is unavailable in offline mode")
 
 
 class ResourceCreateRequest(BaseModel):
@@ -477,7 +488,11 @@ async def list_resources(
 ) -> dict[str, Any]:
     """List visible resources across skill/agent/workflow/knowledge_base types."""
     async with _factory()() as session:
-        page = await ResourceService(session, _resource_actor(current_user)).list_visible(
+        page = await ResourceService(
+            session,
+            _resource_actor(current_user),
+            storage_base_dir=get_paths().base_dir,
+        ).list_visible(
             resource_type=resource_type,
             offset=offset,
             limit=limit,
@@ -1694,6 +1709,10 @@ async def resolve_resource_alias(
             resource_type,
             slug,
         )
+        if resource.type == "skill":
+            summary = await asyncio.to_thread(_published_reader().summarize, resource)
+            if _offline_skill_blocked(resource, requires_internet=summary.requires_internet):
+                _raise_skill_unavailable_offline(resource)
         return _resource_payload(resource, current_user=current_user)
 
 
@@ -1708,18 +1727,16 @@ async def get_resource(
         resource = await service.get_visible(resource_id)
         dependency_rows = await service.list_dependencies(resource_id)
         favorites = await _favorite_ids(session, str(current_user.id), [resource.id])
+        summary = await asyncio.to_thread(_published_reader().summarize, resource)
+        if _offline_skill_blocked(resource, requires_internet=summary.requires_internet):
+            _raise_skill_unavailable_offline(resource)
         payload = {
             **_resource_payload(
                 resource,
                 current_user=current_user,
                 is_favorited=resource.id in favorites,
             ),
-            "description": (
-                await asyncio.to_thread(
-                    _published_reader().summarize,
-                    resource,
-                )
-            ).description,
+            "description": summary.description,
             "dependencies": [
                 {
                     "resource_id": target.id,
@@ -1788,7 +1805,11 @@ async def list_resource_versions(
     """List published revisions visible to the caller for PINNED selection."""
     async with _factory()() as session:
         service = ResourceService(session, _resource_actor(current_user))
-        await service.get_visible(resource_id)
+        resource = await service.get_visible(resource_id)
+        if resource.type == "skill":
+            summary = await asyncio.to_thread(_published_reader().summarize, resource)
+            if _offline_skill_blocked(resource, requires_internet=summary.requires_internet):
+                _raise_skill_unavailable_offline(resource)
         versions = list((await session.execute(select(ResourceVersion).where(ResourceVersion.resource_id == resource_id).order_by(ResourceVersion.version.desc()))).scalars())
         return {"resource_id": resource_id, "versions": [_version_payload(version) for version in versions]}
 
@@ -1845,6 +1866,8 @@ async def get_published_resource(
                 definition = await asyncio.to_thread(reader.read_skill_definition, resource.id, source)
                 if definition is None:
                     raise StorageValidationError("Published Skill definition is invalid")
+                if _offline_skill_blocked(resource, requires_internet=definition.skill.requires_internet):
+                    _raise_skill_unavailable_offline(resource)
                 payload["content"] = {
                     "name": definition.skill.name,
                     "description": definition.skill.description,
@@ -1873,6 +1896,15 @@ async def export_resource(
         service = ResourceService(session, _resource_actor(current_user))
         resource = await service.get_visible(resource_id)
         published = await service.get_published_content(resource_id, version=version)
+        if resource.type == "skill":
+            summary = await asyncio.to_thread(
+                _published_reader().summarize_version,
+                "skill",
+                resource.id,
+                published.version,
+            )
+            if _offline_skill_blocked(resource, requires_internet=summary.requires_internet):
+                _raise_skill_unavailable_offline(resource)
         if resource.type in {"workflow", "knowledge_base"}:
             body = yaml.safe_dump(published.content, sort_keys=False, allow_unicode=True)
             return Response(

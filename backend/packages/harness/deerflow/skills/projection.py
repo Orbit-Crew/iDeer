@@ -346,11 +346,21 @@ def _extensions_state() -> dict:
 
 
 def _source_signature(storage: SkillStorage, scope: str) -> str:
+    from deerflow.skills.storage.skill_storage import (
+        flat_public_skill_files,
+        skill_network_is_offline,
+    )
+
     digest = hashlib.sha256()
     host_root = storage.get_skills_root_path()
     if scope == "public":
         _update_tree_digest(digest, host_root / SkillCategory.PUBLIC.value, "public")
-        state = {"extensions": _extensions_state()}
+        for skill_md in flat_public_skill_files(host_root):
+            _update_tree_digest(digest, skill_md.parent, f"flat:{skill_md.parent.name}")
+        state = {
+            "extensions": _extensions_state(),
+            "network_offline": skill_network_is_offline(),
+        }
     elif scope == "user":
         user_custom_root = storage.get_user_custom_root()
         integration_root = storage.get_user_integrations_root()
@@ -373,6 +383,7 @@ def _source_signature(storage: SkillStorage, scope: str) -> str:
         state = {
             "extensions": _extensions_state(),
             "user": storage._read_skill_states(),
+            "network_offline": skill_network_is_offline(),
         }
     else:  # pragma: no cover - internal invariant
         raise ValueError(f"Unknown skill projection scope: {scope}")
@@ -460,31 +471,46 @@ def _thread_projection_is_fresh(
 
 def _load_public_skills(storage: SkillStorage, *, enabled_only: bool) -> list[Skill]:
     from deerflow.config.extensions_config import ExtensionsConfig
+    from deerflow.skills.storage.skill_storage import (
+        apply_offline_skill_policy,
+        flat_public_skill_files,
+    )
 
-    public_root = storage.get_skills_root_path() / SkillCategory.PUBLIC.value
-    if not public_root.is_dir():
-        return []
     extensions = ExtensionsConfig.from_file()
     skills: list[Skill] = []
-    for current_root, dir_names, file_names in os.walk(public_root, followlinks=True):
-        dir_names[:] = sorted(name for name in dir_names if not name.startswith("."))
-        if SKILL_MD_FILE not in file_names:
-            continue
-        # Match the runtime loader: nested SKILL.md files inside a package are
-        # support data, not independently configurable skills.
-        dir_names.clear()
-        skill_file = Path(current_root) / SKILL_MD_FILE
+    skills_root = storage.get_skills_root_path()
+    for skill_file in flat_public_skill_files(skills_root):
         skill = parse_skill_file(
             skill_file,
             category=SkillCategory.PUBLIC,
-            relative_path=skill_file.parent.relative_to(public_root),
+            relative_path=skill_file.parent.relative_to(skills_root),
         )
         if skill is None:
             continue
         enabled = extensions.is_skill_enabled(skill.name, SkillCategory.PUBLIC.value)
         if not enabled_only or enabled:
             skills.append(skill)
-    return skills
+    public_root = skills_root / SkillCategory.PUBLIC.value
+    if public_root.is_dir():
+        for current_root, dir_names, file_names in os.walk(public_root, followlinks=True):
+            dir_names[:] = sorted(name for name in dir_names if not name.startswith("."))
+            if SKILL_MD_FILE not in file_names:
+                continue
+            # Match the runtime loader: nested SKILL.md files inside a package are
+            # support data, not independently configurable skills.
+            dir_names.clear()
+            skill_file = Path(current_root) / SKILL_MD_FILE
+            skill = parse_skill_file(
+                skill_file,
+                category=SkillCategory.PUBLIC,
+                relative_path=skill_file.parent.relative_to(public_root),
+            )
+            if skill is None:
+                continue
+            enabled = extensions.is_skill_enabled(skill.name, SkillCategory.PUBLIC.value)
+            if not enabled_only or enabled:
+                skills.append(skill)
+    return apply_offline_skill_policy(skills)
 
 
 def _by_relative_path(skills: list[Skill], category: SkillCategory) -> dict[Path, Skill]:

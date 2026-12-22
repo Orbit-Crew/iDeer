@@ -80,11 +80,13 @@ def build_canonical_agent_factory(
     Run's preferred Skill, used only as a prompt hint.
     """
 
+    from app.agentplatform.skills.storage import apply_offline_skill_policy
+
     frozen = FrozenAgentInputs(
         agent_name=definition.resource_id,
         config=definition.config,
         soul=definition.soul,
-        skills=[_frozen_skill_for_assembly(skill) for skill in skills],
+        skills=[_frozen_skill_for_assembly(skill) for skill in apply_offline_skill_policy(skills)],
         runner_tool_groups=runner_tool_groups,
         requested_skill_name=requested_skill_name,
         resource={

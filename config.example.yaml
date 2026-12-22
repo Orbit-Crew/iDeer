@@ -2006,10 +2006,9 @@ skills:
   # Uncomment to customize:
   # path: /absolute/path/to/custom/skills
 
-  # Storage backend implementing the skill discovery protocol. The enterprise
-  # class adds the intranet (IDEER_NETWORK_MODE=offline) policy that hides
-  # skills declaring `requires-internet: true` in their SKILL.md frontmatter.
-  use: app.agentplatform.skills.storage:EnterpriseSkillStorage
+  # Skills declaring `requires-internet: true` in their SKILL.md frontmatter
+  # are hidden when IDEER_NETWORK_MODE=offline; this policy is built into the
+  # default storage and canonical resource/catalog paths.
 
   # Path where skills are mounted in the sandbox container
   # This is used by the agent to access skills in both local and Docker sandbox
