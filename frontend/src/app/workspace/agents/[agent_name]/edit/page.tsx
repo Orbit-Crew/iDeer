@@ -45,6 +45,7 @@ import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb
 import { useAgent, useUpdateAgent } from "@/core/agents";
 import type { ReasoningEffort, UpdateAgentRequest } from "@/core/agents";
 import { TOOL_GROUP_IDS } from "@/core/agents/badges";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { useModels } from "@/core/models/hooks";
@@ -76,16 +77,18 @@ function formatSkillReferenceIssue(
   messages: {
     empty: string;
     unmatched: string;
-    unnormalizable: string;
+    ambiguous: string;
   },
 ): string {
   switch (issue.reason) {
     case "empty":
-      return messages.empty.replace("{index}", String(issue.index + 1));
+      // Function replacers keep `$` patterns inside a reference literal
+      // (same precedent as use-input-box-commands' `{goal}` interpolation).
+      return messages.empty.replace("{index}", () => String(issue.index + 1));
     case "unmatched":
-      return messages.unmatched.replace("{ref}", issue.reference);
-    case "unnormalizable":
-      return messages.unnormalizable.replace("{ref}", issue.reference);
+      return messages.unmatched.replace("{ref}", () => issue.reference);
+    case "ambiguous":
+      return messages.ambiguous.replace("{ref}", () => issue.reference);
   }
 }
 
@@ -94,6 +97,7 @@ export default function AgentEditPage() {
   const router = useRouter();
   const { agent_name } = useParams<{ agent_name: string }>();
   const { agent, isLoading: isLoadingAgent } = useAgent(agent_name);
+  const { user } = useAuth();
   const { models } = useModels();
   const { skills, isLoading: skillsLoading, error: skillsError } = useSkills();
   const { subagents } = useSubagents();
@@ -225,14 +229,19 @@ export default function AgentEditPage() {
   }, [selectableSubagents, selectedSubagents]);
 
   // Ticket 41 pre-submit gate: every skill reference must be written back in
-  // the exact form the backend's agent-draft resolution accepts (resource id
-  // or exact slug, non-empty). Validation stays off while the catalog is
-  // still loading (save stays disabled) or failed to load (references pass
-  // through untouched; the backend remains the authority).
+  // the exact form the backend's agent-draft resolution accepts (resource id,
+  // or an exact slug resolved with the backend's owner-preference rules).
+  // Validation stays off while the catalog is still loading (save stays
+  // disabled) and fails closed when the catalog failed to load — a failed
+  // read must never be saved, same as the knowledge-dependency error below.
   const skillReferenceNormalization = useMemo(() => {
     if (skillsLoading || skillsError) return null;
-    return normalizeSkillReferencesForSubmit(formData.skills ?? [], skills);
-  }, [formData.skills, skills, skillsLoading, skillsError]);
+    return normalizeSkillReferencesForSubmit(
+      formData.skills ?? [],
+      skills,
+      user?.id ?? null,
+    );
+  }, [formData.skills, skills, skillsLoading, skillsError, user?.id]);
   const skillReferenceInvalid =
     skillReferenceNormalization !== null && !skillReferenceNormalization.ok;
 
@@ -253,6 +262,12 @@ export default function AgentEditPage() {
         );
         return;
       }
+      if (skillsError) {
+        // Fail closed like the dependency read above: without a catalog the
+        // references cannot be validated, so nothing is saved blind.
+        toast.error(t.agents.settingsSkillCatalogLoadFailed);
+        return;
+      }
       if (skillReferenceNormalization && !skillReferenceNormalization.ok) {
         // Never submit references the backend would reject: report each one
         // before the request goes out.
@@ -263,7 +278,7 @@ export default function AgentEditPage() {
               formatSkillReferenceIssue(issue, {
                 empty: t.agents.skillReferenceEmpty,
                 unmatched: t.agents.skillReferenceUnmatched,
-                unnormalizable: t.agents.skillReferenceUnnormalizable,
+                ambiguous: t.agents.skillReferenceAmbiguous,
               }),
             ),
           ].join(" "),
@@ -337,12 +352,15 @@ export default function AgentEditPage() {
     supportsReasoningEffort,
     supportsThinking,
     skillReferenceNormalization,
+    skillsError,
+    t.agents.settingsDisplayNameTooLong,
     t.agents.settingsInvalidMaxTokens,
     t.agents.settingsInvalidTemperature,
     t.agents.settingsInvalidSkillReferencesTitle,
+    t.agents.settingsSkillCatalogLoadFailed,
     t.agents.skillReferenceEmpty,
     t.agents.skillReferenceUnmatched,
-    t.agents.skillReferenceUnnormalizable,
+    t.agents.skillReferenceAmbiguous,
     temperature,
     thinking,
     originalVisibility,
@@ -454,7 +472,10 @@ export default function AgentEditPage() {
           <Button
             onClick={handleSave}
             disabled={
-              updateAgent.isPending || skillsLoading || skillReferenceInvalid
+              updateAgent.isPending ||
+              skillsLoading ||
+              skillsError !== null ||
+              skillReferenceInvalid
             }
           >
             <SaveIcon className="mr-1.5 h-4 w-4" />
@@ -741,6 +762,16 @@ export default function AgentEditPage() {
           {/* Skills */}
           <div className="space-y-2">
             <Label>Skills</Label>
+            {skillsError && (
+              <div
+                role="alert"
+                className="border-destructive/50 bg-destructive/5 rounded-md border p-3"
+              >
+                <p className="text-destructive type-compact font-medium">
+                  {t.agents.settingsSkillCatalogLoadFailed}
+                </p>
+              </div>
+            )}
             {skillReferenceNormalization && !skillReferenceNormalization.ok && (
               <div
                 role="alert"
@@ -758,7 +789,7 @@ export default function AgentEditPage() {
                       {formatSkillReferenceIssue(issue, {
                         empty: t.agents.skillReferenceEmpty,
                         unmatched: t.agents.skillReferenceUnmatched,
-                        unnormalizable: t.agents.skillReferenceUnnormalizable,
+                        ambiguous: t.agents.skillReferenceAmbiguous,
                       })}
                     </span>
                     <Button

@@ -581,11 +581,13 @@ export const enUS = {
       "Max output tokens must be a positive integer up to 200,000",
     settingsInvalidSkillReferencesTitle:
       "Some skill references cannot be saved:",
+    settingsSkillCatalogLoadFailed:
+      "Skill catalog failed to load; skill references cannot be validated.",
     skillReferenceEmpty: "Skill reference #{index} is empty.",
     skillReferenceUnmatched:
       'Skill reference "{ref}" does not match any available skill.',
-    skillReferenceUnnormalizable:
-      'Skill reference "{ref}" matches a skill without a resource id or slug.',
+    skillReferenceAmbiguous:
+      'Skill reference "{ref}" matches multiple available skills and cannot be resolved uniquely.',
     skillReferenceRemove: "Remove",
     settingsDisplayName: "Display name",
     settingsDisplayNameTooLong:
