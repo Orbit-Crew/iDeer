@@ -39,6 +39,7 @@ import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb
 import { useAgent } from "@/core/agents";
 import { exportAgent } from "@/core/agents/api";
 import { resolveAgentBadges } from "@/core/agents/badges";
+import { agentInvocationName } from "@/core/agents/identity";
 import { presentAgent } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSkills } from "@/core/skills";
@@ -81,7 +82,7 @@ export default function AgentDetailPage() {
 
   const presentation = presentAgent(agent, locale);
   const resourceId = agent.resource_id ?? agentName;
-  const chatIdentity = agent.slug ?? agent.name;
+  const chatIdentity = agentInvocationName(agent);
   const badges = resolveAgentBadges(
     agent,
     skills,
@@ -143,7 +144,7 @@ export default function AgentDetailPage() {
       const url = URL.createObjectURL(await exportAgent(resourceId));
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${agent.slug ?? agent.name}.zip`;
+      anchor.download = `${chatIdentity}.zip`;
       anchor.click();
       URL.revokeObjectURL(url);
     } catch {
