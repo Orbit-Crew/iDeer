@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from app.agentplatform.knowledge.ragflow import configured_admin_client
 from deerflow.community.ragflow import tools as ragflow_tools
 from tests.gate8_acceptance import validate_gate8_artifact
 
@@ -37,7 +38,8 @@ if _skip_reason():
 async def test_gate8_real_provider_probe_is_searchable_and_distinguishes_zero_hit() -> None:
     settings, error = ragflow_tools._settings_or_error()
     assert settings is not None, error
-    client = ragflow_tools._build_client(settings)
+    client = configured_admin_client()
+    assert client is not None
     dataset_id = os.environ["RAGFLOW_GATE8_DATASET_ID"]
     marker = f"knowledge-gate8-{uuid.uuid4().hex}"
     document_id = await client.upload_document(

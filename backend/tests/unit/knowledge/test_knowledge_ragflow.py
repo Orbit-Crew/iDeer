@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from app.agentplatform.knowledge.provider import KnowledgeProviderError
-from app.agentplatform.knowledge.ragflow import RAGFlowKnowledgeProvider
+from app.agentplatform.knowledge.ragflow import RAGFlowKnowledgeProvider, build_admin_client_from_settings, configured_admin_client
+from deerflow.community.ragflow import tools as ragflow_tools
 from deerflow.community.ragflow.client import RAGFlowAPIError
 
 
@@ -90,3 +91,31 @@ async def test_dataset_creation_failure_is_classified_without_provider_detail() 
 
     assert error.value.code == "dataset_failed"
     assert "quota" not in str(error.value)
+
+
+def _retrieval_settings(**overrides):
+    values = {"base_url": "http://ragflow.test/", "api_key": "ragflow-secret", "timeout": 12}
+    values.update(overrides)
+    return ragflow_tools._RAGFlowRetrievalSettings.model_validate(values)
+
+
+def test_configured_admin_client_returns_none_when_unconfigured(monkeypatch) -> None:
+    monkeypatch.setattr(ragflow_tools, "_settings_or_error", lambda: (None, "Error: knowledge_search is not configured"))
+
+    assert configured_admin_client() is None
+
+
+def test_configured_admin_client_wires_settings_fields(monkeypatch) -> None:
+    monkeypatch.setattr(ragflow_tools, "_settings_or_error", lambda: (_retrieval_settings(), None))
+
+    client = configured_admin_client()
+
+    assert client is not None
+    assert client.base_url == "http://ragflow.test"  # trailing slash stripped
+    assert client.timeout == 12
+    assert client._api_key == "ragflow-secret"
+
+
+def test_build_admin_client_from_settings_requires_api_key() -> None:
+    with pytest.raises(ValueError, match="API key is missing"):
+        build_admin_client_from_settings(_retrieval_settings(api_key=None))

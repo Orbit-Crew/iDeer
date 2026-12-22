@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 from deerflow.community.ragflow import tools as ragflow_tools
-from deerflow.community.ragflow.client import RAGFlowAPIError, RAGFlowClient, RAGFlowConnectionError, RAGFlowProtocolError
+from deerflow.community.ragflow.client import RAGFlowAPIError, RAGFlowConnectionError, RAGFlowProtocolError
 
 from .provider import KnowledgeProviderError, ProviderIngestionResult
+from .ragflow_admin_client import RAGFlowAdminClient
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +27,7 @@ def _record_ingestion_metric(*, result: str, latency_ms: float, error_category: 
 
 
 class RAGFlowKnowledgeProvider:
-    def __init__(self, client: RAGFlowClient) -> None:
+    def __init__(self, client: RAGFlowAdminClient) -> None:
         self.client = client
 
     async def create_dataset(self, *, name: str, embedding_model: str | None = None) -> str:
@@ -122,6 +124,31 @@ class RAGFlowKnowledgeProvider:
             raise KnowledgeProviderError("invalid_response") from exc
 
 
-def configured_ragflow_provider() -> RAGFlowKnowledgeProvider | None:
+def build_admin_client_from_settings(settings: Any) -> RAGFlowAdminClient:
+    """Build the management client from validated knowledge_search settings.
+
+    Mirrors the harness `tools._build_client` wiring (base_url/api_key/timeout)
+    so the write/management endpoints share the same credential handling; the
+    read-only harness client itself stays free of these endpoints.
+    """
+    api_key = ragflow_tools._api_key(settings)
+    if api_key is None:  # Guarded by _settings_or_error; keeps this helper total.
+        raise ValueError("RAGFlow API key is missing")
+    return RAGFlowAdminClient(
+        base_url=str(settings.base_url).rstrip("/"),
+        api_key=api_key,
+        timeout=settings.timeout,
+    )
+
+
+def configured_admin_client() -> RAGFlowAdminClient | None:
+    """Build the management client from the configured knowledge_search settings."""
     settings, _ = ragflow_tools._settings_or_error()
-    return RAGFlowKnowledgeProvider(ragflow_tools._build_client(settings)) if settings is not None else None
+    if settings is None:
+        return None
+    return build_admin_client_from_settings(settings)
+
+
+def configured_ragflow_provider() -> RAGFlowKnowledgeProvider | None:
+    client = configured_admin_client()
+    return RAGFlowKnowledgeProvider(client) if client is not None else None

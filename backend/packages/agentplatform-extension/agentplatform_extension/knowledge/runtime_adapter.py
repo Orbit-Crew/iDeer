@@ -169,12 +169,16 @@ async def _search_legacy_ragflow(
 
     if "ragflow" not in getattr(search, "__module__", "").lower():
         raise KnowledgeAccessDenied(KNOWLEDGE_ACCESS_DENIED)
+    from agentplatform_extension.knowledge.ragflow_compat import build_document_scoped_client
     from deerflow.community.ragflow import tools as provider
 
     settings, error = provider._settings_or_error()
     if settings is None:
         return error or "Error: Invalid RAGFlow settings for knowledge_search; check config.yaml."
-    client = provider._build_client(settings)
+    # The harness client stays upstream read-only (no `document_ids`); the
+    # compat client restores the frozen document allowlist parameter that
+    # `_retrieve_dataset_groups` below passes through to `client.retrieve`.
+    client = build_document_scoped_client(settings)
     try:
         scoped_settings = settings.model_copy(update={"datasets": [dataset_id]})
         datasets, resolution_error = await provider._resolve_datasets(client, scoped_settings)

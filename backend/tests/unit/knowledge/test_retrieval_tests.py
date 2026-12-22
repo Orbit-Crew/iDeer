@@ -16,6 +16,7 @@ import uuid
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -26,6 +27,7 @@ import app.agentplatform.resource_models  # noqa: F401 - register resource table
 import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
 from app.agentplatform.knowledge.models import KnowledgeBase, KnowledgeDocument, KnowledgeRetrievalTest, KnowledgeRevision
 from app.agentplatform.knowledge.provider import ProviderIngestionResult
+from app.agentplatform.knowledge.ragflow_admin_client import RAGFlowAdminClient
 from app.agentplatform.knowledge.retrieval_test import (
     MAX_TEST_QUERY_CHARS,
     MAX_TEST_TOP_K,
@@ -673,3 +675,99 @@ async def test_superseded_revision_remains_testable(store, tmp_path) -> None:
     payload = await service.execute(kb.id, first.id, query=TEST_QUERY)
     assert payload["revision_id"] == first.id
     assert payload["result_status"] == "empty_hit"
+
+
+def _provider_settings(**overrides):
+    """Settings carrying the provider endpoint fields the admin client wiring reads."""
+    values = {
+        "page_size": 8,
+        "similarity_threshold": 0.2,
+        "vector_similarity_weight": 0.3,
+        "top_k": 256,
+        "timeout": 30.0,
+        "base_url": "http://ragflow.test/",
+        "api_key": "ragflow-secret",
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _mock_provider_client(handler, requests: list):
+    async def recording_handler(request):
+        requests.append(request)
+        return await handler(request)
+
+    return RAGFlowAdminClient(
+        base_url="http://ragflow.test",
+        api_key="ragflow-secret",
+        transport=httpx.MockTransport(recording_handler),
+    )
+
+
+@pytest.mark.asyncio
+async def test_ragflow_search_default_client_sends_document_ids(monkeypatch) -> None:
+    """The default retrieval-test search drives a real management client that
+    keeps the document_ids request-body parameter (PR #233 review fix)."""
+    requests: list[httpx.Request] = []
+
+    async def handler(request) -> httpx.Response:
+        assert request.url.path == "/api/v1/retrieval"
+        return httpx.Response(200, json={"code": 0, "data": {"chunks": [{"content": "hit"}], "total": 1}})
+
+    monkeypatch.setattr(
+        "app.agentplatform.knowledge.ragflow.build_admin_client_from_settings",
+        lambda settings: _mock_provider_client(handler, requests),
+    )
+    from app.agentplatform.knowledge.retrieval_test import _ragflow_search
+
+    result = await _ragflow_search(
+        TEST_QUERY,
+        settings=_provider_settings(),
+        dataset_id="dataset-1",
+        document_ids=["doc-1", "doc-2"],
+        applied={"page_size": 4, "similarity_threshold": 0.2, "vector_similarity_weight": 0.3, "top_k": 256, "timeout": 30.0},
+    )
+
+    assert result["total"] == 1
+    assert len(requests) == 1
+    body = json.loads(requests[-1].content)
+    assert body["document_ids"] == ["doc-1", "doc-2"]
+    assert body["dataset_ids"] == ["dataset-1"]
+
+
+@pytest.mark.asyncio
+async def test_execute_default_search_reaches_provider_with_document_ids(store, tmp_path, monkeypatch) -> None:
+    """execute() with the default search must succeed against a real client
+    instead of recording a provider_error from a signature regression."""
+    session, factory = store
+    kb = await _seed_kb(session)
+    revision = await _publish_revision(session, factory, tmp_path, kb, documents=1)
+    provider_document_ids = sorted(revision.provider_doc_map_json.values())
+    requests: list[httpx.Request] = []
+
+    async def handler(request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": {
+                    "chunks": [{"content": "retry policy hit", "document_id": provider_document_ids[0]}],
+                    "total": 1,
+                },
+            },
+        )
+
+    monkeypatch.setattr(
+        "app.agentplatform.knowledge.ragflow.build_admin_client_from_settings",
+        lambda settings: _mock_provider_client(handler, requests),
+    )
+    service = KnowledgeRetrievalTestService(session, _actor(), settings_factory=lambda: _provider_settings())
+
+    payload = await _execute(service, revision, top_k=5)
+
+    assert payload["result_status"] == "success"
+    assert payload["returned_count"] == 1
+    assert len(requests) == 1
+    body = json.loads(requests[-1].content)
+    assert body["document_ids"] == provider_document_ids
+    assert body["dataset_ids"] == [revision.provider_dataset_id]

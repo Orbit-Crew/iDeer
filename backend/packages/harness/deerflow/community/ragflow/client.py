@@ -64,7 +64,6 @@ class RAGFlowClient:
         *,
         params: dict[str, object] | list[tuple[str, str]] | None = None,
         json: dict[str, Any] | None = None,
-        files: dict[str, tuple[str, bytes, str]] | None = None,
     ) -> dict[str, Any]:
         request_headers = {
             "Authorization": f"Bearer {self._api_key}",
@@ -80,7 +79,7 @@ class RAGFlowClient:
 
         try:
             async with httpx.AsyncClient(**client_kwargs) as client:
-                response = await client.request(method, path, params=params, json=json, files=files)
+                response = await client.request(method, path, params=params, json=json)
         except httpx.TimeoutException:
             raise RAGFlowConnectionError(f"RAGFlow request timed out after {self.timeout:g} seconds.") from None
         except httpx.RequestError as exc:
@@ -109,74 +108,6 @@ class RAGFlowClient:
             message = self._redact(payload.get("message") or "RAGFlow request failed.")
             raise RAGFlowAPIError(message, code=code)
         return payload
-
-    async def upload_document(
-        self,
-        dataset_id: str,
-        *,
-        filename: str,
-        content: bytes,
-        mime_type: str,
-    ) -> str:
-        payload = await self._request(
-            "POST",
-            f"/datasets/{dataset_id}/documents",
-            files={"file": (filename, content, mime_type)},
-        )
-        data = payload.get("data")
-        if isinstance(data, list) and data and isinstance(data[0], dict):
-            document_id = data[0].get("id")
-        elif isinstance(data, dict):
-            document_id = data.get("id")
-        else:
-            document_id = None
-        if not isinstance(document_id, str) or not document_id:
-            raise RAGFlowProtocolError("RAGFlow returned no document ID.")
-        return document_id
-
-    async def create_dataset(self, name: str, *, embedding_model: str | None = None) -> str:
-        body: dict[str, Any] = {"name": name}
-        if embedding_model:
-            body["embedding_model"] = embedding_model
-        payload = await self._request("POST", "/datasets", json=body)
-        data = payload.get("data")
-        dataset_id = data.get("id") if isinstance(data, dict) else None
-        if not isinstance(dataset_id, str) or not dataset_id:
-            raise RAGFlowProtocolError("RAGFlow returned no dataset ID.")
-        return dataset_id
-
-    async def parse_document(self, dataset_id: str, document_id: str) -> None:
-        if not isinstance(document_id, str) or not document_id.strip():
-            raise ValueError("document_id must not be empty")
-        await self._request("POST", f"/datasets/{dataset_id}/chunks", json={"document_ids": [document_id]})
-
-    async def get_document_status(self, dataset_id: str, document_id: str) -> str:
-        payload = await self._request(
-            "GET",
-            f"/datasets/{dataset_id}/documents",
-            params={"id": document_id, "page": 1, "page_size": 1},
-        )
-        data = payload.get("data")
-        items = data.get("docs") if isinstance(data, dict) else data
-        if not isinstance(items, list):
-            raise RAGFlowProtocolError("RAGFlow returned an invalid document list.")
-        document = next((item for item in items if isinstance(item, dict) and str(item.get("id")) == document_id), None)
-        if document is None:
-            raise RAGFlowProtocolError("RAGFlow returned no matching document.")
-        value = str(document.get("run") or document.get("status") or "").upper()
-        if value in {"DONE", "READY", "SUCCESS", "3"}:
-            return "ready"
-        if value in {"FAIL", "FAILED", "ERROR", "4"}:
-            return "failed"
-        return "processing"
-
-    async def delete_document(self, dataset_id: str, document_id: str) -> None:
-        if not isinstance(document_id, str) or not document_id.strip():
-            raise ValueError("document_id must not be empty")
-        # RAGFlow v0.27+ expects a JSON body on this DELETE endpoint; the
-        # legacy `ids` query-parameter form is rejected (real-provider
-        # acceptance, M4 ticket 06).
-        await self._request("DELETE", f"/datasets/{dataset_id}/documents", json={"ids": [document_id]})
 
     async def list_datasets(self, *, dataset_id: str | None = None) -> list[dict[str, Any]]:
         """Resolve one dataset ID, or enumerate every page when no ID is given."""
@@ -226,39 +157,6 @@ class RAGFlowClient:
 
         raise RAGFlowProtocolError(f"RAGFlow dataset listing exceeded {_MAX_DATASET_PAGES} pages.")
 
-    async def list_dataset_documents(self, dataset_id: str) -> list[dict[str, Any]]:
-        """Enumerate every document page of one dataset."""
-        if not dataset_id.strip():
-            raise ValueError("dataset_id must not be empty")
-        documents: list[dict[str, Any]] = []
-        for page in range(1, _MAX_DATASET_PAGES + 1):
-            payload = await self._request(
-                "GET",
-                f"/datasets/{dataset_id}/documents",
-                params={"page": page, "page_size": _DATASET_PAGE_SIZE},
-            )
-            data = payload.get("data")
-            if isinstance(data, dict):
-                items = data.get("docs")
-                total = data.get("total")
-            elif isinstance(data, list):
-                items = data
-                total = len(data)
-            else:
-                raise RAGFlowProtocolError("RAGFlow returned an invalid document list.")
-            if not isinstance(items, list):
-                raise RAGFlowProtocolError("RAGFlow returned an invalid document list.")
-            documents.extend(item for item in items if isinstance(item, dict))
-            has_valid_total = isinstance(total, int) and not isinstance(total, bool) and total >= 0
-            if has_valid_total:
-                if len(documents) >= total:
-                    return documents
-                if not items:
-                    raise RAGFlowProtocolError("RAGFlow document listing ended before the reported total.")
-            elif len(items) < _DATASET_PAGE_SIZE:
-                return documents
-        raise RAGFlowProtocolError(f"RAGFlow document listing exceeded {_MAX_DATASET_PAGES} pages.")
-
     async def retrieve(
         self,
         query: str,
@@ -268,7 +166,6 @@ class RAGFlowClient:
         similarity_threshold: float = 0.2,
         vector_similarity_weight: float = 0.3,
         top_k: int = 256,
-        document_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Retrieve chunks from an explicit, non-empty dataset allowlist."""
         if not dataset_ids or not all(isinstance(dataset_id, str) and dataset_id.strip() for dataset_id in dataset_ids):
@@ -282,8 +179,6 @@ class RAGFlowClient:
             "vector_similarity_weight": vector_similarity_weight,
             "top_k": top_k,
         }
-        if document_ids is not None:
-            request_body["document_ids"] = document_ids
 
         payload = await self._request("POST", "/retrieval", json=request_body)
         data = payload.get("data")
