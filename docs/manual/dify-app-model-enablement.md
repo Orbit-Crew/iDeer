@@ -31,7 +31,7 @@
 平台模型选择器中。
 
 这类服务暴露的不是裸模型接口，而是 `POST {base_url}/chat-messages` 应用
-端点。平台通过 `deerflow.models.dify_app_provider:DifyAppChatModel` 适配
+端点。平台通过 `app.agentplatform.models.dify_app_provider:DifyAppChatModel` 适配
 器完成协议翻译。接入完全由配置驱动，**默认不加载**：只有运营在
 `config.yaml` 显式登记后才会实例化。
 
@@ -104,7 +104,7 @@ DIFY_APP_EMAIL=you@example.com       # 平台账号邮箱
   - name: linkong-archive-qa
     display_name: 档案全文智能检索
     description: 临空智言 chatflow 应用（RAG 档案检索问答），不支持工具调用
-    use: deerflow.models.dify_app_provider:DifyAppChatModel
+    use: app.agentplatform.models.dify_app_provider:DifyAppChatModel
     model: linkong-archive-qa        # 仅作元数据标签，进 response metadata
     base_url: https://10.20.10.88/v1
     api_key: $DIFY_APP_API_KEY

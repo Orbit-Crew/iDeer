@@ -248,13 +248,13 @@ models:
 
 **App-level chat APIs (Dify-style)**:
 
-Some deployments expose an orchestrated chatflow app (e.g. a RAG 检索问答 application on 临空智言/Dify) rather than a raw LLM endpoint. `deerflow.models.dify_app_provider:DifyAppChatModel` wraps `POST {base_url}/chat-messages` as a chat model:
+Some deployments expose an orchestrated chatflow app (e.g. a RAG 检索问答 application on 临空智言/Dify) rather than a raw LLM endpoint. `app.agentplatform.models.dify_app_provider:DifyAppChatModel` wraps `POST {base_url}/chat-messages` as a chat model:
 
 ```yaml
 models:
   - name: linkong-archive-qa
     display_name: 档案全文智能检索
-    use: deerflow.models.dify_app_provider:DifyAppChatModel
+    use: app.agentplatform.models.dify_app_provider:DifyAppChatModel
     model: linkong-archive-qa     # informational label only
     base_url: https://10.20.10.88/v1
     api_key: $DIFY_APP_API_KEY    # the app's service API key
