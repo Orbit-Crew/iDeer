@@ -44,6 +44,17 @@ dependencies = [
     # in the Gateway runtime, so they must ship in production environments.
     "ruff>=0.14.11",
     "bandit>=1.8.6",
+    # Offline document-conversion dependencies (PATCH-037 retired 2026-12-22,
+    # moved here from the harness manifest so backend/packages/harness/
+    # pyproject.toml stays zero-diff against upstream): the app layer imports
+    # these directly (app.agentplatform.utils.docx_rich for the rich docx
+    # parser, file_conversion auto mode for the preferred PDF->Markdown
+    # converter), and offline images must ship them so auto mode does not
+    # silently degrade to MarkItDown and the hermetic test lanes exercise the
+    # real docx path. The harness keeps lazy guarded imports and degrades
+    # quietly when a package is absent.
+    "python-docx>=1.1.2",
+    "pymupdf4llm>=0.0.17,<2",
 ]
 
 [project.optional-dependencies]
@@ -85,10 +96,6 @@ dev = [
     # TUI runtime dep (also declared as the deerflow-harness[tui] extra); kept in
     # the dev group so the terminal workbench can be run and tested locally / in CI.
     "textual>=0.80",
-    # python-docx is an optional runtime enhancement (docx_rich degrades without
-    # it); pinned in the dev group so the file-conversion tests can always
-    # exercise the docx parsing path without forcing it onto production installs.
-    "python-docx>=1.1.2",
 ]
 
 [tool.pytest.ini_options]

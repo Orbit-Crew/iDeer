@@ -296,15 +296,30 @@ def test_readability_patch_references_retained_root_test_file():
     assert "backend/tests/unit/tools/test_readability.py" not in ledger_text
 
 
-def test_harness_pyproject_dependency_patch_is_registered():
-    # Ticket 49 (04-M7): the harness pyproject diff (python-docx, pymupdf4llm)
-    # sits outside the deerflow/ prefix of the structured registry, so its
-    # registration lives in the ledger sections and must stay present.
-    # Registered as PATCH-036 on the ticket branch; renumbered PATCH-037 in
-    # the merge because develop's fault-zeroing ledger (issue #22) took 036.
-    ledger_text = (ROOT / "UPSTREAM_PATCH_LEDGER.md").read_text()
+def test_harness_pyproject_offline_deps_live_in_host_manifest():
+    # Item 72 (Wave 0-E): PATCH-037 retired — the harness manifest stays
+    # zero-diff against upstream v2.1.0, and the offline document-conversion
+    # deps the app layer imports directly (docx_rich parser, file_conversion
+    # auto mode) are declared by the host backend manifest instead, so
+    # offline images still ship them while the harness degrades quietly.
+    # The harness `pymupdf` extra is upstream and must stay untouched.
+    import tomllib
 
-    assert "### PATCH-037: harness pyproject" in ledger_text
-    assert "`backend/packages/harness/pyproject.toml`" in ledger_text
-    assert "python-docx>=1.1.2" in ledger_text
-    assert "pymupdf4llm>=0.0.17,<2" in ledger_text
+    harness = tomllib.loads((ROOT / "backend/packages/harness/pyproject.toml").read_text())
+    host = tomllib.loads((ROOT / "backend/pyproject.toml").read_text())
+
+    harness_core = " ".join(harness["project"]["dependencies"])
+    assert "python-docx" not in harness_core
+    assert "pymupdf4llm" not in harness_core
+
+    host_main = " ".join(host["project"]["dependencies"])
+    assert "python-docx>=1.1.2" in host_main
+    assert "pymupdf4llm>=0.0.17,<2" in host_main
+
+    # PATCH-037 never occupied the structured registry or the file budget;
+    # retirement keeps the section as the historical record with a dated note.
+    ledger_text = (ROOT / "UPSTREAM_PATCH_LEDGER.md").read_text()
+    sections = ledger_text.split("### PATCH-037:", 1)
+    assert len(sections) == 2, "PATCH-037 section must remain as the retirement record"
+    body = sections[1].split("\n### ", 1)[0]
+    assert "**Retired 2026-12-22" in body
