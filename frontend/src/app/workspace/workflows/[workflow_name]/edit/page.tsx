@@ -7,7 +7,7 @@ import CodeMirror from "@uiw/react-codemirror";
 import { ArrowLeftIcon, SaveIcon } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -44,6 +44,22 @@ const customLightTheme = basicLightInit({
   },
 });
 
+type KnowledgeBaseOption = { id: string; slug: string; display_name: string };
+
+// A partial load only guarantees its own pages, never a superset of what is
+// already shown, so partial results merge by id instead of replacing: the
+// loaded list must never shrink or lose an option a selection points at.
+function mergeKnowledgeBasesById(
+  previous: KnowledgeBaseOption[],
+  incoming: KnowledgeBaseOption[],
+): KnowledgeBaseOption[] {
+  const knownIds = new Set(previous.map((knowledgeBase) => knowledgeBase.id));
+  const additions = incoming.filter(
+    (knowledgeBase) => !knownIds.has(knowledgeBase.id),
+  );
+  return additions.length > 0 ? [...previous, ...additions] : previous;
+}
+
 export default function WorkflowEditPage() {
   const router = useRouter();
   const { workflow_name } = useParams<{ workflow_name: string }>();
@@ -57,15 +73,16 @@ export default function WorkflowEditPage() {
 
   const [content, setContent] = useState("");
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
-  const [knowledgeBases, setKnowledgeBases] = useState<
-    Array<{ id: string; slug: string; display_name: string }>
-  >([]);
+  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseOption[]>(
+    [],
+  );
   const [knowledgeDependencies, setKnowledgeDependencies] = useState<
     NonNullable<WorkflowDetail["knowledge_dependencies"]>
   >([]);
   const [knowledgeDialogOpen, setKnowledgeDialogOpen] = useState(false);
   const [knowledgeBasesLoadFailed, setKnowledgeBasesLoadFailed] =
     useState(false);
+  const knowledgeBasesRequestIdRef = useRef(0);
 
   useEffect(() => {
     if (workflow) {
@@ -75,16 +92,27 @@ export default function WorkflowEditPage() {
   }, [workflow]);
 
   // A failed follow-up page must never clear the loaded options or the
-  // selection: keep whatever loaded, surface a retryable prompt, and let the
-  // retry replace the list on success. A failed first page rejects, leaving
-  // the prompt as the only recovery path.
+  // selection: a complete load replaces the list, a partial load merges by id
+  // so a retry that fails earlier can never shrink it, and only the newest
+  // request may write state so an out-of-order stale result cannot overwrite
+  // a newer one. A failed first page rejects, leaving the prompt as the only
+  // recovery path.
   const loadKnowledgeBases = useCallback(() => {
+    const requestId = ++knowledgeBasesRequestIdRef.current;
     void listKnowledgeBasesPreservingLoaded()
       .then((result) => {
-        setKnowledgeBases(result.items);
+        if (requestId !== knowledgeBasesRequestIdRef.current) return;
+        if (result.pageError) {
+          setKnowledgeBases((previous) =>
+            mergeKnowledgeBasesById(previous, result.items),
+          );
+        } else {
+          setKnowledgeBases(result.items);
+        }
         setKnowledgeBasesLoadFailed(result.pageError !== undefined);
       })
       .catch(() => {
+        if (requestId !== knowledgeBasesRequestIdRef.current) return;
         setKnowledgeBasesLoadFailed(true);
       });
   }, []);

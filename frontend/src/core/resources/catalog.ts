@@ -72,6 +72,8 @@ export async function listAllResources<T extends { id: string }>(
  * Like {@link listAllResources}, but a failure on a page after the first
  * resolves with the items loaded so far plus `pageError` instead of
  * rejecting, so callers can keep showing loaded data and offer a retry.
+ * A "failure" includes non-2xx responses as well as request and body-parse
+ * errors (offline, timeout, truncated or non-JSON responses).
  * The first page still rejects, because there is nothing to preserve.
  */
 export async function listAllResourcesPreservingLoaded<
@@ -93,11 +95,29 @@ async function loadCatalogPages<T extends { id: string }>(
   let offset = 0;
   let total: number | undefined;
 
+  // A failure on the first page always propagates (there is nothing to
+  // preserve); a failure on a later page either propagates (strict contract)
+  // or stops the walk with everything loaded so far.
+  const failPage = (error: unknown) => {
+    if (!preserveOnPageError || offset === 0) throw error;
+    return {
+      items,
+      total: total ?? items.length,
+      pageError: error instanceof Error ? error : new Error(errorMessage),
+    };
+  };
+
   for (;;) {
     const offsetQuery = offset > 0 ? `&offset=${offset}` : "";
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/resources?type=${type}&limit=${limit}${offsetQuery}`,
-    );
+    let res: Response;
+    try {
+      res = await fetch(
+        `${getBackendBaseURL()}/api/resources?type=${type}&limit=${limit}${offsetQuery}`,
+      );
+    } catch (err) {
+      // The request itself failed (offline, timeout, proxy reset).
+      return failPage(err);
+    }
     if (!res.ok) {
       let failure: Error | undefined;
       try {
@@ -105,11 +125,16 @@ async function loadCatalogPages<T extends { id: string }>(
       } catch (err) {
         failure = err instanceof Error ? err : new Error(errorMessage);
       }
-      const error = failure ?? new Error(errorMessage);
-      if (!preserveOnPageError || offset === 0) throw error;
-      return { items, total: total ?? items.length, pageError: error };
+      return failPage(failure ?? new Error(errorMessage));
     }
-    const data = (await res.json()) as CatalogPage<T>;
+    let data: CatalogPage<T>;
+    try {
+      data = (await res.json()) as CatalogPage<T>;
+    } catch (err) {
+      // The response arrived but its body could not be read or parsed
+      // (interrupted connection, truncated or non-JSON payload).
+      return failPage(err);
+    }
     const pageItems = data.items ?? [];
     if (typeof data.total === "number" && Number.isFinite(data.total)) {
       total = data.total;

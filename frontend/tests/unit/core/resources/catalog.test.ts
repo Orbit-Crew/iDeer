@@ -391,6 +391,21 @@ describe("listAllResources", () => {
       "Failed to load canonical agents",
     );
   });
+
+  test("rejects with the original error when a later page request throws", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    mockFetch
+      .mockResolvedValueOnce(response({ items: makeItems(2, "a"), total: 3 }))
+      .mockRejectedValueOnce(networkError);
+
+    await expect(
+      listAllResources<Item>({
+        type: "agent",
+        limit: 2,
+        errorMessage: "Failed to load canonical agents",
+      }),
+    ).rejects.toBe(networkError);
+  });
 });
 
 describe("listAllResourcesPreservingLoaded", () => {
@@ -467,5 +482,58 @@ describe("listAllResourcesPreservingLoaded", () => {
     expect(result.items).toEqual([...firstPage, ...secondPage]);
     expect(result.total).toBe(3);
     expect(result.pageError).toBeUndefined();
+  });
+
+  test("preserves loaded items when a later page request throws", async () => {
+    const firstPage = makeItems(200, "a");
+    const networkError = new TypeError("Failed to fetch");
+    mockFetch
+      .mockResolvedValueOnce(response({ items: firstPage, total: 401 }))
+      .mockRejectedValueOnce(networkError);
+
+    const result = await listAllResourcesPreservingLoaded<Item>({
+      type: "knowledge_base",
+      errorMessage: "Failed to load KnowledgeBases",
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(result.items).toEqual(firstPage);
+    expect(result.total).toBe(401);
+    expect(result.pageError).toBe(networkError);
+  });
+
+  test("preserves loaded items when a later page body cannot be parsed", async () => {
+    const firstPage = makeItems(2, "a");
+    const parseError = new SyntaxError("Unexpected end of JSON input");
+    mockFetch
+      .mockResolvedValueOnce(response({ items: firstPage, total: 4 }))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: vi.fn().mockRejectedValue(parseError),
+      });
+
+    const result = await listAllResourcesPreservingLoaded<Item>({
+      type: "knowledge_base",
+      limit: 2,
+      errorMessage: "Failed to load KnowledgeBases",
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(result.items).toEqual(firstPage);
+    expect(result.total).toBe(4);
+    expect(result.pageError).toBe(parseError);
+  });
+
+  test("still rejects when the first page request throws", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    mockFetch.mockRejectedValueOnce(networkError);
+
+    await expect(
+      listAllResourcesPreservingLoaded<Item>({
+        type: "agent",
+        errorMessage: "Failed to load canonical agents",
+      }),
+    ).rejects.toBe(networkError);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });
