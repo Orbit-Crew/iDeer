@@ -391,8 +391,18 @@ describe("enUS locale comprehensive", () => {
       // (ticket 41, realigned with backend resolution after the PR #226
       // review): settingsInvalidSkillReferencesTitle, skillReferenceEmpty,
       // skillReferenceUnmatched, skillReferenceAmbiguous,
-      // skillReferenceRemove, settingsSkillCatalogLoadFailed = 101
-      expect(Object.keys(enUS.agents)).toHaveLength(101);
+      // skillReferenceRemove, settingsSkillCatalogLoadFailed = 101, plus
+      // 6 missing-skill-reference cleanup keys for the agent edit page
+      // (ticket 37): missingSkillReferencesTitle,
+      // missingSkillReferencesHint, missingSkillReferenceStatusDeleted,
+      // missingSkillReferenceStatusHidden,
+      // missingSkillReferenceStatusUnresolvable,
+      // clearMissingSkillReferences = 107, plus the skill catalog
+      // load-failure notice for the fail-closed catalog guard
+      // (skillsCatalogLoadError) = 108, plus 3 confirmation-dialog keys
+      // for the bulk cleanup (review M-1, PM decision A: neutral
+      // "unavailable" copy) = 111
+      expect(Object.keys(enUS.agents)).toHaveLength(111);
     });
 
     it("nameStepBootstrapMessage contains {name} placeholder", () => {

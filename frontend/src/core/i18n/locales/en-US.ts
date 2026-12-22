@@ -667,6 +667,20 @@ export const enUS = {
     notSpecified: "Not specified",
     exportFailed: "Failed to export Agent. Please try again.",
     skilledAt: (skills: string[]) => `Skilled in: ${skills.join(", ")}`,
+    missingSkillReferencesTitle: "Unavailable skill references",
+    missingSkillReferencesHint:
+      "These references are currently unavailable (they may have been deleted, archived, or you may not have permission to view them). They are preserved on save and can be removed here.",
+    missingSkillReferenceStatusDeleted: "Unavailable",
+    missingSkillReferenceStatusHidden: "Hidden",
+    missingSkillReferenceStatusUnresolvable: "Unresolvable",
+    clearMissingSkillReferences: "Remove all unavailable references",
+    clearMissingSkillReferencesConfirmTitle:
+      "Remove all unavailable references?",
+    clearMissingSkillReferencesConfirmDescription:
+      "The unavailable references listed above will be removed from this agent. Your other settings are not changed.",
+    clearMissingSkillReferencesConfirmAction: "Remove all",
+    skillsCatalogLoadError:
+      "Skill catalog failed to load. Unable to list unavailable skill references.",
   },
   // Breadcrumb
   breadcrumb: {

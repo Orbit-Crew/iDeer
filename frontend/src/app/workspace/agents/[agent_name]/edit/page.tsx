@@ -60,6 +60,10 @@ import {
   type SkillIdentity,
 } from "@/core/skills/identity";
 import {
+  findMissingSkillReferences,
+  type MissingSkillReferenceStatus,
+} from "@/core/skills/missing-references";
+import {
   normalizeSkillReferencesForSubmit,
   type SkillReferenceIssue,
 } from "@/core/skills/reference-normalization";
@@ -129,6 +133,10 @@ export default function AgentEditPage() {
   const [originalVisibility, setOriginalVisibility] = useState("private");
   const [visibilityChangeDialogOpen, setVisibilityChangeDialogOpen] =
     useState(false);
+  const [
+    clearMissingReferencesDialogOpen,
+    setClearMissingReferencesDialogOpen,
+  ] = useState(false);
   const [knowledgeBases, setKnowledgeBases] = useState<
     Array<{ id: string; slug: string; display_name: string }>
   >([]);
@@ -244,6 +252,39 @@ export default function AgentEditPage() {
   }, [formData.skills, skills, skillsLoading, skillsError, user?.id]);
   const skillReferenceInvalid =
     skillReferenceNormalization !== null && !skillReferenceNormalization.ok;
+
+  // The catalog is only trustworthy for missing-reference classification
+  // once the query has loaded. While it is loading or after a failed load
+  // the catalog is unknown, so classification receives null and lists
+  // nothing (fail-closed): no reference may be confirmed missing, and no
+  // cleanup control offered, against an unknown catalog.
+  const skillsCatalogForClassification =
+    skillsLoading || skillsError ? null : skills;
+
+  // Stored skill references that no longer resolve to an enabled catalog
+  // skill. Unmatched references never appear in the catalog grid, so the
+  // form lists them separately with their status instead of dropping them
+  // silently on save.
+  const missingSkillReferences = useMemo(
+    () =>
+      findMissingSkillReferences(
+        formData.skills,
+        skillsCatalogForClassification,
+      ),
+    [formData.skills, skillsCatalogForClassification],
+  );
+  // Fail-closed render gate: the missing list and its cleanup controls
+  // only appear once the catalog has loaded and genuinely lists refs.
+  const showMissingSkillReferences =
+    !skillsLoading && !skillsError && missingSkillReferences.length > 0;
+  const missingSkillReferenceStatusLabels: Record<
+    MissingSkillReferenceStatus,
+    string
+  > = {
+    deleted: t.agents.missingSkillReferenceStatusDeleted,
+    hidden: t.agents.missingSkillReferenceStatusHidden,
+    unresolvable: t.agents.missingSkillReferenceStatusUnresolvable,
+  };
 
   const handleSave = useCallback(async () => {
     if (
@@ -402,6 +443,34 @@ export default function AgentEditPage() {
     }));
   };
 
+  // Removes exactly the stored reference string the user deselected; other
+  // missing references are preserved until the user acts on them too.
+  const removeMissingSkillReference = (reference: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      skills: (prev.skills ?? []).filter((ref) => ref !== reference),
+    }));
+  };
+
+  // Bulk cleanup of the missing list. Computed from the latest form state
+  // inside the updater, so it can only drop references that are still
+  // missing when the user clicks. An unknown catalog classifies as an
+  // empty missing set, so this can never wipe references during a load
+  // outage.
+  const clearMissingSkillReferences = () => {
+    setFormData((prev) => {
+      const missingRefs = new Set(
+        findMissingSkillReferences(
+          prev.skills,
+          skillsCatalogForClassification,
+        ).map((item) => item.reference),
+      );
+      return {
+        ...prev,
+        skills: (prev.skills ?? []).filter((ref) => !missingRefs.has(ref)),
+      };
+    });
+  };
   if (isLoadingAgent) {
     return (
       <div className="flex size-full items-center justify-center">
@@ -835,6 +904,62 @@ export default function AgentEditPage() {
                 );
               })}
             </div>
+            {skillsError && (
+              <div
+                role="alert"
+                data-testid="skills-catalog-load-error"
+                className="text-destructive type-body"
+              >
+                {t.agents.skillsCatalogLoadError}
+              </div>
+            )}
+            {showMissingSkillReferences && (
+              <div
+                data-testid="missing-skill-references"
+                className="space-y-2 rounded-md border border-dashed p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="type-body font-medium">
+                      {t.agents.missingSkillReferencesTitle}
+                    </span>
+                    <p className="text-muted-foreground type-body">
+                      {t.agents.missingSkillReferencesHint}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-testid="clear-missing-skill-references"
+                    onClick={() => setClearMissingReferencesDialogOpen(true)}
+                  >
+                    {t.agents.clearMissingSkillReferences}
+                  </Button>
+                </div>
+                {missingSkillReferences.map((item) => (
+                  <label
+                    key={item.reference}
+                    data-testid="missing-skill-reference"
+                    className="text-muted-foreground type-body flex items-start gap-2"
+                  >
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4"
+                      checked
+                      onChange={() =>
+                        removeMissingSkillReference(item.reference)
+                      }
+                    />
+                    <span>
+                      <span className="font-medium">{item.reference}</span>
+                      <span className="block">
+                        {missingSkillReferenceStatusLabels[item.status]}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* SOUL.md */}
@@ -890,6 +1015,42 @@ export default function AgentEditPage() {
               Stay on Edit Page
             </Button>
             <Button onClick={handleNavigateToDetail}>Go to Detail Page</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk cleanup of unavailable references is destructive: require an
+          explicit confirmation; cancelling leaves the form untouched. */}
+      <Dialog
+        open={clearMissingReferencesDialogOpen}
+        onOpenChange={setClearMissingReferencesDialogOpen}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {t.agents.clearMissingSkillReferencesConfirmTitle}
+            </DialogTitle>
+            <DialogDescription>
+              {t.agents.clearMissingSkillReferencesConfirmDescription}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              data-testid="cancel-clear-missing-skill-references"
+              onClick={() => setClearMissingReferencesDialogOpen(false)}
+            >
+              {t.common.cancel}
+            </Button>
+            <Button
+              data-testid="confirm-clear-missing-skill-references"
+              onClick={() => {
+                clearMissingSkillReferences();
+                setClearMissingReferencesDialogOpen(false);
+              }}
+            >
+              {t.agents.clearMissingSkillReferencesConfirmAction}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -158,6 +158,8 @@ const skillsState = vi.hoisted(() => {
   return {
     defaults,
     skills: defaults(),
+    // Catalog query state: the page must fail closed while the catalog is
+    // loading or the load failed (H-1 data-loss guard).
     isLoading: false as boolean,
     error: null as Error | null,
   };
@@ -292,6 +294,19 @@ function getSkillCheckbox(skillName: string): HTMLInputElement {
   });
   if (!match) throw new Error(`No checkbox found for skill "${skillName}"`);
   return match as HTMLInputElement;
+}
+
+/**
+ * Find a missing-skill-reference row by its original reference text. Blank
+ * references cannot be located this way; assert them by their status text.
+ */
+function getMissingSkillReferenceRow(reference: string): HTMLElement {
+  const rows = screen.getAllByTestId("missing-skill-reference");
+  const row = rows.find((item) => item.textContent?.includes(reference));
+  if (!row) {
+    throw new Error(`No missing skill reference row found for "${reference}"`);
+  }
+  return row;
 }
 
 /** Get the model select element. */
@@ -1374,11 +1389,302 @@ describe("AgentEditPage", () => {
       };
       render(<AgentEditPage />);
 
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Skill catalog failed to load; skill references cannot be validated.",
-      );
+      // A catalog failure renders the ticket-41 validation notice plus the
+      // separate ticket-37 unavailable-list notice, so scope to the
+      // validation message to keep the assertion unambiguous.
+      expect(
+        screen.getByText(
+          "Skill catalog failed to load; skill references cannot be validated.",
+        ),
+      ).toBeInTheDocument();
       expect(getSaveButton()).toBeDisabled();
       expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+  });
+
+  // =========================================================================
+  // Form fields - Missing skill references (ticket 37)
+  //
+  // References stored on the agent but absent from the visible skill catalog
+  // must be visible with their status, removable individually or in bulk,
+  // and preserved by default on save (only explicit removal drops them).
+  // =========================================================================
+  describe("missing skill references", () => {
+    test("does not render the missing list when every reference resolves", () => {
+      render(<AgentEditPage />);
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+    });
+
+    test("lists references missing from the catalog with the unavailable status", () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      render(<AgentEditPage />);
+
+      expect(
+        screen.getByTestId("missing-skill-references"),
+      ).toBeInTheDocument();
+      const row = getMissingSkillReferenceRow("gone-skill");
+      expect(row).toHaveTextContent("gone-skill");
+      expect(row).toHaveTextContent("Unavailable");
+      // The resolved reference stays a normal catalog checkbox, not a missing row.
+      expect(getSkillCheckbox("web-search").checked).toBe(true);
+    });
+
+    test("marks a reference matching a non-enabled catalog skill as hidden", () => {
+      skillsState.skills = [
+        ...skillsState.defaults(),
+        {
+          name: "off-limits",
+          description: "Disabled skill",
+          category: "custom",
+          license: "MIT",
+          enabled: false,
+        },
+      ];
+      agentState.agent = { ...DEFAULT_AGENT, skills: ["off-limits"] };
+      render(<AgentEditPage />);
+
+      const row = getMissingSkillReferenceRow("off-limits");
+      expect(row).toHaveTextContent("Hidden");
+    });
+
+    test("marks blank references as unresolvable", () => {
+      agentState.agent = { ...DEFAULT_AGENT, skills: ["", "gone-skill"] };
+      render(<AgentEditPage />);
+
+      expect(screen.getByText("Unresolvable")).toBeInTheDocument();
+      expect(getMissingSkillReferenceRow("gone-skill")).toHaveTextContent(
+        "Unavailable",
+      );
+    });
+
+    test("removes a single missing reference when its checkbox is deselected", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill", "other-gone"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      const rowsBefore = screen.getAllByTestId("missing-skill-reference");
+      expect(rowsBefore).toHaveLength(2);
+      const checkbox = rowsBefore
+        .find((row) => row.textContent?.includes("gone-skill"))!
+        .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(checkbox.checked).toBe(true);
+      await user.click(checkbox);
+
+      // The deselected row leaves the list; the other missing reference stays.
+      const rowsAfter = screen.getAllByTestId("missing-skill-reference");
+      expect(rowsAfter).toHaveLength(1);
+      expect(rowsAfter[0]).toHaveTextContent("other-gone");
+
+      // The remaining unmatched reference still fails the pre-submit gate,
+      // so saving stays blocked until it is removed too (ticket 41 contract).
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("removes all unavailable references after confirmation", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill", "other-gone"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      // The bulk cleanup is destructive: the trigger opens a confirmation
+      // dialog and changes nothing until it is confirmed (PM decision A).
+      await user.click(screen.getByTestId("clear-missing-skill-references"));
+      expect(
+        screen.getByText("Remove all unavailable references?"),
+      ).toBeInTheDocument();
+      expect(screen.getAllByTestId("missing-skill-reference")).toHaveLength(2);
+
+      await user.click(
+        screen.getByTestId("confirm-clear-missing-skill-references"),
+      );
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              // The resolved reference is written back in its canonical form
+              // (resource id) by the ticket-41 pre-submit normalization.
+              skills: ["skill-web-search-id"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("keeps all references when the bulk cleanup confirmation is cancelled", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill", "other-gone"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      await user.click(screen.getByTestId("clear-missing-skill-references"));
+      await user.click(
+        screen.getByTestId("cancel-clear-missing-skill-references"),
+      );
+      expect(
+        screen.queryByText("Remove all unavailable references?"),
+      ).not.toBeInTheDocument();
+      expect(screen.getAllByTestId("missing-skill-reference")).toHaveLength(2);
+
+      // Cancelling leaves every reference in the form; none is silently
+      // dropped. The unmatched references still fail the pre-submit gate,
+      // so saving stays blocked until they are removed (ticket 41 contract).
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("does not silently drop missing references: saving stays blocked until they are removed", () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      render(<AgentEditPage />);
+
+      // Never silently dropped or submitted: the unmatched reference fails
+      // the pre-submit gate, so saving is blocked while the list is untouched.
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+      expect(
+        screen.getByTestId("missing-skill-references"),
+      ).toBeInTheDocument();
+    });
+  });
+
+  // =========================================================================
+  // Form fields - skill catalog load states (H-1 data-loss guard)
+  //
+  // While the catalog query is loading or has failed, the catalog is unknown:
+  // no stored reference may be shown as missing, the cleanup controls must
+  // not appear, and saving must still preserve the stored references.
+  // =========================================================================
+  describe("skill catalog load states", () => {
+    test("hides the missing list and cleanup while the catalog is loading", () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      skillsState.skills = [];
+      skillsState.isLoading = true;
+
+      render(<AgentEditPage />);
+
+      // useSkills returns an empty catalog while loading: nothing may be
+      // classified as missing yet, and no cleanup control may be offered.
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("clear-missing-skill-references"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("skills-catalog-load-error"),
+      ).not.toBeInTheDocument();
+    });
+
+    test("shows a load failure notice and no cleanup when the catalog load failed", () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      skillsState.skills = [];
+      skillsState.error = new Error("catalog load failed");
+
+      render(<AgentEditPage />);
+
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("clear-missing-skill-references"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId("skills-catalog-load-error"),
+      ).toBeInTheDocument();
+    });
+
+    test("blocks saving and preserves references when the catalog load failed", () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        description: "Updated description",
+        skills: ["web-search", "gone-skill"],
+      };
+      skillsState.skills = [];
+      skillsState.error = new Error("catalog load failed");
+
+      render(<AgentEditPage />);
+
+      // The catalog outage fails closed (ticket 41): nothing is submitted and
+      // the stored references are preserved untouched in the form.
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("keeps every stored reference when the catalog recovers after a failed load", async () => {
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["web-search", "gone-skill"],
+      };
+      skillsState.skills = [];
+      skillsState.error = new Error("catalog load failed");
+
+      const { rerender } = render(<AgentEditPage />);
+      // Failed load: nothing is listed and cleanup is unavailable.
+      expect(
+        screen.queryByTestId("missing-skill-references"),
+      ).not.toBeInTheDocument();
+
+      // The catalog recovers: web-search resolves, gone-skill is genuinely gone.
+      skillsState.error = null;
+      skillsState.skills = skillsState.defaults();
+      rerender(<AgentEditPage />);
+
+      // Only the genuinely missing reference is listed after recovery; the
+      // resolved reference stays a checked catalog skill, and no reference
+      // was dropped during the outage.
+      expect(getSkillCheckbox("web-search").checked).toBe(true);
+      const row = getMissingSkillReferenceRow("gone-skill");
+      expect(row).toHaveTextContent("Unavailable");
+      expect(
+        screen.queryByTestId("skills-catalog-load-error"),
+      ).not.toBeInTheDocument();
+
+      // The genuinely missing reference fails the pre-submit gate, so saving
+      // stays blocked until it is removed (ticket 41 contract). Removing it
+      // through the confirmed cleanup lets the save proceed with the resolved
+      // reference intact (written back as its canonical id).
+      expect(getSaveButton()).toBeDisabled();
+      const user = userEvent.setup();
+      await user.click(screen.getByTestId("clear-missing-skill-references"));
+      await user.click(
+        screen.getByTestId("confirm-clear-missing-skill-references"),
+      );
+      await user.click(screen.getByText("Save Changes"));
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["skill-web-search-id"],
+            }),
+          }),
+        );
+      });
     });
   });
 
