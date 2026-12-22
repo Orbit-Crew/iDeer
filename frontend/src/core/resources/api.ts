@@ -2,7 +2,11 @@ import { extractError } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 
-import { listAllResources } from "./catalog";
+import {
+  listAllResources,
+  listAllResourcesPreservingLoaded,
+  type PreservingCatalogResourceList,
+} from "./catalog";
 
 export interface ResourceDependency {
   resource_id: string;
@@ -27,6 +31,29 @@ export async function listKnowledgeBases(): Promise<
     errorMessage: "Failed to load KnowledgeBases",
   });
   return items;
+}
+
+/**
+ * Like {@link listKnowledgeBases}, but a failure on a page after the first
+ * resolves with the KnowledgeBases loaded so far plus `pageError` instead of
+ * rejecting, so callers can keep showing the loaded options and offer a
+ * retry instead of clearing their selection. The first page still rejects.
+ */
+export async function listKnowledgeBasesPreservingLoaded(): Promise<
+  PreservingCatalogResourceList<{
+    id: string;
+    slug: string;
+    display_name: string;
+  }>
+> {
+  return listAllResourcesPreservingLoaded<{
+    id: string;
+    slug: string;
+    display_name: string;
+  }>({
+    type: "knowledge_base",
+    errorMessage: "Failed to load KnowledgeBases",
+  });
 }
 
 export async function getResourceDependencies(

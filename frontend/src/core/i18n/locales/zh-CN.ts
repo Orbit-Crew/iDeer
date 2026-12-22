@@ -1880,6 +1880,8 @@ export const zhCN: Translations = {
     requiredMissing: (key: string) => `缺少必填输入「${key}」`,
     started: "工作流已启动",
     saveChanges: "保存更改",
+    knowledgeBasesLoadError: "知识库加载失败，可重试。",
+    retry: "重试",
     // Visibility
     visibility: "可见性",
     export: "导出",
