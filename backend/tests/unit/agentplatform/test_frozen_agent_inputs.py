@@ -223,3 +223,175 @@ def test_frozen_soul_reaches_prompt_as_escaped_soul_block(monkeypatch):
     assert soul_slot.endswith("\n</soul>\n")
     assert "&lt;/soul&gt;" in soul_slot
     assert "</soul> escape attempt" not in soul_slot
+
+
+def test_frozen_lead_metadata_records_intersected_tool_groups(monkeypatch):
+    """e488: metadata must carry effective (runner-intersected) tool groups.
+
+    ``task_tool`` and ``batch_task_tool`` read ``config["metadata"]["tool_groups"]``
+    to assemble child tools. Writing the resource's declared groups here would
+    widen a narrowed runner's allowed tool set in every delegated subagent.
+    """
+    import deerflow.tools
+
+    app_config = _make_app_config()
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+    seen_groups: list = []
+    real_get_available_tools = deerflow.tools.get_available_tools
+
+    def recording_get_available_tools(**kwargs):
+        seen_groups.append(kwargs.get("groups"))
+        return real_get_available_tools(**kwargs)
+
+    monkeypatch.setattr(deerflow.tools, "get_available_tools", recording_get_available_tools)
+
+    frozen = _frozen_inputs(
+        config=AgentConfig(name="canonical-agent", tool_groups=["files", "web"]),
+        runner_tool_groups=frozenset({"files"}),
+    )
+    run_config = {"configurable": {}}
+    assemble_lead_agent(run_config, app_config=app_config, frozen=frozen)
+
+    assert seen_groups == [["files"]]
+    assert run_config["metadata"]["tool_groups"] == ["files"]
+
+
+def test_metadata_tool_groups_stays_none_for_default_agent(monkeypatch):
+    """Guard: the current ``tool_groups=None`` default stays None in metadata."""
+    import deerflow.tools
+
+    app_config = _make_app_config()
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+    seen_groups: list = []
+    real_get_available_tools = deerflow.tools.get_available_tools
+
+    def recording_get_available_tools(**kwargs):
+        seen_groups.append(kwargs.get("groups"))
+        return real_get_available_tools(**kwargs)
+
+    monkeypatch.setattr(deerflow.tools, "get_available_tools", recording_get_available_tools)
+    monkeypatch.setattr(lead_agent_module, "load_agent_config", lambda name, *, user_id=None: None)
+    monkeypatch.setattr(lead_agent_module, "_load_enabled_available_skills", lambda *args, **kwargs: [])
+
+    run_config = {"configurable": {}}
+    assemble_lead_agent(run_config, app_config=app_config)
+
+    assert seen_groups == [None]
+    assert run_config["metadata"]["tool_groups"] is None
+
+
+def test_frozen_narrowed_runner_tool_groups_flow_to_task_subagent(monkeypatch):
+    """e488 end-to-end: the frozen lead's narrowed groups reach a ``task`` child."""
+    import asyncio
+    import importlib
+    from enum import Enum
+    from types import SimpleNamespace
+
+    import deerflow.tools
+    from deerflow.subagents.config import SubagentConfig
+
+    app_config = _make_app_config()
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+    seen_groups: list = []
+    real_get_available_tools = deerflow.tools.get_available_tools
+
+    def recording_get_available_tools(**kwargs):
+        seen_groups.append(kwargs.get("groups"))
+        return real_get_available_tools(**kwargs)
+
+    monkeypatch.setattr(deerflow.tools, "get_available_tools", recording_get_available_tools)
+
+    frozen = _frozen_inputs(
+        config=AgentConfig(name="canonical-agent", tool_groups=["files", "web"]),
+        runner_tool_groups=frozenset({"files"}),
+    )
+    run_config = {"configurable": {}}
+    assemble_lead_agent(run_config, app_config=app_config, frozen=frozen)
+    assert seen_groups == [["files"]]
+
+    task_tool_module = importlib.import_module("deerflow.tools.builtins.task_tool")
+
+    class FakeSubagentStatus(Enum):
+        PENDING = "pending"
+        RUNNING = "running"
+        COMPLETED = "completed"
+        FAILED = "failed"
+        CANCELLED = "cancelled"
+        TIMED_OUT = "timed_out"
+
+    events = []
+
+    class DummyExecutor:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        def execute_async(self, prompt, task_id=None):
+            return "execution-1"
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(task_tool_module, "SubagentStatus", FakeSubagentStatus)
+    monkeypatch.setattr(task_tool_module, "SubagentExecutor", DummyExecutor)
+    monkeypatch.setattr(
+        task_tool_module,
+        "get_subagent_config",
+        lambda _name: SubagentConfig(
+            name="general-purpose",
+            description="General helper",
+            system_prompt="Base system prompt",
+            max_turns=5,
+            timeout_seconds=10,
+        ),
+    )
+    monkeypatch.setattr(
+        task_tool_module,
+        "get_background_task_result",
+        lambda _execution_id: SimpleNamespace(
+            status=FakeSubagentStatus.COMPLETED,
+            result="done",
+            error=None,
+            stop_reason=None,
+            ai_messages=[],
+            token_usage_records=[],
+            tool_receipts=None,
+            bash_executions=None,
+        ),
+    )
+    monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: events.append)
+    monkeypatch.setattr(task_tool_module.asyncio, "sleep", _no_sleep)
+
+    seen_groups.clear()
+    runtime = SimpleNamespace(
+        state={
+            "sandbox": {"sandbox_id": "local"},
+            "thread_data": {"workspace_path": "/tmp/workspace"},
+            "uploaded_files": [],
+        },
+        context={"thread_id": "thread-1"},
+        config={"metadata": run_config["metadata"]},
+    )
+    coroutine = getattr(task_tool_module.task_tool, "coroutine", None)
+    if coroutine is not None:
+        asyncio.run(
+            coroutine(
+                runtime=runtime,
+                description="delegated task",
+                prompt="use only the narrowed groups",
+                subagent_type="general-purpose",
+                tool_call_id="tc-narrowed-groups",
+            )
+        )
+    else:
+        task_tool_module.task_tool.func(
+            runtime=runtime,
+            description="delegated task",
+            prompt="use only the narrowed groups",
+            subagent_type="general-purpose",
+            tool_call_id="tc-narrowed-groups",
+        )
+
+    assert seen_groups == [["files"]]

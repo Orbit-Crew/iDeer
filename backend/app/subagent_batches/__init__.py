@@ -1,3 +1,3 @@
-from deerflow.subagents.batch_service import SubagentBatchService
+from app.subagent_batches.service import SubagentBatchService
 
 __all__ = ["SubagentBatchService"]
