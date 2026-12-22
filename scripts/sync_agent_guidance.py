@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Generate or verify CLAUDE.md mirrors of AGENTS.md guidance files."""
+"""Generate or verify CLAUDE.md mirrors of AGENTS.md guidance files.
+
+``backend/packages/harness/`` is exempt from the mirror discipline
+(upstream territory, 2026-12-22 Wave 0-A / Decision 2): guidance files
+there keep their upstream originals verbatim, so the sync neither
+generates CLAUDE.md mirrors for them nor reports drift inside them.
+Root, backend application and frontend mirroring is unchanged.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +18,11 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 GUIDANCE_NAMES = {"AGENTS.md", "CLAUDE.md"}
+HARNESS_EXEMPT_PREFIX = "backend/packages/harness/"
+
+
+def _is_harness_exempt(path: PurePosixPath) -> bool:
+    return path.as_posix().startswith(HARNESS_EXEMPT_PREFIX)
 
 
 def _git(root: Path, *args: str) -> bytes:
@@ -30,7 +42,13 @@ def _safe_relative_path(raw: bytes) -> PurePosixPath:
 
 def _worktree_paths(root: Path) -> set[PurePosixPath]:
     output = _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
-    return {path for raw in output.split(b"\0") if raw for path in [_safe_relative_path(raw)] if path.name in GUIDANCE_NAMES}
+    return {
+        path
+        for raw in output.split(b"\0")
+        if raw
+        for path in [_safe_relative_path(raw)]
+        if path.name in GUIDANCE_NAMES and not _is_harness_exempt(path)
+    }
 
 
 def _revision_modes(root: Path, revision: str) -> dict[PurePosixPath, str]:
@@ -42,7 +60,7 @@ def _revision_modes(root: Path, revision: str) -> dict[PurePosixPath, str]:
         metadata, raw_path = record.split(b"\t", 1)
         mode = metadata.split(b" ", 1)[0].decode("ascii")
         path = _safe_relative_path(raw_path)
-        if path.name in GUIDANCE_NAMES:
+        if path.name in GUIDANCE_NAMES and not _is_harness_exempt(path):
             modes[path] = mode
     return modes
 
