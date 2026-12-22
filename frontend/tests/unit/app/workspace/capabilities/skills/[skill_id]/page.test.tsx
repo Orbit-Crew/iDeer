@@ -6,6 +6,7 @@ const {
   exportSkill,
   toastError,
   skillCategory,
+  skillCanModify,
   localeState,
   dialogState,
   createVisibilityApplication,
@@ -14,6 +15,7 @@ const {
   exportSkill: vi.fn(),
   toastError: vi.fn(),
   skillCategory: { value: "custom" as "custom" | "public" },
+  skillCanModify: { value: true },
   localeState: { locale: "zh-CN" as "zh-CN" | "en-US" },
   dialogState: { props: null as Record<string, any> | null },
   createVisibilityApplication: vi.fn().mockResolvedValue({}),
@@ -94,8 +96,8 @@ vi.mock("@/core/skills", () => ({
       license: "MIT",
       enabled: true,
       visibility: "private",
-      can_modify: true,
-      read_only: false,
+      can_modify: skillCanModify.value,
+      read_only: !skillCanModify.value,
       allowed_tools: [],
       requires_internet: false,
       latest_version: 1,
@@ -127,16 +129,37 @@ describe("SkillDetailPage export", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     skillCategory.value = "custom";
+    skillCanModify.value = true;
     localeState.locale = "zh-CN";
   });
 
-  test("offers visibility application for custom skills", () => {
+  // M1: the visibility-application gate is a permission condition
+  // (can_modify), not the origin-derived category. Non-owners must never
+  // see the button: the backend assert_modify would reject their request.
+  test("offers visibility application to owners who can modify", () => {
     render(<SkillDetailPage />);
     expect(screen.getByRole("button", { name: "Apply" })).toBeVisible();
   });
 
-  test("keeps public skills read only for visibility applications", () => {
+  test("hides visibility application from non-owners of user-created skills", () => {
+    skillCategory.value = "custom";
+    skillCanModify.value = false;
+    render(<SkillDetailPage />);
+    expect(
+      screen.queryByRole("button", { name: "Apply" }),
+    ).not.toBeInTheDocument();
+  });
+
+  test("shows visibility application for owners of bundled skills", () => {
     skillCategory.value = "public";
+    skillCanModify.value = true;
+    render(<SkillDetailPage />);
+    expect(screen.getByRole("button", { name: "Apply" })).toBeVisible();
+  });
+
+  test("hides visibility application for bundled skills the viewer cannot modify", () => {
+    skillCategory.value = "public";
+    skillCanModify.value = false;
     render(<SkillDetailPage />);
     expect(
       screen.queryByRole("button", { name: "Apply" }),

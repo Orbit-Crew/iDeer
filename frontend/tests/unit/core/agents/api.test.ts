@@ -62,6 +62,7 @@ describe("listAgents", () => {
               latest_version: 1,
               draft_revision: 1,
               can_modify: false,
+              provenance: "bundled",
             },
           ],
           total: 1,
@@ -83,6 +84,9 @@ describe("listAgents", () => {
         slug: "shared-agent",
         display_name: "Shared Agent",
         read_only: true,
+        // Origin passes through untouched; presentation keys curated copy
+        // on it instead of can_modify.
+        provenance: "bundled",
       }),
     ]);
   });

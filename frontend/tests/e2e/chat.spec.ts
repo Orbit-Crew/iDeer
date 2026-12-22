@@ -1282,6 +1282,7 @@ test.describe("Chat workspace", () => {
         draft_revision: 1,
         system_owned: false,
         can_modify: skill.category === "custom",
+        provenance: skill.category === "custom" ? "user" : "bundled",
       }));
       return route.fulfill({
         status: 200,

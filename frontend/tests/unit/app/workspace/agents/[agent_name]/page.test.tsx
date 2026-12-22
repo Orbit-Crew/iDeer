@@ -110,6 +110,7 @@ const agent = {
   soul: "Be evidence-led.",
   read_only: false,
   visibility: "private",
+  provenance: "bundled",
 };
 
 describe("AgentDetailPage unified resource detail", () => {
@@ -160,9 +161,21 @@ describe("AgentDetailPage unified resource detail", () => {
     expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
   });
 
-  test("does not shadow a custom agent when can_modify is true", () => {
+  test("keeps curated copy for bundled origin even when can_modify is true", () => {
     mocks.useAgent.mockReturnValue({
       agent: { ...agent, can_modify: true },
+      isLoading: false,
+      error: null,
+    });
+    render(<AgentDetailPage />);
+
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText("基于证据构建故障报告")).not.toBeInTheDocument();
+  });
+
+  test("does not apply curated copy to user-origin agents", () => {
+    mocks.useAgent.mockReturnValue({
+      agent: { ...agent, provenance: "user", can_modify: false },
       isLoading: false,
       error: null,
     });
