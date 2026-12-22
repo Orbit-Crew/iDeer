@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import hashlib
 from types import SimpleNamespace
 from typing import Annotated, NotRequired, TypedDict
+from unittest.mock import MagicMock
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.message import add_messages
+from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Overwrite
 
 from app.gateway import services as gateway_services
+from deerflow.agents.middlewares.read_before_write_middleware import READ_MARK_KEY, ReadBeforeWriteMiddleware
 from deerflow.agents.middlewares.summarization_middleware import SummaryGenerationError
 from deerflow.runtime import context_compaction
 from deerflow.runtime.checkpoint_state import CheckpointStateAccessor
@@ -118,6 +122,9 @@ async def test_compact_thread_context_reads_materialized_state_and_overwrites_me
     assert written_values["messages"].value == [messages[-1]]
     assert written_values["summary_text"] == "COMPRESSED SUMMARY"
     assert as_node == "manual_compaction"
+    # No-churn contract: with no read marks among the messages the write-back
+    # must not carry a read_marks key at all.
+    assert "read_marks" not in written_values
     assert middleware.prepare_calls == 1
     assert middleware.runtime_contexts == [
         {"thread_id": "thread-1", "user_id": "user-1", "agent_name": "research-agent"},
@@ -179,6 +186,129 @@ async def test_compact_thread_context_real_mutation_graph_finishes_without_sched
     assert snapshot.values["summary_text"] == "COMPRESSED SUMMARY"
     assert snapshot.next == ()
     assert snapshot.metadata[CHECKPOINT_AGENT_NAME_METADATA_KEY] == DEFAULT_AGENT_NAME_METADATA_VALUE
+
+
+@pytest.mark.asyncio
+async def test_compact_thread_context_carries_read_marks_into_write_back(monkeypatch):
+    """Manual /compact drops the stamped ToolMessages exactly like automatic
+    summarization does, so the write-back must carry the marks collected from
+    them; otherwise the read-before-write gate blocks every post-compaction
+    write to a file the model had already read."""
+    path = "/mnt/user-data/outputs/report.md"
+    content = "report v1"
+    mark_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    stamped = ToolMessage(content=content, tool_call_id="r1", name="read_file")
+    stamped.additional_kwargs[READ_MARK_KEY] = {"path": path, "hash": mark_hash}
+    messages = [
+        HumanMessage(content="old question"),
+        stamped,
+        HumanMessage(content="latest question"),
+    ]
+    accessor = _FakeAccessor(
+        {
+            "messages": messages,
+            "summary_text": "OLD SUMMARY",
+        }
+    )
+    middleware = _FakeCompactionMiddleware()
+    monkeypatch.setattr(
+        context_compaction,
+        "_create_compaction_middleware",
+        lambda **_kwargs: middleware,
+    )
+    import deerflow.config.agents_config as agents_config
+
+    monkeypatch.setattr(agents_config, "load_agent_config", lambda name, **_kw: None)
+
+    result = await compact_thread_context(
+        accessor,
+        "thread-1",
+        app_config=SimpleNamespace(),
+    )
+
+    assert result.compacted is True
+    # The stamped ToolMessage was compacted away (messages[:-1])...
+    assert result.removed_message_count == 2
+    # ...and its mark was carried into the write-back instead.
+    _, written_values, _ = accessor.update_args
+    assert written_values["read_marks"] == {path: {"path": path, "hash": mark_hash}}
+
+
+@pytest.mark.asyncio
+async def test_read_marks_survive_manual_compaction_and_gate_allows_write(monkeypatch):
+    """End-to-end regression for the manual-/compact bypass: a file read
+    before /compact must stay writable after it. The mark exists only as a
+    ToolMessage stamp; compaction drops the stamp, so ``compact_thread_context``
+    must carry it into the persisted ``read_marks`` channel — and the gate
+    must then allow the write on the post-compaction state alone."""
+    path = "/mnt/user-data/outputs/report.md"
+    content = "report v1"
+    mark_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    stamped = ToolMessage(content=content, tool_call_id="r1", name="read_file")
+    stamped.additional_kwargs[READ_MARK_KEY] = {"path": path, "hash": mark_hash}
+    messages = [
+        HumanMessage(id="h1", content="old question"),
+        stamped,
+        HumanMessage(id="h2", content="latest question"),
+    ]
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                checkpointer=InMemorySaver(),
+                checkpoint_channel_mode="full",
+                store=None,
+            )
+        )
+    )
+    seed_accessor, seed_config = gateway_services.build_checkpoint_state_mutation_accessor(
+        request,
+        thread_id="thread-readmarks-compaction",
+        as_node="seed",
+    )
+    seed_config["metadata"] = {
+        CHECKPOINT_AGENT_NAME_METADATA_KEY: DEFAULT_AGENT_NAME_METADATA_VALUE,
+    }
+    await seed_accessor.aupdate(
+        seed_config,
+        {"messages": Overwrite(messages)},
+        as_node="seed",
+    )
+    accessor, config = gateway_services.build_checkpoint_state_mutation_accessor(
+        request,
+        thread_id="thread-readmarks-compaction",
+        as_node="manual_compaction",
+    )
+    monkeypatch.setattr(
+        context_compaction,
+        "_create_compaction_middleware",
+        lambda **_kwargs: _FakeCompactionMiddleware(),
+    )
+
+    result = await compact_thread_context(
+        accessor,
+        "thread-readmarks-compaction",
+        app_config=SimpleNamespace(),
+    )
+    snapshot = await accessor.aget(config)
+
+    assert result.compacted is True
+    # The stamped ToolMessage was compacted away...
+    assert not any(isinstance(m, ToolMessage) and READ_MARK_KEY in (m.additional_kwargs or {}) for m in snapshot.values["messages"])
+    # ...but the mark persisted in the channel.
+    assert snapshot.values["read_marks"][path]["hash"] == mark_hash
+
+    # The gate allows a write on the post-compaction state alone.
+    gate = ReadBeforeWriteMiddleware(content_reader=lambda _runtime, _path: content)
+    write_request = ToolCallRequest(
+        tool_call={"name": "write_file", "args": {"description": "d", "path": path, "content": "v2"}, "id": "call-1"},
+        tool=None,
+        state={"messages": list(snapshot.values["messages"]), "read_marks": snapshot.values["read_marks"]},
+        runtime=MagicMock(context={"thread_id": "thread-readmarks-compaction"}),
+    )
+    handler = MagicMock(return_value=ToolMessage(content="OK", tool_call_id="call-1", name="write_file"))
+    gate_result = gate.wrap_tool_call(write_request, handler)
+    handler.assert_called_once()
+    assert gate_result.status != "error"
 
 
 @pytest.mark.asyncio
