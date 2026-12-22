@@ -103,6 +103,7 @@ export type MockSkill = {
   /** Canonical display name; defaults to the slug. */
   display_name?: string;
   description?: string;
+  description_zh?: string;
   category: "public" | "custom";
   license?: string | null;
   enabled: boolean;
@@ -1521,21 +1522,38 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
 
   const canonicalResourceOf = (
     type: "agent" | "workflow" | "skill",
-    item: { name: string; slug?: string; display_name?: string },
+    item: {
+      name: string;
+      slug?: string;
+      display_name?: string;
+      description?: string;
+      description_zh?: string;
+    },
     canModify = true,
-  ) => ({
-    id: `00000000-0000-0000-0000-${`${type}-${item.name}`.slice(-12).padStart(12, "0")}`,
-    type,
-    slug: item.slug ?? item.name,
-    display_name: item.display_name ?? item.slug ?? item.name,
-    owner_id: "e2e-user",
-    visibility: "public",
-    scope_department_id: null,
-    latest_version: 1,
-    draft_revision: 1,
-    system_owned: false,
-    can_modify: canModify,
-  });
+  ) => {
+    const resource = {
+      id: `00000000-0000-0000-0000-${`${type}-${item.name}`.slice(-12).padStart(12, "0")}`,
+      type,
+      slug: item.slug ?? item.name,
+      display_name: item.display_name ?? item.slug ?? item.name,
+      owner_id: "e2e-user",
+      visibility: "public",
+      scope_department_id: null,
+      latest_version: 1,
+      draft_revision: 1,
+      system_owned: false,
+      can_modify: canModify,
+    };
+    if (type !== "skill") return resource;
+    // Mirror the canonical list contract: `description` stays zh-first while
+    // clients project locale from the authored source pair.
+    return {
+      ...resource,
+      description: item.description_zh ?? item.description ?? null,
+      description_source: item.description ?? null,
+      description_zh: item.description_zh ?? null,
+    };
+  };
 
   const canonicalPublished = (
     type: "agent" | "workflow" | "skill",

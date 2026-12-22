@@ -209,12 +209,19 @@ describe("SkillGallery presentation", () => {
 
   test("en-US falls back to source copy while keeping the curated icon", () => {
     state.locale = "en-US";
-    renderGallery();
+    const { container } = renderGallery();
 
-    expect(screen.getByText("学术论文评审")).toBeInTheDocument();
+    expect(screen.getByText("academic-paper-review")).toBeInTheDocument();
     expect(screen.getByText("Raw trigger description")).toBeInTheDocument();
+    expect(screen.getByText("unlisted-skill")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    expect(screen.queryByText("未收录技能")).not.toBeInTheDocument();
     expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
     expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+    const curatedCard = [...container.querySelectorAll("article")].find(
+      (card) => card.textContent?.includes("academic-paper-review"),
+    );
+    expect(curatedCard?.querySelector(".lucide-book-open")).not.toBeNull();
   });
 
   test("search matches presented title, presented description, and identity fields", () => {
@@ -267,12 +274,31 @@ describe("SkillGallery presentation", () => {
     ]);
   });
 
-  test("keeps raw skill identity for toggle, aria labels, and enable mutations", async () => {
+  test("localizes the switch aria label while keeping raw skill identity for enable mutations", async () => {
     const user = userEvent.setup();
     renderGallery();
 
     const toggle = screen.getByRole("switch", {
-      name: "Skill enabled 学术论文评审",
+      name: "Skill enabled 学术论文审阅",
+    });
+    expect(
+      screen.queryByRole("switch", { name: /学术论文评审/ }),
+    ).not.toBeInTheDocument();
+    await user.click(toggle);
+
+    expect(state.enableSkill).toHaveBeenCalledWith(
+      { skillName: "学术论文评审", enabled: false },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    );
+  });
+
+  test("uses the non-Chinese presented title for en-US aria labels", async () => {
+    state.locale = "en-US";
+    const user = userEvent.setup();
+    renderGallery();
+
+    const toggle = screen.getByRole("switch", {
+      name: "Skill enabled academic-paper-review",
     });
     await user.click(toggle);
 

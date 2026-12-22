@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import { useAgent } from "@/core/agents";
 import type { Agent } from "@/core/agents";
-import { presentAgent } from "@/core/capabilities/presentation";
+import { presentAgent, presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Translations } from "@/core/i18n/locales/types";
 import type { Skill } from "@/core/skills";
@@ -183,7 +183,7 @@ export function WorkspaceBreadcrumb({
     pathname,
     t,
     resolvedAgent ? presentAgent(resolvedAgent, locale).title : undefined,
-    skill?.name,
+    skill ? presentSkill(skill, locale).title : undefined,
   );
 
   if (segments.length <= 1) {

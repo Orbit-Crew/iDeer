@@ -58,6 +58,7 @@ export function AgentCard({ agent }: AgentCardProps) {
     agent,
     skillCatalog,
     t.agents.toolGroupLabels,
+    locale,
   );
 
   function handleChat() {

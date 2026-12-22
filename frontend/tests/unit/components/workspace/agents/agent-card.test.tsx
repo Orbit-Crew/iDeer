@@ -55,6 +55,8 @@ type MockSkillOption = {
   resource_id?: string;
   slug?: string;
   name: string;
+  category?: string;
+  description?: string;
   enabled?: boolean;
 };
 let mockSkillsCatalog: MockSkillOption[] = [];
@@ -305,7 +307,10 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getByText("故障归零")).toBeInTheDocument();
+    expect(
+      screen.getByText("fault-zeroing", { selector: "[data-slot='badge']" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("故障归零")).not.toBeInTheDocument();
     expect(screen.getByText("File reading")).toBeInTheDocument();
     expect(screen.getByText("Fault analysis")).toBeInTheDocument();
     expect(
@@ -328,7 +333,8 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getByText("故障归零")).toBeInTheDocument();
+    expect(screen.getByText("fault-zeroing")).toBeInTheDocument();
+    expect(screen.queryByText("故障归零")).not.toBeInTheDocument();
     expect(
       screen.queryByText("missing-skill-resource-id"),
     ).not.toBeInTheDocument();
@@ -347,7 +353,7 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getAllByText("故障归零")).toHaveLength(1);
+    expect(screen.getAllByText("fault-zeroing")).toHaveLength(1);
   });
 
   test("resolves conflicting skill references by identity field priority", () => {
@@ -366,31 +372,35 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getByText("深度研究")).toBeInTheDocument();
-    expect(screen.queryByText("deep-research")).not.toBeInTheDocument();
+    expect(screen.getByText("deep-research")).toBeInTheDocument();
+    expect(screen.queryByText("深度研究")).not.toBeInTheDocument();
   });
 
-  test("deduplicates by skill identity before deduplicating labels", () => {
+  test("deduplicates localized skill labels for distinct identities", () => {
     mockSkillsCatalog = [
       { resource_id: "skill-a", slug: "deep-research", name: "深度研究" },
       { resource_id: "skill-b", slug: "deep-research-alt", name: "深度研究" },
     ];
+    const agent = makeAgent({
+      tool_groups: null,
+      skills: [
+        "skill-a",
+        "deep-research",
+        "深度研究",
+        "  DEEP-RESEARCH  ",
+        "skill-b",
+      ],
+    });
 
-    render(
-      <AgentCard
-        agent={makeAgent({
-          tool_groups: null,
-          skills: [
-            "skill-a",
-            "deep-research",
-            "深度研究",
-            "  DEEP-RESEARCH  ",
-            "skill-b",
-          ],
-        })}
-      />,
-    );
+    render(<AgentCard agent={agent} />);
 
+    expect(screen.getAllByText("deep-research")).toHaveLength(1);
+    expect(screen.getByText("deep-research-alt")).toBeInTheDocument();
+    expect(screen.queryByText("深度研究")).not.toBeInTheDocument();
+    cleanup();
+
+    i18nState.locale = "zh-CN";
+    render(<AgentCard agent={agent} />);
     expect(screen.getAllByText("深度研究")).toHaveLength(1);
   });
 
@@ -413,10 +423,47 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getByText("停用技能")).toBeInTheDocument();
+    expect(screen.getByText("disabled-skill")).toBeInTheDocument();
+    expect(screen.queryByText("停用技能")).not.toBeInTheDocument();
     expect(
       screen.queryByText("missing-skill-resource-id"),
     ).not.toBeInTheDocument();
+  });
+
+  test("renders localized skill badges from capability presentation", () => {
+    mockSkillsCatalog = [
+      {
+        resource_id: "paper-id",
+        slug: "academic-paper-review",
+        name: "学术论文评审",
+        category: "public",
+      },
+      {
+        resource_id: "summarize-id",
+        slug: "summarize",
+        name: "智能摘要",
+        category: "public",
+      },
+    ];
+    const agent = makeAgent({
+      tool_groups: null,
+      skills: ["paper-id", "summarize-id"],
+    });
+
+    i18nState.locale = "zh-CN";
+    render(<AgentCard agent={agent} />);
+    expect(screen.getByText("学术论文审阅")).toBeInTheDocument();
+    expect(screen.getByText("智能摘要")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    cleanup();
+
+    i18nState.locale = "en-US";
+    render(<AgentCard agent={agent} />);
+    expect(screen.getByText("academic-paper-review")).toBeInTheDocument();
+    expect(screen.getByText("summarize")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    expect(screen.queryByText("学术论文审阅")).not.toBeInTheDocument();
+    expect(screen.queryByText("智能摘要")).not.toBeInTheDocument();
   });
 
   test("hides the badge block when every reference is unresolved", () => {

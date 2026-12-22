@@ -292,9 +292,104 @@ async def test_list_resources_includes_agent_summary_and_degrades_corrupt_config
     assert by_slug["mainline-dev"]["model"] == "gpt-4"
     assert by_slug["mainline-dev"]["tool_groups"] == ["file:read", "bash"]
     assert by_slug["mainline-dev"]["skills"] == ["grill-with-docs", "tdd"]
+    assert by_slug["mainline-dev"]["description"] == "Mainline expert"
+    assert by_slug["mainline-dev"]["description_source"] == "Mainline expert"
+    assert by_slug["mainline-dev"]["description_zh"] is None
     assert by_slug["broken-dev"]["model"] is None
     assert by_slug["broken-dev"]["tool_groups"] is None
     assert by_slug["broken-dev"]["skills"] is None
+    assert by_slug["broken-dev"]["description_source"] is None
+    assert by_slug["broken-dev"]["description_zh"] is None
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_list_resources_exposes_authored_skill_description_and_description_zh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'list-locale-summary.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    base_dir = tmp_path / "runtime"
+    storage = ResourceStorage(base_dir)
+    for resource_id, frontmatter, body in (
+        ("skill-bilingual", "name: demo\ndescription: English description\ndescription_zh: 中文说明\n", "# Body\n"),
+        ("skill-english", "name: demo-en\ndescription: English only\n", "# Body\n"),
+        ("skill-body", "name: demo-body\n", "# Heading\n\nBody summary line.\n"),
+        ("skill-zh-only", "name: demo-zh\ndescription_zh: 仅中文说明\n", ""),
+    ):
+        source = storage.resources_root / f"skills/{resource_id}/versions/1"
+        source.mkdir(parents=True)
+        (source / "SKILL.md").write_text(f"---\n{frontmatter}---\n{body}", encoding="utf-8")
+
+    async with factory() as session:
+        session.add(
+            UserModel(
+                id="owner",
+                username="owner@test.com",
+                role=UserRole.USER,
+                disabled=False,
+            )
+        )
+        for resource_id, slug in (
+            ("skill-bilingual", "bilingual"),
+            ("skill-english", "english-only"),
+            ("skill-body", "body-fallback"),
+            ("skill-zh-only", "zh-only"),
+        ):
+            session.add(
+                Resource(
+                    id=resource_id,
+                    type="skill",
+                    slug=slug,
+                    display_name=slug,
+                    owner_id="owner",
+                    visibility="private",
+                    lifecycle_status="active",
+                    latest_version=1,
+                    draft_revision=0,
+                    storage_kind="filesystem",
+                    storage_key=f"skills/{resource_id}",
+                    system_owned=False,
+                    authz_revision=1,
+                )
+            )
+        await session.commit()
+
+    monkeypatch.setattr(resources, "_factory", lambda: factory)
+    monkeypatch.setattr(resources, "get_paths", lambda: SimpleNamespace(base_dir=base_dir))
+
+    payload = await resources.list_resources(
+        resource_type="skill",
+        offset=0,
+        limit=50,
+        current_user=UserModel(
+            id="owner",
+            username="owner@test.com",
+            role=UserRole.USER,
+            disabled=False,
+        ),
+    )
+
+    by_id = {item["id"]: item for item in payload["items"]}
+    # Existing zh-first display semantics stay intact for older clients...
+    assert by_id["skill-bilingual"]["description"] == "中文说明"
+    # ...while the authored source and Chinese overlay project by client locale.
+    assert by_id["skill-bilingual"]["description_source"] == "English description"
+    assert by_id["skill-bilingual"]["description_zh"] == "中文说明"
+    assert by_id["skill-english"]["description"] == "English only"
+    assert by_id["skill-english"]["description_source"] == "English only"
+    assert by_id["skill-english"]["description_zh"] is None
+    assert by_id["skill-body"]["description"] == "Body summary line."
+    assert by_id["skill-body"]["description_source"] == "Body summary line."
+    assert by_id["skill-body"]["description_zh"] is None
+    # With only description_zh authored, the display summary stays Chinese,
+    # description_source is null, and clients fall back to description.
+    assert by_id["skill-zh-only"]["description"] == "仅中文说明"
+    assert by_id["skill-zh-only"]["description_source"] is None
+    assert by_id["skill-zh-only"]["description_zh"] == "仅中文说明"
     await engine.dispose()
 
 

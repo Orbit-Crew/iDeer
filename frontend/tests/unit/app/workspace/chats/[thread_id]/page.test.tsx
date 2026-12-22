@@ -19,6 +19,8 @@ const {
   mockCreateThread,
   mockToastError,
   mockInfiniteThreadsQueryKey,
+  mockScenarioDictionary,
+  mockI18nLocale,
 } = vi.hoisted(() => ({
   mockUseThreadChat: vi.fn().mockReturnValue({
     threadId: "test-thread",
@@ -42,6 +44,22 @@ const {
   mockCreateThread: vi.fn(),
   mockToastError: vi.fn(),
   mockInfiniteThreadsQueryKey: ["threads", "infinite-test-prefix"],
+  mockScenarioDictionary: {
+    daily: "日常办公",
+    creative: "创意设计",
+    professional: "专业任务",
+    pills: {
+      "office-docs": "办公文档",
+      "data-analysis": "数据分析",
+      "fault-zeroing": "故障归零",
+      "mattpocock-skills": "代码开发",
+    },
+    chips: {
+      "word-editor": "Word 创建编辑",
+      "data-report": "数据分析报告",
+    },
+  },
+  mockI18nLocale: { locale: "zh-CN" as "zh-CN" | "en-US" },
 }));
 
 let mockSearchParams = new URLSearchParams();
@@ -61,6 +79,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
+    locale: mockI18nLocale.locale,
     t: {
       common: {
         loading: "Loading...",
@@ -85,11 +104,7 @@ vi.mock("@/core/i18n/hooks", () => ({
         archivedChats: "已归档",
         restoreChat: "恢复会话",
       },
-      scenarios: {
-        daily: "日常办公",
-        creative: "创意设计",
-        professional: "专业任务",
-      },
+      scenarios: mockScenarioDictionary,
     },
   }),
 }));
@@ -307,6 +322,7 @@ afterEach(() => {
 describe("ChatPage", () => {
   beforeEach(() => {
     mockSearchParams = new URLSearchParams();
+    mockI18nLocale.locale = "zh-CN";
     mockUseThreadChat.mockReturnValue({
       threadId: "test-thread",
       setThreadId: vi.fn(),
@@ -694,7 +710,7 @@ describe("ChatPage", () => {
     ]);
   });
 
-  test("uses the skill display name for a selected task tag", () => {
+  test("uses the presented skill title for a selected task tag while keeping skill identity", () => {
     mockUseThreadChat.mockReturnValue({
       threadId: "test-thread",
       setThreadId: vi.fn(),
@@ -702,11 +718,18 @@ describe("ChatPage", () => {
       setIsNewThread: vi.fn(),
       isMock: false,
     });
+    mockUseAgents.mockReturnValue({
+      agents: [{ slug: "office-docs", resource_id: "agent-resource-id" }],
+    });
+    mockUseAgent.mockReturnValue({
+      agent: { skills: ["skill-resource-id"] },
+    });
     mockUseSkills.mockReturnValue({
       skills: [
         {
           slug: "anthropic-docx",
           name: "Word 文档助手",
+          resource_id: "skill-resource-id",
           enabled: true,
         },
       ],
@@ -714,14 +737,8 @@ describe("ChatPage", () => {
     mockUseThreadPage.mockReturnValue(
       threadPageFixture({ isWelcomeMode: true }),
     );
-    const client = new QueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <ChatPage />
-      </QueryClientProvider>,
-    );
-    rerender(
-      <QueryClientProvider client={client}>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
         <ChatPage />
       </QueryClientProvider>,
     );
@@ -734,6 +751,78 @@ describe("ChatPage", () => {
     expect(mockLastInputBoxProps.current.selectedTags).toContainEqual({
       id: "task:word-editor",
       label: "Word 文档助手",
+    });
+    expect(mockLastInputBoxProps.current.selectedTags).not.toContainEqual({
+      id: "task:word-editor",
+      label: "Word 创建编辑",
+    });
+    expect(mockLastInputBoxProps.current.context).toMatchObject({
+      agent_name: "office-docs",
+      agent_resource_id: "agent-resource-id",
+      skill_name: "anthropic-docx",
+      skill_resource_id: "skill-resource-id",
+      task_id: "word-editor",
+      task_label: "Word 文档助手",
+    });
+  });
+
+  test("uses the capability presentation title for curated tasks in zh-CN", () => {
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: vi.fn(),
+      isNewThread: true,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    mockUseAgents.mockReturnValue({
+      agents: [{ slug: "paper-review", resource_id: "paper-agent-id" }],
+    });
+    mockUseAgent.mockReturnValue({
+      agent: { skills: ["paper-skill-id"] },
+    });
+    mockUseSkills.mockReturnValue({
+      skills: [
+        {
+          slug: "academic-paper-review",
+          name: "学术论文评审",
+          description: "Review papers",
+          category: "public",
+          resource_id: "paper-skill-id",
+          enabled: true,
+        },
+      ],
+    });
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole("tab", { name: "专业任务" }).click());
+    act(() => {
+      mockLastScenarioCascadeProps.current.onTogglePill("paper-review");
+    });
+    act(() => {
+      mockLastScenarioCascadeProps.current.onToggleChip(
+        "academic-paper-review",
+      );
+    });
+
+    expect(mockLastInputBoxProps.current.selectedTags).toEqual([
+      { id: "agent:paper-review", label: "论文评审" },
+      { id: "task:academic-paper-review", label: "学术论文审阅" },
+    ]);
+    expect(mockLastInputBoxProps.current.context).toMatchObject({
+      scenario_id: "professional",
+      agent_name: "paper-review",
+      agent_resource_id: "paper-agent-id",
+      agent_label: "论文评审",
+      skill_name: "academic-paper-review",
+      skill_resource_id: "paper-skill-id",
+      task_id: "academic-paper-review",
+      task_label: "学术论文审阅",
     });
   });
 
@@ -745,11 +834,18 @@ describe("ChatPage", () => {
       setIsNewThread: vi.fn(),
       isMock: false,
     });
+    mockUseAgents.mockReturnValue({
+      agents: [{ slug: "office-docs", resource_id: "agent-resource-id" }],
+    });
+    mockUseAgent.mockReturnValue({
+      agent: { skills: ["skill-resource-id"] },
+    });
     mockUseSkills.mockReturnValue({
       skills: [
         {
           slug: "  ANTHROPIC-DOCX  ",
           name: "Word 文档助手",
+          resource_id: "skill-resource-id",
           enabled: true,
         },
       ],
@@ -757,14 +853,8 @@ describe("ChatPage", () => {
     mockUseThreadPage.mockReturnValue(
       threadPageFixture({ isWelcomeMode: true }),
     );
-    const client = new QueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <ChatPage />
-      </QueryClientProvider>,
-    );
-    rerender(
-      <QueryClientProvider client={client}>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
         <ChatPage />
       </QueryClientProvider>,
     );
@@ -778,9 +868,14 @@ describe("ChatPage", () => {
       id: "task:word-editor",
       label: "Word 文档助手",
     });
+    expect(mockLastInputBoxProps.current.context).toMatchObject({
+      skill_name: "ANTHROPIC-DOCX",
+      skill_resource_id: "skill-resource-id",
+      task_id: "word-editor",
+    });
   });
 
-  test("prefers a slug match over an earlier catalog name match for the task tag", () => {
+  test("prefers a slug match over an earlier catalog name match for the selected task skill", () => {
     mockUseThreadChat.mockReturnValue({
       threadId: "test-thread",
       setThreadId: vi.fn(),
@@ -788,16 +883,24 @@ describe("ChatPage", () => {
       setIsNewThread: vi.fn(),
       isMock: false,
     });
+    mockUseAgents.mockReturnValue({
+      agents: [{ slug: "office-docs", resource_id: "agent-resource-id" }],
+    });
+    mockUseAgent.mockReturnValue({
+      agent: { skills: ["slug-match-id"] },
+    });
     mockUseSkills.mockReturnValue({
       skills: [
         {
           name: "anthropic-docx",
           slug: "unrelated",
+          resource_id: "name-match-id",
           enabled: true,
         },
         {
           slug: "anthropic-docx",
           name: "Word 文档助手",
+          resource_id: "slug-match-id",
           enabled: true,
         },
       ],
@@ -805,14 +908,8 @@ describe("ChatPage", () => {
     mockUseThreadPage.mockReturnValue(
       threadPageFixture({ isWelcomeMode: true }),
     );
-    const client = new QueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <ChatPage />
-      </QueryClientProvider>,
-    );
-    rerender(
-      <QueryClientProvider client={client}>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
         <ChatPage />
       </QueryClientProvider>,
     );
@@ -826,9 +923,14 @@ describe("ChatPage", () => {
       id: "task:word-editor",
       label: "Word 文档助手",
     });
+    expect(mockLastInputBoxProps.current.context).toMatchObject({
+      skill_name: "anthropic-docx",
+      skill_resource_id: "slug-match-id",
+      task_id: "word-editor",
+    });
   });
 
-  test("falls back to the task label when the selected task skill is unknown", () => {
+  test("keeps the localized chip label when the selected task skill is unknown", () => {
     mockUseThreadChat.mockReturnValue({
       threadId: "test-thread",
       setThreadId: vi.fn(),
@@ -986,6 +1088,117 @@ describe("ChatPage", () => {
       agent_resource_id: "agent-resource-id",
       skill_resource_id: "skill-resource-id",
     });
+  });
+
+  test("localizes selected tags and binding label fields while keeping identity stable", () => {
+    mockI18nLocale.locale = "en-US";
+    mockScenarioDictionary.pills["office-docs"] = "Office Documents";
+    mockScenarioDictionary.chips["word-editor"] = "Create & Edit Word";
+    try {
+      mockUseThreadChat.mockReturnValue({
+        threadId: "test-thread",
+        setThreadId: vi.fn(),
+        isNewThread: true,
+        setIsNewThread: vi.fn(),
+        isMock: false,
+      });
+      mockUseAgents.mockReturnValue({
+        agents: [{ slug: "office-docs", resource_id: "agent-resource-id" }],
+      });
+      mockUseSkills.mockReturnValue({
+        skills: [
+          {
+            slug: "anthropic-docx",
+            name: "Word 文档助手",
+            resource_id: "skill-resource-id",
+          },
+        ],
+      });
+      mockUseAgent.mockReturnValue({
+        agent: { skills: ["skill-resource-id"] },
+      });
+      mockUseThreadPage.mockReturnValue(
+        threadPageFixture({ isWelcomeMode: true }),
+      );
+
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatPage />
+        </QueryClientProvider>,
+      );
+      act(() => screen.getByRole("tab", { name: "日常办公" }).click());
+      act(() => screen.getByTestId("scenario-cascade-bar").click());
+
+      expect(mockLastInputBoxProps.current.selectedTags).toEqual([
+        { id: "agent:office-docs", label: "Office Documents" },
+      ]);
+
+      act(() => {
+        mockLastScenarioCascadeProps.current.onToggleChip("word-editor");
+      });
+
+      expect(mockLastInputBoxProps.current.selectedTags).toEqual([
+        { id: "agent:office-docs", label: "Office Documents" },
+        { id: "task:word-editor", label: "anthropic-docx" },
+      ]);
+      expect(mockLastInputBoxProps.current.selectedTags).not.toContainEqual({
+        id: "task:word-editor",
+        label: "Word 文档助手",
+      });
+      expect(
+        mockLastInputBoxProps.current.selectedTags.find(
+          (tag: { id: string }) => tag.id === "task:word-editor",
+        )?.label,
+      ).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(mockLastInputBoxProps.current.context).toMatchObject({
+        agent_name: "office-docs",
+        agent_resource_id: "agent-resource-id",
+        agent_label: "Office Documents",
+        skill_name: "anthropic-docx",
+        skill_resource_id: "skill-resource-id",
+        task_id: "word-editor",
+        task_label: "anthropic-docx",
+      });
+    } finally {
+      mockI18nLocale.locale = "zh-CN";
+      mockScenarioDictionary.pills["office-docs"] = "办公文档";
+      mockScenarioDictionary.chips["word-editor"] = "Word 创建编辑";
+    }
+  });
+
+  test("falls back to the localized chip label when a selected task has no resolved skill", () => {
+    mockScenarioDictionary.chips["word-editor"] = "Create & Edit Word";
+    try {
+      mockUseThreadChat.mockReturnValue({
+        threadId: "test-thread",
+        setThreadId: vi.fn(),
+        isNewThread: true,
+        setIsNewThread: vi.fn(),
+        isMock: false,
+      });
+      mockUseSkills.mockReturnValue({ skills: [] });
+      mockUseThreadPage.mockReturnValue(
+        threadPageFixture({ isWelcomeMode: true }),
+      );
+
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatPage />
+        </QueryClientProvider>,
+      );
+      act(() => screen.getByRole("tab", { name: "日常办公" }).click());
+      act(() => screen.getByTestId("scenario-cascade-bar").click());
+      act(() => {
+        mockLastScenarioCascadeProps.current.onToggleChip("word-editor");
+      });
+
+      expect(mockLastInputBoxProps.current.selectedTags).toContainEqual({
+        id: "task:word-editor",
+        label: "Create & Edit Word",
+      });
+    } finally {
+      mockScenarioDictionary.chips["word-editor"] = "Word 创建编辑";
+    }
   });
 
   test("preserves a connector selected from the capability center", () => {

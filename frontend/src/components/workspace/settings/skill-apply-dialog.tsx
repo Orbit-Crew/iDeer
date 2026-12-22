@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { VisibilityImpactPanel } from "@/components/workspace/resources/visibility-impact-panel";
+import { presentSkill } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Skill } from "@/core/skills/type";
 import { classifyVisibilityChange } from "@/core/visibility-applications/options";
@@ -43,7 +44,7 @@ export function SkillApplyDialog({
   onSubmit,
   onChange,
 }: SkillApplyDialogProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [targetVisibility, setTargetVisibility] =
     useState<string>("department");
   const [reason, setReason] = useState<string>("");
@@ -69,6 +70,7 @@ export function SkillApplyDialog({
 
   if (!skill) return null;
 
+  const presentation = presentSkill(skill, locale);
   const change = classifyVisibilityChange(skill.visibility, targetVisibility);
 
   const resetForm = () => {
@@ -148,7 +150,10 @@ export function SkillApplyDialog({
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle>
-            {t.settings.skills.applyDialogTitle.replace("{name}", skill.name)}
+            {t.settings.skills.applyDialogTitle.replace(
+              "{name}",
+              presentation.title,
+            )}
           </DialogTitle>
           <DialogDescription>
             {t.settings.skills.applyDialogDescription}
