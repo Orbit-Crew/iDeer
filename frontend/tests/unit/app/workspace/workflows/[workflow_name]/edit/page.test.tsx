@@ -32,6 +32,10 @@ const {
 
 const resourceMocks = vi.hoisted(() => ({
   listKnowledgeBases: vi.fn().mockResolvedValue([]),
+  listKnowledgeBasesPreservingLoaded: vi.fn().mockResolvedValue({
+    items: [],
+    total: 0,
+  }),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -68,6 +72,9 @@ vi.mock("@/core/i18n/hooks", () => ({
         updated: "Workflow updated",
         notFound: "Not found",
         backToWorkflows: "Back",
+        knowledgeBasesLoadError:
+          "Knowledge bases could not be loaded. You can retry.",
+        retry: "Retry",
       },
       common: { loading: "Loading...", cancel: "Cancel" },
       library: {
@@ -151,6 +158,9 @@ afterEach(() => {
 describe("WorkflowEditPage", () => {
   beforeEach(() => {
     resourceMocks.listKnowledgeBases.mockReset().mockResolvedValue([]);
+    resourceMocks.listKnowledgeBasesPreservingLoaded
+      .mockReset()
+      .mockResolvedValue({ items: [], total: 0 });
     mockUseWorkflow.mockReturnValue({
       workflow: {
         name: "test-workflow",
@@ -272,9 +282,10 @@ describe("WorkflowEditPage", () => {
   });
 
   test("saves LIVE knowledge base dependencies with a workflow draft", async () => {
-    resourceMocks.listKnowledgeBases.mockResolvedValue([
-      { id: "kb-1", slug: "docs", display_name: "Docs" },
-    ]);
+    resourceMocks.listKnowledgeBasesPreservingLoaded.mockResolvedValue({
+      items: [{ id: "kb-1", slug: "docs", display_name: "Docs" }],
+      total: 1,
+    });
     mockUseWorkflow.mockReturnValue({
       workflow: {
         name: "test-workflow",
@@ -403,5 +414,114 @@ describe("WorkflowEditPage", () => {
     render(<WorkflowEditPage />);
     expect(screen.getByText("Edit Workflow")).toBeInTheDocument();
     mockResolvedTheme.value = "dark";
+  });
+
+  test("keeps loaded knowledge bases and prompts retry when a later page fails", async () => {
+    resourceMocks.listKnowledgeBasesPreservingLoaded.mockResolvedValue({
+      items: [{ id: "kb-1", slug: "docs", display_name: "Docs" }],
+      total: 2,
+      pageError: new Error("page two failed"),
+    });
+    mockUseWorkflow.mockReturnValue({
+      workflow: {
+        name: "test-workflow",
+        resource_id: "workflow-1",
+        version: "1",
+        draft_revision: 2,
+        yaml_content: "name: test\nsteps: []",
+        knowledge_dependencies: [
+          {
+            resource_id: "kb-1",
+            dependency_mode: "live",
+            revision_id: null,
+            required: true,
+            purpose: null,
+          },
+        ],
+      },
+      isLoading: false,
+    });
+
+    render(<WorkflowEditPage />);
+
+    // The partially loaded knowledge base stays available instead of
+    // being cleared by the failed follow-up page.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Knowledge bases" }),
+      ).toBeInTheDocument(),
+    );
+    // A retryable prompt is shown instead of a silent empty list.
+    expect(
+      screen.getByText("Knowledge bases could not be loaded. You can retry."),
+    ).toBeInTheDocument();
+
+    // The existing selection is preserved, not cleared.
+    fireEvent.click(screen.getByRole("button", { name: "Knowledge bases" }));
+    const checkbox = await waitFor(() =>
+      screen.getByRole("checkbox", { name: /Docs/ }),
+    );
+    expect(checkbox).toBeChecked();
+  });
+
+  test("retries the knowledge base load and clears the prompt on success", async () => {
+    resourceMocks.listKnowledgeBasesPreservingLoaded
+      .mockResolvedValueOnce({
+        items: [{ id: "kb-1", slug: "docs", display_name: "Docs" }],
+        total: 2,
+        pageError: new Error("page two failed"),
+      })
+      .mockResolvedValueOnce({
+        items: [
+          { id: "kb-1", slug: "docs", display_name: "Docs" },
+          { id: "kb-2", slug: "wiki", display_name: "Wiki" },
+        ],
+        total: 2,
+      });
+
+    render(<WorkflowEditPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByText("Knowledge bases could not be loaded. You can retry."),
+      ).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() =>
+      expect(
+        resourceMocks.listKnowledgeBasesPreservingLoaded,
+      ).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText(
+          "Knowledge bases could not be loaded. You can retry.",
+        ),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Knowledge bases" }));
+    expect(
+      await waitFor(() => screen.getByRole("checkbox", { name: /Wiki/ })),
+    ).toBeInTheDocument();
+  });
+
+  test("prompts retry when the first knowledge base page fails", async () => {
+    resourceMocks.listKnowledgeBasesPreservingLoaded.mockRejectedValue(
+      new Error("backend down"),
+    );
+
+    render(<WorkflowEditPage />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Knowledge bases could not be loaded. You can retry."),
+      ).toBeInTheDocument(),
+    );
+    // Without any loaded option the knowledge base button stays hidden,
+    // but the retry prompt keeps the failure recoverable.
+    expect(
+      screen.queryByRole("button", { name: "Knowledge bases" }),
+    ).not.toBeInTheDocument();
   });
 });

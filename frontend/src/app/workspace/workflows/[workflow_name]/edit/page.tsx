@@ -22,7 +22,7 @@ import { KnowledgeDependencySelector } from "@/components/workspace/capabilities
 import { WorkspaceBreadcrumb } from "@/components/workspace/workspace-breadcrumb";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
-import { listKnowledgeBases } from "@/core/resources/api";
+import { listKnowledgeBasesPreservingLoaded } from "@/core/resources/api";
 import { useUpdateWorkflow, useWorkflow } from "@/core/workflows";
 import type { WorkflowDetail } from "@/core/workflows/types";
 import { validateYaml } from "@/core/workflows/validate";
@@ -64,6 +64,8 @@ export default function WorkflowEditPage() {
     NonNullable<WorkflowDetail["knowledge_dependencies"]>
   >([]);
   const [knowledgeDialogOpen, setKnowledgeDialogOpen] = useState(false);
+  const [knowledgeBasesLoadFailed, setKnowledgeBasesLoadFailed] =
+    useState(false);
 
   useEffect(() => {
     if (workflow) {
@@ -72,11 +74,24 @@ export default function WorkflowEditPage() {
     }
   }, [workflow]);
 
-  useEffect(() => {
-    void listKnowledgeBases()
-      .then(setKnowledgeBases)
-      .catch(() => undefined);
+  // A failed follow-up page must never clear the loaded options or the
+  // selection: keep whatever loaded, surface a retryable prompt, and let the
+  // retry replace the list on success. A failed first page rejects, leaving
+  // the prompt as the only recovery path.
+  const loadKnowledgeBases = useCallback(() => {
+    void listKnowledgeBasesPreservingLoaded()
+      .then((result) => {
+        setKnowledgeBases(result.items);
+        setKnowledgeBasesLoadFailed(result.pageError !== undefined);
+      })
+      .catch(() => {
+        setKnowledgeBasesLoadFailed(true);
+      });
   }, []);
+
+  useEffect(() => {
+    loadKnowledgeBases();
+  }, [loadKnowledgeBases]);
 
   const extensions = useMemo(() => [yaml()], []);
 
@@ -205,6 +220,26 @@ export default function WorkflowEditPage() {
           </Button>
         </div>
       </div>
+
+      {/* Knowledge base load failure: keep loaded data, offer a retry */}
+      {knowledgeBasesLoadFailed && (
+        <div className="border-b px-6 py-2">
+          <Alert variant="destructive">
+            <AlertDescription>
+              <div className="flex items-center justify-between gap-3">
+                <span>{t.workflows.knowledgeBasesLoadError}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={loadKnowledgeBases}
+                >
+                  {t.workflows.retry}
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+        </div>
+      )}
 
       {/* Validation errors */}
       {validationErrors.length > 0 && (

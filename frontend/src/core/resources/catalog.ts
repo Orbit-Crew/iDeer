@@ -23,6 +23,18 @@ export interface CatalogResourceList<T> {
   total: number;
 }
 
+/**
+ * Result of a load that preserves items across a failed follow-up page.
+ * `pageError` is set only when a page after the first failed and the walk
+ * stopped early; `items` then holds everything loaded so far so callers can
+ * keep showing it and offer a retry instead of clearing.
+ */
+export interface PreservingCatalogResourceList<
+  T,
+> extends CatalogResourceList<T> {
+  pageError?: Error;
+}
+
 interface CatalogPage<T> {
   items?: T[];
   total?: unknown;
@@ -53,6 +65,27 @@ function itemId(item: unknown): string | undefined {
 export async function listAllResources<T extends { id: string }>(
   options: ListCatalogResourcesOptions,
 ): Promise<CatalogResourceList<T>> {
+  return loadCatalogPages<T>(options, false);
+}
+
+/**
+ * Like {@link listAllResources}, but a failure on a page after the first
+ * resolves with the items loaded so far plus `pageError` instead of
+ * rejecting, so callers can keep showing loaded data and offer a retry.
+ * The first page still rejects, because there is nothing to preserve.
+ */
+export async function listAllResourcesPreservingLoaded<
+  T extends { id: string },
+>(
+  options: ListCatalogResourcesOptions,
+): Promise<PreservingCatalogResourceList<T>> {
+  return loadCatalogPages<T>(options, true);
+}
+
+async function loadCatalogPages<T extends { id: string }>(
+  options: ListCatalogResourcesOptions,
+  preserveOnPageError: boolean,
+): Promise<CatalogResourceList<T> & { pageError?: Error }> {
   const { type, errorMessage } = options;
   const limit = resolveLimit(options.limit);
   const items: T[] = [];
@@ -66,8 +99,15 @@ export async function listAllResources<T extends { id: string }>(
       `${getBackendBaseURL()}/api/resources?type=${type}&limit=${limit}${offsetQuery}`,
     );
     if (!res.ok) {
-      await extractError(res, errorMessage);
-      throw new Error(errorMessage);
+      let failure: Error | undefined;
+      try {
+        await extractError(res, errorMessage);
+      } catch (err) {
+        failure = err instanceof Error ? err : new Error(errorMessage);
+      }
+      const error = failure ?? new Error(errorMessage);
+      if (!preserveOnPageError || offset === 0) throw error;
+      return { items, total: total ?? items.length, pageError: error };
     }
     const data = (await res.json()) as CatalogPage<T>;
     const pageItems = data.items ?? [];

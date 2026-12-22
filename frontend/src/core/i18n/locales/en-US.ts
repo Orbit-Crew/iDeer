@@ -2010,6 +2010,9 @@ export const enUS = {
     requiredMissing: (key: string) => `Required input "${key}" is missing`,
     started: "Workflow started",
     saveChanges: "Save Changes",
+    knowledgeBasesLoadError:
+      "Knowledge bases could not be loaded. You can retry.",
+    retry: "Retry",
     // Visibility
     visibility: "Visibility",
     export: "Export",
