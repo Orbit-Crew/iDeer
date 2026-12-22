@@ -39,6 +39,11 @@ import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicato
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { Welcome } from "@/components/workspace/welcome";
 import { useAgent, useAgents } from "@/core/agents/hooks";
+import {
+  agentInvocationName,
+  resolveAgent,
+  resolveAgentByInvocation,
+} from "@/core/agents/identity";
 import { getAPIClient } from "@/core/api";
 import { presentSkill } from "@/core/capabilities/presentation";
 import { useBrowserControlEnabled } from "@/core/features";
@@ -185,8 +190,9 @@ export default function ChatPage() {
   } = useScenarioBinding();
   const { agents } = useAgents();
   const { data: recentThreads = [] } = useThreads();
-  const selectedAgent = agents.find(
-    (item) => (item.slug ?? item.name) === selectedPill?.agentSlug,
+  const selectedAgent = resolveAgentByInvocation(
+    agents,
+    selectedPill?.agentSlug,
   );
   const { skills } = useSkills();
   const selectedTask = selectedChip
@@ -372,13 +378,11 @@ export default function ChatPage() {
     const initializationKey = `${threadId}:${requestedAgent}`;
     if (initializedAgentRef.current === initializationKey) return;
 
-    const agent = agents.find(
-      (item) =>
-        item.resource_id === requestedAgent ||
-        item.slug === requestedAgent ||
-        item.name === requestedAgent,
-    );
-    const agentSlug = agent?.slug ?? agent?.name ?? requestedAgent;
+    const agent = resolveAgent(agents, requestedAgent);
+    // The pill identity is the resolved agent's invocation name; when the
+    // catalog does not know the agent, fall back to the raw URL reference.
+    const agentSlug =
+      (agent ? agentInvocationName(agent) : undefined) ?? requestedAgent;
     const isConfiguredAgent =
       getChipsByPill("daily", agentSlug).length > 0 ||
       getChipsByPill("creative", agentSlug).length > 0 ||
