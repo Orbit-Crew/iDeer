@@ -13,13 +13,16 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _make_request(name, args, messages=(), tool_call_id="call-1"):
+def _make_request(name, args, messages=(), tool_call_id="call-1", read_marks=None):
     runtime = MagicMock()
     runtime.context = {"thread_id": "t-test"}
+    state = {"messages": list(messages)}
+    if read_marks is not None:
+        state["read_marks"] = read_marks
     return ToolCallRequest(
         tool_call={"name": name, "args": args, "id": tool_call_id},
         tool=None,
-        state={"messages": list(messages)},
+        state=state,
         runtime=runtime,
     )
 
@@ -187,7 +190,11 @@ class TestWriteGate:
         handler.assert_called_once()
         assert result.status != "error"
 
-    def test_mark_removed_by_summarization_blocks(self):
+    def test_mark_removed_by_summarization_without_persisted_mark_blocks(self):
+        """With neither a message mark nor a persisted ``read_marks`` entry the
+        gate still blocks. Persistence lives in ``TestReadMarkPersistence``:
+        once ``before_model`` captures the mark into the channel, a
+        summarization drop no longer invalidates it."""
         mw = _middleware({self.PATH: "v1"})
         messages = [HumanMessage("Here is a summary of the conversation to date: ...", name="summary")]
         request = _make_request("write_file", {"description": "d", "path": self.PATH, "content": "v2"}, messages)
@@ -222,6 +229,209 @@ class TestWriteGate:
         meta = (result.additional_kwargs or {}).get(TOOL_META_KEY)
         assert meta is not None, "blocked write must carry deerflow_tool_meta"
         assert meta["recoverable_by_model"] is True
+
+
+class TestReadMarkPersistence:
+    """Read marks captured into the ``ThreadState.read_marks`` channel survive
+    summarization dropping the stamped ToolMessages (issue #3857 follow-up).
+
+    Without the channel, compaction deleted the only copy of a mark and the
+    model hit a block → re-read → block loop on every long conversation.
+    """
+
+    PATH = "/mnt/user-data/outputs/report.md"
+
+    # -- capture (before_model) ------------------------------------------
+
+    def test_before_model_captures_message_marks_into_channel(self):
+        mw = _middleware({})
+        messages = [HumanMessage("hi"), _read_marked_message(self.PATH, "v1")]
+        update = mw.before_model({"messages": messages}, MagicMock())
+        assert update == {"read_marks": {self.PATH: {"path": self.PATH, "hash": _sha("v1")}}}
+
+    def test_before_model_returns_none_when_channel_already_current(self):
+        """No-churn contract: an unchanged channel must not emit a state
+        update, or every model call would rewrite the checkpoint."""
+        mw = _middleware({})
+        mark = {"path": self.PATH, "hash": _sha("v1")}
+        messages = [_read_marked_message(self.PATH, "v1")]
+        state = {"messages": messages, "read_marks": {self.PATH: mark}}
+        assert mw.before_model(state, MagicMock()) is None
+
+    def test_before_model_emits_only_changed_entries(self):
+        mw = _middleware({})
+        stale = {"path": self.PATH, "hash": _sha("v0")}
+        messages = [_read_marked_message(self.PATH, "v1"), _read_marked_message("/other.md", "x")]
+        state = {"messages": messages, "read_marks": {self.PATH: stale}}
+        update = mw.before_model(state, MagicMock())
+        assert update == {
+            "read_marks": {
+                self.PATH: {"path": self.PATH, "hash": _sha("v1")},
+                "/other.md": {"path": "/other.md", "hash": _sha("x")},
+            }
+        }
+
+    def test_before_model_keeps_unrelated_channel_entries(self):
+        """Capture emits a partial update; the reducer merges per path, so a
+        mark for another file must survive untouched."""
+        mw = _middleware({})
+        messages = [_read_marked_message(self.PATH, "v1")]
+        state = {"messages": messages, "read_marks": {"/legacy.md": {"path": "/legacy.md", "hash": "h"}}}
+        update = mw.before_model(state, MagicMock())
+        assert update == {"read_marks": {self.PATH: {"path": self.PATH, "hash": _sha("v1")}}}
+
+    def test_before_model_ignores_messages_without_marks(self):
+        mw = _middleware({})
+        messages = [HumanMessage("hi"), ToolMessage(content="x", tool_call_id="t", name="bash")]
+        assert mw.before_model({"messages": messages}, MagicMock()) is None
+
+    def test_before_model_without_messages_returns_none(self):
+        mw = _middleware({})
+        assert mw.before_model({}, MagicMock()) is None
+
+    def test_abefore_model_captures_marks(self):
+        import asyncio
+
+        mw = _middleware({})
+        messages = [_read_marked_message(self.PATH, "v1")]
+        update = asyncio.run(mw.abefore_model({"messages": messages}, MagicMock()))
+        assert update == {"read_marks": {self.PATH: {"path": self.PATH, "hash": _sha("v1")}}}
+
+    # -- gate fallback ----------------------------------------------------
+
+    def test_write_allowed_when_message_mark_summarized_away_but_channel_retains_it(self):
+        """The core regression: summarization removed the read ToolMessage,
+        but the persisted channel mark still matches the current content."""
+        mw = _middleware({self.PATH: "v1"})
+        messages = [HumanMessage("Here is a summary of the conversation to date: ...", name="summary")]
+        read_marks = {self.PATH: {"path": self.PATH, "hash": _sha("v1")}}
+        request = _make_request("write_file", {"description": "d", "path": self.PATH, "content": "v2"}, messages, read_marks=read_marks)
+        handler = MagicMock(return_value=ToolMessage(content="OK", tool_call_id="call-1", name="write_file"))
+        result = mw.wrap_tool_call(request, handler)
+        handler.assert_called_once()
+        assert result.status != "error"
+
+    def test_write_blocked_when_persisted_mark_is_stale(self):
+        """Persistence must not weaken the gate: the file changed since the
+        captured read, so a re-read is still required."""
+        mw = _middleware({self.PATH: "v2"})  # file changed since the read of v1
+        messages = [HumanMessage("Here is a summary of the conversation to date: ...", name="summary")]
+        read_marks = {self.PATH: {"path": self.PATH, "hash": _sha("v1")}}
+        request = _make_request("write_file", {"description": "d", "path": self.PATH, "content": "v3"}, messages, read_marks=read_marks)
+        handler = MagicMock()
+        result = mw.wrap_tool_call(request, handler)
+        handler.assert_not_called()
+        assert result.status == "error"
+
+    def test_message_mark_takes_precedence_over_channel(self):
+        """A live message mark is newer than the channel snapshot; when the
+        two disagree the message mark decides."""
+        mw = _middleware({self.PATH: "v2"})
+        messages = [_read_marked_message(self.PATH, "v2")]
+        read_marks = {self.PATH: {"path": self.PATH, "hash": _sha("v1")}}  # stale channel entry
+        request = _make_request("write_file", {"description": "d", "path": self.PATH, "content": "v3"}, messages, read_marks=read_marks)
+        handler = MagicMock(return_value=ToolMessage(content="OK", tool_call_id="call-1", name="write_file"))
+        result = mw.wrap_tool_call(request, handler)
+        handler.assert_called_once()
+        assert result.status != "error"
+
+    def test_async_write_allowed_via_channel_mark(self):
+        import asyncio
+
+        mw = _middleware({self.PATH: "v1"})
+        messages = [HumanMessage("summary ...", name="summary")]
+        read_marks = {self.PATH: {"path": self.PATH, "hash": _sha("v1")}}
+        request = _make_request("write_file", {"description": "d", "path": self.PATH, "content": "v2"}, messages, read_marks=read_marks)
+
+        async def handler(_request):
+            return ToolMessage(content="OK", tool_call_id="call-1", name="write_file")
+
+        result = asyncio.run(mw.awrap_tool_call(request, handler))
+        assert result.status != "error"
+
+
+class TestMarksSurviveCompactionEndToEnd:
+    """End-to-end regression for the block→retry→block loop: compaction
+    deletes the stamped ToolMessages, but the gate's ``before_model`` capture
+    (which runs ahead of summarization in the middleware chain) has already
+    persisted the marks into ``ThreadState.read_marks``, so writes keep being
+    gateable on the post-compaction state."""
+
+    PATH = "/mnt/user-data/outputs/report.md"
+
+    def test_marked_read_survives_compaction_and_gate_allows_write(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from langchain.agents import create_agent
+        from langchain_core.language_models import BaseChatModel
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        from deerflow.agents.middlewares.read_before_write_middleware import READ_MARK_KEY
+        from deerflow.agents.middlewares.summarization_middleware import create_summarization_middleware
+        from deerflow.agents.thread_state import ThreadState
+        from deerflow.config.memory_config import MemoryConfig
+        from deerflow.config.summarization_config import ContextSize, SummarizationConfig
+
+        class _StaticModel(BaseChatModel):
+            @property
+            def _llm_type(self) -> str:
+                return "static"
+
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+            def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="done"))])
+
+        static_model = _StaticModel()
+        monkeypatch.setattr(
+            "deerflow.agents.middlewares.summarization_middleware.create_chat_model",
+            lambda **kwargs: static_model,
+        )
+
+        app_config = SimpleNamespace(
+            summarization=SummarizationConfig(
+                enabled=True,
+                trigger=ContextSize(type="messages", value=4),
+                keep=ContextSize(type="messages", value=2),
+            ),
+            memory=MemoryConfig(enabled=False),
+        )
+        summarization = create_summarization_middleware(app_config=app_config, skip_memory_flush=True)
+
+        # Chain order mirrors production: the gate is appended in the shared
+        # runtime builder, summarization later — so its before_model capture
+        # sees the pre-compaction messages.
+        gate = _middleware({self.PATH: "v1"})
+        agent = create_agent(
+            model=static_model,
+            tools=[],
+            middleware=[gate, summarization],
+            state_schema=ThreadState,
+        )
+
+        seed = [
+            HumanMessage(content="please update the report", id="h1"),
+            AIMessage(content="", id="a0", tool_calls=[{"name": "read_file", "args": {"path": self.PATH}, "id": "r1", "type": "tool_call"}]),
+            _read_marked_message(self.PATH, "v1", tool_call_id="r1"),
+            AIMessage(content="working", id="a1"),
+            HumanMessage(content="and again", id="h2"),
+            AIMessage(content="sure", id="a2"),
+        ]
+        final = agent.invoke({"messages": seed})
+        messages = final["messages"]
+
+        # Compaction fired: the stamped ToolMessage is gone from messages.
+        assert not any(isinstance(m, ToolMessage) and READ_MARK_KEY in (m.additional_kwargs or {}) for m in messages)
+        # ...but the mark persisted in the channel.
+        assert final["read_marks"][self.PATH]["hash"] == _sha("v1")
+
+        # The gate allows the write on the post-compaction state alone.
+        request = _make_request("write_file", {"description": "d", "path": self.PATH, "content": "v2"}, messages, read_marks=final["read_marks"])
+        handler = MagicMock(return_value=ToolMessage(content="OK", tool_call_id="call-1", name="write_file"))
+        result = gate.wrap_tool_call(request, handler)
+        handler.assert_called_once()
+        assert result.status != "error"
 
 
 class TestAsyncPaths:
@@ -314,6 +524,58 @@ class TestChainWiring:
 
         middlewares = build_subagent_runtime_middlewares(app_config=_wiring_app_config())
         assert ReadBeforeWriteMiddleware in [type(m) for m in middlewares]
+
+    def _summarization_enabled_app_config(self):
+        from deerflow.config.app_config import AppConfig
+        from deerflow.config.memory_config import MemoryConfig
+        from deerflow.config.sandbox_config import SandboxConfig
+        from deerflow.config.summarization_config import SummarizationConfig
+
+        return AppConfig(
+            sandbox=SandboxConfig(use="test"),
+            summarization=SummarizationConfig(enabled=True),
+            memory=MemoryConfig(enabled=False),
+        )
+
+    def _stub_summary_model(self, monkeypatch):
+        from unittest.mock import MagicMock
+
+        import deerflow.agents.middlewares.summarization_middleware as summarization_module
+
+        monkeypatch.setattr(summarization_module, "create_chat_model", lambda **kwargs: MagicMock())
+
+    def test_gate_captures_before_summarization_in_lead_chain(self, monkeypatch):
+        """Persistence invariant: the gate's ``before_model`` capture must see
+        the pre-compaction messages, so it has to sit ahead of summarization
+        in the assembled chain (summarization is appended after the shared
+        runtime chain that hosts the gate)."""
+        from deerflow.agents.lead_agent.agent import build_middlewares
+        from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
+        from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware
+
+        self._stub_summary_model(monkeypatch)
+        middlewares = build_middlewares(
+            config={},
+            model_name="m",
+            app_config=self._summarization_enabled_app_config(),
+            available_skills=set(),
+        )
+        types = [type(m) for m in middlewares]
+        assert ReadBeforeWriteMiddleware in types
+        assert DeerFlowSummarizationMiddleware in types
+        assert types.index(ReadBeforeWriteMiddleware) < types.index(DeerFlowSummarizationMiddleware)
+
+    def test_gate_captures_before_summarization_in_subagent_chain(self, monkeypatch):
+        from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
+        from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware
+        from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
+
+        self._stub_summary_model(monkeypatch)
+        middlewares = build_subagent_runtime_middlewares(app_config=self._summarization_enabled_app_config())
+        types = [type(m) for m in middlewares]
+        assert ReadBeforeWriteMiddleware in types
+        assert DeerFlowSummarizationMiddleware in types
+        assert types.index(ReadBeforeWriteMiddleware) < types.index(DeerFlowSummarizationMiddleware)
 
 
 class TestErrorStringSandboxes:

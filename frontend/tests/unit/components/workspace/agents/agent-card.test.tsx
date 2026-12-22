@@ -55,6 +55,8 @@ type MockSkillOption = {
   resource_id?: string;
   slug?: string;
   name: string;
+  category?: string;
+  description?: string;
   enabled?: boolean;
 };
 let mockSkillsCatalog: MockSkillOption[] = [];
@@ -80,7 +82,7 @@ vi.mock("@/core/i18n/hooks", () => ({
         delete: "Delete",
         deleteConfirm: "Are you sure?",
         deleteSuccess: "Agent deleted",
-        template: "Template",
+        readOnly: "Read-only",
         exportSuccess: "Agent exported",
         favoriteAdded: "Added to favorites",
         favoriteRemoved: "Removed from favorites",
@@ -218,12 +220,12 @@ describe("AgentCard", () => {
 
   test("renders read-only badge when read_only is true", () => {
     render(<AgentCard agent={makeAgent({ read_only: true })} />);
-    expect(screen.getByText("Template")).toBeInTheDocument();
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
   });
 
   test("does not render read-only badge when read_only is false", () => {
     render(<AgentCard agent={makeAgent({ read_only: false })} />);
-    expect(screen.queryByText("Template")).not.toBeInTheDocument();
+    expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
   });
 
   // ── Tool groups & skills badges ──────────────────────────────────────────
@@ -276,7 +278,7 @@ describe("AgentCard", () => {
       "href",
       "/workspace/agents/11111111-1111-1111-1111-111111111111",
     );
-    expect(screen.getByText("Template")).toBeInTheDocument();
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
     expect(mockUseAgent).not.toHaveBeenCalled();
   });
 
@@ -305,7 +307,10 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getByText("故障归零")).toBeInTheDocument();
+    expect(
+      screen.getByText("fault-zeroing", { selector: "[data-slot='badge']" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("故障归零")).not.toBeInTheDocument();
     expect(screen.getByText("File reading")).toBeInTheDocument();
     expect(screen.getByText("Fault analysis")).toBeInTheDocument();
     expect(
@@ -328,7 +333,8 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getByText("故障归零")).toBeInTheDocument();
+    expect(screen.getByText("fault-zeroing")).toBeInTheDocument();
+    expect(screen.queryByText("故障归零")).not.toBeInTheDocument();
     expect(
       screen.queryByText("missing-skill-resource-id"),
     ).not.toBeInTheDocument();
@@ -347,7 +353,7 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getAllByText("故障归零")).toHaveLength(1);
+    expect(screen.getAllByText("fault-zeroing")).toHaveLength(1);
   });
 
   test("resolves conflicting skill references by identity field priority", () => {
@@ -366,31 +372,35 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getByText("深度研究")).toBeInTheDocument();
-    expect(screen.queryByText("deep-research")).not.toBeInTheDocument();
+    expect(screen.getByText("deep-research")).toBeInTheDocument();
+    expect(screen.queryByText("深度研究")).not.toBeInTheDocument();
   });
 
-  test("deduplicates by skill identity before deduplicating labels", () => {
+  test("deduplicates localized skill labels for distinct identities", () => {
     mockSkillsCatalog = [
       { resource_id: "skill-a", slug: "deep-research", name: "深度研究" },
       { resource_id: "skill-b", slug: "deep-research-alt", name: "深度研究" },
     ];
+    const agent = makeAgent({
+      tool_groups: null,
+      skills: [
+        "skill-a",
+        "deep-research",
+        "深度研究",
+        "  DEEP-RESEARCH  ",
+        "skill-b",
+      ],
+    });
 
-    render(
-      <AgentCard
-        agent={makeAgent({
-          tool_groups: null,
-          skills: [
-            "skill-a",
-            "deep-research",
-            "深度研究",
-            "  DEEP-RESEARCH  ",
-            "skill-b",
-          ],
-        })}
-      />,
-    );
+    render(<AgentCard agent={agent} />);
 
+    expect(screen.getAllByText("deep-research")).toHaveLength(1);
+    expect(screen.getByText("deep-research-alt")).toBeInTheDocument();
+    expect(screen.queryByText("深度研究")).not.toBeInTheDocument();
+    cleanup();
+
+    i18nState.locale = "zh-CN";
+    render(<AgentCard agent={agent} />);
     expect(screen.getAllByText("深度研究")).toHaveLength(1);
   });
 
@@ -413,10 +423,47 @@ describe("AgentCard", () => {
       />,
     );
 
-    expect(screen.getByText("停用技能")).toBeInTheDocument();
+    expect(screen.getByText("disabled-skill")).toBeInTheDocument();
+    expect(screen.queryByText("停用技能")).not.toBeInTheDocument();
     expect(
       screen.queryByText("missing-skill-resource-id"),
     ).not.toBeInTheDocument();
+  });
+
+  test("renders localized skill badges from capability presentation", () => {
+    mockSkillsCatalog = [
+      {
+        resource_id: "paper-id",
+        slug: "academic-paper-review",
+        name: "学术论文评审",
+        category: "public",
+      },
+      {
+        resource_id: "summarize-id",
+        slug: "summarize",
+        name: "智能摘要",
+        category: "public",
+      },
+    ];
+    const agent = makeAgent({
+      tool_groups: null,
+      skills: ["paper-id", "summarize-id"],
+    });
+
+    i18nState.locale = "zh-CN";
+    render(<AgentCard agent={agent} />);
+    expect(screen.getByText("学术论文审阅")).toBeInTheDocument();
+    expect(screen.getByText("智能摘要")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    cleanup();
+
+    i18nState.locale = "en-US";
+    render(<AgentCard agent={agent} />);
+    expect(screen.getByText("academic-paper-review")).toBeInTheDocument();
+    expect(screen.getByText("summarize")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    expect(screen.queryByText("学术论文审阅")).not.toBeInTheDocument();
+    expect(screen.queryByText("智能摘要")).not.toBeInTheDocument();
   });
 
   test("hides the badge block when every reference is unresolved", () => {
@@ -805,6 +852,7 @@ describe("AgentCard presentation", () => {
       name: "fault-zeroing",
       display_name: "故障归零专家",
       description: "Raw agent description",
+      provenance: "bundled",
     });
 
   test("uses display_name title and curated zh-CN description keyed by slug", () => {
@@ -819,7 +867,7 @@ describe("AgentCard presentation", () => {
     expect(screen.queryByText("Raw agent description")).not.toBeInTheDocument();
   });
 
-  test("does not shadow a custom agent when can_modify is true", () => {
+  test("keeps curated copy for bundled origin even when can_modify is true", () => {
     i18nState.locale = "zh-CN";
     render(<AgentCard agent={canonicalAgent()} />);
     expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
@@ -827,6 +875,17 @@ describe("AgentCard presentation", () => {
     cleanup();
     i18nState.locale = "zh-CN";
     render(<AgentCard agent={{ ...canonicalAgent(), can_modify: true }} />);
+    expect(screen.getByText(CURATED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText("Raw agent description")).not.toBeInTheDocument();
+  });
+
+  test("does not apply curated copy to user-origin agents", () => {
+    i18nState.locale = "zh-CN";
+    render(
+      <AgentCard
+        agent={{ ...canonicalAgent(), provenance: "user", can_modify: false }}
+      />,
+    );
     expect(screen.getByText("Raw agent description")).toBeInTheDocument();
     expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
   });

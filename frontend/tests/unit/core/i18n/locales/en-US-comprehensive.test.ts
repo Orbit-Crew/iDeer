@@ -279,7 +279,7 @@ describe("enUS locale comprehensive", () => {
       deleteConfirm:
         "Are you sure you want to archive this Agent? This action cannot be undone.",
       deleteSuccess: "Agent archived",
-      template: "Template",
+      readOnly: "Read-only",
       newChat: "New chat",
       createPageTitle: "Design your Agent",
       createPageSubtitle:
@@ -387,8 +387,12 @@ describe("enUS locale comprehensive", () => {
       // the capability center (featureDisabledTitle/Description,
       // nameStepApiDisabledError) = 90, plus skilledAt for the agent-chat
       // welcome skills line = 94, plus toolGroupLabels for user-safe agent
-      // card badges = 95
-      expect(Object.keys(enUS.agents)).toHaveLength(95);
+      // card badges = 95, plus skill-reference pre-validation keys
+      // (ticket 41, realigned with backend resolution after the PR #226
+      // review): settingsInvalidSkillReferencesTitle, skillReferenceEmpty,
+      // skillReferenceUnmatched, skillReferenceAmbiguous,
+      // skillReferenceRemove, settingsSkillCatalogLoadFailed = 101
+      expect(Object.keys(enUS.agents)).toHaveLength(101);
     });
 
     it("nameStepBootstrapMessage contains {name} placeholder", () => {

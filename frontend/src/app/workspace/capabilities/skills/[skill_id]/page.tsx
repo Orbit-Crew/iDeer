@@ -66,7 +66,7 @@ export default function SkillDetailPage() {
               {t.settings.skills.use}
             </Link>
           </Button>
-          {skill.category === "custom" && (
+          {skill.can_modify && (
             <Button variant="outline" onClick={() => setApplyOpen(true)}>
               {t.settings.skills.applyVisibility}
             </Button>

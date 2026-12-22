@@ -115,12 +115,15 @@ class ResourceSummary:
     """The degradable list/detail summary projection of one resource.
 
     ``description`` is the display summary (authored ``description_zh`` first
-    for skills), ``description_zh`` the authored Chinese summary without
+    for skills), ``description_source`` the authored base summary without
+    locale preference, ``description_zh`` the authored Chinese summary without
     fallbacks, and ``agent`` the badge triple for agent rows (None for every
-    other type, even when degraded).
+    other type, even when degraded). Keeping the authored base and Chinese
+    summary separate lets clients project the display summary by their locale.
     """
 
     description: str | None = None
+    description_source: str | None = None
     description_zh: str | None = None
     agent: AgentConfigSummary | None = None
 
@@ -267,24 +270,23 @@ class PublishedResourceReader:
         block = split_frontmatter(content)
         if block.yaml_error:
             return ResourceSummary()
-        description: str | None = None
+        description_source: str | None = None
         description_zh: str | None = None
         metadata = block.mapping
         if metadata is not None:
             raw_zh = metadata.get("description_zh")
             if isinstance(raw_zh, str) and raw_zh.strip():
                 description_zh = raw_zh.strip()
-                description = description_zh
-            else:
-                raw = metadata.get("description")
-                if isinstance(raw, str) and raw.strip():
-                    description = raw.strip()
-        if description is None:
-            description = next(
+            raw = metadata.get("description")
+            if isinstance(raw, str) and raw.strip():
+                description_source = raw.strip()
+        if description_source is None:
+            description_source = next(
                 (line.strip() for line in block.body.splitlines() if line.strip() and not line.lstrip().startswith("#")),
                 None,
             )
-        return ResourceSummary(description=description, description_zh=description_zh)
+        description = description_zh if description_zh is not None else description_source
+        return ResourceSummary(description=description, description_source=description_source, description_zh=description_zh)
 
     def _agent_summary(self, source: Path) -> ResourceSummary:
         config_path = source / "config.yaml"
@@ -312,7 +314,7 @@ class PublishedResourceReader:
             soul_path = source / "SOUL.md"
             if soul_path.is_file():
                 description = next((line.strip() for line in soul_path.read_text(encoding="utf-8").splitlines() if line.strip()), None)
-        return ResourceSummary(description=description, agent=badges)
+        return ResourceSummary(description=description, description_source=description, agent=badges)
 
     # --- definition reads (fail closed) ------------------------------------------
 
@@ -337,16 +339,28 @@ class PublishedResourceReader:
 
         Fails closed on a corrupt stored key, an unreadable or non-mapping
         config, and a missing SOUL.md; the config mapping is returned verbatim
-        so callers can round-trip unknown fields.
+        so callers can round-trip unknown fields. Read failures keep fixed,
+        path-free wording — the server filesystem path stays server-side in
+        the exception chain only, mirroring ``load_validated_agent_definition``.
         """
         source = self.published_path("agent", resource_id, version, storage_key=storage_key)
         try:
-            raw = yaml.safe_load((source / "config.yaml").read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError) as exc:
+            config_text = (source / "config.yaml").read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            # Fail closed without echoing the server filesystem path.
+            raise StorageValidationError("Agent config is missing or unreadable") from exc
+        try:
+            raw = yaml.safe_load(config_text) or {}
+        except yaml.YAMLError as exc:
             raise StorageValidationError(f"Agent config is invalid: {exc}") from exc
         if not isinstance(raw, dict):
             raise StorageValidationError("Agent config must be a mapping")
-        soul = (source / "SOUL.md").read_text(encoding="utf-8")
+        try:
+            soul = (source / "SOUL.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            # Keep the historical hard-failure type for update flows while
+            # dropping the server path from the client-visible wording.
+            raise OSError("Agent SOUL is missing or unreadable") from exc
         return PublishedAgentSource(config=raw, soul=soul)
 
     def read_skill_definition(self, resource_id: str, path: Path) -> PublishedSkillDefinition | None:

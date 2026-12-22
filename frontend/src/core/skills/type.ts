@@ -6,6 +6,8 @@ export interface Skill {
   description: string;
   description_zh?: string | null;
   category: string;
+  /** Server-declared origin ("bundled" | "user"); display category never reverse-derives it. */
+  provenance?: string;
   license: string;
   enabled: boolean;
   visibility?: string | null;

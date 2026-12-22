@@ -1076,7 +1076,13 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         max_total_subagents,
     )
 
-    # Inject run metadata for LangSmith trace tagging
+    # Inject run metadata for LangSmith trace tagging. ``tool_groups`` must
+    # carry the effective (runner-intersected) groups, never the resource's
+    # declared groups: ``task_tool`` and ``batch_task_tool`` read this field to
+    # assemble delegated child tools, so the declared list would let a
+    # delegated subagent inherit groups this runner is not allowed to execute.
+    # Any future RBAC actor-level ``tool_groups`` restriction must build on
+    # this effective-groups contract before actor groups are configured.
     if "metadata" not in config:
         config["metadata"] = {}
 
@@ -1088,7 +1094,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             "reasoning_effort": reasoning_effort,
             "is_plan_mode": is_plan_mode,
             "subagent_enabled": subagent_enabled,
-            "tool_groups": agent_config.tool_groups if agent_config else None,
+            "tool_groups": effective_tool_groups,
             "available_skills": sorted(available_skills) if available_skills is not None else None,
             "allowed_subagents": list(allowed_subagents) if allowed_subagents is not None else None,
             "memory_enabled": memory_enabled,

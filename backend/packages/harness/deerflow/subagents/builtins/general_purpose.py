@@ -42,6 +42,10 @@ call creates the file, then use `write_file` with append=True to extend
 it section by section. This keeps each tool call small and avoids
 mid-stream chunk-gap timeouts on oversized single-shot writes.
 (See issue #3189.)
+Read Before Write: always `read_file` an existing file before modifying
+it, and re-read it after any write that changes its content — the
+deterministic gate blocks writes to a file you have not read at its
+current version.
 </file_editing_workflow>
 
 <output_format>

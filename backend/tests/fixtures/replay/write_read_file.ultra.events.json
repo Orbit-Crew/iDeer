@@ -16,6 +16,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "skill_context",
         "viewed_images"
       ]
@@ -27,21 +28,9 @@
         "background_tasks",
         "delegations",
         "messages",
-        "skill_context",
-        "thread_data",
-        "viewed_images"
-      ]
-    },
-    {
-      "event": "values",
-      "keys": [
-        "artifacts",
-        "background_tasks",
-        "delegations",
-        "messages",
+        "read_marks",
         "skill_context",
         "thread_data",
-        "uploaded_files",
         "viewed_images"
       ]
     },
@@ -52,6 +41,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "skill_context",
         "thread_data",
         "uploaded_files",
@@ -65,6 +55,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "skill_context",
         "thread_data",
         "uploaded_files",
@@ -78,6 +69,21 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
+        "skill_context",
+        "thread_data",
+        "uploaded_files",
+        "viewed_images"
+      ]
+    },
+    {
+      "event": "values",
+      "keys": [
+        "artifacts",
+        "background_tasks",
+        "delegations",
+        "messages",
+        "read_marks",
         "skill_context",
         "thread_data",
         "title",
@@ -92,6 +98,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "skill_context",
         "thread_data",
         "title",
@@ -106,6 +113,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "sandbox",
         "skill_context",
         "thread_data",
@@ -121,6 +129,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "sandbox",
         "skill_context",
         "thread_data",
@@ -136,6 +145,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "sandbox",
         "skill_context",
         "thread_data",
@@ -151,6 +161,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "sandbox",
         "skill_context",
         "thread_data",
@@ -166,6 +177,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "sandbox",
         "skill_context",
         "thread_data",
@@ -181,6 +193,23 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
+        "sandbox",
+        "skill_context",
+        "thread_data",
+        "title",
+        "uploaded_files",
+        "viewed_images"
+      ]
+    },
+    {
+      "event": "values",
+      "keys": [
+        "artifacts",
+        "background_tasks",
+        "delegations",
+        "messages",
+        "read_marks",
         "sandbox",
         "skill_context",
         "thread_data",

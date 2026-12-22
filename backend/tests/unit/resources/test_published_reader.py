@@ -102,6 +102,7 @@ def test_skill_summary_prefers_description_zh(tmp_path: Path) -> None:
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "中文说明"
+    assert summary.description_source == "English description"
     assert summary.description_zh == "中文说明"
     assert summary.agent is None
 
@@ -112,6 +113,7 @@ def test_skill_summary_falls_back_to_english_description(tmp_path: Path) -> None
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "English description"
+    assert summary.description_source == "English description"
     assert summary.description_zh is None
 
 
@@ -121,6 +123,7 @@ def test_skill_summary_falls_back_to_first_non_heading_body_line(tmp_path: Path)
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "Summarize documents into concise findings."
+    assert summary.description_source == "Summarize documents into concise findings."
     assert summary.description_zh is None
 
 
@@ -130,6 +133,7 @@ def test_skill_summary_without_frontmatter_uses_body(tmp_path: Path) -> None:
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "First body line."
+    assert summary.description_source == "First body line."
     assert summary.description_zh is None
 
 
@@ -148,7 +152,18 @@ def test_skill_summary_blank_description_zh_falls_through(tmp_path: Path) -> Non
 
     summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
     assert summary.description == "English description"
+    assert summary.description_source == "English description"
     assert summary.description_zh is None
+
+
+def test_skill_summary_with_only_description_zh_keeps_authored_source_null(tmp_path: Path) -> None:
+    storage = ResourceStorage(tmp_path)
+    _write_skill_md(storage, SKILL_ID, "---\nname: demo\ndescription_zh: 中文说明\n---\n")
+
+    summary = _reader(storage).summarize(_resource("skill", SKILL_ID))
+    assert summary.description == "中文说明"
+    assert summary.description_source is None
+    assert summary.description_zh == "中文说明"
 
 
 def test_summarize_skips_non_file_types_and_unpublished_versions(tmp_path: Path) -> None:
@@ -167,6 +182,8 @@ def test_agent_summary_uses_config_description_then_soul(tmp_path: Path) -> None
 
     summary = _reader(storage).summarize(_resource("agent", AGENT_ID))
     assert summary.description == "Config summary"
+    assert summary.description_source == "Config summary"
+    assert summary.description_zh is None
     assert summary.agent == AgentConfigSummary()
 
 
@@ -176,6 +193,7 @@ def test_agent_summary_falls_back_to_first_non_empty_soul_line(tmp_path: Path) -
 
     summary = _reader(storage).summarize(_resource("agent", AGENT_ID))
     assert summary.description == "First soul line."
+    assert summary.description_source == "First soul line."
 
 
 def test_agent_summary_degrades_missing_config_and_badge_fields(tmp_path: Path) -> None:
@@ -187,6 +205,7 @@ def test_agent_summary_degrades_missing_config_and_badge_fields(tmp_path: Path) 
     _write_agent(storage, AGENT_ID, "not: yaml: [\n", soul="Soul saves the day\n")
     summary = _reader(storage).summarize(_resource("agent", AGENT_ID))
     assert summary.description == "Soul saves the day"
+    assert summary.description_source == "Soul saves the day"
     assert summary.agent == AgentConfigSummary()
 
 
@@ -331,6 +350,54 @@ def test_read_agent_source_fails_closed_on_bad_key_bad_config_and_missing_soul(t
     _write_agent(storage, "55555555-5555-4111-8111-111111111111", "name: demo\n")
     with pytest.raises(OSError):
         reader.read_agent_source("55555555-5555-4111-8111-111111111111", 1)
+
+
+def test_read_agent_source_failure_wording_carries_no_server_storage_path(tmp_path: Path) -> None:
+    """Read failures on stored agent sources must not echo server filesystem paths.
+
+    Same rule as the PR #189 fix for ``load_validated_agent_definition``:
+    the read failure stays server-side in the exception chain only, and the
+    client-visible wording carries no temp/storage locations.
+    """
+    storage = ResourceStorage(tmp_path)
+    reader = _reader(storage)
+
+    def assert_no_server_path(message: str) -> None:
+        assert str(tmp_path) not in message
+        assert str(storage.resources_root) not in message
+        assert AGENT_ID not in message
+        assert "config.yaml" not in message
+        assert "SOUL.md" not in message
+
+    # Missing config.yaml: fixed wording; the path only remains server-side in the chain.
+    with pytest.raises(StorageValidationError) as excinfo:
+        reader.read_agent_source(AGENT_ID, 1)
+    assert str(excinfo.value) == "Agent config is missing or unreadable"
+    assert_no_server_path(str(excinfo.value))
+
+    root = storage.resources_root / f"agents/{AGENT_ID}/versions/1"
+    root.mkdir(parents=True)
+
+    # Undecodable config.yaml: the same fixed wording (a raw UnicodeError would leak the path).
+    (root / "config.yaml").write_bytes(b"\xff\xfe\xfd not utf-8")
+    with pytest.raises(StorageValidationError) as excinfo:
+        reader.read_agent_source(AGENT_ID, 1)
+    assert str(excinfo.value) == "Agent config is missing or unreadable"
+    assert_no_server_path(str(excinfo.value))
+
+    # Invalid YAML: the historical "invalid" wording stays; YAML parse errors never carry the path.
+    (root / "config.yaml").write_text("not: yaml: [\n", encoding="utf-8")
+    with pytest.raises(StorageValidationError) as excinfo:
+        reader.read_agent_source(AGENT_ID, 1)
+    assert str(excinfo.value).startswith("Agent config is invalid")
+    assert_no_server_path(str(excinfo.value))
+
+    # Missing SOUL.md: the historical hard failure keeps its OSError type, with fixed wording.
+    _write_agent(storage, AGENT_ID, "name: demo\n")
+    with pytest.raises(OSError) as excinfo:
+        reader.read_agent_source(AGENT_ID, 1)
+    assert str(excinfo.value) == "Agent SOUL is missing or unreadable"
+    assert_no_server_path(str(excinfo.value))
 
 
 def test_read_agent_definition_validates_credentials_fail_closed(tmp_path: Path) -> None:

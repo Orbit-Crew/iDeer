@@ -27,6 +27,7 @@ function agent(overrides: Partial<AgentInput> = {}): AgentInput {
     name: "fault-zeroing",
     display_name: "故障归零专家",
     description: "Source agent description",
+    provenance: "bundled",
     ...overrides,
   };
 }
@@ -78,9 +79,35 @@ describe("presentSkill", () => {
     });
     const presented = presentSkill(source, "en-US");
 
-    expect(presented.title).toBe("学术论文评审");
+    expect(presented.title).toBe("academic-paper-review");
     expect(presented.description).toBe("English source description");
     expect(presented.icon).toBeDefined();
+  });
+
+  it("uses a non-Chinese title fallback for en-US and keeps canonical names for zh-CN", () => {
+    const chineseName = skill({
+      slug: "uncurated-skill",
+      name: "未收录技能",
+      description: "Source description",
+    });
+    expect(presentSkill(chineseName, "zh-CN").title).toBe("未收录技能");
+    expect(presentSkill(chineseName, "en-US").title).toBe("uncurated-skill");
+
+    const englishName = skill({
+      slug: "custom-english-skill",
+      name: "My English Skill",
+      description: "Source description",
+      category: "custom",
+    });
+    expect(presentSkill(englishName, "en-US").title).toBe("My English Skill");
+    expect(presentSkill(englishName, "zh-CN").title).toBe("My English Skill");
+
+    const slugOnly = skill({
+      slug: "slug-only-skill",
+      name: "   ",
+      description: "Source description",
+    });
+    expect(presentSkill(slugOnly, "en-US").title).toBe("slug-only-skill");
   });
 
   it("prefers description_zh for zh-CN and description for en-US", () => {
@@ -279,22 +306,32 @@ describe("presentAgent", () => {
     ).toBe("");
   });
 
-  it("applies curated copy only when can_modify is not true", () => {
-    expect(
-      presentAgent(agent({ can_modify: false }), "zh-CN").description,
-    ).toContain("故障树");
-    expect(
-      presentAgent(agent({ can_modify: undefined }), "zh-CN").description,
-    ).toContain("故障树");
+  it("applies curated copy by bundled origin alone", () => {
+    // Bundled agents keep curated copy for every viewer — including owners
+    // who can modify them (the old can_modify gate dropped it there). The
+    // presentation input carries no edit-permission field at all, so
+    // curated copy structurally cannot key off can_modify.
+    expect(presentAgent(agent(), "zh-CN").description).toContain("故障树");
 
-    const custom = presentAgent(
+    // User-created agents never get curated copy.
+    const userOwned = presentAgent(
       agent({
-        can_modify: true,
-        description: "Custom agent description",
+        provenance: "user",
+        description: "User agent description",
       }),
       "zh-CN",
     );
-    expect(custom.description).toBe("Custom agent description");
+    expect(userOwned.description).toBe("User agent description");
+
+    // Missing origin does not unlock curated copy either.
+    const unknownOrigin = presentAgent(
+      agent({
+        provenance: undefined,
+        description: "Unknown origin agent description",
+      }),
+      "zh-CN",
+    );
+    expect(unknownOrigin.description).toBe("Unknown origin agent description");
   });
 
   it("ignores curated copy for en-US and falls back to source description", () => {

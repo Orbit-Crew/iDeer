@@ -84,19 +84,25 @@ test.describe("real Gate 7 evidence loading, error, and restricted states", () =
 
     await citation.click();
     const panel = page.getByTestId("evidence-panel");
-    await expect(panel).toContainText("Loading evidence…");
+    await expect(panel.getByTestId("evidence-loading")).toBeVisible();
     releaseFirst();
-    await expect(panel).toContainText(expectedSnippet!);
-    await page.keyboard.press("Escape");
-
-    await citation.click();
-    await expect(panel).toContainText(
-      "This knowledge evidence is unavailable.",
+    await expect(panel.getByTestId("evidence-content")).toContainText(
+      expectedSnippet!,
     );
     await page.keyboard.press("Escape");
 
     await citation.click();
-    await expect(panel).toContainText("This knowledge evidence is restricted.");
+    await expect(panel.getByTestId("evidence-error")).toHaveAttribute(
+      "data-error-state",
+      "unavailable",
+    );
+    await page.keyboard.press("Escape");
+
+    await citation.click();
+    await expect(panel.getByTestId("evidence-error")).toHaveAttribute(
+      "data-error-state",
+      "restricted",
+    );
     expect(calls).toBe(3);
   });
 });

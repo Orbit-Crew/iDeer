@@ -33,6 +33,8 @@ type Resource = {
   model?: string | null;
   tool_groups?: string[] | null;
   skills?: string[] | null;
+  /** Server-declared origin; "bundled" marks manifest-seeded official resources. */
+  provenance?: string;
 };
 function fromResource(resource: Resource, content?: unknown): Agent {
   const payload =
@@ -76,6 +78,7 @@ function fromResource(resource: Resource, content?: unknown): Agent {
     can_modify: resource.can_modify,
     system_owned: resource.system_owned,
     is_favorited: resource.is_favorited,
+    provenance: resource.provenance,
   };
 }
 async function fail(res: Response, message: string): Promise<never> {

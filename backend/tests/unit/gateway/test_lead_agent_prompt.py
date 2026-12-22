@@ -652,6 +652,23 @@ def test_system_prompt_template_contains_file_editing_workflow_rule():
     assert "append=True" in template
 
 
+def test_system_prompt_template_contains_read_before_write_rule():
+    """The read-before-write rule must remain in the system prompt template.
+
+    The deterministic gate (ReadBeforeWriteMiddleware) blocks writes to
+    files not read at their current version, but prompt guidance is what
+    keeps the model from spending turns discovering the block: read first,
+    then write, and re-read after any content-changing write.
+    """
+    template = prompt_module.SYSTEM_PROMPT_TEMPLATE
+    # Section anchor — keeps the rule discoverable in the assembled prompt.
+    assert "Read Before Write" in template
+    # Behavioural anchors — the read-first order and the re-read obligation
+    # after a mutating write are the two halves of the guidance.
+    assert "before modifying" in template
+    assert "re-read" in template
+
+
 def test_system_prompt_template_requires_virtual_paths_for_output_images():
     template = prompt_module.SYSTEM_PROMPT_TEMPLATE
 

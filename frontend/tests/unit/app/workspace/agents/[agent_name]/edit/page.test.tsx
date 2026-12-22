@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -33,65 +39,19 @@ const i18nState = vi.hoisted(() => ({
   locale: "en-US" as "en-US" | "zh-CN",
 }));
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({
-    locale: i18nState.locale,
-    t: {
-      agents: {
-        backToGallery: "Back to Gallery",
-        toolGroupLabels: {
-          "file:read": "File reading",
-          "file:write": "File writing",
-          bash: "Shell",
-          web: "Web",
-          browser: "Browser",
-          knowledge: "Knowledge base",
-          document: "Documents",
-          code: "Code evidence",
-          telemetry: "Telemetry",
-          "fault-zeroing": "Fault analysis",
-          enterprise: "Enterprise",
-        },
-        settingsTemperature: "Temperature",
-        settingsTemperatureHint:
-          "0 = deterministic, higher = more varied (0-2).",
-        settingsMaxTokens: "Max output tokens",
-        settingsInherit: "Inherit",
-        settingsThinking: "Thinking mode",
-        settingsThinkingOn: "On",
-        settingsThinkingOff: "Off",
-        settingsReasoningEffort: "Reasoning effort",
-        settingsInvalidTemperature: "Temperature must be between 0 and 2",
-        settingsInvalidMaxTokens:
-          "Max output tokens must be a positive integer not exceeding 200,000",
-      },
-      settings: {
-        subagents: {
-          bindingTitle: "Subagent access",
-          allAllowed: "All enabled subagents",
-          noneAllowed: "No subagents",
-          selectedAllowed: "Selected subagents",
-          missing: "Missing or unavailable; deselect to remove",
-        },
-      },
-      common: { loading: "Loading..." },
-      library: {
-        dependencySelector: {
-          loadError:
-            "Knowledge dependencies could not be loaded. Reload before saving.",
-          live: "LIVE",
-          pinned: "PINNED",
-          selectRevision: "Select published revision",
-          revisionsUnavailable: "Revisions unavailable",
-          noPublishedRevisions: "No published revisions available",
-          modeAria: (slug: string) => `${slug} dependency mode`,
-          revisionAria: (slug: string) => `${slug} published revision`,
-        },
-      },
-    },
-    changeLocale: vi.fn(),
-  }),
-}));
+// Full locale mock from tests/unit/helpers/i18n.ts (the real Translations
+// objects) so this suite never drifts when translation keys are added; the
+// locale stays switchable through i18nState for zh-CN renders.
+vi.mock("@/core/i18n/hooks", async () => {
+  const { createI18nMock } = await import("../../../../../helpers/i18n");
+  const mocksByLocale = {
+    "en-US": createI18nMock("en-US"),
+    "zh-CN": createI18nMock("zh-CN"),
+  };
+  return {
+    useI18n: () => mocksByLocale[i18nState.locale].useI18n(),
+  };
+});
 
 // Agent mock state: mutable object referenced by the vi.mock factory.
 const agentState = vi.hoisted(() => ({
@@ -100,7 +60,7 @@ const agentState = vi.hoisted(() => ({
     description: "A test agent",
     model: "gpt-4",
     tool_groups: ["bash", "web"],
-    skills: ["web-search", "code-review"],
+    skills: ["skill-web-search-id", "skill-code-review-id"],
     soul: "Be helpful",
   } as any,
   isLoading: false as boolean,
@@ -168,6 +128,8 @@ vi.mock("@/core/subagents", () => ({
 const skillsState = vi.hoisted(() => {
   const defaults = (): Array<Record<string, unknown>> => [
     {
+      resource_id: "skill-web-search-id",
+      slug: "web-search",
       name: "web-search",
       description: "Search the web",
       category: "general",
@@ -175,6 +137,8 @@ const skillsState = vi.hoisted(() => {
       enabled: true,
     },
     {
+      resource_id: "skill-code-review-id",
+      slug: "code-review",
       name: "code-review",
       description: "Review code for issues",
       category: "dev",
@@ -182,6 +146,8 @@ const skillsState = vi.hoisted(() => {
       enabled: true,
     },
     {
+      resource_id: "skill-no-desc-id",
+      slug: "no-desc-skill",
       name: "no-desc-skill",
       description: "",
       category: "misc",
@@ -189,15 +155,29 @@ const skillsState = vi.hoisted(() => {
       enabled: true,
     },
   ];
-  return { defaults, skills: defaults() };
+  return {
+    defaults,
+    skills: defaults(),
+    isLoading: false as boolean,
+    error: null as Error | null,
+  };
 });
 
 vi.mock("@/core/skills/hooks", () => ({
   useSkills: vi.fn(() => ({
     skills: skillsState.skills,
-    isLoading: false,
-    error: null,
+    isLoading: skillsState.isLoading,
+    error: skillsState.error,
   })),
+}));
+
+// Current-user state for owner-preferring skill reference resolution.
+const authState = vi.hoisted(() => ({
+  user: { id: "user-1" } as { id: string } | null,
+}));
+
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: authState.user }),
 }));
 
 vi.mock("@/core/library", () => ({
@@ -288,7 +268,7 @@ const DEFAULT_AGENT = {
   description: "A test agent",
   model: "gpt-4",
   tool_groups: ["bash", "web"],
-  skills: ["web-search", "code-review"],
+  skills: ["skill-web-search-id", "skill-code-review-id"],
   soul: "Be helpful",
 };
 
@@ -319,6 +299,11 @@ function getModelSelect(): HTMLSelectElement {
   return screen.getByRole("combobox", { name: "Model" });
 }
 
+/** Get the save button element. */
+function getSaveButton(): HTMLButtonElement {
+  return screen.getByText("Save Changes").closest("button")!;
+}
+
 /** Get one of the additional behavior selects by its label text. */
 function getSelectByLabel(label: string): HTMLSelectElement {
   return screen.getByRole("combobox", { name: label });
@@ -337,7 +322,10 @@ beforeEach(() => {
   resourceMocks.listResourceVersions.mockReset().mockResolvedValue([]);
 
   i18nState.locale = "en-US";
+  authState.user = { id: "user-1" };
   skillsState.skills = skillsState.defaults();
+  skillsState.isLoading = false;
+  skillsState.error = null;
 
   // Reset agent state to defaults
   agentState.agent = { ...DEFAULT_AGENT };
@@ -1049,7 +1037,7 @@ describe("AgentEditPage", () => {
         skills: ["deep-research"],
       };
       render(<AgentEditPage />);
-      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+      expect(getSkillCheckbox("deep-research").checked).toBe(true);
     });
 
     test("pre-checks a differentiated skill referenced by legacy display name", () => {
@@ -1059,7 +1047,7 @@ describe("AgentEditPage", () => {
         skills: ["深度研究"],
       };
       render(<AgentEditPage />);
-      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+      expect(getSkillCheckbox("deep-research").checked).toBe(true);
     });
 
     test("trims and case-folds legacy references when pre-checking", () => {
@@ -1069,10 +1057,10 @@ describe("AgentEditPage", () => {
         skills: ["  DEEP-RESEARCH  "],
       };
       render(<AgentEditPage />);
-      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+      expect(getSkillCheckbox("deep-research").checked).toBe(true);
     });
 
-    test("unchecking removes every equivalent reference and preserves unknown refs", async () => {
+    test("unchecking removes every equivalent reference; a leftover unknown ref blocks save until removed inline", async () => {
       skillsState.skills = [differentiatedSkill];
       agentState.agent = {
         ...DEFAULT_AGENT,
@@ -1081,24 +1069,34 @@ describe("AgentEditPage", () => {
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      const checkbox = getSkillCheckbox("深度研究");
+      const checkbox = getSkillCheckbox("deep-research");
       expect(checkbox.checked).toBe(true);
       await user.click(checkbox);
       expect(checkbox.checked).toBe(false);
 
-      await user.click(screen.getByText("Save Changes"));
+      // The leftover unknown reference is reported before submit instead of
+      // riding along to a backend rejection.
+      expect(screen.getByRole("alert")).toHaveTextContent("unknown-skill");
+      expect(getSaveButton()).toBeDisabled();
+
+      await user.click(
+        within(screen.getByRole("alert")).getByRole("button", {
+          name: "Remove",
+        }),
+      );
+      await user.click(getSaveButton());
       await waitFor(() => {
         expect(mocks.mutateAsync).toHaveBeenCalledWith(
           expect.objectContaining({
             request: expect.objectContaining({
-              skills: ["unknown-skill"],
+              skills: [],
             }),
           }),
         );
       });
     });
 
-    test("checking appends the canonical identity key and keeps unknown refs", async () => {
+    test("checking appends the canonical identity key; an unknown ref still blocks save until removed", async () => {
       skillsState.skills = [differentiatedSkill];
       agentState.agent = {
         ...DEFAULT_AGENT,
@@ -1107,42 +1105,280 @@ describe("AgentEditPage", () => {
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      const checkbox = getSkillCheckbox("深度研究");
+      const checkbox = getSkillCheckbox("deep-research");
       expect(checkbox.checked).toBe(false);
       await user.click(checkbox);
       expect(checkbox.checked).toBe(true);
 
-      await user.click(screen.getByText("Save Changes"));
+      expect(screen.getByRole("alert")).toHaveTextContent("unknown-skill");
+      expect(getSaveButton()).toBeDisabled();
+
+      await user.click(
+        within(screen.getByRole("alert")).getByRole("button", {
+          name: "Remove",
+        }),
+      );
+      await user.click(getSaveButton());
       await waitFor(() => {
         expect(mocks.mutateAsync).toHaveBeenCalledWith(
           expect.objectContaining({
             request: expect.objectContaining({
-              skills: ["unknown-skill", "skill-deep-id"],
+              skills: ["skill-deep-id"],
             }),
           }),
         );
       });
     });
 
-    test("keeps unknown references in the save payload", async () => {
+    test("blocks save and reports an unknown reference inline instead of sending it", async () => {
       skillsState.skills = [differentiatedSkill];
       agentState.agent = {
         ...DEFAULT_AGENT,
         skills: ["unknown-skill"],
       };
+      render(<AgentEditPage />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        'Skill reference "unknown-skill" does not match any available skill.',
+      );
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+  });
+
+  // =========================================================================
+  // Skill reference pre-validation and write-back normalization (ticket 41):
+  // the frontend writes references back in the exact form the backend's
+  // agent-draft resolution accepts (resource id / exact slug), and refuses to
+  // submit references it cannot normalize.
+  // =========================================================================
+  describe("skill reference write-back normalization", () => {
+    const deepResearchSkill = {
+      resource_id: "skill-deep-id",
+      slug: "deep-research",
+      name: "深度研究",
+      description: "Research skill",
+      category: "custom",
+      license: "MIT",
+      enabled: true,
+      editable: true,
+      owner_id: "user-1",
+    };
+
+    test("normalizes a whitespace-padded legacy reference in the save payload", async () => {
+      skillsState.skills = [deepResearchSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["  deep-research  "],
+      };
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      await user.click(screen.getByText("Save Changes"));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await user.click(getSaveButton());
       await waitFor(() => {
         expect(mocks.mutateAsync).toHaveBeenCalledWith(
           expect.objectContaining({
             request: expect.objectContaining({
-              skills: ["unknown-skill"],
+              skills: ["skill-deep-id"],
             }),
           }),
         );
       });
+    });
+
+    test("blocks a case-mismatched legacy reference because the backend slug lookup is case-sensitive", () => {
+      skillsState.skills = [deepResearchSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["DEEP-RESEARCH"],
+      };
+      render(<AgentEditPage />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        'Skill reference "DEEP-RESEARCH" does not match any available skill.',
+      );
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("blocks a display-name reference because the backend never accepts display names", () => {
+      skillsState.skills = [deepResearchSkill];
+      agentState.agent = { ...DEFAULT_AGENT, skills: ["深度研究"] };
+      render(<AgentEditPage />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        'Skill reference "深度研究" does not match any available skill.',
+      );
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("deduplicates references that resolve to the same skill", async () => {
+      skillsState.skills = [deepResearchSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["skill-deep-id", "deep-research"],
+      };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      await user.click(getSaveButton());
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["skill-deep-id"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("blocks save for a same-slug collision instead of binding the first match", () => {
+      skillsState.skills = [
+        {
+          ...deepResearchSkill,
+          resource_id: "skill-shared-a-id",
+          slug: "shared-slug",
+          name: "Shared Alpha",
+          owner_id: "user-1",
+        },
+        {
+          ...deepResearchSkill,
+          resource_id: "skill-shared-b-id",
+          slug: "shared-slug",
+          name: "Shared Beta",
+          owner_id: "user-2",
+        },
+      ];
+      authState.user = { id: "user-9" };
+      agentState.agent = { ...DEFAULT_AGENT, skills: ["shared-slug"] };
+      render(<AgentEditPage />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        'Skill reference "shared-slug" matches multiple available skills',
+      );
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("resolves a same-slug collision to the current user's own skill", async () => {
+      skillsState.skills = [
+        {
+          ...deepResearchSkill,
+          resource_id: "skill-shared-a-id",
+          slug: "shared-slug",
+          name: "Shared Alpha",
+          owner_id: "user-1",
+        },
+        {
+          ...deepResearchSkill,
+          resource_id: "skill-shared-b-id",
+          slug: "shared-slug",
+          name: "Shared Beta",
+          owner_id: "user-2",
+        },
+      ];
+      authState.user = { id: "user-2" };
+      agentState.agent = { ...DEFAULT_AGENT, skills: ["shared-slug"] };
+      const user = userEvent.setup();
+      render(<AgentEditPage />);
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await user.click(getSaveButton());
+      await waitFor(() => {
+        expect(mocks.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: expect.objectContaining({
+              skills: ["skill-shared-b-id"],
+            }),
+          }),
+        );
+      });
+    });
+
+    test("blocks save for a display-name collision", () => {
+      skillsState.skills = [
+        {
+          ...deepResearchSkill,
+          resource_id: "skill-dup-a-id",
+          slug: "dup-alpha",
+          name: "Duplicate Name",
+          owner_id: "user-1",
+        },
+        {
+          ...deepResearchSkill,
+          resource_id: "skill-dup-b-id",
+          slug: "dup-beta",
+          name: "Duplicate Name",
+          owner_id: "user-2",
+        },
+      ];
+      agentState.agent = { ...DEFAULT_AGENT, skills: ["Duplicate Name"] };
+      render(<AgentEditPage />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        'Skill reference "Duplicate Name" matches multiple available skills',
+      );
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("blocks save for an empty reference and reports its position", () => {
+      skillsState.skills = [deepResearchSkill];
+      agentState.agent = { ...DEFAULT_AGENT, skills: [""] };
+      render(<AgentEditPage />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Skill reference #1 is empty.",
+      );
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("reports every invalid reference instead of stopping at the first", () => {
+      skillsState.skills = [deepResearchSkill];
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["ghost", "phantom"],
+      };
+      render(<AgentEditPage />);
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent('Skill reference "ghost"');
+      expect(alert).toHaveTextContent('Skill reference "phantom"');
+      expect(getSaveButton()).toBeDisabled();
+    });
+
+    test("disables save while the skill catalog is still loading", () => {
+      skillsState.isLoading = true;
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["  deep-research  "],
+      };
+      render(<AgentEditPage />);
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    test("disables save and reports the failure when the skill catalog failed to load", () => {
+      // Fail-closed, mirroring the knowledge-dependency read error: a failed
+      // catalog load must never submit references that cannot be validated.
+      skillsState.error = new Error("catalog unavailable");
+      agentState.agent = {
+        ...DEFAULT_AGENT,
+        skills: ["  DEEP-RESEARCH  "],
+      };
+      render(<AgentEditPage />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Skill catalog failed to load; skill references cannot be validated.",
+      );
+      expect(getSaveButton()).toBeDisabled();
+      expect(mocks.mutateAsync).not.toHaveBeenCalled();
     });
   });
 
@@ -1200,7 +1436,7 @@ describe("AgentEditPage", () => {
           draft_revision: undefined,
           model: "gpt-4",
           tool_groups: ["bash", "web"],
-          skills: ["web-search", "code-review"],
+          skills: ["skill-web-search-id", "skill-code-review-id"],
           soul: "Be helpful",
           // Model-behavior settings default to inheriting the runtime config.
           model_settings: null,
@@ -1535,7 +1771,10 @@ describe("AgentEditPage", () => {
         expect(mocks.mutateAsync).toHaveBeenCalledWith(
           expect.objectContaining({
             request: expect.objectContaining({
-              skills: expect.arrayContaining(["code-review", "no-desc-skill"]),
+              skills: expect.arrayContaining([
+                "skill-code-review-id",
+                "skill-no-desc-id",
+              ]),
             }),
           }),
         );

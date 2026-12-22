@@ -181,14 +181,17 @@ summarization:
   # 推荐使用轻量级、经济的模型，如 "gpt-4o-mini"
   model_name: null
 
-  # 触发条件——满足任意一个条件时运行摘要
+  # 触发条件——满足任意一个条件时运行摘要（条目之间为 OR）
+  # 默认策略：上下文达到 context_window 的 50% 时触发，并有 64K 保底
+  # （有效阈值 = max(int(context_window * value), min_tokens)）
   trigger:
-    - type: tokens # 当上下文超过 N 个 token 时触发
-      value: 32000
+    - type: fraction # 当上下文达到模型 context_window 的 value（50%）时触发
+      value: 0.5
+      min_tokens: 64000 # 64K 保底；必须写在 fraction 对象内
     # - type: messages  # 当消息数超过 N 时触发
     #   value: 50
-    # - type: fraction  # 当上下文达到模型最大输入的 X% 时触发
-    #   value: 0.8
+    # - type: tokens  # 绝对 token 阈值（仅在 context_window 未知时使用）
+    #   value: 32000
 
   # 摘要后保留多少最近历史
   keep:
@@ -209,7 +212,9 @@ summarization:
 
 - `tokens`：当对话中总 token 数超过 `value` 时触发。
 - `messages`：当消息数超过 `value` 时触发。
-- `fraction`：当上下文达到模型最大输入 token 限制的 `value` 比例时触发。
+- `fraction`：当上下文达到模型最大输入 token 限制的 `value` 比例时触发；可附带 `min_tokens` 设置保底下限（有效阈值 = `max(int(context_window * value), min_tokens)`）。
+
+> 注意：不要把 64K 保底写成独立的 `{type: tokens, value: 64000}` 条目——列表条目之间是 OR 关系，那样会让 1M 上下文的模型在 64K 处提前压缩。`min_tokens` 必须写在 `fraction` 对象内。
 
 **保留类型**：
 

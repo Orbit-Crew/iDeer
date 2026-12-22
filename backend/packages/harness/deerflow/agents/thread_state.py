@@ -277,6 +277,54 @@ def merge_skill_context(existing: list[SkillEntry] | None, new: list[SkillEntry]
     return merged
 
 
+_READ_MARKS_MAX_ENTRIES = 256
+
+
+class ReadMark(TypedDict):
+    """A persisted read-before-write mark: the file was read at ``hash``.
+
+    ``path`` is the normalized file path (the mapping key is authoritative);
+    ``hash`` is the sha256 of the full file content shown to the model.
+    """
+
+    path: str
+    hash: str
+
+
+def merge_read_marks(existing: dict[str, ReadMark] | None, new: dict[str, ReadMark] | None) -> dict[str, ReadMark]:
+    """Reducer for the read-before-write mark channel.
+
+    - new None/empty -> preserve existing.
+    - merge per path; a refreshed mark replaces the old entry and moves to
+      the tail so cap eviction drops the least recently read files.
+    - entries are keyed by the mapping key; malformed entries (non-str or
+      empty hash) are dropped rather than poisoning the gate.
+    - cap by keeping the most recently read marks.
+
+    The channel exists because message-stamped marks die with summarization:
+    compaction rewrites ``messages`` via ``REMOVE_ALL_MESSAGES``, and without
+    a separate channel the gate would block every post-compaction write until
+    the model re-read the file. ``ReadBeforeWriteMiddleware.before_model``
+    captures message marks here before compaction can drop them.
+    """
+    if not new:
+        return existing or {}
+
+    merged: dict[str, ReadMark] = dict(existing or {})
+    for path, mark in new.items():
+        if not isinstance(path, str) or not path or not isinstance(mark, dict):
+            continue
+        mark_hash = mark.get("hash")
+        if not isinstance(mark_hash, str) or not mark_hash:
+            continue
+        merged.pop(path, None)
+        merged[path] = {"path": path, "hash": mark_hash}
+
+    if len(merged) > _READ_MARKS_MAX_ENTRIES:
+        merged = dict(list(merged.items())[-_READ_MARKS_MAX_ENTRIES:])
+    return merged
+
+
 class ThreadState(AgentState):
     sandbox: SandboxStateField
     thread_data: NotRequired[ThreadDataState | None]
@@ -289,6 +337,7 @@ class ThreadState(AgentState):
     promoted: Annotated[PromotedTools | None, merge_promoted]
     delegations: Annotated[list[DelegationEntry], merge_delegations]
     skill_context: Annotated[list[SkillEntry], merge_skill_context]
+    read_marks: Annotated[dict[str, ReadMark], merge_read_marks]
     task_notes: Annotated[dict | None, TaskNotesChannel(dict | None, merge_task_notes)]
     task_history: NotRequired[dict | None]
     summary_text: NotRequired[str | None]
@@ -409,6 +458,7 @@ THREAD_STATE_REDUCER_FIELDS = frozenset(
         "delegations",
         "skill_context",
         "task_notes",
+        "read_marks",
     }
 )
 

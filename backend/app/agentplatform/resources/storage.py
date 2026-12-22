@@ -258,7 +258,21 @@ class ResourceStorage:
         if destination.exists():
             raise StorageConflict(f"Resource version {version} already exists")
         os.replace(staged.path, destination)
-        self._make_read_only(destination)
+        try:
+            self._make_read_only(destination)
+        except BaseException:
+            # The move succeeded but the lock failed: the version directory
+            # now exists without any catalog reference, so it is an orphan
+            # that would collide with the next publish at this version
+            # number (#167). Discard it best-effort through the same
+            # primitive the deterministic cleanup uses; the caller's draft
+            # still holds the content for a retry. If the discard itself
+            # fails, the leftover surfaces as a reconciliation gap instead.
+            try:
+                self.discard_published_version(staged.resource_type, staged.resource_id, version=version)
+            except (OSError, StorageError):
+                logger.warning("Failed to discard half-published version directory %s", destination, exc_info=True)
+            raise
         return PublishedResource(
             resource_type=staged.resource_type,
             resource_id=staged.resource_id,
@@ -279,7 +293,17 @@ class ResourceStorage:
         if destination.exists():
             raise StorageConflict(f"Resource draft revision {revision} already exists")
         os.replace(staged.path, destination)
-        self._make_read_only(destination)
+        try:
+            self._make_read_only(destination)
+        except BaseException:
+            # Same half-failure rule as publish_staged: an unregistered
+            # draft directory would collide with the next attempt at this
+            # revision, so discard it best-effort before the failure surfaces.
+            try:
+                self.discard_draft(staged.resource_type, staged.resource_id, revision=revision)
+            except (OSError, StorageError):
+                logger.warning("Failed to discard half-stored draft directory %s", destination, exc_info=True)
+            raise
         return DraftResource(
             resource_type=staged.resource_type,
             resource_id=staged.resource_id,
