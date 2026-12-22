@@ -23,6 +23,14 @@ logger = logging.getLogger(__name__)
 # requirement so a fence that ends the file still matches.
 _FRONTMATTER_FENCE = re.compile(r"\A---\s*\n(.*?)\n---", re.DOTALL)
 
+# The runtime loader's fence contract (parse_skill_text): opening ``---``
+# fence, the YAML block, and a closing ``---`` fence followed by a newline.
+# The import-time front-matter validator shares this exact pattern so a
+# package that validates can never fail the loader's fence stage — when the
+# two contracts drifted apart, a closing fence at end-of-file validated but
+# then failed every runtime read (PR #221 review 中-1).
+SKILL_TEXT_FENCE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+
 
 @dataclass(frozen=True)
 class FrontmatterBlock:
@@ -118,7 +126,7 @@ def parse_skill_text(content: str, *, skill_file: Path, category: SkillCategory,
     """
     try:
         # Extract YAML front-matter block between leading ``---`` fences.
-        front_matter_match = re.match(r"^---\s*\n(.*?)\n---\s*\n", content, re.DOTALL)
+        front_matter_match = SKILL_TEXT_FENCE.match(content)
         if not front_matter_match:
             return None
 

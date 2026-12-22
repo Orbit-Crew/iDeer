@@ -682,7 +682,9 @@ async def test_skill_import_rejects_archive_without_valid_skill_md(
         bundle.writestr("README.md", "no skill here\n")
     archive.seek(0)
 
-    with pytest.raises(StorageValidationError, match="Skill archive is missing a valid SKILL.md"):
+    # Ticket 42: the shared enterprise validator refuses the package, so the
+    # wording follows the validator's field-level message.
+    with pytest.raises(StorageValidationError, match="Skill archive rejected: SKILL.md not found"):
         await importer.import_package(_actor(), _FakeUpload(archive.getvalue()), kind="skill", mode="publish")
 
     assert await _resource_rows(session_factory, "skill") == []
