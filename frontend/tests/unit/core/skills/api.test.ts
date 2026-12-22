@@ -43,6 +43,7 @@ describe("skills api", () => {
                 scope_department_id: null,
                 system_owned: false,
                 can_modify: true,
+                provenance: "user",
               },
             ],
             total: 1,
@@ -77,6 +78,7 @@ describe("skills api", () => {
                 visibility: "public",
                 scope_department_id: null,
                 can_modify: false,
+                provenance: "bundled",
               },
             ],
             total: 1,
@@ -91,6 +93,136 @@ describe("skills api", () => {
       expect(skill?.description).toBe("Trigger description");
       expect(skill?.category).toBe("public");
       expect(skill).not.toHaveProperty("summary");
+    });
+
+    test("maps authored description_source and description_zh for locale projection", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "11111111-1111-1111-1111-111111111111",
+                type: "skill",
+                slug: "bilingual-skill",
+                display_name: "Bilingual Skill",
+                description: "中文说明",
+                description_source: "English description",
+                description_zh: "中文说明",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: true,
+                provenance: "user",
+              },
+              {
+                id: "22222222-2222-2222-2222-222222222222",
+                type: "skill",
+                slug: "english-skill",
+                display_name: "English Skill",
+                description: "English only description",
+                description_source: "English only description",
+                description_zh: null,
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: false,
+                provenance: "bundled",
+              },
+              {
+                id: "33333333-3333-3333-3333-333333333333",
+                type: "skill",
+                slug: "legacy-skill",
+                display_name: "Legacy Skill",
+                description: "Legacy description",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: false,
+                provenance: "bundled",
+              },
+            ],
+            total: 3,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const { capabilitySearchText, presentSkill } =
+        await import("@/core/capabilities/presentation");
+      const [bilingual, englishOnly, legacy] = await loadSkills();
+
+      expect(bilingual?.description).toBe("English description");
+      expect(bilingual?.description_zh).toBe("中文说明");
+      expect(englishOnly?.description).toBe("English only description");
+      expect(englishOnly?.description_zh).toBeNull();
+      expect(legacy?.description).toBe("Legacy description");
+      expect(legacy?.description_zh).toBeNull();
+
+      const en = presentSkill(bilingual!, "en-US");
+      const zh = presentSkill(bilingual!, "zh-CN");
+      expect(en.description).toBe("English description");
+      expect(en.description).not.toContain("中文");
+      expect(zh.description).toBe("中文说明");
+      expect(presentSkill(englishOnly!, "zh-CN").description).toBe(
+        "English only description",
+      );
+      expect(presentSkill(legacy!, "en-US").description).toBe(
+        "Legacy description",
+      );
+      expect(
+        capabilitySearchText(en, [bilingual!.name, bilingual!.slug]),
+      ).toContain("English description");
+      expect(
+        capabilitySearchText(en, [bilingual!.name, bilingual!.slug]),
+      ).not.toContain("中文说明");
+      expect(
+        capabilitySearchText(zh, [bilingual!.name, bilingual!.slug]),
+      ).toContain("中文说明");
+    });
+
+    test("falls back to the display description when description_source is null", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "44444444-4444-4444-4444-444444444444",
+                type: "skill",
+                slug: "zh-only-skill",
+                display_name: "Zh Only Skill",
+                description: "仅中文说明",
+                description_source: null,
+                description_zh: "仅中文说明",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                can_modify: false,
+                provenance: "bundled",
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const { presentSkill } = await import("@/core/capabilities/presentation");
+      const [skill] = await loadSkills();
+
+      expect(skill?.description).toBe("仅中文说明");
+      expect(skill?.description_zh).toBe("仅中文说明");
+      // Without an authored base, both locales fall back to the provided
+      // display description instead of inventing copy.
+      expect(presentSkill(skill!, "en-US").description).toBe("仅中文说明");
+      expect(presentSkill(skill!, "zh-CN").description).toBe("仅中文说明");
     });
 
     test("maps canonical Skills and keeps UUID identity separate from display name", async () => {
@@ -108,6 +240,7 @@ describe("skills api", () => {
                 visibility: "public",
                 scope_department_id: null,
                 can_modify: false,
+                provenance: "bundled",
               },
             ],
             total: 1,
@@ -142,6 +275,7 @@ describe("skills api", () => {
         scope_department_id: null,
         system_owned: false,
         can_modify: true,
+        provenance: "user",
       }));
       const secondPage = {
         id: "skill-200",
@@ -154,6 +288,7 @@ describe("skills api", () => {
         scope_department_id: null,
         system_owned: false,
         can_modify: false,
+        provenance: "bundled",
       };
       vi.mocked(fetcher)
         .mockResolvedValueOnce(
@@ -210,6 +345,233 @@ describe("skills api", () => {
         errorResponse,
         "Failed to load canonical skills",
       );
+    });
+
+    test("keeps bundled provenance public even when the owner can modify", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "11111111-1111-1111-1111-111111111111",
+                type: "skill",
+                slug: "data-analysis",
+                display_name: "Data Analysis",
+                owner_id: "owner",
+                visibility: "public",
+                scope_department_id: null,
+                system_owned: false,
+                provenance: "bundled",
+                can_modify: true,
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const [skill] = await loadSkills();
+
+      // Origin comes from provenance, never reverse-derived from can_modify.
+      expect(skill?.category).toBe("public");
+      expect(skill?.provenance).toBe("bundled");
+      // Edit permission stays independent of origin.
+      expect(skill?.can_modify).toBe(true);
+      expect(skill?.read_only).toBe(false);
+      expect(skill?.editable).toBe(true);
+    });
+
+    test("derives the custom category from user provenance without edit rights", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "11111111-1111-1111-1111-111111111111",
+                type: "skill",
+                slug: "my-skill",
+                display_name: "My Skill",
+                owner_id: "someone-else",
+                visibility: "department",
+                scope_department_id: "dept-a",
+                system_owned: false,
+                provenance: "user",
+                can_modify: false,
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { loadSkills } = await import("@/core/skills/api");
+      const [skill] = await loadSkills();
+
+      // A user-created resource is custom even when the viewer cannot edit it.
+      expect(skill?.category).toBe("custom");
+      expect(skill?.provenance).toBe("user");
+      expect(skill?.can_modify).toBe(false);
+      expect(skill?.read_only).toBe(true);
+      expect(skill?.editable).toBe(false);
+    });
+  });
+
+  describe("getSkill", () => {
+    test("maps published authored description and description_zh for locale projection", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            resource: {
+              id: "skill-1",
+              slug: "bilingual-skill",
+              display_name: "Bilingual Skill",
+              owner_id: "owner",
+              visibility: "public",
+              scope_department_id: null,
+              system_owned: false,
+              can_modify: false,
+              provenance: "bundled",
+              is_favorited: false,
+              latest_version: 2,
+              draft_revision: 0,
+            },
+            content: {
+              name: "bilingual-skill",
+              description: "English description",
+              description_zh: "中文说明",
+              license: "MIT",
+              allowed_tools: ["bash"],
+              requires_internet: false,
+            },
+            skill_md: "---\nname: bilingual-skill\n---\n",
+            version: { version: 2, published_at: "2026-01-01T00:00:00Z" },
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { getSkill } = await import("@/core/skills/api");
+      const { presentSkill } = await import("@/core/capabilities/presentation");
+      const skill = await getSkill("skill-1");
+
+      expect(fetcher).toHaveBeenCalledWith(
+        "http://localhost:8000/api/resources/skill-1/published",
+      );
+      expect(skill.description).toBe("English description");
+      expect(skill.description_zh).toBe("中文说明");
+      expect(skill.resource_id).toBe("skill-1");
+      expect(skill.category).toBe("public");
+      expect(skill.read_only).toBe(true);
+      expect(presentSkill(skill, "en-US").description).toBe(
+        "English description",
+      );
+      expect(presentSkill(skill, "zh-CN").description).toBe("中文说明");
+    });
+
+    test("normalizes a missing published description_zh to null", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            resource: {
+              id: "skill-2",
+              slug: "english-skill",
+              display_name: "English Skill",
+              owner_id: "owner",
+              visibility: "public",
+              scope_department_id: null,
+              system_owned: false,
+              can_modify: true,
+              provenance: "user",
+              latest_version: 1,
+              draft_revision: 0,
+            },
+            content: {
+              name: "english-skill",
+              description: "English only description",
+            },
+            version: { version: 1 },
+          }),
+          { status: 200 },
+        ),
+      );
+
+      const { getSkill } = await import("@/core/skills/api");
+      const { presentSkill } = await import("@/core/capabilities/presentation");
+      const skill = await getSkill("skill-2");
+
+      expect(skill.description).toBe("English only description");
+      expect(skill.description_zh).toBeNull();
+      expect(presentSkill(skill, "zh-CN").description).toBe(
+        "English only description",
+      );
+    });
+
+    function publishedResponse(resource: Record<string, unknown>) {
+      return new Response(
+        JSON.stringify({
+          resource: {
+            id: "22222222-2222-2222-2222-222222222222",
+            type: "skill",
+            slug: "academic-paper-review",
+            display_name: "学术论文评审",
+            owner_id: "someone-else",
+            visibility: "public",
+            scope_department_id: null,
+            system_owned: false,
+            ...resource,
+          },
+          content: {
+            name: "学术论文评审",
+            description: "Published description",
+          },
+          skill_md: "---\nname: demo\n---",
+          version: { version: 1 },
+        }),
+        { status: 200 },
+      );
+    }
+
+    test("maps bundled provenance to the public category independently of can_modify", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        publishedResponse({ can_modify: true, provenance: "bundled" }),
+      );
+
+      const { getSkill } = await import("@/core/skills/api");
+      const skill = await getSkill("22222222-2222-2222-2222-222222222222");
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(skill.category).toBe("public");
+      expect(skill.provenance).toBe("bundled");
+      // Origin stays independent of edit rights: the owner keeps the public
+      // display bucket and can_modify carries editability separately.
+      expect(skill.can_modify).toBe(true);
+      expect(skill.read_only).toBe(false);
+      expect(skill.editable).toBe(true);
+    });
+
+    test("maps user provenance to the custom category without edit rights", async () => {
+      const { fetch: fetcher } = await import("@/core/api/fetcher");
+      vi.mocked(fetcher).mockResolvedValueOnce(
+        publishedResponse({ can_modify: false, provenance: "user" }),
+      );
+
+      const { getSkill } = await import("@/core/skills/api");
+      const skill = await getSkill("22222222-2222-2222-2222-222222222222");
+
+      // A user-created resource is custom even when the viewer cannot edit it.
+      expect(skill.category).toBe("custom");
+      expect(skill.provenance).toBe("user");
+      expect(skill.can_modify).toBe(false);
+      expect(skill.read_only).toBe(true);
+      expect(skill.editable).toBe(false);
     });
   });
 

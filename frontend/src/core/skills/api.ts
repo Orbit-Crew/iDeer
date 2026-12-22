@@ -10,6 +10,9 @@ type CanonicalSkill = {
   slug: string;
   display_name: string;
   description?: string | null;
+  /** Authored base description before the backend's zh-first display choice. */
+  description_source?: string | null;
+  description_zh?: string | null;
   owner_id: string;
   visibility: string;
   scope_department_id: string | null;
@@ -18,7 +21,18 @@ type CanonicalSkill = {
   is_favorited?: boolean;
   latest_version?: number;
   draft_revision?: number;
+  /** Server-declared origin; "bundled" marks manifest-seeded official resources. */
+  provenance?: string;
 };
+
+/**
+ * Display category follows the server-declared origin, never can_modify:
+ * bundled resources stay "public" (official) for every viewer, including
+ * owners who may edit them. Editability is carried separately by can_modify.
+ */
+function categoryFromProvenance(provenance: string | undefined): string {
+  return provenance === "bundled" ? "public" : "custom";
+}
 
 export async function loadSkills(): Promise<Skill[]> {
   const { items } = await listAllResources<CanonicalSkill>({
@@ -32,8 +46,13 @@ export async function loadSkills(): Promise<Skill[]> {
       read_only: !resource.can_modify,
       editable: resource.can_modify,
       name: resource.display_name,
-      description: resource.description ?? resource.display_name,
-      category: resource.can_modify ? "custom" : "public",
+      description:
+        resource.description_source ??
+        resource.description ??
+        resource.display_name,
+      description_zh: resource.description_zh ?? null,
+      category: categoryFromProvenance(resource.provenance),
+      provenance: resource.provenance,
       license: "",
       enabled: true,
       visibility: resource.visibility,
@@ -72,8 +91,9 @@ export async function getSkill(resourceId: string): Promise<Skill> {
     slug: resource.slug,
     name: resource.display_name,
     description: payload.content.description,
-    description_zh: payload.content.description_zh,
-    category: resource.can_modify ? "custom" : "public",
+    description_zh: payload.content.description_zh ?? null,
+    category: categoryFromProvenance(resource.provenance),
+    provenance: resource.provenance,
     license: payload.content.license ?? "",
     enabled: true,
     visibility: resource.visibility,

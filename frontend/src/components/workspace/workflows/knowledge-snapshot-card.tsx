@@ -52,7 +52,7 @@ export function KnowledgeSnapshotCard({
   return (
     <div className="rounded-lg border p-4" data-testid="knowledge-snapshot">
       <h2 className="type-section-title font-medium">
-        Knowledge used by this run
+        {t.workflows.knowledgeSnapshot.title}
       </h2>
       {missing && (
         <p
@@ -72,9 +72,11 @@ export function KnowledgeSnapshotCard({
                 key={knowledgeBaseId}
                 className="text-muted-foreground type-body"
               >
-                KB {knowledgeBaseId.slice(0, 8)} · v
-                {revision.revision_no ?? "?"} · manifest{" "}
-                {(revision.manifest_hash ?? "").slice(0, 12)}
+                {t.workflows.knowledgeSnapshot.entry(
+                  knowledgeBaseId.slice(0, 8),
+                  revision.revision_no ?? "?",
+                  (revision.manifest_hash ?? "").slice(0, 12),
+                )}
               </li>
             );
           })}

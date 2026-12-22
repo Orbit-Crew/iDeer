@@ -26,6 +26,31 @@ from deerflow.utils.assembly_io import run_assembly
 logger = logging.getLogger(__name__)
 
 
+def _fail_closed_batch_item_tools(tools: list[Any]) -> list[Any]:
+    """Apply the canonical fail-closed subagent tool scope to a batch item.
+
+    A durable batch item has no canonical Run knowledge scope: the persisted
+    ``execution_spec`` carries no scope binding (and existing pending items
+    are intentionally not migrated), so every batch item assembly fails
+    closed. This matches A1's ``bind_canonical_run_subagent_scope()`` result
+    for a non-subagent assembly (``subagent_enabled=False``): an empty
+    ``KnowledgeScope`` drops ``knowledge_search`` and leaves every other tool
+    unchanged. It is applied inside ``_execute_item`` so every service entry
+    path — Gateway poller, direct ``run_once`` and an explicit
+    ``SubagentRuntime`` worker — reaches the same fail-closed list without the
+    harness importing the app-layer binding helper.
+    """
+    try:
+        from agentplatform_extension.knowledge.runtime_adapter import adapt_knowledge_tools
+        from agentplatform_extension.knowledge.scope import KnowledgeScope
+    except ImportError:
+        # Standalone harness without the extension package: the empty-scope
+        # adapter only drops ``knowledge_search`` by name, so fail closed on
+        # that same tool name instead of returning the raw provider tool.
+        return [tool for tool in tools if getattr(tool, "name", None) != "knowledge_search"]
+    return adapt_knowledge_tools(list(tools), KnowledgeScope())
+
+
 def _usage(records: list[dict[str, Any]] | None) -> dict[str, int] | None:
     if not records:
         return None
@@ -206,6 +231,7 @@ class SubagentBatchService:
                 include_upload_tool=False,
                 app_config=app_config,
             )
+            tools = _fail_closed_batch_item_tools(tools)
             # Revalidate durable state before launching: cancel_batch may have
             # terminalized this item (or its lease may have been lost) while
             # assembly blocked in the worker thread — the poll loop's checks

@@ -279,7 +279,7 @@ describe("enUS locale comprehensive", () => {
       deleteConfirm:
         "Are you sure you want to archive this Agent? This action cannot be undone.",
       deleteSuccess: "Agent archived",
-      template: "Template",
+      readOnly: "Read-only",
       newChat: "New chat",
       createPageTitle: "Design your Agent",
       createPageSubtitle:

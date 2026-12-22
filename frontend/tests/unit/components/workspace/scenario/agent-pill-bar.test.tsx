@@ -8,6 +8,7 @@ type MockAgent = {
   display_name?: string | null;
   description?: string;
   can_modify?: boolean;
+  provenance?: string;
 };
 
 const state = vi.hoisted(() => ({
@@ -22,12 +23,14 @@ const defaultAgents: MockAgent[] = [
     display_name: "故障归零专家",
     description: "Full description",
     can_modify: false,
+    provenance: "bundled",
   },
   {
     slug: "summarize",
     name: "summarize",
     display_name: "智能摘要专家",
     description: "Description only",
+    provenance: "bundled",
   },
 ];
 
@@ -36,9 +39,16 @@ const FAULT_ZEROING_CURATED =
 const SUMMARIZE_CURATED =
   "把长文档或对话压缩成重点、结论、行动项和便于复查的结构化摘要。";
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({ locale: state.locale, t: {} }),
-}));
+vi.mock("@/core/i18n/hooks", async () => {
+  const { enUS } = await import("@/core/i18n/locales/en-US");
+  const { zhCN } = await import("@/core/i18n/locales/zh-CN");
+  return {
+    useI18n: () => ({
+      locale: state.locale,
+      t: state.locale === "zh-CN" ? zhCN : enUS,
+    }),
+  };
+});
 
 vi.mock("@/core/agents/hooks", () => ({
   useAgents: () => ({
@@ -62,6 +72,7 @@ vi.mock("@/components/workspace/tooltip", () => ({
 }));
 
 import { AgentPillBar } from "@/components/workspace/scenario/agent-pill-bar";
+import { getPillsByScenario } from "@/core/scenarios/config";
 import type { AgentPill } from "@/core/scenarios/types";
 
 afterEach(() => {
@@ -187,9 +198,27 @@ describe("AgentPillBar descriptions", () => {
     expect(screen.getByRole("tab", { name: "故障归零" })).toBeInTheDocument();
   });
 
-  it("does not shadow a custom agent when can_modify is true", () => {
+  it("keeps curated copy for bundled origin even when can_modify is true", () => {
     state.agents = defaultAgents.map((agent, index) =>
       index === 0 ? { ...agent, can_modify: true } : { ...agent },
+    );
+    render(
+      <AgentPillBar
+        pills={describedPills}
+        selectedSlug={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(contents()).toContain(FAULT_ZEROING_CURATED);
+    expect(contents()).not.toContain("Full description");
+  });
+
+  it("does not apply curated copy to user-origin agents", () => {
+    state.agents = defaultAgents.map((agent, index) =>
+      index === 0
+        ? { ...agent, provenance: "user", can_modify: false }
+        : { ...agent },
     );
     render(
       <AgentPillBar
@@ -227,6 +256,36 @@ describe("AgentPillBar descriptions", () => {
 
     expect(screen.getAllByTestId("tooltip")).toHaveLength(2);
     expect(screen.getByRole("tab", { name: "未知专家" })).toBeInTheDocument();
+  });
+
+  it("renders localized pill labels from the active locale dictionary", () => {
+    const professional = getPillsByScenario("professional");
+    state.locale = "en-US";
+    render(
+      <AgentPillBar
+        pills={professional}
+        selectedSlug={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("tab", { name: "Paper Review" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Fault Zeroing" }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    state.locale = "zh-CN";
+    render(
+      <AgentPillBar
+        pills={professional}
+        selectedSlug={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "论文评审" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "故障归零" })).toBeInTheDocument();
   });
 
   it("renders no tooltip when the presented description is blank", () => {

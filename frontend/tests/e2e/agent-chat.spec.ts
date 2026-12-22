@@ -611,6 +611,7 @@ test.describe("Agent chat", () => {
       draft_revision: 2,
       system_owned: false,
       can_modify: true,
+      provenance: "user",
     });
     await page.route(/\/api\/resources\?.*/, (route) => {
       const request = route.request();

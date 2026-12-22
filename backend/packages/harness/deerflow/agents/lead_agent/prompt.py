@@ -766,6 +766,10 @@ combined with a FastAPI gateway for REST API access [citation:FastAPI](https://f
   `write_file` with append=True to extend it section by section. This
   keeps each tool call small and avoids mid-stream chunk-gap timeouts
   on oversized single-shot writes. (See issue #3189.)  
+- Read Before Write: Always `read_file` an existing file before modifying
+  it, and re-read it after any write that changes its content. The
+  deterministic gate blocks writes to a file you have not read at its
+  current version; a ranged read of the relevant section is enough.
 - Clarity: Be direct and helpful, avoid unnecessary meta-commentary
 - Including Images and Mermaid: Images and Mermaid diagrams are welcomed in Markdown.
   - To render an output image in a final response, use its complete virtual artifact path, for example `![Chart](/mnt/user-data/outputs/chart.png)`.

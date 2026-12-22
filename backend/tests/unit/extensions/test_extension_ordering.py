@@ -91,7 +91,9 @@ def test_every_duplicate_participant_must_satisfy_the_constraint():
 
 
 def test_core_constraints_are_declared():
+    from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
     from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
+    from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware
     from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
     from deerflow.agents.middlewares.tool_progress_middleware import ToolProgressMiddleware
     from deerflow.agents.middlewares.tool_promotion_audit_middleware import DeferredToolPromotionAuditMiddleware
@@ -100,6 +102,10 @@ def test_core_constraints_are_declared():
     pairs = {(c.outer, c.inner) for c in core_ordering_constraints()}
     assert (ToolProgressMiddleware, ToolErrorHandlingMiddleware) in pairs
     assert (DeferredToolPromotionAuditMiddleware, SkillToolPolicyMiddleware) in pairs
+    # The gate's before_model capture must sit ahead of summarization, or
+    # compaction deletes the stamped ToolMessages before their marks reach
+    # the read_marks channel.
+    assert (ReadBeforeWriteMiddleware, DeerFlowSummarizationMiddleware) in pairs
 
 
 def test_core_constraints_are_a_plain_tuple():

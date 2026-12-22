@@ -1037,7 +1037,7 @@ describe("AgentEditPage", () => {
         skills: ["deep-research"],
       };
       render(<AgentEditPage />);
-      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+      expect(getSkillCheckbox("deep-research").checked).toBe(true);
     });
 
     test("pre-checks a differentiated skill referenced by legacy display name", () => {
@@ -1047,7 +1047,7 @@ describe("AgentEditPage", () => {
         skills: ["深度研究"],
       };
       render(<AgentEditPage />);
-      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+      expect(getSkillCheckbox("deep-research").checked).toBe(true);
     });
 
     test("trims and case-folds legacy references when pre-checking", () => {
@@ -1057,7 +1057,7 @@ describe("AgentEditPage", () => {
         skills: ["  DEEP-RESEARCH  "],
       };
       render(<AgentEditPage />);
-      expect(getSkillCheckbox("深度研究").checked).toBe(true);
+      expect(getSkillCheckbox("deep-research").checked).toBe(true);
     });
 
     test("unchecking removes every equivalent reference; a leftover unknown ref blocks save until removed inline", async () => {
@@ -1069,7 +1069,7 @@ describe("AgentEditPage", () => {
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      const checkbox = getSkillCheckbox("深度研究");
+      const checkbox = getSkillCheckbox("deep-research");
       expect(checkbox.checked).toBe(true);
       await user.click(checkbox);
       expect(checkbox.checked).toBe(false);
@@ -1105,7 +1105,7 @@ describe("AgentEditPage", () => {
       const user = userEvent.setup();
       render(<AgentEditPage />);
 
-      const checkbox = getSkillCheckbox("深度研究");
+      const checkbox = getSkillCheckbox("deep-research");
       expect(checkbox.checked).toBe(false);
       await user.click(checkbox);
       expect(checkbox.checked).toBe(true);

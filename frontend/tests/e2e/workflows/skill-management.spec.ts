@@ -54,6 +54,7 @@ async function mockPublishedSkills(page: Page) {
           scope_department_id: null,
           system_owned: false,
           can_modify: custom,
+          provenance: custom ? "user" : "bundled",
         },
         content: {
           name,
@@ -80,7 +81,9 @@ test.describe("Skill management", () => {
     await expect(page).toHaveURL(/\/workspace\/capabilities\/skills$/, {
       timeout: 30_000,
     });
-    await expect(page.getByRole("link", { name: "深度研究" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "deep-research" }),
+    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "my-custom-skill" }),
     ).toBeVisible();
@@ -108,7 +111,7 @@ test.describe("Skill management", () => {
   }) => {
     mockLangGraphAPI(page, { skills: [MOCK_SKILLS[0]!] });
     await page.goto("/workspace/capabilities/skills");
-    const detailLink = page.getByRole("link", { name: "深度研究" });
+    const detailLink = page.getByRole("link", { name: "deep-research" });
     await expect(detailLink).toHaveAttribute(
       "href",
       /\/workspace\/capabilities\/skills\//,
@@ -144,7 +147,9 @@ test.describe("Skill management", () => {
       "/workspace/capabilities/skills/00000000-0000-0000-0000-eep-research",
       { waitUntil: "domcontentloaded", timeout: 60_000 },
     );
-    await expect(page.getByRole("heading", { name: "深度研究" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "deep-research" }),
+    ).toBeVisible();
     await expect(
       page.getByText(DEEP_RESEARCH_DESCRIPTION, { exact: true }),
     ).toHaveCount(1);

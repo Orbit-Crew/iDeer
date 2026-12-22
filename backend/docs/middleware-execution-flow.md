@@ -33,7 +33,7 @@ Lead agent 的完整 middleware 链由 `packages/harness/deerflow/agents/lead_ag
 | 10 | GuardrailMiddleware（授权适配） | `wrap_tool_call` | `authorization.enabled` 且解析到 provider |
 | 11 | GuardrailMiddleware（显式 guardrails） | `wrap_tool_call` | `guardrails.enabled` 且配置 provider |
 | 12 | SandboxAuditMiddleware | `wrap_tool_call` | 常开 |
-| 13 | ReadBeforeWriteMiddleware | `wrap_model_call` `wrap_tool_call` | `read_before_write.enabled` |
+| 13 | ReadBeforeWriteMiddleware | `before_model` `wrap_model_call` `wrap_tool_call` | `read_before_write.enabled` |
 | 14 | ToolProgressMiddleware | `before_agent` `wrap_model_call` `wrap_tool_call` | `tool_progress.enabled` |
 | 15 | ToolErrorHandlingMiddleware | `wrap_tool_call` | 常开 |
 | 16 | DynamicContextMiddleware | `before_agent` `wrap_model_call` | 常开 |

@@ -35,6 +35,7 @@ import { useDeleteAgent, useToggleAgentFavorite } from "@/core/agents";
 import type { Agent } from "@/core/agents";
 import { exportAgent } from "@/core/agents/api";
 import { resolveAgentBadges } from "@/core/agents/badges";
+import { agentInvocationName } from "@/core/agents/identity";
 import { presentAgent } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSkills } from "@/core/skills/hooks";
@@ -52,12 +53,13 @@ export function AgentCard({ agent }: AgentCardProps) {
   const toggleFavorite = useToggleAgentFavorite();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const resourceIdentity = agent.resource_id ?? agent.name;
-  const chatIdentity = agent.slug ?? agent.name;
+  const chatIdentity = agentInvocationName(agent);
   const { skills: skillCatalog } = useSkills();
   const badges = resolveAgentBadges(
     agent,
     skillCatalog,
     t.agents.toolGroupLabels,
+    locale,
   );
 
   function handleChat() {
@@ -132,7 +134,7 @@ export function AgentCard({ agent }: AgentCardProps) {
                   {agent.read_only && (
                     <Badge variant="outline" className="type-body ml-1.5">
                       <LockIcon className="mr-0.5 h-2.5 w-2.5" />
-                      {t.agents.template}
+                      {t.agents.readOnly}
                     </Badge>
                   )}
                 </CardTitle>

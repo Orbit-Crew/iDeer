@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.agentplatform.rbac_models  # noqa: F401 - register users_ext/departments
 import app.agentplatform.resource_models  # noqa: F401 - register resource tables
 import app.agentplatform.visibility_models  # noqa: F401 - register visibility tables
+from app.agentplatform.audit_model import AuditLog
 from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.visibility_models import VisibilityApplication
 from app.gateway import user_deletion
@@ -34,7 +36,7 @@ def _stub_database_steps(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_bulk_withdraw_applications_bumps_version(tmp_path):
-    """User-deletion auto-withdraw keeps the lifecycle version contract."""
+    """User-deletion auto-withdraw keeps the lifecycle version and audit contract."""
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/user-deletion-visibility.db")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -57,11 +59,21 @@ async def test_bulk_withdraw_applications_bumps_version(tmp_path):
                 )
             await session.commit()
 
-            await user_deletion._bulk_withdraw_applications(session, "user-1")
+            await user_deletion._bulk_withdraw_applications(session, "user-1", actor_id="admin-1")
+            await session.commit()
 
             stored = {row.id: row for row in (await session.execute(select(VisibilityApplication))).scalars()}
             assert (stored["app-1"].status, stored["app-1"].version) == ("withdrawn", 2)
             assert (stored["app-2"].status, stored["app-2"].version) == ("pending", 1)
+            audits = list((await session.execute(select(AuditLog).where(AuditLog.action == "visibility_application_withdrawn"))).scalars())
+            assert len(audits) == 1
+            assert audits[0].actor_id == "admin-1"
+            assert audits[0].resource_type == "skill"
+            assert audits[0].resource_id == "slug-app-1"
+            detail = json.loads(audits[0].detail)
+            assert detail["application_id"] == "app-1"
+            assert detail["status"] == "withdrawn"
+            assert detail["trigger"] == "user_deleted"
     finally:
         await engine.dispose()
 

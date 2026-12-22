@@ -36,17 +36,17 @@
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
         "baseline_sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
         "baseline_lines": 126,
-        "head_sha256": "ffa8247daf48163169f68c476241ec0f5e179d520a5ce5ad0a83f15e16e3f3c9",
+        "head_sha256": "3b53d22ac26ad0c27425fe02c4bd0485c77848f674adfa38922e17f7bd1ebff7",
         "head_lines": 126,
-        "reason": "documented TokenUsageMiddleware's llm_response_timing metadata for the model output-speed display; protected fingerprint re-registered in the same change"
+        "reason": "documented ReadBeforeWriteMiddleware mark persistence into the ThreadState.read_marks channel (marks survive summarization); protected fingerprint re-registered in the same change"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/CLAUDE.md",
         "baseline_sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
         "baseline_lines": 126,
-        "head_sha256": "ffa8247daf48163169f68c476241ec0f5e179d520a5ce5ad0a83f15e16e3f3c9",
+        "head_sha256": "3b53d22ac26ad0c27425fe02c4bd0485c77848f674adfa38922e17f7bd1ebff7",
         "head_lines": 126,
-        "reason": "CLAUDE.md mirror of the TokenUsageMiddleware llm_response_timing guidance update; protected fingerprint re-registered in the same change"
+        "reason": "CLAUDE.md mirror of the ReadBeforeWriteMiddleware read_marks guidance update; protected fingerprint re-registered in the same change"
       },
       {
         "path": "frontend/src/AGENTS.md",
@@ -2841,11 +2841,11 @@
       },
       {
         "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
-        "sha256": "603e5e58bba15de0538a6dc1b52e511ca1efb264a1cd8ec66e775bfc3e110f2e"
+        "sha256": "9bf6b20331cdc761ed7f0768366ee17f79c60d8bf2edc4108b92db350335256f"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/CLAUDE.md",
-        "sha256": "603e5e58bba15de0538a6dc1b52e511ca1efb264a1cd8ec66e775bfc3e110f2e"
+        "sha256": "9bf6b20331cdc761ed7f0768366ee17f79c60d8bf2edc4108b92db350335256f"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/memory/AGENTS.md",
@@ -2869,11 +2869,11 @@
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "sha256": "ffa8247daf48163169f68c476241ec0f5e179d520a5ce5ad0a83f15e16e3f3c9"
+        "sha256": "3b53d22ac26ad0c27425fe02c4bd0485c77848f674adfa38922e17f7bd1ebff7"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/CLAUDE.md",
-        "sha256": "ffa8247daf48163169f68c476241ec0f5e179d520a5ce5ad0a83f15e16e3f3c9"
+        "sha256": "3b53d22ac26ad0c27425fe02c4bd0485c77848f674adfa38922e17f7bd1ebff7"
       },
       {
         "path": "backend/packages/harness/deerflow/community/boxlite/README.md",
@@ -3127,7 +3127,7 @@
       },
       {
         "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
-        "bytes": 5635
+        "bytes": 5916
       },
       {
         "path": "backend/packages/harness/deerflow/agents/memory/AGENTS.md",
@@ -3135,7 +3135,7 @@
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "bytes": 36858
+        "bytes": 37129
       },
       {
         "path": "backend/packages/harness/deerflow/community/tavily/AGENTS.md",

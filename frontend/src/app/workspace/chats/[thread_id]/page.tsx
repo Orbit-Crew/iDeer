@@ -39,7 +39,13 @@ import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicato
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { Welcome } from "@/components/workspace/welcome";
 import { useAgent, useAgents } from "@/core/agents/hooks";
+import {
+  agentInvocationName,
+  resolveAgent,
+  resolveAgentByInvocation,
+} from "@/core/agents/identity";
 import { getAPIClient } from "@/core/api";
+import { presentSkill } from "@/core/capabilities/presentation";
 import { useBrowserControlEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { useAgentKnowledgeScope } from "@/core/library";
@@ -50,7 +56,8 @@ import {
   buildScenarioSubmissionBinding,
   useScenarioBinding,
 } from "@/core/scenarios/binding";
-import { getChipsByPill } from "@/core/scenarios/config";
+import { getChipsByPill, getPillsByScenario } from "@/core/scenarios/config";
+import { scenarioChipLabel, scenarioPillLabel } from "@/core/scenarios/labels";
 import type { ScenarioId } from "@/core/scenarios/types";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { resolveThreadContext } from "@/core/settings/store";
@@ -148,7 +155,7 @@ function RecentTaskCards({
 }
 
 export default function ChatPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const searchParams = useSearchParams();
   const requestedAgent = searchParams.get("agent");
   const {
@@ -183,8 +190,9 @@ export default function ChatPage() {
   } = useScenarioBinding();
   const { agents } = useAgents();
   const { data: recentThreads = [] } = useThreads();
-  const selectedAgent = agents.find(
-    (item) => (item.slug ?? item.name) === selectedPill?.agentSlug,
+  const selectedAgent = resolveAgentByInvocation(
+    agents,
+    selectedPill?.agentSlug,
   );
   const { skills } = useSkills();
   const selectedTask = selectedChip
@@ -192,9 +200,20 @@ export default function ChatPage() {
         (item) => item.taskId === selectedChip.taskId,
       )
     : undefined;
+  const selectedPillConfig = selectedPill
+    ? getPillsByScenario(selectedPill.scenarioId).find(
+        (pill) => pill.agentSlug === selectedPill.agentSlug,
+      )
+    : undefined;
   const selectedSkill = selectedChip
     ? (resolveSkill(skills, selectedTask?.skillName) ?? undefined)
     : undefined;
+  const selectedSkillTitle = selectedSkill
+    ? presentSkill(selectedSkill, locale).title
+    : "";
+  const selectedTaskLabel = selectedTask
+    ? scenarioChipLabel(t, selectedTask)
+    : "";
   const { agent: selectedAgentDetails } = useAgent(selectedAgent?.resource_id);
   const [pendingTemplate, setPendingTemplate] = useState<string | null>(null);
   const [templateResetKey, setTemplateResetKey] = useState(0);
@@ -232,8 +251,10 @@ export default function ChatPage() {
     id: tag.id,
     label:
       tag.kind === "task"
-        ? (selectedSkill?.name ?? selectedTask?.label ?? tag.text)
-        : tag.text,
+        ? selectedSkillTitle || selectedTaskLabel || tag.text
+        : selectedPillConfig
+          ? scenarioPillLabel(t, selectedPillConfig)
+          : tag.text,
   }));
 
   useEffect(() => {
@@ -263,15 +284,25 @@ export default function ChatPage() {
         agentDetails: selectedAgentDetails,
         skills,
         connectorName: selectedConnector,
+        labels: {
+          agent: selectedPillConfig
+            ? scenarioPillLabel(t, selectedPillConfig)
+            : undefined,
+          task: selectedSkillTitle || selectedTaskLabel || undefined,
+        },
       }),
     [
       selectedAgent,
       selectedAgentDetails,
-      settings.context,
-      selectedPill,
       selectedChip,
       selectedConnector,
+      selectedPill,
+      selectedPillConfig,
+      selectedSkillTitle,
+      selectedTaskLabel,
+      settings.context,
       skills,
+      t,
     ],
   );
   const selectionContext = selectionBinding.valid
@@ -347,13 +378,11 @@ export default function ChatPage() {
     const initializationKey = `${threadId}:${requestedAgent}`;
     if (initializedAgentRef.current === initializationKey) return;
 
-    const agent = agents.find(
-      (item) =>
-        item.resource_id === requestedAgent ||
-        item.slug === requestedAgent ||
-        item.name === requestedAgent,
-    );
-    const agentSlug = agent?.slug ?? agent?.name ?? requestedAgent;
+    const agent = resolveAgent(agents, requestedAgent);
+    // The pill identity is the resolved agent's invocation name; when the
+    // catalog does not know the agent, fall back to the raw URL reference.
+    const agentSlug =
+      (agent ? agentInvocationName(agent) : undefined) ?? requestedAgent;
     const isConfiguredAgent =
       getChipsByPill("daily", agentSlug).length > 0 ||
       getChipsByPill("creative", agentSlug).length > 0 ||

@@ -19,6 +19,7 @@ const defaultSkills = [
     category: "public",
     license: "MIT",
     enabled: true,
+    can_modify: true,
   },
   {
     resource_id: "res-unlisted",
@@ -28,6 +29,7 @@ const defaultSkills = [
     category: "public",
     license: "MIT",
     enabled: false,
+    can_modify: true,
   },
   {
     resource_id: "res-custom",
@@ -37,6 +39,7 @@ const defaultSkills = [
     category: "custom",
     license: "MIT",
     enabled: true,
+    can_modify: true,
   },
 ];
 
@@ -209,12 +212,19 @@ describe("SkillGallery presentation", () => {
 
   test("en-US falls back to source copy while keeping the curated icon", () => {
     state.locale = "en-US";
-    renderGallery();
+    const { container } = renderGallery();
 
-    expect(screen.getByText("学术论文评审")).toBeInTheDocument();
+    expect(screen.getByText("academic-paper-review")).toBeInTheDocument();
     expect(screen.getByText("Raw trigger description")).toBeInTheDocument();
+    expect(screen.getByText("unlisted-skill")).toBeInTheDocument();
+    expect(screen.queryByText("学术论文评审")).not.toBeInTheDocument();
+    expect(screen.queryByText("未收录技能")).not.toBeInTheDocument();
     expect(screen.queryByText(CURATED_TITLE)).not.toBeInTheDocument();
     expect(screen.queryByText(CURATED_DESCRIPTION)).not.toBeInTheDocument();
+    const curatedCard = [...container.querySelectorAll("article")].find(
+      (card) => card.textContent?.includes("academic-paper-review"),
+    );
+    expect(curatedCard?.querySelector(".lucide-book-open")).not.toBeNull();
   });
 
   test("search matches presented title, presented description, and identity fields", () => {
@@ -267,12 +277,31 @@ describe("SkillGallery presentation", () => {
     ]);
   });
 
-  test("keeps raw skill identity for toggle, aria labels, and enable mutations", async () => {
+  test("localizes the switch aria label while keeping raw skill identity for enable mutations", async () => {
     const user = userEvent.setup();
     renderGallery();
 
     const toggle = screen.getByRole("switch", {
-      name: "Skill enabled 学术论文评审",
+      name: "Skill enabled 学术论文审阅",
+    });
+    expect(
+      screen.queryByRole("switch", { name: /学术论文评审/ }),
+    ).not.toBeInTheDocument();
+    await user.click(toggle);
+
+    expect(state.enableSkill).toHaveBeenCalledWith(
+      { skillName: "学术论文评审", enabled: false },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    );
+  });
+
+  test("uses the non-Chinese presented title for en-US aria labels", async () => {
+    state.locale = "en-US";
+    const user = userEvent.setup();
+    renderGallery();
+
+    const toggle = screen.getByRole("switch", {
+      name: "Skill enabled academic-paper-review",
     });
     await user.click(toggle);
 
@@ -280,5 +309,61 @@ describe("SkillGallery presentation", () => {
       { skillName: "学术论文评审", enabled: false },
       expect.objectContaining({ onError: expect.any(Function) }),
     );
+  });
+
+  // M1: the gallery export gate is a permission condition (can_modify), not
+  // the origin-derived category. An owner-admin exporting a bundled skill
+  // must keep the gallery entry, consistent with the detail page.
+  test("shows export in the dialog for admins who can modify a bundled skill", async () => {
+    const user = userEvent.setup();
+    state.skills = [
+      {
+        resource_id: "res-bundled",
+        slug: "academic-paper-review",
+        name: "学术论文评审",
+        description: "Raw trigger description",
+        category: "public",
+        provenance: "bundled",
+        license: "MIT",
+        enabled: true,
+        can_modify: true,
+      },
+    ];
+    renderGallery();
+
+    await user.click(
+      screen.getByRole("button", { name: `Details ${CURATED_TITLE}` }),
+    );
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export skill" })).toBeVisible();
+  });
+
+  test("hides export in the dialog for skills the admin cannot modify", async () => {
+    const user = userEvent.setup();
+    state.skills = [
+      {
+        resource_id: "res-shared-custom",
+        slug: "deep-research",
+        name: "自定义深度研究",
+        description: "Custom raw description",
+        category: "custom",
+        provenance: "user",
+        license: "MIT",
+        enabled: true,
+        can_modify: false,
+      },
+    ];
+    renderGallery();
+
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
+    await user.click(
+      screen.getByRole("button", { name: "Details 自定义深度研究" }),
+    );
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Export skill" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -15,20 +15,39 @@ export interface CapabilityPresentation {
   icon?: LucideIcon;
 }
 
-type SkillPresentationInput = Pick<
-  Skill,
-  "slug" | "name" | "description" | "category"
-> & { description_zh?: string | null };
+const HAN_CHARACTER = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+
+type SkillPresentationInput = Pick<Skill, "slug" | "name"> &
+  Partial<Pick<Skill, "description" | "category">> & {
+    description_zh?: string | null;
+  };
 
 type AgentPresentationInput = Pick<
   Agent,
-  "slug" | "name" | "display_name" | "description"
-> & { can_modify?: boolean };
+  "slug" | "name" | "display_name" | "description" | "provenance"
+>;
 
 function pickText(value: string | null | undefined): string | undefined {
   const text = value?.trim();
   if (!text) return undefined;
   return text;
+}
+
+/**
+ * Locale-neutral selection of the skill title fallback. zh-CN keeps the
+ * canonical display name (the detail header's source of truth); en-US avoids
+ * leaking Chinese canonical names by keeping a non-Chinese display name or
+ * falling back to the authored slug once curated English copy is absent.
+ */
+function skillTitleFallback(
+  skill: SkillPresentationInput,
+  locale: Locale,
+): string | undefined {
+  const name = pickText(skill.name);
+  const slug = pickText(skill.slug);
+  if (locale !== "en-US") return name ?? slug;
+  if (name && !HAN_CHARACTER.test(name)) return name;
+  return slug ?? name;
 }
 
 function lookupCuratedCopy(
@@ -51,14 +70,16 @@ export function presentSkill(
   skill: SkillPresentationInput,
   locale: Locale,
 ): CapabilityPresentation {
+  // "public" is the official display bucket: canonical API mappers derive it
+  // from the server-declared origin (bundled provenance), never from
+  // can_modify, so owners keep curated copy for official skills.
   const curated =
     skill.category === "public"
       ? lookupCuratedCopy(skill.slug, skill.name)
       : undefined;
   const title =
     localeText(curated?.title, locale) ??
-    pickText(skill.name) ??
-    pickText(skill.slug) ??
+    skillTitleFallback(skill, locale) ??
     "";
   const sourceDescription =
     locale === "zh-CN"
@@ -73,8 +94,11 @@ export function presentAgent(
   agent: AgentPresentationInput,
   locale: Locale,
 ): CapabilityPresentation {
+  // Curated copy follows the server-declared origin (bundled), never the
+  // viewer's edit permission: owners keep the official copy, and
+  // user-created agents never get curated copy.
   const curated =
-    agent.can_modify !== true
+    agent.provenance === "bundled"
       ? lookupCuratedCopy(agent.slug, agent.name)
       : undefined;
   const title =

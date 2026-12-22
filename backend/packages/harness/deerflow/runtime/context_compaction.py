@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from langgraph.types import Overwrite
 
+from deerflow.agents.middlewares.read_before_write_middleware import collect_read_marks
 from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware, SummaryGenerationError, create_summarization_middleware
 from deerflow.config.agents_config import validate_agent_name
 from deerflow.config.app_config import AppConfig, get_app_config
@@ -180,6 +181,12 @@ async def compact_thread_context(
         "task_history": channel_values.get("task_history"),
     }
 
+    # Read marks live on the stamped ToolMessages, which compaction drops —
+    # the same loss automatic summarization causes. Carry the marks collected
+    # from the pre-compaction messages into the write-back so the gate keeps
+    # working after manual /compact; the read_marks reducer merges per path.
+    read_marks = collect_read_marks(messages)
+
     runtime_context = {"thread_id": thread_id, "user_id": user_id}
     if effective_agent_name:
         runtime_context["agent_name"] = effective_agent_name
@@ -208,6 +215,7 @@ async def compact_thread_context(
             "messages": Overwrite(list(result.preserved_messages)),
             "summary_text": result.summary_text,
             **({"task_history": result.task_history} if getattr(result, "task_history", None) is not None else {}),
+            **({"read_marks": read_marks} if read_marks else {}),
         },
         as_node="manual_compaction",
     )

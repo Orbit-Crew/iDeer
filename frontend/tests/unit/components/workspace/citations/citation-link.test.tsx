@@ -1,6 +1,21 @@
 import { render, screen, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+const state = vi.hoisted(() => ({
+  locale: "en-US" as "en-US" | "zh-CN",
+}));
+
+vi.mock("@/core/i18n/hooks", async () => {
+  const { enUS } = await import("@/core/i18n/locales/en-US");
+  const { zhCN } = await import("@/core/i18n/locales/zh-CN");
+  return {
+    useI18n: () => ({
+      locale: state.locale,
+      t: state.locale === "zh-CN" ? zhCN : enUS,
+    }),
+  };
+});
+
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
 vi.mock("@/components/ui/badge", () => ({
@@ -48,6 +63,7 @@ let CitationLink: typeof import("@/components/workspace/citations/citation-link"
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  state.locale = "en-US";
   const mod = await import("@/components/workspace/citations/citation-link");
   CitationLink = mod.CitationLink;
 });
@@ -100,6 +116,13 @@ describe("CitationLink", () => {
   test("shows visit source link in hover card", () => {
     render(<CitationLink href="https://example.com">Link</CitationLink>);
     expect(screen.getByText("Visit source")).toBeInTheDocument();
+  });
+
+  test("localizes the hover card source link in zh-CN", () => {
+    state.locale = "zh-CN";
+    render(<CitationLink href="https://example.com">链接</CitationLink>);
+    expect(screen.getByText("访问来源")).toBeInTheDocument();
+    expect(screen.queryByText("Visit source")).not.toBeInTheDocument();
   });
 
   test("renders a badge", () => {

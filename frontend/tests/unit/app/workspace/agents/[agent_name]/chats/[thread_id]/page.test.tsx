@@ -94,7 +94,10 @@ vi.mock("@/core/i18n/hooks", () => ({
       },
       agents: {
         newChat: "New Chat",
-        skilledAt: (skills: string[]) => `擅长：${skills.join("、")}`,
+        skilledAt: (skills: string[]) =>
+          i18nState.locale === "zh-CN"
+            ? `擅长：${skills.join("、")}`
+            : `Skilled in: ${skills.join(", ")}`,
       },
       projects: { projectUnavailable: "会话创建失败，请稍后重试" },
       chats: {
@@ -437,6 +440,7 @@ describe("AgentChatPage", () => {
         name: "fault-zeroing",
         display_name: "故障归零专家",
         description: "Raw agent description",
+        provenance: "bundled",
       },
     });
 
@@ -471,6 +475,7 @@ describe("AgentChatPage", () => {
         name: "fault-zeroing",
         display_name: "故障归零专家",
         description: "Raw agent description",
+        provenance: "bundled",
       },
     });
 
@@ -543,6 +548,49 @@ describe("AgentChatPage", () => {
     renderPage();
 
     expect(screen.getByText("擅长：深度研究")).toBeInTheDocument();
+  });
+
+  test("uses localized non-Chinese skill titles for en-US welcome labels", () => {
+    i18nState.locale = "en-US";
+    skillsState.skills = [
+      {
+        resource_id: "deep-id",
+        slug: "deep-research",
+        name: "深度研究",
+        enabled: true,
+      },
+      {
+        resource_id: "paper-id",
+        slug: "academic-paper-review",
+        name: "学术论文评审",
+        category: "public",
+        enabled: true,
+      },
+    ];
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+    mockUseAgent.mockReturnValue({
+      agent: {
+        name: "test-agent",
+        skills: ["deep-id", "paper-id"],
+      },
+    });
+
+    renderPage();
+
+    expect(
+      screen.getByText("Skilled in: deep-research, academic-paper-review"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/深度研究/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/学术论文评审/)).not.toBeInTheDocument();
   });
 
   test("drops unknown welcome skill references and keeps disabled skills by default", () => {

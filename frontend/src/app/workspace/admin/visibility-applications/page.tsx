@@ -40,6 +40,7 @@ import {
   reviewVisibilityApplication,
   withdrawVisibilityApplication,
 } from "@/core/visibility-applications/api";
+import { canReviewVisibilityApplication } from "@/core/visibility-applications/permissions";
 import type { VisibilityApplication } from "@/core/visibility-applications/types";
 
 const STATUS_VARIANTS: Record<string, "default" | "secondary" | "destructive"> =
@@ -440,14 +441,18 @@ export default function VisibilityApplicationsPage() {
                         {app.status === "pending" && (
                           <div className="mt-2 flex flex-col gap-2">
                             <div className="flex gap-2">
-                              {app.canonical_resource_id ? (
+                              {canReviewVisibilityApplication(
+                                app,
+                                currentUser,
+                              ) && (
                                 <Button
                                   size="sm"
                                   onClick={() => setReviewingApplication(app)}
                                 >
                                   {t.admin.visibilityApplications.review}
                                 </Button>
-                              ) : (
+                              )}
+                              {!app.canonical_resource_id && (
                                 <Badge variant="outline">
                                   {t.admin.visibilityApplications.legacy}
                                 </Badge>
