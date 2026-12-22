@@ -17,6 +17,7 @@ from typing import Any
 import yaml
 from langgraph.types import Command
 
+from app.agentplatform.config.enterprise_config import get_workflow_runtime_config
 from app.agentplatform.resources.canonical_sandbox import (
     canonical_sandbox_scope,
 )
@@ -305,7 +306,8 @@ async def _drive_session(
     run_id = run.run_id
     sandbox_scope = canonical_sandbox_scope(run_id, run_id)
     worker_id = getattr(task, "lease_owner", None)
-    event_limit = config.workflow_runtime.max_events_per_run
+    runtime_limits = get_workflow_runtime_config()
+    event_limit = runtime_limits.max_events_per_run
 
     async def emit_event(event_type: str, payload: dict) -> None:
         event = await store.append_event(
@@ -361,7 +363,7 @@ async def _drive_session(
                 adapters,
                 emit_event=emit_event,
                 is_cancelled=lambda: store.is_cancel_requested(run_id),
-                node_timeout_seconds=config.workflow_runtime.node_timeout_seconds,
+                node_timeout_seconds=runtime_limits.node_timeout_seconds,
                 artifact_resolver=make_host_resolver(run_id, run.created_by, sandbox_scope=sandbox_scope),
             ).compile(checkpointer=checkpointer)
             try:
@@ -383,7 +385,7 @@ async def _drive_session(
                     invocation,
                     config={
                         "configurable": {"thread_id": run.checkpoint_thread_id},
-                        "max_concurrency": config.workflow_runtime.max_parallel_actions,
+                        "max_concurrency": runtime_limits.max_parallel_actions,
                     },
                 )
             except WorkflowCancelled as exc:

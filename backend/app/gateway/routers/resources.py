@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.background import BackgroundTask
 
 from app.agentplatform.code_evidence import CodeEvidencePackageError, PackageManifest, accept_package
+from app.agentplatform.config.enterprise_config import get_workflow_runtime_config
 from app.agentplatform.fault_zeroing.intake import INTERRUPT_TYPE, assess_evidence_intake
 from app.agentplatform.fault_zeroing.kernel import (
     ConfirmationStaleError,
@@ -253,7 +254,7 @@ async def _store_workflow_run_files(*, run_id: str, user_id: str, files: list[Up
     stored_names: list[str] = []
     total_size = 0
     source_manifest: PackageManifest | None = None
-    limits = get_app_config().workflow_runtime
+    limits = get_workflow_runtime_config()
     seen_names: set[str] = set()
     try:
         for file in files:
@@ -2457,7 +2458,7 @@ async def create_workflow_run(
     body: WorkflowRunRequest,
     current_user: UserModel = Depends(get_current_rbac_user),
 ) -> dict[str, Any]:
-    runtime = get_app_config().workflow_runtime
+    runtime = get_workflow_runtime_config()
     config = get_app_config()
     if body.model_name is not None and config.get_model_config(body.model_name) is None:
         raise HTTPException(400, f"Model {body.model_name!r} is not in the configured model allowlist")
@@ -2553,7 +2554,7 @@ async def create_workflow_run_with_files(
         code_package_source=submitted.get("code_package_source"),
     ).evidence_mode
 
-    runtime = get_app_config().workflow_runtime
+    runtime = get_workflow_runtime_config()
     workflow, definition = await _resolve_launch_workflow(resource_id, actor)
     if definition is not None and definition.get("result_contract") is not None:
         # Contract-declared (fault-zeroing) workflow: the launch goes through

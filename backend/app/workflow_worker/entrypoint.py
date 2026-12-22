@@ -8,6 +8,7 @@ import os
 from functools import partial
 from typing import Any
 
+from app.agentplatform.config.enterprise_config import get_workflow_runtime_config
 from app.agentplatform.resources.canonical_sandbox import (
     canonical_sandbox_scope,
 )
@@ -49,7 +50,7 @@ def build_run_skill_view_lifecycle(session_factory: Any) -> Any:
         base_dir=get_paths().base_dir,
         session_factory=session_factory,
         guard=ProviderSandboxBindingGuard(),
-        settings_getter=lambda: load_run_skill_view_gc_settings(get_app_config),
+        settings_getter=load_run_skill_view_gc_settings,
     )
 
 
@@ -135,11 +136,10 @@ async def run_worker() -> None:
         run_skill_view_gc_loop(
             scope=SWEEP_SCOPE_WORKFLOW,
             lifecycle_provider=lambda: lifecycle,
-            config_getter=get_app_config,
         )
     )
     try:
-        runtime = config.workflow_runtime
+        runtime = get_workflow_runtime_config()
         # Default to a per-process id: two workers on one machine must never
         # share the default lease owner, or they race to claim the same task.
         await WorkflowWorker(

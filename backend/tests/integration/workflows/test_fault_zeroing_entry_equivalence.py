@@ -300,16 +300,23 @@ def _freeze_skill_view(env, run_id: str) -> None:
     shutil.copytree(REPO_ROOT / "resources" / "skills" / "fault-zeroing", frozen_skill)
 
 
-def _make_config(tmp_path: Path) -> SimpleNamespace:
-    return SimpleNamespace(
+def _make_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    config = SimpleNamespace(
         checkpointer=SimpleNamespace(type="sqlite", connection_string=str(tmp_path / "checkpoints.db")),
         database=DatabaseConfig(backend="memory"),
-        workflow_runtime=SimpleNamespace(
+    )
+    # Item 71 (PATCH-004 retirement): the worker reads the durable-workflow
+    # limits through the AgentPlatform enterprise config loader; patch the
+    # seam so the test keeps driving the historic limit values.
+    monkeypatch.setattr(
+        "app.workflow_worker.run_session.get_workflow_runtime_config",
+        lambda: SimpleNamespace(
             max_events_per_run=1000,
             node_timeout_seconds=30,
             max_parallel_actions=3,
         ),
     )
+    return config
 
 
 async def _drive_queue_to_emptiness(env, monkeypatch: pytest.MonkeyPatch, agent: _StubAgent) -> None:
@@ -325,7 +332,7 @@ async def _drive_queue_to_emptiness(env, monkeypatch: pytest.MonkeyPatch, agent:
         lambda: str(REPO_ROOT / "resources" / "skills"),
     )
     registry = ActionAdapterRegistry({("agent", "fault-zeroing"): agent})
-    config = _make_config(env.tmp)
+    config = _make_config(env.tmp, monkeypatch)
 
     async def execute(task) -> None:
         await execute_task(task, store=env.store, config=config, adapters=registry)

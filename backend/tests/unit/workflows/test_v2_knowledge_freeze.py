@@ -672,7 +672,15 @@ edges: []
     async def checkpointer_factory(config):
         yield saver
 
-    config = SimpleNamespace(workflow_runtime=SimpleNamespace(max_events_per_run=100, node_timeout_seconds=None, max_parallel_actions=2))
+    config = SimpleNamespace()
+    # Item 71 (PATCH-004 retirement): the worker reads the durable-workflow
+    # limits through the enterprise config loader; patch the seam to keep the
+    # historic test values.
+    monkeypatch.setattr(
+        run_session,
+        "get_workflow_runtime_config",
+        lambda: SimpleNamespace(max_events_per_run=100, node_timeout_seconds=None, max_parallel_actions=2),
+    )
     await run_session.resume(
         run,
         SimpleNamespace(payload={"confirmed": True}),

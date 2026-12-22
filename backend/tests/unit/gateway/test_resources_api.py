@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.agentplatform import rbac_models as _rbac_models  # noqa: F401
 from app.agentplatform import resource_models as _resource_models  # noqa: F401
+from app.agentplatform.config.enterprise_config import WorkflowRuntimeConfig
 from app.agentplatform.rbac_models import UserModel, UserRole
 from app.agentplatform.resource_models import (
     Resource,
@@ -28,7 +29,6 @@ from app.agentplatform.resources.service import ResourceAction
 from app.agentplatform.resources.storage import ResourceStorage
 from app.gateway.routers import resources
 from app.gateway.routers.resources import WorkflowRunRequest
-from deerflow.config.workflow_runtime_config import WorkflowRuntimeConfig
 from deerflow.persistence.base import Base
 from deerflow.persistence.base import Base as DeerFlowBase
 from deerflow.persistence.models.workflow_v2 import WorkflowV2RunRow

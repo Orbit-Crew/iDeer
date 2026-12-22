@@ -54,10 +54,10 @@ verified-against: develop @ f09d23a4f plus docs/disclosure-branch-root @ b74d914
 
 - **Candidate/branch**: 本页候选（见页首）。
 - **Implementation**: [知识双层真源决策](decisions/2026-09-08-knowledge-dual-source-of-truth.md)（accepted）：KB UUID 是唯一企业身份，Provider 只持索引状态真源；知识模块代码在树中（`backend/app/agentplatform/knowledge/`）；修订发布/对账机制经 harness 配套补丁落地。
-- **Integration**: RAGFlow provider 兼容 v0.27+ 批量端点（PATCH-001，2026-12-22 已退役：写/管理端点外移至 `backend/app/agentplatform/knowledge/ragflow_admin_client.py`，harness client 回归上游只读）、检索遥测/端点脱敏/文档级检索范围（PATCH-022）、`KnowledgeConfig` schema（PATCH-023）；检索回执经运行时证据钩子在 Run 完成时归档（PATCH-024/027/028）。均见[根补丁台账](../UPSTREAM_PATCH_LEDGER.md)。
-- **Verification**: **not run at this candidate**。[knowledge gate 验收报告](testing/)（gate1/gate8 等）是各自 gate 候选的历史记录；台账 PATCH-022/023/024 行内明确记录"待补"断言。
-- **Limitations**: 台账登记的待补测试（knowledge_metric 遥测断言、KnowledgeConfig 专测、扩展注册桶单测）；[总方案](../architecture/AgentPlatform_后续工作总方案_2026-09-08.md) D3 记录 2026-09-08 时点无可用 RAGFlow 实例（当时事实，现状未复核）；正式 Published Dataset 不允许从 Provider 侧直接编辑（决策后果）。
-- **Evidence**: [双层真源决策](decisions/2026-09-08-knowledge-dual-source-of-truth.md)、[根补丁台账](../UPSTREAM_PATCH_LEDGER.md)（PATCH-022/023/024/027/028；PATCH-001 已退役，外移记录见台账）、[知识库实施方案](../architecture/AgentPlatform_知识库能力建设实施方案_CodingAgent版_2026-09-04.md)、`docs/testing/knowledge-gate1-acceptance-report.md`、`docs/testing/knowledge-gate8-acceptance.md`（历史）。
+- **Integration**: RAGFlow provider 兼容 v0.27+ 批量端点（PATCH-001，2026-12-22 已退役：写/管理端点外移至 `backend/app/agentplatform/knowledge/ragflow_admin_client.py`，harness client 回归上游只读）、检索遥测/端点脱敏/文档级检索范围（PATCH-022）、`knowledge` 配置段（原 PATCH-023，2026-12-22 退役迁回 `backend/app/agentplatform/config/enterprise_config.py` 独立 loader）；检索回执经运行时证据钩子在 Run 完成时归档（PATCH-024/027/028）。均见[根补丁台账](../UPSTREAM_PATCH_LEDGER.md)。
+- **Verification**: **not run at this candidate**。[knowledge gate 验收报告](testing/)（gate1/gate8 等）是各自 gate 候选的历史记录；台账 PATCH-022/024 行内明确记录"待补"断言。
+- **Limitations**: 台账登记的待补测试（knowledge_metric 遥测断言、扩展注册桶单测）；[总方案](../architecture/AgentPlatform_后续工作总方案_2026-09-08.md) D3 记录 2026-09-08 时点无可用 RAGFlow 实例（当时事实，现状未复核）；正式 Published Dataset 不允许从 Provider 侧直接编辑（决策后果）。
+- **Evidence**: [双层真源决策](decisions/2026-09-08-knowledge-dual-source-of-truth.md)、[根补丁台账](../UPSTREAM_PATCH_LEDGER.md)（PATCH-022/024/027/028；PATCH-001/023 已退役，退役/外移记录见台账）、[知识库实施方案](../architecture/AgentPlatform_知识库能力建设实施方案_CodingAgent版_2026-09-04.md)、`docs/testing/knowledge-gate1-acceptance-report.md`、`docs/testing/knowledge-gate8-acceptance.md`（历史）。
 - **Current contract**: 根 `AGENTS.md`"Enterprise interfaces"节（KnowledgeBase 列表/创建走 `/api/resources` 并经治理可见性过滤）+ [双层真源决策](decisions/2026-09-08-knowledge-dual-source-of-truth.md)。
 - **Next work**: 补台账"待补"断言；知识主线已过 M4——[M4 Gate 5/6 验收记录](knowledge/M4_GATE_ACCEPTANCE.md)记载 Gate 5/6 于 2026-09-15 验收通过（历史证据），Gate 7 验收见 [M5 验收报告](testing/m5-gate7-acceptance-report.md)（历史）；当前推进指向[总方案](../architecture/AgentPlatform_后续工作总方案_2026-09-08.md) M5 及后续里程碑。
 - **Owner**: knowledge 域维护者（据补丁台账 owner 列）。

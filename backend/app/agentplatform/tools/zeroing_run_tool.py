@@ -91,14 +91,10 @@ def _session_factory():
     return factory
 
 
-def _get_app_config():
-    from deerflow.config import get_app_config
-
-    return get_app_config()
-
-
 def _workflow_runtime():
-    return _get_app_config().workflow_runtime
+    from app.agentplatform.config.enterprise_config import get_workflow_runtime_config
+
+    return get_workflow_runtime_config()
 
 
 def _tool_result(tool_call_id: str, payload: dict[str, Any], *, artifacts: list[str] | None = None) -> Command:

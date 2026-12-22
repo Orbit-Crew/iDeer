@@ -502,7 +502,8 @@ async def _run_skill_view_gc_loop(app: FastAPI) -> None:
     The Gateway partition owns terminal Chat run views, DB-less orphan views,
     abandoned staging directories and leftover trash entries; workflow run
     views belong to the workflow-worker process. Interval and graces are
-    re-read from ``get_app_config()`` on every pass (``0`` disables the sweep).
+    re-read from the AgentPlatform enterprise config loader on every pass
+    (``0`` disables the sweep).
     """
 
     from app.agentplatform.resources.run_skill_views import SWEEP_SCOPE_GATEWAY, run_skill_view_gc_loop
@@ -511,7 +512,6 @@ async def _run_skill_view_gc_loop(app: FastAPI) -> None:
     await run_skill_view_gc_loop(
         scope=SWEEP_SCOPE_GATEWAY,
         lifecycle_provider=lambda: _resolve_run_skill_view_lifecycle(app),
-        config_getter=get_app_config,
     )
 
 

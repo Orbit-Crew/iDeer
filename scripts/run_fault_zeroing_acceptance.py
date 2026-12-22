@@ -32,6 +32,7 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.agentplatform import rbac_models as _rbac_models  # noqa: F401
 from app.agentplatform import resource_models as _resource_models  # noqa: F401
+from app.agentplatform.config.enterprise_config import get_workflow_runtime_config
 from app.agentplatform.workflows.v2.store import WorkflowV2Store
 from app.agentplatform.workflows.v2.worker import WorkflowWorker
 from app.workflow_worker import execute as execute_task
@@ -168,6 +169,9 @@ async def _run(user_id: str, case_name: str | None = None) -> dict:
             )
         }
     )
+    # The durable workflow admission/lease limits live in the AgentPlatform
+    # enterprise config (PATCH-004/023 retirement), not on the harness AppConfig.
+    runtime_limits = get_workflow_runtime_config()
     results: list[dict] = []
     definition_version = 1
     try:
@@ -214,9 +218,9 @@ async def _run(user_id: str, case_name: str | None = None) -> dict:
                 store,
                 partial(execute_task, store=store, config=config),
                 worker_id=f"acceptance-{case_dir.name}",
-                lease_seconds=config.workflow_runtime.lease_seconds,
-                heartbeat_seconds=config.workflow_runtime.heartbeat_seconds,
-                max_attempts=config.workflow_runtime.max_attempts,
+                lease_seconds=runtime_limits.lease_seconds,
+                heartbeat_seconds=runtime_limits.heartbeat_seconds,
+                max_attempts=runtime_limits.max_attempts,
             )
             await worker.run_once()
             # The production contract pauses when a branch reports missing
