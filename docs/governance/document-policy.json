@@ -3419,7 +3419,7 @@
     }
   ],
   "supplements": {
-    "count": 93,
+    "count": 94,
     "purpose": "tracked Markdown outside the 360-path seed, registered as supplements so coverage is explicit and the seed count stays stable at 360; additions remain outside the frozen inventory until the next baseline capture",
     "files": [
       {
@@ -4351,6 +4351,16 @@
         "protected": false,
         "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
         "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "docs/identity-resolution.md",
+        "registration": "post-baseline-addition",
+        "sha256": "13de920991523dcd2373918d51e68f383dfd87fca6b2a2d678466dd91a0ff322",
+        "lines": 128,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "current authority for Skill/Agent catalog identity resolution rules and cross-field collision behavior (item 44)",
+        "referenced_by": "no inbound markdown links; companion authority of the identity modules' regression tests"
       }
     ]
   },
