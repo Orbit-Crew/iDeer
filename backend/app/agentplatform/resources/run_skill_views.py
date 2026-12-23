@@ -460,9 +460,9 @@ class ViewAction(StrEnum):
 class RunSkillViewGcSettings:
     """TTL GC thresholds for run-skill-view reclamation (defaults per item 10).
 
-    Values match :class:`deerflow.config.app_config.RunSkillViewsConfig`
-    defaults; callers inject a getter backed by ``get_app_config()`` so each
-    sweep reads a fresh hot-reloaded section.
+    Values match :class:`app.agentplatform.config.enterprise_config.RunSkillViewsConfig`
+    defaults; callers inject a getter backed by the enterprise config loader
+    so each sweep reads a fresh hot-reloaded section.
     """
 
     gc_interval_seconds: float = 3600.0
@@ -471,12 +471,15 @@ class RunSkillViewGcSettings:
     staging_grace_seconds: float = 3600.0
 
 
-def settings_from_app_config(config: Any) -> RunSkillViewGcSettings:
-    """Build lifecycle settings from a hot-loaded ``AppConfig``.
+def settings_from_enterprise_config(config: Any) -> RunSkillViewGcSettings:
+    """Build lifecycle settings from a hot-loaded config object.
 
-    Missing or malformed ``run_skill_views`` values fall back to the
-    conservative defaults (24h terminal/orphan grace, 1h staging grace, 1h
-    interval) instead of raising from a background cleanup path.
+    *config* is the enterprise config (:class:`app.agentplatform.config.
+    enterprise_config.EnterpriseConfig`, which carries the validated
+    ``run_skill_views`` section) or an injected test double exposing the same
+    attribute. Missing or malformed ``run_skill_views`` values fall back to
+    the conservative defaults (24h terminal/orphan grace, 1h staging grace,
+    1h interval) instead of raising from a background cleanup path.
     """
 
     defaults = RunSkillViewGcSettings()
@@ -499,7 +502,7 @@ def settings_from_app_config(config: Any) -> RunSkillViewGcSettings:
 
 
 def load_run_skill_view_gc_settings(config_getter: Callable[[], Any] | None = None) -> RunSkillViewGcSettings:
-    """Load settings through ``config_getter`` (default ``get_app_config``).
+    """Load settings through ``config_getter`` (default: the enterprise config loader).
 
     A config read failure is non-fatal for background cleanup and falls back
     to the default thresholds.
@@ -507,15 +510,15 @@ def load_run_skill_view_gc_settings(config_getter: Callable[[], Any] | None = No
 
     try:
         if config_getter is None:
-            from deerflow.config import get_app_config
+            from app.agentplatform.config.enterprise_config import get_enterprise_config
 
-            config = get_app_config()
+            config = get_enterprise_config()
         else:
             config = config_getter()
     except Exception:
         logger.warning("Could not read run_skill_views config; using default GC settings (non-fatal)", exc_info=True)
         return RunSkillViewGcSettings()
-    return settings_from_app_config(config)
+    return settings_from_enterprise_config(config)
 
 
 def decide_action(
@@ -1840,10 +1843,10 @@ def _classify_kind_status(kind: str | None, status: object) -> RunStatusClass:
     return RunStatusClass.UNKNOWN
 
 
-def _read_app_config() -> Any:
-    from deerflow.config import get_app_config
+def _read_enterprise_config() -> Any:
+    from app.agentplatform.config.enterprise_config import get_enterprise_config
 
-    return get_app_config()
+    return get_enterprise_config()
 
 
 async def run_skill_view_gc_loop(
@@ -1858,21 +1861,21 @@ async def run_skill_view_gc_loop(
     """Run the periodic TTL sweep loop for one process partition.
 
     Every iteration reads ``run_skill_views.gc_interval_seconds`` through
-    ``config_getter`` (default ``get_app_config``), so ``config.yaml`` edits
-    apply without a restart: ``0`` disables the periodic sweep and the loop
-    polls every ``disabled_poll_seconds``. The first enabled pass runs after
-    ``min(initial_delay_seconds, interval)`` so a freshly started process does
-    not wait a full interval; later passes wait the configured interval. Sweep
-    exceptions are logged with ``logger.exception`` and never terminate the
-    loop; cancellation propagates so shutdown can await the task.
+    ``config_getter`` (default: the enterprise config loader), so ``config.yaml``
+    edits apply without a restart: ``0`` disables the periodic sweep and the
+    loop polls every ``disabled_poll_seconds``. The first enabled pass runs
+    after ``min(initial_delay_seconds, interval)`` so a freshly started process
+    does not wait a full interval; later passes wait the configured interval.
+    Sweep exceptions are logged with ``logger.exception`` and never terminate
+    the loop; cancellation propagates so shutdown can await the task.
     """
 
     scope_value = RunSkillViewSweepScope(scope)
     first_pass = True
     while True:
         try:
-            config = config_getter() if config_getter is not None else _read_app_config()
-            interval = settings_from_app_config(config).gc_interval_seconds
+            config = config_getter() if config_getter is not None else _read_enterprise_config()
+            interval = settings_from_enterprise_config(config).gc_interval_seconds
         except Exception:
             logger.warning("Run skill view GC loop could not read config; skipping pass (non-fatal)", exc_info=True)
             interval = 0.0

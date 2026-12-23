@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 import app.agentplatform.audit_model  # noqa: F401 - register audit_logs
 import app.agentplatform.rbac_models  # noqa: F401 - register users_ext for audit FK
 import deerflow.persistence.models  # noqa: F401 - register run/workflow tables
+from app.agentplatform.config.enterprise_config import EnterpriseConfig, RunSkillViewsConfig
 from app.agentplatform.resources import run_skill_views
 from app.agentplatform.resources.canonical_sandbox import (
     canonical_run_key,
@@ -49,12 +50,11 @@ from app.agentplatform.resources.run_skill_views import (
     guard_run_is_bound,
     load_run_skill_view_gc_settings,
     run_skill_view_gc_loop,
-    settings_from_app_config,
+    settings_from_enterprise_config,
     view_path,
     view_root,
 )
 from app.agentplatform.resources.storage import ResourceStorage
-from deerflow.config.app_config import AppConfig, RunSkillViewsConfig
 from deerflow.config.reload_boundary import STARTUP_ONLY_FIELDS, STARTUP_ONLY_PREFIX
 from deerflow.persistence.base import Base
 from deerflow.persistence.models.workflow_v2 import WorkflowV2RunRow
@@ -278,12 +278,15 @@ def test_run_skill_views_config_rejects_negative_values(field: str) -> None:
         RunSkillViewsConfig(**{field: -1})
 
 
-def test_app_config_run_skill_views_default_and_hot_reload_boundary() -> None:
-    app_config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
-    assert app_config.run_skill_views == RunSkillViewsConfig()
+def test_enterprise_config_run_skill_views_default_and_hot_reload() -> None:
+    """Item 71: the section defaults live on the enterprise config loader.
+
+    ``run_skill_views`` is no longer an ``AppConfig`` field (PATCH-004/023
+    retirement); the GC loop hot-reloads it through the loader instead, so it
+    must stay outside the harness startup-only registry.
+    """
+    assert EnterpriseConfig().run_skill_views == RunSkillViewsConfig()
     assert "run_skill_views" not in STARTUP_ONLY_FIELDS
-    description = AppConfig.model_fields["run_skill_views"].description or ""
-    assert not description.startswith(STARTUP_ONLY_PREFIX)
     for field_name in ("gc_interval_seconds", "grace_seconds", "orphan_grace_seconds", "staging_grace_seconds"):
         field_description = RunSkillViewsConfig.model_fields[field_name].description or ""
         assert not field_description.startswith(STARTUP_ONLY_PREFIX)
@@ -298,10 +301,10 @@ def test_repository_configs_include_matching_run_skill_views_defaults() -> None:
     assert example["config_version"] >= 46
 
 
-def test_settings_from_app_config_and_reload_reading() -> None:
+def test_settings_from_enterprise_config_and_reload_reading() -> None:
     defaults = RunSkillViewGcSettings()
-    assert settings_from_app_config(SimpleNamespace()) == defaults
-    assert settings_from_app_config(SimpleNamespace(run_skill_views=SimpleNamespace(gc_interval_seconds="bad", grace_seconds=True))) == defaults
+    assert settings_from_enterprise_config(SimpleNamespace()) == defaults
+    assert settings_from_enterprise_config(SimpleNamespace(run_skill_views=SimpleNamespace(gc_interval_seconds="bad", grace_seconds=True))) == defaults
     custom = SimpleNamespace(
         run_skill_views=SimpleNamespace(
             gc_interval_seconds=120,
@@ -310,7 +313,7 @@ def test_settings_from_app_config_and_reload_reading() -> None:
             staging_grace_seconds=10,
         )
     )
-    assert settings_from_app_config(custom) == RunSkillViewGcSettings(
+    assert settings_from_enterprise_config(custom) == RunSkillViewGcSettings(
         gc_interval_seconds=120.0,
         grace_seconds=60.0,
         orphan_grace_seconds=30.0,
@@ -1454,7 +1457,9 @@ async def test_gateway_gc_loop_wrapper_uses_gateway_scope_and_app_lifecycle(monk
     assert callable(provider)
     assert provider() is lifecycle  # type: ignore[operator]
     assert resolved == [app]
-    assert callable(captured["config_getter"])
+    # The wrapper no longer injects a config getter: the loop defaults to the
+    # AgentPlatform enterprise config loader, which hot-reloads config.yaml.
+    assert "config_getter" not in captured
 
 
 @pytest.mark.asyncio
@@ -1488,12 +1493,14 @@ async def test_workflow_worker_starts_and_cancels_gc_loop(
         async def run_forever(self) -> None:
             await started.wait()
 
-    config = SimpleNamespace(
-        database=SimpleNamespace(backend="sqlite"),
-        workflow_runtime=SimpleNamespace(lease_seconds=30, heartbeat_seconds=10, max_attempts=3),
-    )
+    config = SimpleNamespace(database=SimpleNamespace(backend="sqlite"))
     monkeypatch.setattr(entrypoint, "run_skill_view_gc_loop", fake_loop)
     monkeypatch.setattr(entrypoint, "get_app_config", lambda: config)
+    monkeypatch.setattr(
+        entrypoint,
+        "get_workflow_runtime_config",
+        lambda: SimpleNamespace(lease_seconds=30, heartbeat_seconds=10, max_attempts=3),
+    )
     monkeypatch.setattr(entrypoint, "init_engine_from_config", AsyncMock())
     monkeypatch.setattr(entrypoint, "get_session_factory", lambda: object())
     monkeypatch.setattr(entrypoint, "close_engine", AsyncMock())
@@ -1508,7 +1515,8 @@ async def test_workflow_worker_starts_and_cancels_gc_loop(
     assert callable(provider)
     lifecycle = provider()  # type: ignore[operator]
     assert isinstance(lifecycle, RunSkillViewLifecycle)
-    assert captured["config_getter"]() is config
+    # The sweep loop uses the default enterprise config getter (no injection).
+    assert "config_getter" not in captured
     assert cancelled.is_set()
 
 

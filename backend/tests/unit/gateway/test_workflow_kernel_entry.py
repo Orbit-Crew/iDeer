@@ -194,13 +194,18 @@ async def test_paused_run_inputs_carry_the_declared_defaults(env) -> None:
 async def test_paused_launch_enforces_concurrency_limits(env, monkeypatch) -> None:
     """达到并发上限时发起单缺侧：按既有并发语义 4xx，且不创建 paused Run。"""
 
+    # Item 71 (PATCH-004 retirement): the durable-workflow concurrency limits
+    # come from the AgentPlatform enterprise config loader, not the harness
+    # AppConfig.
+    monkeypatch.setattr(
+        resources,
+        "get_workflow_runtime_config",
+        lambda: SimpleNamespace(user_concurrency=1, department_concurrency=None),
+    )
     monkeypatch.setattr(
         resources,
         "get_app_config",
-        lambda: SimpleNamespace(
-            workflow_runtime=SimpleNamespace(user_concurrency=1, department_concurrency=None),
-            get_model_config=lambda name: None,
-        ),
+        lambda: SimpleNamespace(get_model_config=lambda name: None),
     )
 
     started = await resources.create_workflow_run(

@@ -100,9 +100,10 @@ run_skill_views:
   staging_grace_seconds: 3600   # abandoned staging / trash entries (1h)
 ```
 
-Every value is read through the hot configuration loader (`get_app_config()`)
-on each sweep iteration, so `config.yaml` edits apply without restarting the
-Gateway or workflow-worker. `gc_interval_seconds: 0`
+Every value is read through the AgentPlatform enterprise configuration loader
+(`app.agentplatform.config.enterprise_config.get_enterprise_config()`) on each
+sweep iteration, so `config.yaml` edits apply without restarting the Gateway
+or workflow-worker. `gc_interval_seconds: 0`
 disables the periodic loop (the loop keeps polling for a later re-enable); the
 first enabled pass runs after a short delay (30 seconds, or the interval when
 shorter) and later passes wait the configured interval. There are no dedicated

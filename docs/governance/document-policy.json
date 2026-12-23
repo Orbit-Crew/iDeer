@@ -92,9 +92,9 @@
         "path": "backend/docs/CONFIGURATION.md",
         "baseline_sha256": "e43baa5ae2a674f521d2b32c171b04179b807de8c8e804288f6300d78106a9ea",
         "baseline_lines": 949,
-        "head_sha256": "85f54e756a4094f1906d9cf62ca0afa2dfaddb0d54bc5e1ddb8bd43d1d1cf20f",
-        "head_lines": 1102,
-        "reason": "documented the deprecated EnterpriseSkillStorage config alias upgrade note in the Skills section (Wave 0-F PATCH-055 upgrade compatibility); baseline->head also spans develop-side doc growth since the frozen baseline snapshot (949->1100 lines), which was not registered in baseline_delta before this PR"
+        "head_sha256": "346d76e8c8e142b708189b9e9cc6345c6ef04fe2219a8e4359fe2aa1f1ecdc98",
+        "head_lines": 1103,
+        "reason": "documented the deprecated EnterpriseSkillStorage config alias upgrade note in the Skills section (Wave 0-F PATCH-055 upgrade compatibility); baseline->head also spans develop-side doc growth since the frozen baseline snapshot (949->1100 lines), which was not registered in baseline_delta before this PR; Wave 0-D item 71 (PR #234 review fix L1): the Run-scoped Skill view GC hot-reload paragraph now names the AgentPlatform enterprise config loader (get_enterprise_config()) instead of the retired harness get_app_config() (1102->1103 lines)"
       }
     ],
     "delta_rule": "verify hashes at the baseline commit, or recompute at a new candidate and record the delta here before relying on the inventory; never overwrite rows silently"

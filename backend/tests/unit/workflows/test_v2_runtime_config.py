@@ -1,7 +1,13 @@
-from deerflow.config.app_config import AppConfig
-from deerflow.config.sandbox_config import SandboxConfig
-from deerflow.config.workflow_runtime_config import WorkflowRuntimeConfig
-from deerflow.config.workflow_runtime_config import WorkflowRuntimeConfig as DeerFlowWorkflowRuntimeConfig
+"""Workflow V2 runtime config contract (item 71, PATCH-004 retired to the app layer).
+
+The durable workflow admission/lease/attachment limits used to ride on the
+DeerFlow harness schema (``deerflow/config/workflow_runtime_config.py`` plus
+an ``AppConfig.workflow_runtime`` field, PATCH-004). They now live in the
+AgentPlatform-owned ``app.agentplatform.config.enterprise_config`` loader;
+the harness stays at its upstream baseline.
+"""
+
+from app.agentplatform.config.enterprise_config import WorkflowRuntimeConfig
 
 
 def test_workflow_runtime_config_has_safe_phase_two_defaults() -> None:
@@ -15,13 +21,12 @@ def test_workflow_runtime_config_has_safe_phase_two_defaults() -> None:
     assert config.lease_seconds == 30
     assert config.heartbeat_seconds == 10
     assert config.max_attempts == 3
+    assert config.upload_max_file_size == 100 * 1024 * 1024
+    assert config.upload_max_total_size == 200 * 1024 * 1024
 
 
-def test_agentplatform_compatibility_import_uses_deerflow_schema() -> None:
-    assert WorkflowRuntimeConfig is DeerFlowWorkflowRuntimeConfig
+def test_harness_app_config_no_longer_declares_workflow_runtime() -> None:
+    """PATCH-004 retirement guard: the harness schema must stay at baseline."""
+    from deerflow.config.app_config import AppConfig
 
-
-def test_deerflow_app_config_exposes_workflow_runtime_defaults() -> None:
-    config = AppConfig(sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
-
-    assert config.workflow_runtime.max_attempts == 3
+    assert "workflow_runtime" not in AppConfig.model_fields

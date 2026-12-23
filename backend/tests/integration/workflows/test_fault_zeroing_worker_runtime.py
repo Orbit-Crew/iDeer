@@ -241,16 +241,23 @@ class RecordingAgent:
         return {"node_id": context.node_id}
 
 
-def _make_config(tmp_path: Path) -> SimpleNamespace:
-    return SimpleNamespace(
+def _make_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    config = SimpleNamespace(
         checkpointer=SimpleNamespace(type="sqlite", connection_string=str(tmp_path / "checkpoints.db")),
         database=DatabaseConfig(backend="memory"),
-        workflow_runtime=SimpleNamespace(
+    )
+    # Item 71 (PATCH-004 retirement): the worker reads the durable-workflow
+    # limits through the AgentPlatform enterprise config loader; patch the
+    # seam so the test keeps driving the historic limit values.
+    monkeypatch.setattr(
+        "app.workflow_worker.run_session.get_workflow_runtime_config",
+        lambda: SimpleNamespace(
             max_events_per_run=1000,
             node_timeout_seconds=30,
             max_parallel_actions=3,
         ),
     )
+    return config
 
 
 async def _run_worker_once(
@@ -297,7 +304,7 @@ async def _run_worker_once(
             run.snapshot = {**(run.snapshot or {}), **pinned_kernel_snapshot}
             await session.commit()
     registry = ActionAdapterRegistry({("agent", "fault-zeroing"): agent})
-    config = _make_config(tmp_path)
+    config = _make_config(tmp_path, monkeypatch)
 
     async def execute(task) -> None:
         await execute_task(
@@ -607,7 +614,7 @@ async def test_empty_payload_resume_advances_past_interrupt_gates(
     definition = yaml.safe_load(GATED_WORKFLOW)
     await _make_canonical_run(durable_store, "run-gate-resume-empty", definition, {}, name="gated")
     registry = ActionAdapterRegistry({("tool", "finish"): FinishAgent()})
-    config = _make_config(tmp_path)
+    config = _make_config(tmp_path, monkeypatch)
 
     async def execute(task) -> None:
         await execute_task(
@@ -700,7 +707,7 @@ edges:
             ("tool", "read_file"): _ToolAdapter(read_file_tool, user_id="user-1"),
         }
     )
-    config = _make_config(tmp_path)
+    config = _make_config(tmp_path, monkeypatch)
 
     async def execute(task) -> None:
         await execute_task(
@@ -771,7 +778,7 @@ async def test_declared_result_contract_gate_fails_the_run_before_completion(
             run.snapshot = {**run.snapshot, "evidence_intake": {"bogus": True}}
             await session.commit()
     registry = ActionAdapterRegistry({("tool", "finish"): FinishAgent()})
-    config = _make_config(tmp_path)
+    config = _make_config(tmp_path, monkeypatch)
 
     async def execute(task) -> None:
         await execute_task(

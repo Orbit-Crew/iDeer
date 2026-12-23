@@ -223,7 +223,6 @@ async def test_run_worker_wires_provider_guarded_lifecycle_into_event_sink(
 
     config = SimpleNamespace(
         database=SimpleNamespace(backend="sqlite"),
-        workflow_runtime=SimpleNamespace(lease_seconds=30, heartbeat_seconds=10, max_attempts=3),
     )
     store = WorkflowV2Store(session_factory)
 
@@ -235,6 +234,13 @@ async def test_run_worker_wires_provider_guarded_lifecycle_into_event_sink(
             await self.store.event_sink(SimpleNamespace(run_id=run_id, status="completed", created_by="user-1"), None)
 
     monkeypatch.setattr(entrypoint, "get_app_config", lambda: config)
+    # Item 71 (PATCH-004 retirement): the worker reads the durable-workflow
+    # lease limits through the enterprise config loader; patch the seam.
+    monkeypatch.setattr(
+        entrypoint,
+        "get_workflow_runtime_config",
+        lambda: SimpleNamespace(lease_seconds=30, heartbeat_seconds=10, max_attempts=3),
+    )
     monkeypatch.setattr(entrypoint, "init_engine_from_config", AsyncMock())
     monkeypatch.setattr(entrypoint, "get_session_factory", lambda: session_factory)
     monkeypatch.setattr(entrypoint, "close_engine", AsyncMock())
