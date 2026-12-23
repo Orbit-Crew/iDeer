@@ -100,14 +100,14 @@
     "delta_rule": "verify hashes at the baseline commit, or recompute at a new candidate and record the delta here before relying on the inventory; never overwrite rows silently"
   },
   "inventory": {
-    "count": 349,
+    "count": 355,
     "classification_counts": {
       "agent-guidance": 37,
       "engineering-body-review": 252,
       "fixture-or-manual-inventory-only": 39,
-      "protected-baseline": 21
+      "protected-baseline": 27
     },
-    "protected_within_inventory": 41,
+    "protected_within_inventory": 47,
     "classification_notes": {
       "engineering-body-review": "locally maintained engineering bodies covered by the group-6 audit batches",
       "agent-guidance": "AGENTS.md rule files and their generated CLAUDE.md mirrors outside backend/packages/harness/; the harness tree is exempted upstream territory whose AGENTS.md files are tracked without mirrors",
@@ -641,7 +641,6 @@
         "lines": 40
       },
       {
-
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
@@ -2308,6 +2307,48 @@
         "lines": 8
       },
       {
+        "path": "docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "9d03e26df48fb14e0f3d2d096c0b0b144e9ccaa471d5f2109c41a5bc1d1cb443",
+        "lines": 616
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/HISTORY_BRIEF.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "f8d0f03c1bba604b808511dca2916d86ef210789eae9d5073ded6cfe35257808",
+        "lines": 65
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/PATH_POLICY.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "d36f2fd2c34545dafe0bf4c35e0a1e3f82aa5219176471f992004413fc76c738",
+        "lines": 35
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/UPSTREAM_LOCK.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "351ea40098c8440e753e29792b162c1905440baddb48fcd810e8c68c11c700c9",
+        "lines": 32
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/WAVE_PLAN.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "54dee0394b7075c0ed290003f89e68bb5cf89fb4645215eb7702c14325416e2a",
+        "lines": 60
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/WORKING_POINTER.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "6a5c2b1e9fbe97cb93a2ef8eb591a18845e9433e0fc7342677ed8da23ced73e1",
+        "lines": 48
+      },
+      {
         "path": "docs/upgrades/upstream-pr-candidates/channel-lifecycle-loop-affinity.md",
         "classification": "engineering-body-review",
         "protected": false,
@@ -2911,7 +2952,6 @@
         "bytes": 26562
       },
       {
-
         "path": "backend/tests/AGENTS.md",
         "bytes": 1415
       },
