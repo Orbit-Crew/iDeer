@@ -9,7 +9,9 @@ import pytest
 from PIL import Image
 from pptx import Presentation
 
-SCRIPT = Path(__file__).resolve().parents[4] / "skills/public/ppt-generation/scripts/generate.py"
+# iDeer keeps runtime skills under resources/skills/; skills/public/ is the
+# upstream landing zone only and does not carry ppt-generation here.
+SCRIPT = Path(__file__).resolve().parents[4] / "resources/skills/ppt-generation/scripts/generate.py"
 
 
 @pytest.mark.parametrize("mode", ["RGBA", "LA", "P", "RGB", "L"])
