@@ -651,7 +651,6 @@ async def delete_uploaded_file(thread_id: ThreadId, filename: str, request: Requ
             delete_file_safe,
             uploads_dir,
             filename,
-            convertible_extensions=CONVERTIBLE_EXTENSIONS,
         )
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"File not found: {filename}")

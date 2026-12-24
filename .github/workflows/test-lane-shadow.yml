@@ -16,7 +16,6 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
       channels: ${{ steps.plan.outputs.channels }}
     steps:
       - uses: actions/checkout@v6

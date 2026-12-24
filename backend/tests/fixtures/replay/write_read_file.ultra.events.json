@@ -222,6 +222,8 @@
         "skill_context",
         "thread_data",
         "title",
+        "tool_artifact_processed",
+        "tool_artifacts",
         "uploaded_files",
         "viewed_images"
       ]
@@ -251,6 +253,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "sandbox",
         "skill_context",
         "thread_data",
@@ -268,6 +271,7 @@
         "background_tasks",
         "delegations",
         "messages",
+        "read_marks",
         "sandbox",
         "skill_context",
         "thread_data",

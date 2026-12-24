@@ -8,6 +8,7 @@ frames, and consuming stream bridge events.  Router modules
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import inspect
 import json
@@ -17,6 +18,7 @@ import re
 import threading
 import uuid
 from collections.abc import AsyncIterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
@@ -1281,6 +1283,9 @@ async def resolve_trusted_internal_owner_for_attribution(request: Request, owner
             sanitize_log_param(owner_user_id),
         )
         return None
+
+
+_AGENT_FACTORY_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="agent-factory")
 
 
 def resolve_agent_factory(assistant_id: str | None):
@@ -2726,7 +2731,16 @@ async def start_run(
                 sanitize_log_param(thread_id),
             )
 
-    agent_factory = canonical_factory or resolve_agent_factory(body.assistant_id)
+    if canonical_factory is not None:
+        agent_factory = canonical_factory
+    else:
+        ctx = contextvars.copy_context()
+        agent_factory = await asyncio.get_running_loop().run_in_executor(
+            _AGENT_FACTORY_EXECUTOR,
+            ctx.run,
+            resolve_agent_factory,
+            body.assistant_id,
+        )
     if canonical_run_id:
         for container_name in ("context", "configurable"):
             container = config.setdefault(container_name, {})

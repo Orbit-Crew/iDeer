@@ -16,3 +16,4 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["deerflow_extension_bookmarks"]
+artifacts = ["deerflow_extension_bookmarks/static/**"]
