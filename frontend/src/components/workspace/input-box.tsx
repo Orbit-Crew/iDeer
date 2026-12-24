@@ -108,7 +108,11 @@ import {
 } from "@/core/sidecar";
 import { parseSlashSkillReference } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
-import { offerableSkills } from "@/core/skills/selection";
+import {
+  matchSkills,
+  offerableSkills,
+  type SkillSuggestion,
+} from "@/core/skills/selection";
 import { DEFAULT_MAX_SUGGESTIONS } from "@/core/suggestions/api";
 import { useSuggestionsConfig } from "@/core/suggestions/hooks";
 import type { AgentThreadContext, GoalState } from "@/core/threads";
@@ -171,6 +175,7 @@ import {
   readGoalResponseError,
   type SlashCommandSuggestion,
 } from "./input-box-helpers";
+import { SlashSkillSuggestions } from "./input-box-skill-suggestions";
 import {
   extensionMentionMetadata,
   inlineReferences,
@@ -200,6 +205,8 @@ import {
 } from "./model-picker-content";
 import { InlineSelectedTag, type SelectedTag } from "./scenario/selected-tags";
 import { ReferenceAttachmentSummary, useMaybeSidecar } from "./sidecar";
+import { SkillPicker } from "./slash-overlay";
+import { SlashSkillChip } from "./slash-skill-chip";
 import { Tooltip } from "./tooltip";
 import {
   normalizeGoalStatusRead,
@@ -943,6 +950,41 @@ export function InputBox({
       ),
     [mentionSkills],
   );
+  const [skillPickerOpen, setSkillPickerOpen] = useState(false);
+  const [skillPickerIndex, setSkillPickerIndex] = useState(0);
+  const [selectedSlashSkillName, setSelectedSlashSkillName] = useState<
+    string | null
+  >(null);
+  const [slashSuggestionIndex, setSlashSuggestionIndex] = useState(0);
+  const slashSkillMatch = useMemo(() => {
+    if (!skillInvocationEnabled) return null;
+    const match = /^\/([^\s/]*)$/.exec(textInput.value);
+    return match ? (match[1] ?? "") : null;
+  }, [skillInvocationEnabled, textInput.value]);
+  const slashSkillSuggestions = useMemo(() => {
+    if (slashSkillMatch === null || !skillInvocationEnabled) return [];
+    return matchSkills({ skills: agentScopedSkills, locale }, slashSkillMatch);
+  }, [agentScopedSkills, locale, skillInvocationEnabled, slashSkillMatch]);
+  const showSlashSkillSuggestions =
+    skillInvocationEnabled &&
+    !skillPickerOpen &&
+    slashSkillMatch !== null &&
+    slashSkillSuggestions.length > 0;
+  const applySlashSkillSelection = useCallback(
+    (suggestion: SkillSuggestion) => {
+      setSelectedSlashSkillName(suggestion.name);
+      setSkillPickerOpen(false);
+      setSkillPickerIndex(0);
+      setSlashSuggestionIndex(0);
+      textInput.setInput("");
+      textareaRef.current?.focus();
+    },
+    [textInput],
+  );
+  const handleSkillPickerOpen = useCallback(() => {
+    setSkillPickerIndex(0);
+    setSkillPickerOpen((open) => !open);
+  }, []);
   const cancelDraftSaveTimer = useCallback(() => {
     if (draftSaveTimerRef.current === null) {
       return;
@@ -2657,6 +2699,39 @@ export function InputBox({
       // carries neither composition flag; PromptInputTextarea drops it before
       // this handler runs.
       if (!isIMEComposing(event)) {
+        if (showSlashSkillSuggestions) {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setSlashSuggestionIndex(
+              (idx) => (idx + 1) % slashSkillSuggestions.length,
+            );
+            return;
+          }
+          if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setSlashSuggestionIndex(
+              (idx) =>
+                (idx - 1 + slashSkillSuggestions.length) %
+                slashSkillSuggestions.length,
+            );
+            return;
+          }
+          if (event.key === "Enter" || event.key === "Tab") {
+            const target =
+              slashSkillSuggestions[slashSuggestionIndex] ??
+              slashSkillSuggestions[0];
+            if (target) {
+              event.preventDefault();
+              applySlashSkillSelection(target);
+              return;
+            }
+          }
+          if (event.key === "Escape") {
+            event.preventDefault();
+            setSkillPickerOpen(false);
+            return;
+          }
+        }
         if (showMentions) mentionPickerRef.current?.onKeyDown(event);
         if (event.defaultPrevented) return;
         handleCommandSuggestionKeyDown(event);
@@ -2669,7 +2744,15 @@ export function InputBox({
       }
       handlePromptHistoryKeyDown(event);
     },
-    [showMentions, handlePromptHistoryKeyDown, handleCommandSuggestionKeyDown],
+    [
+      applySlashSkillSelection,
+      showMentions,
+      showSlashSkillSuggestions,
+      slashSkillSuggestions,
+      slashSuggestionIndex,
+      handlePromptHistoryKeyDown,
+      handleCommandSuggestionKeyDown,
+    ],
   );
 
   const handlePromptTextareaChange = useCallback(
@@ -3087,6 +3170,26 @@ export function InputBox({
           </div>
         </div>
       )}
+      {showSlashSkillSuggestions && (
+        <SlashSkillSuggestions
+          suggestions={slashSkillSuggestions}
+          activeIndex={slashSuggestionIndex}
+          onSelect={applySlashSkillSelection}
+          onHover={setSlashSuggestionIndex}
+        />
+      )}
+      {skillInvocationEnabled && skillPickerOpen && (
+        <SkillPicker
+          skills={skills}
+          allowedSkillNames={allowedSkillNames}
+          locale={locale}
+          query=""
+          activeIndex={skillPickerIndex}
+          title={t.inputBox.skill}
+          onSelect={applySlashSkillSelection}
+          onClose={() => setSkillPickerOpen(false)}
+        />
+      )}
       {showMentions && (
         <div
           className={cn(
@@ -3259,6 +3362,13 @@ export function InputBox({
                 </button>
               </div>
             ))}
+          {selectedSlashSkillName && (
+            <SlashSkillChip
+              name={selectedSlashSkillName}
+              removeLabel={`Remove /${selectedSlashSkillName}`}
+              onRemove={() => setSelectedSlashSkillName(null)}
+            />
+          )}
           {polishingInput && (
             <div
               aria-live="polite"
@@ -3381,6 +3491,21 @@ export function InputBox({
         </div>
         <PromptInputFooter className="flex flex-wrap gap-2 sm:flex-nowrap">
           <PromptInputTools className="min-w-0 flex-1 flex-wrap">
+            {skillInvocationEnabled && (
+              <Tooltip content={t.inputBox.invokeSkill}>
+                <PromptInputButton
+                  aria-label={t.inputBox.invokeSkill}
+                  data-testid="skill-selector-trigger"
+                  disabled={composerLocked}
+                  onClick={handleSkillPickerOpen}
+                >
+                  <SparklesIcon className="size-4" />
+                  <span className="type-body font-normal">
+                    {t.inputBox.skill}
+                  </span>
+                </PromptInputButton>
+              </Tooltip>
+            )}
             <Tooltip content={t.inputBox.mentionPicker}>
               <PromptInputButton
                 aria-label={t.inputBox.mentionPicker}
