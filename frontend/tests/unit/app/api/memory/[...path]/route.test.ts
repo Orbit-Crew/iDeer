@@ -256,10 +256,7 @@ describe("memory catch-all API route", () => {
     const traversalParams = {
       params: Promise.resolve({ path: ["..", "v1", "admin"] }),
     };
-    const result = await GET(
-      createRequest("GET", "?debug=1"),
-      traversalParams,
-    );
+    const result = await GET(createRequest("GET", "?debug=1"), traversalParams);
 
     expect(result.status).toBe(404);
     expect(mockFetch).not.toHaveBeenCalled();
