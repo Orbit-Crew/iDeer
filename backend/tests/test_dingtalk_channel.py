@@ -3200,7 +3200,7 @@ class TestDingTalkChannelInit:
         bus = MessageBus()
         channel = DingTalkChannel(bus, config={})
         assert channel.name == "dingtalk"
-        assert channel._allowed_users == set()
+        assert channel._allowed_users is None
         assert channel._cached_token == ""
         assert channel._card_template_id == ""
 
@@ -3477,6 +3477,7 @@ class TestCardModeExtended:
             bus = MessageBus()
             channel = DingTalkChannel(bus, config={"card_template_id": "tpl"})
             channel._dingtalk_client = MagicMock()
+            channel._get_access_token = AsyncMock(return_value="tok")
             mock_replier = MagicMock()
             mock_replier.async_create_and_deliver_card = AsyncMock(return_value="ci1")
             with patch("dingtalk_stream.card_replier.AICardReplier", return_value=mock_replier):
@@ -3516,6 +3517,7 @@ class TestCardModeExtended:
         async def go():
             bus = MessageBus()
             channel = DingTalkChannel(bus, config={"card_template_id": "tpl"})
+            channel._get_access_token = AsyncMock(return_value="tok")
             mock_replier = MagicMock()
             mock_replier.async_streaming = AsyncMock()
             channel._card_repliers["t1"] = mock_replier
@@ -3528,6 +3530,7 @@ class TestCardModeExtended:
         async def go():
             bus = MessageBus()
             channel = DingTalkChannel(bus, config={"card_template_id": "tpl"})
+            channel._get_access_token = AsyncMock(return_value="tok")
             mock_replier = MagicMock()
             mock_replier.async_streaming = AsyncMock()
             channel._card_repliers["t1"] = mock_replier
@@ -4076,16 +4079,24 @@ class TestRunStreamSuccess:
         sys.modules["dingtalk_stream"] = mock_dt
 
         try:
-            # start_forever will block, so we need to simulate an exception
-            # after setup but before blocking (use Exception, not BaseException)
-            mock_dt.DingTalkStreamClient.return_value.start_forever.side_effect = RuntimeError("simulated exit")
+            # v2.2.0 _run_stream delegates to _serve_stream instead of calling
+            # client.start_forever(); intercept _serve_stream to verify the
+            # stream client was registered before terminating the loop.
+            observed_client = None
 
-            channel._run_stream("k", "s")
+            async def _fake_serve_stream(client):
+                nonlocal observed_client
+                observed_client = channel._stream_client
+                raise RuntimeError("simulated exit")
 
-            # Verify the stream setup was called
+            with patch.object(channel, "_serve_stream", side_effect=_fake_serve_stream):
+                channel._run_stream("k", "s")
+
+            # Verify the stream setup was called and _stream_client was populated
             assert mock_dt.Credential.called
             assert mock_dt.DingTalkStreamClient.called
             mock_dt.DingTalkStreamClient.return_value.register_callback_handler.assert_called_once()
+            assert observed_client is mock_dt.DingTalkStreamClient.return_value
             # stream_client is set to None in finally block
             assert channel._stream_client is None
         finally:
