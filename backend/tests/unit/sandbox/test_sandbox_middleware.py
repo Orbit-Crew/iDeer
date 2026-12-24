@@ -1471,6 +1471,9 @@ def test_canonical_chat_subagent_remains_lazy_without_rebuilding_projection(
 
 def test_non_canonical_provider_ignores_chat_scope_hook(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = _SyncProvider()
+    # The lease manager re-reads the client via provider.get after acquire;
+    # return a live stub so the bind succeeds.
+    monkeypatch.setattr(provider, "get", lambda sandbox_id: _SandboxStub(sandbox_id))
     middleware = SandboxMiddleware(lazy_init=False)
     _install_chat_identity_hook(monkeypatch)
     set_sandbox_provider(provider)
