@@ -27,7 +27,8 @@ describe("interaction-only bundle boundaries", () => {
     // statically imported pages still load only when the dialog opens; each
     // page must additionally render only for its effective (capability-
     // resolved) section. The merged dialog carries local integrations plus
-    // upstream models/users pages.
+    // upstream models; the legacy users tab stays hidden because iDeer manages
+    // users via the users_ext-backed /admin surface.
     const sectionsAndPages = [
       ["account", "AccountSettingsPage"],
       ["appearance", "AppearanceSettingsPage"],
@@ -37,13 +38,13 @@ describe("interaction-only bundle boundaries", () => {
       ["notification", "NotificationSettingsPage"],
       ["subagents", "SubagentSettingsPage"],
       ["models", "ModelSettingsPage"],
-      ["users", "UserSettingsPage"],
       ["about", "AboutSettingsPage"],
     ] as const;
     for (const [section, page] of sectionsAndPages) {
       expect(dialog).toContain(`effectiveSection === "${section}"`);
       expect(dialog).toContain(page);
     }
+    expect(dialog).not.toContain('effectiveSection === "users"');
     // Local integrations page keeps the dialog at ten lazily loaded sections.
     expect(dialog.match(/dynamic\(/g)).toHaveLength(10);
     // The heavy MCP/skill management pages moved to their own workbench
