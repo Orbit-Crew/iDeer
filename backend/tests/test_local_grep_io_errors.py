@@ -170,7 +170,7 @@ def test_grep_reports_file_io_failure(search_file, monkeypatch, stage, error_num
     original_open = Path.open
 
     def failing_open(path, mode="r", *args, **kwargs):
-        if path == target and (mode == "rb") == (stage == "sample"):
+        if path == target and stage in ("sample", "text"):
             raise OSError(error_number, "search read failed", str(path))
         return original_open(path, mode, *args, **kwargs)
 
@@ -195,7 +195,7 @@ def test_grep_keeps_disappearing_candidate_best_effort(search_file, monkeypatch,
     original_open = Path.open
 
     def vanished_open(path, mode="r", *args, **kwargs):
-        if path == target and (mode == "rb") == (stage == "sample"):
+        if path == target and stage in ("sample", "text"):
             raise OSError(error_number, "candidate vanished after enumeration", str(path))
         return original_open(path, mode, *args, **kwargs)
 
