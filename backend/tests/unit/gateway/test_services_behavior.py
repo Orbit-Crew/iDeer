@@ -199,8 +199,10 @@ class TestStartRun:
     """Test the start_run lifecycle function with mocked dependencies."""
 
     @pytest.fixture()
-    def mock_deps(self):
+    def mock_deps(self, monkeypatch):
         """Create mock dependencies for start_run."""
+        monkeypatch.setattr("app.gateway.services._recover_run_knowledge_scope", AsyncMock(return_value=None))
+        monkeypatch.setattr("app.gateway.services._load_scope_agent_config", AsyncMock(return_value=None))
         bridge = MagicMock()
         bridge.subscribe = MagicMock()
 
@@ -230,6 +232,8 @@ class TestStartRun:
         request = MagicMock()
         request.state = SimpleNamespace(user=SimpleNamespace(id="user-1"))
         request.headers = {}
+        request.app.state.run_context = run_ctx
+        request.app.state.thread_store = run_ctx.thread_store
 
         return bridge, run_mgr, run_ctx, request
 
@@ -604,9 +608,9 @@ class TestStartRun:
         finally:
             reset_default_extension_seams()
 
-        assert [tool.name for tool in observed["lead"]] == ["knowledge_search", "write_file"]
+        assert [tool.name for tool in observed["lead"]] == ["knowledge_search", "write_file", "inspect_run_status"]
         assert observed["lead"][0] is not knowledge_tool
-        assert [tool.name for tool in observed["subagent"]] == ["write_file"]
+        assert [tool.name for tool in observed["subagent"]] == ["write_file", "inspect_run_status"]
 
     @pytest.mark.asyncio
     async def test_start_run_non_canonical_does_not_bind_fail_closed_scope(self, mock_deps, monkeypatch):
