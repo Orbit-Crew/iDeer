@@ -40,6 +40,12 @@ from deerflow.storage.backends.local_fs import local_fs_store as local_fs_module
 @pytest.fixture(autouse=True)
 def _isolated_config(monkeypatch):
     """Give every test a pristine config + a fresh singleton."""
+    # get_blob_storage_config() reloads from the config file whenever an
+    # earlier test on this worker has loaded an AppConfig; pin the cache to
+    # None so the in-memory config set by each test is the only source.
+    from deerflow.config import app_config as app_config_module
+
+    monkeypatch.setattr(app_config_module, "_app_config", None)
     bsc.set_blob_storage_config(bsc.BlobStorageConfig())
     reset_blob_store()
     yield
