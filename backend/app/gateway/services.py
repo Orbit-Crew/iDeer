@@ -2552,6 +2552,8 @@ async def start_run(
         graph_input: Any = Command(resume=command["resume"])
     elif command:
         graph_input = Command(**command)
+    elif body.input is None:
+        graph_input = None
     else:
         graph_input = normalize_input(
             body.input,
