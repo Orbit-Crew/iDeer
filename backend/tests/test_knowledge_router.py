@@ -75,6 +75,22 @@ def _enable_scope_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def _assert_catalog_governance_denied(response, ragflow: SimpleNamespace) -> None:
+    """iDeer fails closed on raw provider catalog enumeration.
+
+    ``routers/knowledge.py`` raises 403 before ``_scope_catalog``/provider
+    resolution, until Resource Governance visibility filtering is attached
+    (use ``/api/resources``). The upstream 200/404/409 catalog behaviour is
+    therefore intentionally unreachable; pin the gate and that no provider
+    call leaks past it, mirroring ``test_weknora_extension.py``.
+    """
+    assert response.status_code == 403
+    assert "Resource Governance" in response.json()["detail"]
+    ragflow.list_datasets.assert_not_awaited()
+    if hasattr(ragflow, "list_documents"):
+        ragflow.list_documents.assert_not_awaited()
+
+
 def test_retrieval_catalog_enforces_allowlist_and_normalizes_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -112,17 +128,7 @@ def test_retrieval_catalog_enforces_allowlist_and_normalizes_pages(
             params={"agent_name": "researcher", "page": 1, "page_size": 20},
         )
 
-    assert response.status_code == 200
-    assert response.json() == {
-        "items": [
-            {"id": "dataset-1", "name": "Policies", "selectable": True},
-            {"id": "dataset-2", "name": "Empty", "selectable": False},
-        ],
-        "page": 1,
-        "page_size": 20,
-        "total": 2,
-    }
-    assert [call.kwargs["dataset_id"] for call in ragflow.list_datasets.await_args_list] == ["dataset-1", "dataset-2"]
+    _assert_catalog_governance_denied(response, ragflow)
 
 
 def test_retrieval_catalog_accepts_main_assistant(
@@ -149,8 +155,7 @@ def test_retrieval_catalog_accepts_main_assistant(
             params={"agent_name": "lead_agent"},
         )
 
-    assert response.status_code == 200
-    assert response.json()["items"] == [{"id": "dataset-1", "name": "Policies", "selectable": True}]
+    _assert_catalog_governance_denied(response, ragflow)
 
 
 def test_retrieval_catalog_documents_reject_outside_allowlist_without_provider_call(
@@ -169,9 +174,7 @@ def test_retrieval_catalog_documents_reject_outside_allowlist_without_provider_c
             params={"agent_name": "researcher"},
         )
 
-    assert response.status_code == 404
-    ragflow.list_datasets.assert_not_awaited()
-    ragflow.list_documents.assert_not_awaited()
+    _assert_catalog_governance_denied(response, ragflow)
 
 
 def test_retrieval_catalog_documents_marks_only_searchable_files_selectable(
@@ -231,16 +234,7 @@ def test_retrieval_catalog_documents_marks_only_searchable_files_selectable(
             },
         )
 
-    assert response.status_code == 200
-    assert response.json()["items"] == [
-        {"id": "doc-1", "name": "Ready.pdf", "selectable": True},
-        {"id": "doc-2", "name": "Parsing.pdf", "selectable": False},
-        {"id": "doc-3", "name": "Empty.pdf", "selectable": False},
-    ]
-    ragflow.list_documents.assert_awaited_once_with(
-        "dataset-1",
-        params=[("page", "2"), ("page_size", "10"), ("keywords", "ready")],
-    )
+    _assert_catalog_governance_denied(response, ragflow)
 
 
 @pytest.mark.parametrize(
@@ -267,8 +261,9 @@ def test_retrieval_catalog_fails_closed_when_capability_is_unavailable(
             params={"agent_name": "researcher"},
         )
 
-    assert response.status_code == 409
-    ragflow.list_datasets.assert_not_awaited()
+    # The governance gate precedes capability checks, so unavailable
+    # capabilities still surface as 403, not the upstream 409.
+    _assert_catalog_governance_denied(response, ragflow)
 
 
 def test_management_routes_are_not_exposed(
