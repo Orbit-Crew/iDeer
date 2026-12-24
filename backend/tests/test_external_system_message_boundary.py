@@ -103,6 +103,9 @@ def test_all_http_run_entrypoints_reject_before_starting_worker(monkeypatch, pat
     from app.gateway import services
 
     app = make_authed_test_app()
+    # start_run awaits thread_store.get for thread-scoped admission; the
+    # permissive helper only stubs check_access.
+    app.state.thread_store.get = AsyncMock(return_value=None)
     app.include_router(runs.router)
     app.include_router(thread_runs.router)
     app.state.stream_bridge = SimpleNamespace()
