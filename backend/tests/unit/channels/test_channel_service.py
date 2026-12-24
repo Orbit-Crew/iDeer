@@ -96,14 +96,14 @@ class TestChannelServiceInit:
     """Tests for ChannelService.__init__ constructor logic."""
 
     @patch("app.channels.service.ChannelManager")
-    @patch("app.channels.service.ChannelStore")
+    @patch("app.channels.service.resolve_channel_store")
     @patch("app.channels.service.MessageBus")
-    def test_init_default(self, mock_bus_cls, mock_store_cls, mock_mgr_cls):
+    def test_init_default(self, mock_bus_cls, mock_resolve_store, mock_mgr_cls):
         from app.channels.service import ChannelService
 
         svc = ChannelService()
         mock_bus_cls.assert_called_once()
-        mock_store_cls.assert_called_once()
+        mock_resolve_store.assert_called_once()
         mock_mgr_cls.assert_called_once()
         assert svc._channels == {}
         assert svc._running is False
