@@ -83,6 +83,20 @@ def _seed_shared_agent(home: Path, owner_id: str) -> str:
             # visibility expansion normally requires an approval workflow.
             resource.visibility = "public"
             await session.commit()
+            # Upstream v2.2.0 knowledge_scope admission resolves the named
+            # assistant through load_agent_config(), which only knows the
+            # per-user and legacy shared layouts -- not the iDeer resource
+            # catalog that canonical run preparation uses. Publish the same
+            # definition in the legacy shared layout so the upstream
+            # user-independent fallback finds it for any caller; the run
+            # itself still executes from the frozen resource snapshot.
+            legacy_dir = get_paths().agent_dir(AGENT_SLUG)
+            legacy_dir.mkdir(parents=True, exist_ok=True)
+            (legacy_dir / "config.yaml").write_text(
+                "model: fake-test-model\n",
+                encoding="utf-8",
+            )
+            (legacy_dir / "SOUL.md").write_text(AGENT_SOUL, encoding="utf-8")
             return resource.id
 
     return asyncio.run(_seed())
