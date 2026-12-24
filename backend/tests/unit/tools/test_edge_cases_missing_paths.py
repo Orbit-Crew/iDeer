@@ -309,7 +309,7 @@ class TestCleanupIdleReverify:
 
     def test_destroy_error_logged(self, caplog):
         p = _provider()
-        p._last_activity["s1"] = time.time() - 1000
+        p._last_activity["s1"] = time.monotonic() - 1000
         p._sandboxes["s1"] = MagicMock()
         p._sandbox_infos["s1"] = _info()
         p._backend.destroy.side_effect = RuntimeError("down")
@@ -760,8 +760,9 @@ class TestOAuthExtraCoverage:
 
         mock_oauth = MagicMock()
         mock_oauth.refresh_skew_seconds = 60
+        mock_oauth.model_copy.return_value = mock_oauth
         mgr = OAuthTokenManager({"s1": mock_oauth})
-        mgr._tokens["s1"] = _OAuthToken(
+        mgr._states["s1"].token = _OAuthToken(
             access_token="tok",
             token_type="Bearer",
             expires_at=datetime.now(UTC) + timedelta(hours=1),
