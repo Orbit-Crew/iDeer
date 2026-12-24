@@ -180,8 +180,7 @@ case "$ROLE" in
             --reload-include='*.yaml' \
             --reload-include='.env' \
             --reload-exclude=/app/backend/sandbox \
-            --reload-exclude="$DEER_FLOW_HOME" \
-            --reload-exclude=/app/backend/.deer-flow
+            --reload-exclude="$DEER_FLOW_HOME"
         ;;
     worker)
         PYTHONPATH=. exec uv run --no-sync python -m app.workflow_worker
