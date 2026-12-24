@@ -1023,7 +1023,7 @@ def _oidc_router_client(monkeypatch, service: OIDCService):
     return TestClient(app, follow_redirects=False)
 
 
-def test_oidc_login_returns_502_when_discovery_is_an_html_page(monkeypatch):
+def test_oidc_login_redirects_sso_failed_when_discovery_is_an_html_page(monkeypatch):
     service = _service_answering({"/.well-known/openid-configuration": _HTML_PAGE})
     client = _oidc_router_client(monkeypatch, service)
     try:
@@ -1031,8 +1031,8 @@ def test_oidc_login_returns_502_when_discovery_is_an_html_page(monkeypatch):
     finally:
         asyncio.run(service.close())
 
-    assert response.status_code == 502
-    assert response.json() == {"detail": "Failed to connect to SSO provider"}
+    assert response.status_code == 302
+    assert response.headers["location"] == "/login?error=sso_failed"
 
 
 def test_oidc_callback_redirects_sso_failed_when_token_response_is_an_html_page(monkeypatch):
