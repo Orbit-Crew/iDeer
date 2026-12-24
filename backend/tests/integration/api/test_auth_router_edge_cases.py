@@ -370,38 +370,45 @@ class TestOAuthUnsupportedProvider:
 class TestTrustedProxies:
     def test_empty_env(self, monkeypatch):
         monkeypatch.delenv("AUTH_TRUSTED_PROXIES", raising=False)
-        assert _trusted_proxies() == []
+        nets, invalid = _trusted_proxies()
+        assert nets == []
+        assert invalid == []
 
     def test_single_ip(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.1")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 1
+        assert invalid == []
 
     def test_cidr_range(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 1
+        assert invalid == []
 
     def test_multiple_entries(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8,192.168.1.0/24")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 2
+        assert invalid == []
 
-    def test_invalid_entry_skipped(self, monkeypatch, caplog):
+    def test_invalid_entry_skipped(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "not-an-ip,10.0.0.0/8")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 1
-        assert "ignoring invalid entry" in caplog.text
+        assert invalid == ["not-an-ip"]
 
     def test_empty_entries_ignored(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", ",,,")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 0
+        assert invalid == []
 
     def test_whitespace_entries_stripped(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", " 10.0.0.0/8 , 192.168.1.1 ")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 2
+        assert invalid == []
 
 
 # ---------------------------------------------------------------------------
@@ -410,29 +417,32 @@ class TestTrustedProxies:
 
 
 class TestGetClientIp:
-    def test_trusted_proxy_with_invalid_peer_host(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_trusted_proxy_with_invalid_peer_host(self, monkeypatch):
         """Non-parseable peer_host should fall through to return peer_host."""
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "unknown"
         req.headers = {"x-real-ip": "1.2.3.4"}
-        assert _get_client_ip(req) == "unknown"
+        assert await _get_client_ip(req) == "unknown"
 
-    def test_empty_x_real_ip_with_trusted_proxy(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_empty_x_real_ip_with_trusted_proxy(self, monkeypatch):
         """Empty X-Real-IP should fall through to peer host."""
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": ""}
-        assert _get_client_ip(req) == "10.5.6.7"
+        assert await _get_client_ip(req) == "10.5.6.7"
 
-    def test_whitespace_x_real_ip_with_trusted_proxy(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_whitespace_x_real_ip_with_trusted_proxy(self, monkeypatch):
         """Whitespace-only X-Real-IP should fall through to peer host."""
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": "   "}
-        assert _get_client_ip(req) == "10.5.6.7"
+        assert await _get_client_ip(req) == "10.5.6.7"
 
 
 # ---------------------------------------------------------------------------
