@@ -3296,7 +3296,12 @@ export function InputBox({
             </div>
           </div>
         )}
-        <PromptInputHeader className="flex-wrap px-3 pt-3 pb-0 empty:hidden">
+        <PromptInputHeader
+          className={cn(
+            "flex-wrap px-3 pt-3 pb-0 empty:hidden",
+            isWelcomeMode && "min-h-11",
+          )}
+        >
           {isWelcomeMode &&
             selectedTags.length === 0 &&
             !selectedSlashSkillName && (
@@ -3398,7 +3403,12 @@ export function InputBox({
             />
           )}
         </PromptInputHeader>
-        <div className="min-h-16 w-full min-w-0 px-3 py-3">
+        <div
+          className={cn(
+            "min-h-16 w-full min-w-0 px-3 py-3",
+            isWelcomeMode && "min-h-18",
+          )}
+        >
           {hasInlineReferences || inlineEditorActive ? (
             <div
               className="type-supporting max-h-48 min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-7 break-words whitespace-pre-wrap"
