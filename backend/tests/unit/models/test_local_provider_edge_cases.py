@@ -76,6 +76,7 @@ class TestLocalAuthProviderAuthenticate:
         user = MagicMock()
         user.password_hash = "hashed"
         user.email = "test@test.com"
+        user.disabled = False
         repo = MagicMock()
         repo.get_user_by_email = AsyncMock(return_value=user)
         repo.update_user = AsyncMock(side_effect=RuntimeError("db error"))
