@@ -53,7 +53,7 @@ def _make_start_run_request(run_manager, *, thread_store=None, auth_source=None,
 
 
 def _run_create_request(content="hello", **kwargs):
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
 
     return RunCreateRequest(
         input={"messages": [{"role": "user", "content": content}]},
@@ -390,7 +390,7 @@ async def test_run_input_ids_match_the_checkpoint_and_record(_stub_app_config, i
 
     from langgraph.graph.message import add_messages
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.runtime import RunManager
     from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -1778,7 +1778,7 @@ def test_interaction_policy_context_override_honored_for_internal_caller():
 
 def test_run_create_request_accepts_context():
     """RunCreateRequest must accept the ``context`` field without dropping it."""
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
 
     body = RunCreateRequest(
         input={"messages": [{"role": "user", "content": "hi"}]},
@@ -1798,7 +1798,7 @@ def test_run_create_request_accepts_context():
 
 def test_run_create_request_context_defaults_to_none():
     """RunCreateRequest without context should default to None (backward compat)."""
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
 
     body = RunCreateRequest(input=None)
     assert body.context is None
@@ -3022,7 +3022,7 @@ async def test_recover_knowledge_scope_skips_hidden_conversation_reference_messa
 async def test_static_resume_preserves_input_and_recovers_source_scope(_stub_app_config, input_fields, source_scope, checkpoint_fields):
     from unittest.mock import AsyncMock, patch
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.runtime import RunManager
     from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -3115,7 +3115,7 @@ async def test_clarification_reply_scope_uses_current_selection_or_recovers_when
 ):
     from unittest.mock import AsyncMock, patch
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.runtime import RunManager
     from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -3225,7 +3225,7 @@ async def test_edit_replay_scope_uses_current_selection_or_recovers_when_omitted
 ):
     from unittest.mock import AsyncMock, patch
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.runtime import RunManager
     from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -3337,7 +3337,7 @@ def test_start_run_rejects_legacy_auth_token_before_persistence():
 
     from fastapi import HTTPException
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
 
     async def _scenario():
@@ -3369,7 +3369,7 @@ def test_start_run_rejects_legacy_auth_token_in_config_metadata_before_persisten
 
     from fastapi import HTTPException
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
 
     async def _scenario():
@@ -3409,7 +3409,7 @@ def test_start_run_preserves_ordinary_metadata(_stub_app_config):
     from typing import Any
     from unittest.mock import patch
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
 
     async def _scenario():
@@ -3459,7 +3459,7 @@ def test_start_run_translates_resume_command_to_langgraph_command(_stub_app_conf
 
     from langgraph.types import Command
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
 
     graph_input = asyncio.run(
         _capture_start_run_graph_input(
@@ -3479,7 +3479,7 @@ def test_start_run_uses_normalized_input_without_command(_stub_app_config):
 
     from langchain_core.messages import HumanMessage
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
 
     graph_input = asyncio.run(
         _capture_start_run_graph_input(
@@ -3498,7 +3498,7 @@ def test_start_run_uses_normalized_input_without_command(_stub_app_config):
 def test_start_run_strips_external_original_user_content(_stub_app_config):
     import asyncio
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY
 
     graph_input = asyncio.run(
@@ -3525,7 +3525,7 @@ def test_start_run_preserves_internal_original_user_content(_stub_app_config):
     import asyncio
 
     from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY
 
     graph_input = asyncio.run(
@@ -3555,7 +3555,7 @@ def test_start_run_marks_forged_injection_markers(_stub_app_config):
     graph input the agent would have received."""
     import asyncio
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from deerflow.utils.messages import UNTRUSTED_INPUT_KEY
 
     graph_input = asyncio.run(
@@ -3586,7 +3586,7 @@ def test_start_run_preserves_internal_injection_markers(_stub_app_config):
     import asyncio
 
     from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
 
     graph_input = asyncio.run(
         _capture_start_run_graph_input(
@@ -4043,7 +4043,7 @@ def test_start_run_strips_project_context_message_marker_from_input(_stub_app_co
     pass through."""
     import asyncio
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from deerflow.projects.context import PROJECT_CONTEXT_MESSAGE_MARKER
 
     graph_input = asyncio.run(
@@ -4177,7 +4177,7 @@ def test_launch_scheduled_thread_run_marks_context_non_interactive(_stub_app_con
     from types import SimpleNamespace
     from unittest.mock import patch
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import launch_scheduled_thread_run
 
     async def _scenario():
@@ -5861,7 +5861,7 @@ async def test_agent_knowledge_default_reaches_run_and_idempotent_retry_keeps_or
 
     from fastapi import HTTPException
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.config.agents_config import AgentConfig
     from deerflow.runtime import RunManager
@@ -5914,7 +5914,7 @@ async def test_initially_unbound_agent_retry_preserves_original_run(_stub_app_co
     from fastapi import HTTPException
     from langchain_core.messages import HumanMessage
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.config.agents_config import AgentConfig
     from deerflow.persistence.engine import close_engine, get_session_factory, init_engine
@@ -5992,7 +5992,7 @@ async def test_initially_unbound_agent_retry_preserves_original_run(_stub_app_co
 async def test_knowledge_default_lookup_does_not_break_new_agent_bootstrap(_stub_app_config, bootstrap_kwargs):
     from unittest.mock import AsyncMock, patch
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.runtime import RunManager
     from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -6069,7 +6069,7 @@ def test_scheduled_origin_key_is_server_owned_and_stripped_from_external_input()
 async def test_client_timezone_reaches_only_the_schedule_capability(_stub_app_config, raw, expected):
     from unittest.mock import AsyncMock, patch
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.runtime import RunManager
     from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -6104,7 +6104,7 @@ async def test_start_run_forwards_sanitized_client_context_to_runtime_context_on
     from copy import deepcopy
     from unittest.mock import patch
 
-    from app.gateway.routers.thread_runs import RunCreateRequest
+    from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.runtime import RunManager
     from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -6166,7 +6166,8 @@ def test_normalize_input_handles_non_human_roles():
                 {"role": "ai", "content": "hi", "id": "ai-1"},
                 {"role": "tool", "content": "result", "tool_call_id": "call-1"},
             ]
-        }
+        },
+        trusted_internal=True,
     )
     types = [type(m) for m in result["messages"]]
     assert types == [SystemMessage, AIMessage, ToolMessage]
