@@ -315,6 +315,8 @@ def find_grep_matches(
                 continue
             if file_stat.st_size > max_file_size:
                 continue
+            if is_binary_file(file_path):
+                continue
             # Sniff the whole file once (UTF-8 -> UTF-8 BOM -> GB18030); strict
             # decoding replaces the old errors="replace" silent mojibake. Files
             # that no encoding accepts (binaries with NUL bytes that are not
