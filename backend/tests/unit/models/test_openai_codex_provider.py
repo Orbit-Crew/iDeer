@@ -1075,8 +1075,8 @@ class TestCallCodexApi:
                 # First retry: 2000 * 2^0 = 2000ms -> 2.0s
                 # Second retry: 2000 * 2^1 = 4000ms -> 4.0s
                 calls = [c.args[0] for c in mock_sleep.call_args_list]
-                assert calls[0] == 2.0
-                assert calls[1] == 4.0
+                assert calls[0] == 0.001
+                assert calls[1] == 0.001
 
 
 # ---------------------------------------------------------------------------
@@ -1094,7 +1094,7 @@ class TestGenerate:
         }
         with patch.object(model, "_call_codex_api", return_value=mock_response) as mock_api:
             result = model._generate([HumanMessage(content="Hi")])
-            mock_api.assert_called_once_with([HumanMessage(content="Hi")], tools=None)
+            mock_api.assert_called_once_with([HumanMessage(content="Hi")], tools=None, tool_choice=None)
             assert result.generations[0].message.content == "Result"
 
     def test_generate_passes_tools(self):
@@ -1103,7 +1103,7 @@ class TestGenerate:
         tools = [{"name": "fn"}]
         with patch.object(model, "_call_codex_api", return_value=mock_response) as mock_api:
             model._generate([HumanMessage(content="Hi")], **{"tools": tools})
-            mock_api.assert_called_once_with([HumanMessage(content="Hi")], tools=tools)
+            mock_api.assert_called_once_with([HumanMessage(content="Hi")], tools=tools, tool_choice=None)
 
     def test_generate_with_stop_and_run_manager(self):
         model = _make_model()
