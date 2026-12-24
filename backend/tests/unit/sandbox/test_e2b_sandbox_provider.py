@@ -1798,7 +1798,7 @@ def test_execute_command_nonzero_exit_mentioning_not_found_does_not_mark_dead():
 def test_execute_command_nonzero_exit_is_harvested_as_error():
     """End-to-end with the real executor harvest. ``tests/conftest.py`` mocks
     ``deerflow.subagents.executor``, so it is loaded under a unique name."""
-    path = Path(__file__).parents[1] / "packages/harness/deerflow/subagents/executor.py"
+    path = Path(__file__).parents[3] / "packages/harness/deerflow/subagents/executor.py"
     spec = importlib.util.spec_from_file_location("_e2b_exit_marker_executor", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
