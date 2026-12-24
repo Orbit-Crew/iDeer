@@ -222,23 +222,26 @@ class TestStart:
 class TestStop:
     @pytest.mark.asyncio
     async def test_stop_clears_state(self):
+        from concurrent.futures import Future
+
         ch = _make_channel(running=True)
         mock_loop = MagicMock(spec=asyncio.AbstractEventLoop)
         mock_loop.is_running.return_value = True
         ch._tg_loop = mock_loop
         ch._thread = MagicMock()
+        ch._thread.is_alive.return_value = False
         ch._application = MagicMock()
         ch.bus.subscribe_outbound(ch._on_outbound)
 
-        await ch.stop()
+        done_future: Future[None] = Future()
+        done_future.set_result(None)
+        with patch.object(ch, "_request_telegram_cleanup", return_value=done_future):
+            await ch.stop()
 
         assert ch._running is False
         assert ch._application is None
         assert ch._thread is None
-        # Shutdown first schedules bridge-task cancellation and then stops the
-        # polling loop; both calls are expected for the production contract.
-        assert len(mock_loop.call_soon_threadsafe.call_args_list) == 2
-        assert any(call.args == (mock_loop.stop,) for call in mock_loop.call_soon_threadsafe.call_args_list)
+        mock_loop.call_soon_threadsafe.assert_called_once_with(ch._stop_telegram_loop, mock_loop)
 
     @pytest.mark.asyncio
     async def test_stop_when_loop_not_running(self):
@@ -247,6 +250,7 @@ class TestStop:
         mock_loop.is_running.return_value = False
         ch._tg_loop = mock_loop
         ch._thread = MagicMock()
+        ch._thread.is_alive.return_value = False
         ch._application = MagicMock()
 
         await ch.stop()
@@ -1155,7 +1159,7 @@ class TestOnOutbound:
         with patch("app.channels.telegram._load_telegram_input_file", MagicMock(return_value=MagicMock())):
             result = await ch._on_outbound(msg)
         assert result is None
-        bot.send_message.assert_awaited_once()
+        assert bot.send_message.await_count == 2
 
     @pytest.mark.asyncio
     async def test_attachment_returns_false_logged(self):
