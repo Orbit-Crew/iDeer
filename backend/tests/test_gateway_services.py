@@ -4071,7 +4071,7 @@ def test_start_run_strips_project_context_message_marker_from_input(_stub_app_co
 
 @pytest.mark.asyncio
 async def test_self_update_removing_knowledge_allows_next_gateway_run(_stub_app_config, tmp_path, monkeypatch):
-    from unittest.mock import patch
+    from unittest.mock import AsyncMock, patch
 
     from app.gateway.services import start_run
     from deerflow.persistence.agents import get_agent_store
@@ -4103,7 +4103,11 @@ async def test_self_update_removing_knowledge_allows_next_gateway_run(_stub_app_
         captured.update(kwargs)
 
     # Keep persistence, config reload and admission real; replace only execution.
-    with patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", side_effect=fake_run_agent):
+    with (
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
+        patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
+    ):
         record = await start_run(_run_create_request("Hello", assistant_id="researcher"), "thread-after-self-update", request)
         await record.task
     assert captured["knowledge_scope"] is None
