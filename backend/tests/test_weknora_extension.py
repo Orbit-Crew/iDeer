@@ -339,13 +339,15 @@ def test_gateway_catalog_uses_authenticated_user_with_real_adapter(adapter):
     with TestClient(app) as client:
         cap = client.get("/api/knowledge/capabilities?agent_name=lead_agent")
         assert cap.status_code == 200 and cap.json()["scope_selection_enabled"] is True
+        # iDeer fails closed on raw provider catalog enumeration until Resource
+        # Governance visibility filtering is attached (use /api/resources).
         catalog = client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent&user_id=mallory")
-        assert catalog.status_code == 200
-        dataset_id = catalog.json()["items"][0]["id"]
-        documents = client.get(f"/api/knowledge/retrieval-catalog/datasets/{dataset_id}/documents?agent_name=lead_agent")
-        assert documents.status_code == 200 and documents.json()["items"][0]["selectable"] is True
-        assert client.get("/api/knowledge/retrieval-catalog/datasets/unknown/documents?agent_name=lead_agent").status_code == 403
-    assert all(r.method == "GET" for r in calls)
+        assert catalog.status_code == 403
+        assert "Resource Governance" in catalog.json()["detail"]
+        documents = client.get("/api/knowledge/retrieval-catalog/datasets/space-1/documents?agent_name=lead_agent")
+        assert documents.status_code == 403
+        assert "Resource Governance" in documents.json()["detail"]
+    assert calls == []
 
 
 @pytest.mark.asyncio
