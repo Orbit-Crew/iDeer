@@ -1254,7 +1254,7 @@ def inject_authenticated_user_context(
     # middleware's RBAC cache. Preserve the authenticated user's role there;
     # requests that went through middleware always use the server-resolved
     # cache above.
-    if resolved_role is None and cached_identity is None and auth_source is None:
+    if resolved_role is None and cached_identity is None and (auth_source is None or internal_owner_user is not None):
         resolved_role = getattr(user, "system_role", None)
     if resolved_role is not None:
         runtime_context["user_role"] = resolved_role
