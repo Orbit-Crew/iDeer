@@ -216,7 +216,12 @@ def test_gate_refuses_to_pass_without_uv(tmp_path: Path):
 def test_release_gate_workflow_installs_uv_before_verifying():
     steps = yaml.safe_load(VERIFY_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["verify-versions"]["steps"]
     setup_uv = [index for index, step in enumerate(steps) if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")]
-    verify = [index for index, step in enumerate(steps) if "scripts/verify_versions.sh" in str(step.get("run", ""))]
+    # iDeer's gate runs through the product-release wrapper, which delegates
+    # the version/lock check to scripts/verify_versions.sh (the step that
+    # needs uv for `uv lock --check`); the wrapper is the workflow's entry.
+    verify = [index for index, step in enumerate(steps) if "scripts/check_product_release.sh" in str(step.get("run", ""))]
 
-    assert setup_uv and verify, f"verify-versions.yml must install uv and run verify_versions.sh: {steps}"
+    assert setup_uv and verify, f"verify-versions.yml must install uv and run check_product_release.sh: {steps}"
     assert setup_uv[0] < verify[0], "uv must be installed before the gate runs its lock check"
+    wrapper = (REPO_ROOT / "scripts" / "check_product_release.sh").read_text(encoding="utf-8")
+    assert "bash scripts/verify_versions.sh" in wrapper, "check_product_release.sh must delegate to verify_versions.sh (the uv lock check)"
