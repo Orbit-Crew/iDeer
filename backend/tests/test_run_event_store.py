@@ -738,6 +738,7 @@ class TestDbRunEventStore:
         assert "DELETE FROM run_events" in str(session.execute_calls[4][0])
         assert sum("pg_advisory_xact_lock" in str(call[0]) for call in session.execute_calls) == 1
 
+    @pytest.mark.anyio
     async def test_basic_crud(self, tmp_path):
         from deerflow.persistence.engine import close_engine, get_session_factory, init_engine
         from deerflow.runtime.events.store.db import DbRunEventStore
