@@ -14,7 +14,7 @@ import pytest
 @pytest.fixture
 def fallback_client(monkeypatch):
     monkeypatch.setitem(sys.modules, "requests", None)
-    script = Path(__file__).resolve().parents[4] / "skills/public/github-deep-research/scripts/github_api.py"
+    script = Path(__file__).resolve().parents[4] / "resources/skills/github-deep-research/scripts/github_api.py"
     module = runpy.run_path(str(script))
     captured = {}
 
@@ -40,7 +40,7 @@ def file_content_client(request, monkeypatch):
         return request.getfixturevalue("fallback_client")
 
     requests = pytest.importorskip("requests")
-    script = Path(__file__).resolve().parents[4] / "skills/public/github-deep-research/scripts/github_api.py"
+    script = Path(__file__).resolve().parents[4] / "resources/skills/github-deep-research/scripts/github_api.py"
     module = runpy.run_path(str(script))
     captured = {}
 
@@ -168,7 +168,7 @@ def _client_returning_status(monkeypatch, transport, status, body=b'{"ok": true}
     only holds for ``requests`` would leave the fallback (the path taken when the dependency is
     missing) answering an error as content.
     """
-    script = Path(__file__).resolve().parents[4] / "skills/public/github-deep-research/scripts/github_api.py"
+    script = Path(__file__).resolve().parents[4] / "resources/skills/github-deep-research/scripts/github_api.py"
     if transport == "urllib":
         monkeypatch.setitem(sys.modules, "requests", None)
         module = runpy.run_path(str(script))

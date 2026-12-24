@@ -16,7 +16,7 @@ import pytest
 def issue_client(request, monkeypatch):
     if request.param == "urllib":
         monkeypatch.setitem(sys.modules, "requests", None)
-    script = Path(__file__).resolve().parents[4] / "skills/public/github-deep-research/scripts/github_api.py"
+    script = Path(__file__).resolve().parents[4] / "resources/skills/github-deep-research/scripts/github_api.py"
     module = runpy.run_path(str(script))
     pages = []
     calls = []
