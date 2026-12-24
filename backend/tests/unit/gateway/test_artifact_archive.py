@@ -62,7 +62,7 @@ def _archive_app(
         run_store.put(
             RUN_ID,
             thread_id=run_thread_id,
-            user_id=None,
+            user_id=str(USER_ID),
             status=run_status,
         )
     )
