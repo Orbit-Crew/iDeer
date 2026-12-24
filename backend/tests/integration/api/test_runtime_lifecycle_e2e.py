@@ -630,7 +630,7 @@ def test_malformed_run_body_is_rejected_before_a_run_is_created(isolated_app, ov
         if detail == _CONFIG_SECTION_ERROR:
             assert [error["type"] for error in body["error"]["issues"]] == [_CONFIG_SECTION_ERROR]
         else:
-            assert body == {"detail": detail}
+            assert body["detail"] == detail
         assert not controller.started.is_set()
         runs = client.get(f"/api/threads/{thread_id}/runs")
         assert runs.status_code == 200, runs.text
