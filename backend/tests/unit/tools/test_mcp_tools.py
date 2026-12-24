@@ -184,7 +184,7 @@ class TestConvertCallToolResult:
         )
         content, artifact = self._call(result)
         assert len(content) == 1
-        assert content[0]["type"] == "file"
+        assert content[0]["type"] == "text"
 
     def test_resource_link_no_mime(self):
         from mcp.types import CallToolResult, ResourceLink
@@ -195,8 +195,8 @@ class TestConvertCallToolResult:
         )
         content, artifact = self._call(result)
         assert len(content) == 1
-        # None mimeType -> falls to file block
-        assert content[0]["type"] == "file"
+        # None mimeType -> falls to text block
+        assert content[0]["type"] == "text"
 
     def test_embedded_resource_text(self):
         from mcp.types import CallToolResult, EmbeddedResource, TextResourceContents
@@ -430,6 +430,7 @@ class TestMakeSessionPoolTool:
 
         pool = AsyncMock()
         pool.get_session = AsyncMock(return_value=mock_session)
+        pool._session_call = MagicMock(return_value=__import__("contextlib").nullcontext())
 
         mock_tool = self._make_mock_tool(name="srv_tool1")
         workspace = tmp_path / "workspace"
@@ -469,6 +470,7 @@ class TestMakeSessionPoolTool:
 
         pool = AsyncMock()
         pool.get_session = AsyncMock(return_value=mock_session)
+        pool._session_call = MagicMock(return_value=__import__("contextlib").nullcontext())
 
         interceptor_called = []
 
@@ -498,6 +500,7 @@ class TestMakeSessionPoolTool:
 
         pool = AsyncMock()
         pool.get_session = AsyncMock(return_value=mock_session)
+        pool._session_call = MagicMock(return_value=__import__("contextlib").nullcontext())
 
         order = []
 
