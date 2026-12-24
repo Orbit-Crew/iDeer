@@ -52,32 +52,32 @@
         "path": "frontend/src/AGENTS.md",
         "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
         "baseline_lines": 177,
-        "head_sha256": "e0091ba02f1ae86a8442cda2c0cf1726e145c0745cc3df255c0af4bd3ebb3601",
-        "head_lines": 273,
+        "head_sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
+        "head_lines": 175,
         "reason": "documented the frontend tok/s display contract derived from llm_response_timing and refreshed the baseline delta"
       },
       {
         "path": "frontend/src/CLAUDE.md",
         "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
         "baseline_lines": 177,
-        "head_sha256": "e0091ba02f1ae86a8442cda2c0cf1726e145c0745cc3df255c0af4bd3ebb3601",
-        "head_lines": 273,
+        "head_sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
+        "head_lines": 175,
         "reason": "CLAUDE.md mirror of the frontend tok/s display contract update; refreshed the baseline delta"
       },
       {
         "path": "AGENTS.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "8e948098669e073b1d12725b183aab01ccf102fa05de8d6090de8bdd1593e55f",
-        "head_lines": 305,
+        "head_sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
+        "head_lines": 63,
         "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture"
       },
       {
         "path": "CLAUDE.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "8e948098669e073b1d12725b183aab01ccf102fa05de8d6090de8bdd1593e55f",
-        "head_lines": 305,
+        "head_sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
+        "head_lines": 63,
         "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content"
       },
       {
@@ -119,14 +119,14 @@
         "path": "AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "8e948098669e073b1d12725b183aab01ccf102fa05de8d6090de8bdd1593e55f",
+        "sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
         "lines": 305
       },
       {
         "path": "CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "8e948098669e073b1d12725b183aab01ccf102fa05de8d6090de8bdd1593e55f",
+        "sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
         "lines": 305
       },
       {
@@ -2597,14 +2597,14 @@
         "path": "frontend/src/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "e0091ba02f1ae86a8442cda2c0cf1726e145c0745cc3df255c0af4bd3ebb3601",
+        "sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
         "lines": 273
       },
       {
         "path": "frontend/src/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "e0091ba02f1ae86a8442cda2c0cf1726e145c0745cc3df255c0af4bd3ebb3601",
+        "sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
         "lines": 273
       },
       {
@@ -3000,7 +3000,7 @@
     "bytes": [
       {
         "path": "AGENTS.md",
-        "bytes": 21935
+        "bytes": 8137
       },
       {
         "path": "backend/AGENTS.md",
@@ -3008,7 +3008,7 @@
       },
       {
         "path": "backend/app/channels/AGENTS.md",
-        "bytes": 49321
+        "bytes": 19313
       },
       {
         "path": "backend/app/gateway/AGENTS.md",
@@ -3020,11 +3020,11 @@
       },
       {
         "path": "frontend/AGENTS.md",
-        "bytes": 35568
+        "bytes": 3875
       },
       {
         "path": "frontend/src/AGENTS.md",
-        "bytes": 49596
+        "bytes": 38816
       },
       {
         "path": "scripts/AGENTS.md",
@@ -3408,7 +3408,7 @@
       {
         "path": "docs/testing/mock-e2e-recovery-B.md",
         "registration": "post-baseline-addition",
-        "sha256": "49596a2291f27a58ab9c677bbee5befd30594e49ca4e43b89312a9e0bab3262a",
+        "sha256": "38816a2291f27a58ab9c677bbee5befd30594e49ca4e43b89312a9e0bab3262a",
         "lines": 89,
         "classification": "engineering-body-review",
         "protected": false,
