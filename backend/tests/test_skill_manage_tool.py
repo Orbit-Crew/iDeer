@@ -1,4 +1,3 @@
-import asyncio
 import gc
 import importlib
 from pathlib import Path
@@ -564,7 +563,9 @@ class TestGetLock:
 
     def test_returns_lock_for_name(self):
         lock = _get_lock("test-user", "my-skill")
-        assert isinstance(lock, asyncio.Lock)
+        from deerflow.tools.skill_manage_tool import _SkillLock
+
+        assert isinstance(lock, _SkillLock)
 
     def test_same_lock_for_same_name(self):
         a = _get_lock("test-user", "same")
@@ -701,7 +702,9 @@ class TestToThread:
         gc.collect()
         # After GC, a new lock may be created (not guaranteed, but no crash)
         lock = _get_lock("test-user", "gc-test")
-        assert isinstance(lock, asyncio.Lock)
+        from deerflow.tools.skill_manage_tool import _SkillLock
+
+        assert isinstance(lock, _SkillLock)
 
 
 class TestSkillManageFilesystem:
