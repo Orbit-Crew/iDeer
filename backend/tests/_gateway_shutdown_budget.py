@@ -27,27 +27,29 @@ HOOKS_BOUNDED_BY_SHUTDOWN_HOOK_TIMEOUT: tuple[str, ...] = (
     "subagent batch service stop",
     "browser session close",
     "MCP session pool close",
+    "run skill view GC loop stop",
+    "OIDC service close",
 )
 
 
-def _app_constants() -> tuple[float, float]:
-    """Return ``(_SHUTDOWN_HOOK_TIMEOUT_SECONDS, _RETRIEVAL_WARM_SHUTDOWN_TIMEOUT_SECONDS)``."""
+def _shutdown_hook_timeout() -> float:
     # Importing the FastAPI module builds nothing, but it is heavy; keep it lazy.
-    from app.gateway.app import _RETRIEVAL_WARM_SHUTDOWN_TIMEOUT_SECONDS, _SHUTDOWN_HOOK_TIMEOUT_SECONDS
+    from app.gateway.app import _SHUTDOWN_HOOK_TIMEOUT_SECONDS
 
-    return float(_SHUTDOWN_HOOK_TIMEOUT_SECONDS), float(_RETRIEVAL_WARM_SHUTDOWN_TIMEOUT_SECONDS)
+    return float(_SHUTDOWN_HOOK_TIMEOUT_SECONDS)
 
 
 def bounded_hooks_seconds() -> float:
     """Worst case for the sequential hooks bounded by ``_SHUTDOWN_HOOK_TIMEOUT_SECONDS``."""
-    hook_timeout, _ = _app_constants()
-    return len(HOOKS_BOUNDED_BY_SHUTDOWN_HOOK_TIMEOUT) * hook_timeout
+    return len(HOOKS_BOUNDED_BY_SHUTDOWN_HOOK_TIMEOUT) * _shutdown_hook_timeout()
 
 
 def retrieval_warm_wait_seconds() -> float:
-    """Brief wait for the derived retrieval-index rebuild before the flush."""
-    _, retrieval_warm_timeout = _app_constants()
-    return retrieval_warm_timeout
+    """No wait: the merged lifespan no longer waits for a retrieval-index
+    rebuild before flushing memory (it passes ``retrieval_warm_finished=True``
+    unconditionally to ``_shutdown_memory_backend``), so the upstream
+    ``_RETRIEVAL_WARM_SHUTDOWN_TIMEOUT_SECONDS`` cap has no consumer."""
+    return 0.0
 
 
 def run_drain_seconds() -> float:
