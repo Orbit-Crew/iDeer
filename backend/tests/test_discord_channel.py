@@ -2206,6 +2206,8 @@ class TestOnMessage:
         main_loop.is_running.return_value = True
         ch._main_loop = main_loop
         ch._publish_reserved = MagicMock(return_value=True)
+        ch._claim_inbound = AsyncMock(return_value=True)
+        ch._acknowledge_after_handoff = AsyncMock()
 
         return ch
 
