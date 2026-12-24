@@ -33,8 +33,10 @@ def personal_client(tmp_path, monkeypatch):
     @app.middleware("http")
     async def identity(request, call_next):
         if name := request.headers.get("test-user"):
-            request.state.user = SimpleNamespace(id=name, system_role=request.headers.get("test-role", "admin"))
+            role = request.headers.get("test-role", "admin")
+            request.state.user = SimpleNamespace(id=name, system_role=role)
             request.state.auth_source = "session"
+            request.state._ideer_rbac_user = {"user_id": name, "department_id": None, "role": role}
         return await call_next(request)
 
     app.include_router(personal_mcp.router)
