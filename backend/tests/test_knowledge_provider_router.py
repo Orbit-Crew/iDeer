@@ -42,19 +42,31 @@ def no_singleton_provider():
     reset_loaded_extensions()
 
 
+def _assert_catalog_governance_denied(response, provider) -> None:
+    """iDeer fails closed on raw provider catalog enumeration.
+
+    ``routers/knowledge.py`` raises 403 before ``_scope_catalog``/provider
+    resolution, until Resource Governance visibility filtering is attached
+    (use ``/api/resources``). Provider error/status mapping in
+    ``_catalog_result`` is therefore unreachable from these routes; pin the
+    gate and that no provider method is called past it.
+    """
+    assert response.status_code == 403
+    assert "Resource Governance" in response.json()["detail"]
+    provider.catalog.assert_not_awaited()
+    provider.documents.assert_not_awaited()
+
+
 def test_catalog_uses_app_snapshot_and_authenticated_identity():
     app, provider, user = setup_provider({"search", "catalog", "dataset_filter"})
     with TestClient(app) as client:
         cap = client.get("/api/knowledge/capabilities?agent_name=lead_agent")
         response = client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent&user_id=mallory")
     assert cap.json() == {"operations": ["catalog", "dataset_filter", "search"], "scope_selection_enabled": True}
-    assert response.status_code == 200
-    assert response.json()["items"][0]["id"] == "tenant:private/kb"
-    context = provider.catalog.await_args.kwargs["context"]
-    assert context.user_id == str(user.id)
-    assert context.user_id != "mallory"
-    assert context.agent_name == "lead_agent"
-    assert context.scope is None
+    # The catalog itself is governance-denied before identity is projected
+    # into a provider context, so a client-supplied user_id never reaches
+    # the provider at all.
+    _assert_catalog_governance_denied(response, provider)
 
 
 def test_search_only_provider_is_available_without_catalog():
@@ -62,16 +74,15 @@ def test_search_only_provider_is_available_without_catalog():
     with TestClient(app) as client:
         response = client.get("/api/knowledge/capabilities?agent_name=lead_agent")
         assert response.json() == {"operations": ["search"], "scope_selection_enabled": False}
-        assert client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent").status_code == 409
-    provider.catalog.assert_not_awaited()
+        catalog = client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent")
+    _assert_catalog_governance_denied(catalog, provider)
 
 
 def test_catalog_without_document_capability_never_calls_documents():
     app, provider, _ = setup_provider({"search", "catalog", "dataset_filter"})
     with TestClient(app) as client:
         response = client.get("/api/knowledge/retrieval-catalog/datasets/private/documents?agent_name=lead_agent")
-    assert response.status_code == 409
-    provider.documents.assert_not_awaited()
+    _assert_catalog_governance_denied(response, provider)
 
 
 def test_provider_opaque_ids_are_not_constrained_to_ragflow_uuid_syntax():
@@ -79,32 +90,34 @@ def test_provider_opaque_ids_are_not_constrained_to_ragflow_uuid_syntax():
     dataset_id = "tenant:private/kb with spaces"
     with TestClient(app) as client:
         response = client.get(f"/api/knowledge/retrieval-catalog/datasets/{quote(dataset_id, safe='')}/documents?agent_name=lead_agent")
-    assert response.status_code == 200
-    assert provider.documents.await_args.args == (dataset_id,)
+    # Opaque IDs still reach the route (no UUID-syntax rejection), but the
+    # governance gate denies enumeration before the provider sees the ID.
+    _assert_catalog_governance_denied(response, provider)
 
 
-@pytest.mark.parametrize(("length", "status"), [(256, 200), (257, 422)])
+@pytest.mark.parametrize(("length", "status"), [(256, 403), (257, 422)])
 def test_document_route_preserves_bounded_opaque_id_or_rejects_it(length, status):
     app, provider, _ = setup_provider({"search", "catalog", "documents", "dataset_filter", "document_filter"})
     dataset_id = "😀" * length
     with TestClient(app) as client:
         response = client.get(f"/api/knowledge/retrieval-catalog/datasets/{quote(dataset_id, safe='')}/documents?agent_name=lead_agent")
     assert response.status_code == status
-    if status == 200:
-        assert provider.documents.await_args.args == (dataset_id,)
-    else:
-        provider.documents.assert_not_awaited()
+    # 256 chars passes path validation and reaches the governance gate;
+    # 257 chars is rejected by validation first. Neither reaches the provider.
+    if status == 403:
+        assert "Resource Governance" in response.json()["detail"]
+    provider.documents.assert_not_awaited()
 
 
-@pytest.mark.parametrize(("error", "status"), [(PermissionError("credential=secret"), 403), (FileNotFoundError("private"), 404), (RuntimeError("credential=secret"), 502)])
-def test_catalog_errors_are_safe_and_do_not_retry(error, status):
+def test_catalog_governance_denial_is_safe_and_never_calls_provider():
     app, provider, _ = setup_provider({"search", "catalog", "dataset_filter"})
-    provider.catalog.side_effect = error
+    provider.catalog.side_effect = RuntimeError("credential=secret")
     with TestClient(app) as client:
         response = client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent")
-    assert response.status_code == status
+    assert response.status_code == 403
+    assert "Resource Governance" in response.json()["detail"]
     assert "secret" not in response.text
-    assert provider.catalog.await_count == 1
+    provider.catalog.assert_not_awaited()
     provider.search.assert_not_awaited()
 
 
@@ -113,5 +126,5 @@ def test_malformed_catalog_cannot_expose_provider_fields():
     provider.catalog.return_value = {"items": [], "page": 1, "page_size": 20, "total": 0, "api_key": "secret"}
     with TestClient(app) as client:
         response = client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent")
-    assert response.status_code == 502
+    _assert_catalog_governance_denied(response, provider)
     assert "secret" not in response.text
