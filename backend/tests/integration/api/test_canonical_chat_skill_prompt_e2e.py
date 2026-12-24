@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from _agent_e2e_helpers import FakeToolCallingModel
@@ -199,6 +199,11 @@ def test_canonical_chat_prompt_renders_frozen_skills_and_requested_skill_over_fl
     from deerflow.agents.lead_agent import agent as lead_agent_module
     from deerflow.skills.storage.local_skill_storage import LocalSkillStorage
 
+    # Knowledge-scope admission loads a file-store agent config for the raw
+    # agent_name slug; canonical frozen-skill resolution is covered here, not
+    # that admission path (which cannot resolve a canonical slug).
+    monkeypatch.setattr("app.gateway.services._load_scope_agent_config", AsyncMock(return_value=None))
+
     # Flat deployment layout: legacy discovery now finds the same flat skills,
     # while the frozen run still renders only its own closure.
     flat_names = {skill.name for skill in LocalSkillStorage(host_path=str(flat_skills_root), container_path="/mnt/skills").load_skills(enabled_only=False)}
@@ -271,6 +276,8 @@ def test_canonical_chat_slash_activates_frozen_skill_over_flat_layout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from deerflow.agents.lead_agent import agent as lead_agent_module
+
+    monkeypatch.setattr("app.gateway.services._load_scope_agent_config", AsyncMock(return_value=None))
 
     captured_model_calls: list[list] = []
 

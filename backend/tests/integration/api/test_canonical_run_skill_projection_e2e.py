@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from _agent_e2e_helpers import FakeToolCallingModel
@@ -131,6 +131,11 @@ def test_canonical_run_projects_frozen_skill_view_only(
     isolated_deer_flow_home: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Knowledge-scope admission loads a file-store agent config for the raw
+    # agent_name slug; frozen-skill projection is covered here, not that
+    # admission path (which cannot resolve a canonical slug).
+    monkeypatch.setattr("app.gateway.services._load_scope_agent_config", AsyncMock(return_value=None))
+
     fake_model = FakeToolCallingModel(responses=[AIMessage(content="projection run done")])
 
     with (
