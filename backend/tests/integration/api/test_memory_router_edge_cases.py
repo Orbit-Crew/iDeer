@@ -10,10 +10,12 @@ Covers previously uncovered lines:
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import patch
 
 import httpx
 import pytest
+from _router_auth_helpers import make_authed_test_app
 from fastapi import FastAPI
 
 from app.gateway.authz import get_current_rbac_user
@@ -24,6 +26,88 @@ from app.gateway.routers.memory import router as memory_router
 # ---------------------------------------------------------------------------
 
 _PATCH_PREFIX = "app.gateway.routers.memory"
+
+_EMPTY_MEMORY = {
+    "version": "1.0",
+    "lastUpdated": "",
+    "facts": [],
+}
+
+
+class _FakeMemoryManager:
+    """Synchronous stand-in for ``deerflow.agents.memory.MemoryManager``.
+
+    The router resolves the manager via ``get_memory_manager()`` and calls its
+    methods off the event loop, so this fake only needs to return the same
+    payloads / raise the same exceptions the removed module-level
+    ``*_memory_data`` functions used to.  Pass a method name as a keyword:
+    an exception instance is raised, any other value is returned verbatim.
+    """
+
+    supports_agent_scoped_management = False
+
+    def __init__(self, **behaviors: Any):
+        self._behaviors = behaviors
+
+    def _resolve(self, name: str, default: Any) -> Any:
+        if name not in self._behaviors:
+            return default
+        value = self._behaviors[name]
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    def get_memory(self, *, user_id: str | None = None, agent_name: str | None = None) -> dict:
+        return self._resolve("get_memory", _EMPTY_MEMORY)
+
+    def reload_memory(self, *, user_id: str | None = None, agent_name: str | None = None) -> dict:
+        return self._resolve("reload_memory", _EMPTY_MEMORY)
+
+    def clear_memory(self, *, user_id: str | None = None, agent_name: str | None = None) -> dict:
+        return self._resolve("clear_memory", _EMPTY_MEMORY)
+
+    def create_fact(
+        self,
+        content: str,
+        category: str = "context",
+        confidence: float = 0.5,
+        *,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> tuple[dict, str | None]:
+        return self._resolve("create_fact", (_EMPTY_MEMORY, "fact-1"))
+
+    def delete_fact(self, fact_id: str, *, agent_name: str | None = None, user_id: str | None = None) -> dict:
+        return self._resolve("delete_fact", _EMPTY_MEMORY)
+
+    def update_fact(
+        self,
+        fact_id: str,
+        content: str | None = None,
+        category: str | None = None,
+        confidence: float | None = None,
+        *,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> dict:
+        return self._resolve("update_fact", _EMPTY_MEMORY)
+
+    def import_memory(
+        self,
+        memory_data: dict,
+        *,
+        user_id: str | None = None,
+        agent_name: str | None = None,
+    ) -> dict:
+        return self._resolve("import_memory", _EMPTY_MEMORY)
+
+
+def _patch_manager(**behaviors: Any):
+    """Patch ``get_memory_manager`` to return a fake with the given behaviors."""
+    return patch(
+        f"{_PATCH_PREFIX}.get_memory_manager",
+        return_value=_FakeMemoryManager(**behaviors),
+    )
 
 
 def _make_rbac_user(user_id: str = "user-1"):
@@ -39,7 +123,7 @@ def _make_rbac_user(user_id: str = "user-1"):
 
 def _build_app() -> FastAPI:
     """Build a test FastAPI app with stub auth and the memory router."""
-    app = FastAPI()
+    app = make_authed_test_app()
     app.include_router(memory_router)
 
     async def _stub_current():
@@ -61,8 +145,8 @@ def app():
 
 @pytest.mark.asyncio
 async def test_clear_memory_oserror(app: FastAPI):
-    """Lines 194-195: DELETE /memory raises 500 when clear_memory_data raises OSError."""
-    with patch(f"{_PATCH_PREFIX}.clear_memory_data", side_effect=OSError("disk full")):
+    """Lines 194-195: DELETE /memory raises 500 when manager.clear_memory raises OSError."""
+    with _patch_manager(clear_memory=OSError("disk full")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.delete("/api/memory")
@@ -78,11 +162,8 @@ async def test_clear_memory_oserror(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_create_fact_value_error_confidence(app: FastAPI):
-    """Lines 220-221: POST /memory/facts returns 400 when updater raises ValueError('confidence')."""
-    with patch(
-        f"{_PATCH_PREFIX}.create_memory_fact",
-        side_effect=ValueError("confidence"),
-    ):
+    """Lines 220-221: POST /memory/facts returns 400 when manager raises ValueError('confidence')."""
+    with _patch_manager(create_fact=ValueError("confidence")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
@@ -96,11 +177,8 @@ async def test_create_fact_value_error_confidence(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_create_fact_value_error_empty(app: FastAPI):
-    """Lines 220-221: POST /memory/facts returns 400 when updater raises ValueError with other message."""
-    with patch(
-        f"{_PATCH_PREFIX}.create_memory_fact",
-        side_effect=ValueError("content"),
-    ):
+    """Lines 220-221: POST /memory/facts returns 400 when manager raises ValueError with other message."""
+    with _patch_manager(create_fact=ValueError("content")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
@@ -114,11 +192,8 @@ async def test_create_fact_value_error_empty(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_create_fact_oserror(app: FastAPI):
-    """Lines 222-223: POST /memory/facts returns 500 when updater raises OSError."""
-    with patch(
-        f"{_PATCH_PREFIX}.create_memory_fact",
-        side_effect=OSError("write failed"),
-    ):
+    """Lines 222-223: POST /memory/facts returns 500 when manager raises OSError."""
+    with _patch_manager(create_fact=OSError("write failed")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
@@ -137,11 +212,8 @@ async def test_create_fact_oserror(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_delete_fact_oserror(app: FastAPI):
-    """Lines 245-246: DELETE /memory/facts/{id} returns 500 when delete_memory_fact raises OSError."""
-    with patch(
-        f"{_PATCH_PREFIX}.delete_memory_fact",
-        side_effect=OSError("io error"),
-    ):
+    """Lines 245-246: DELETE /memory/facts/{id} returns 500 when manager.delete_fact raises OSError."""
+    with _patch_manager(delete_fact=OSError("io error")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.delete("/api/memory/facts/fact-123")
@@ -157,11 +229,8 @@ async def test_delete_fact_oserror(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_update_fact_oserror(app: FastAPI):
-    """Lines 277-278: PATCH /memory/facts/{id} returns 500 when update_memory_fact raises OSError."""
-    with patch(
-        f"{_PATCH_PREFIX}.update_memory_fact",
-        side_effect=OSError("disk error"),
-    ):
+    """Lines 277-278: PATCH /memory/facts/{id} returns 500 when manager.update_fact raises OSError."""
+    with _patch_manager(update_fact=OSError("disk error")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.patch(
@@ -175,11 +244,8 @@ async def test_update_fact_oserror(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_update_fact_value_error_confidence(app: FastAPI):
-    """Lines 273-274: PATCH /memory/facts/{id} returns 400 when updater raises ValueError('confidence')."""
-    with patch(
-        f"{_PATCH_PREFIX}.update_memory_fact",
-        side_effect=ValueError("confidence"),
-    ):
+    """Lines 273-274: PATCH /memory/facts/{id} returns 400 when manager raises ValueError('confidence')."""
+    with _patch_manager(update_fact=ValueError("confidence")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.patch(
@@ -193,11 +259,8 @@ async def test_update_fact_value_error_confidence(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_update_fact_value_error_empty(app: FastAPI):
-    """Lines 273-274: PATCH /memory/facts/{id} returns 400 when updater raises ValueError with other message."""
-    with patch(
-        f"{_PATCH_PREFIX}.update_memory_fact",
-        side_effect=ValueError("content"),
-    ):
+    """Lines 273-274: PATCH /memory/facts/{id} returns 400 when manager raises ValueError with other message."""
+    with _patch_manager(update_fact=ValueError("content")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.patch(
@@ -211,7 +274,7 @@ async def test_update_fact_value_error_empty(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_read_unsupported_backend_returns_501(app: FastAPI):
-    with patch(f"{_PATCH_PREFIX}.get_memory_data", side_effect=NotImplementedError("read")):
+    with _patch_manager(get_memory=NotImplementedError("read")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.get("/api/memory")
@@ -224,10 +287,7 @@ async def test_read_unsupported_backend_returns_501(app: FastAPI):
 async def test_corrupt_memory_returns_stable_500(app: FastAPI):
     from deerflow.agents.memory import MemoryCorruptionError
 
-    with patch(
-        f"{_PATCH_PREFIX}.get_memory_data",
-        side_effect=MemoryCorruptionError("private parser detail"),
-    ):
+    with _patch_manager(get_memory=MemoryCorruptionError("private parser detail")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.get("/api/memory")
@@ -238,11 +298,8 @@ async def test_corrupt_memory_returns_stable_500(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_update_fact_key_error_not_found(app: FastAPI):
-    """Lines 275-276: PATCH /memory/facts/{id} returns 404 when updater raises KeyError."""
-    with patch(
-        f"{_PATCH_PREFIX}.update_memory_fact",
-        side_effect=KeyError("missing-fact"),
-    ):
+    """Lines 275-276: PATCH /memory/facts/{id} returns 404 when manager raises KeyError."""
+    with _patch_manager(update_fact=KeyError("missing-fact")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.patch(
@@ -261,11 +318,8 @@ async def test_update_fact_key_error_not_found(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_import_memory_oserror(app: FastAPI):
-    """Lines 311-312: POST /memory/import returns 500 when import_memory_data raises OSError."""
-    with patch(
-        f"{_PATCH_PREFIX}.import_memory_data",
-        side_effect=OSError("write protected"),
-    ):
+    """Lines 311-312: POST /memory/import returns 500 when manager.import_memory raises OSError."""
+    with _patch_manager(import_memory=OSError("write protected")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
@@ -284,11 +338,8 @@ async def test_import_memory_oserror(app: FastAPI):
 
 @pytest.mark.asyncio
 async def test_delete_fact_key_error_not_found(app: FastAPI):
-    """Lines 243-244: DELETE /memory/facts/{id} returns 404 when updater raises KeyError."""
-    with patch(
-        f"{_PATCH_PREFIX}.delete_memory_fact",
-        side_effect=KeyError("gone-fact"),
-    ):
+    """Lines 243-244: DELETE /memory/facts/{id} returns 404 when manager raises KeyError."""
+    with _patch_manager(delete_fact=KeyError("gone-fact")):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.delete("/api/memory/facts/gone-fact")
