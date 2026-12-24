@@ -608,6 +608,7 @@ def agent_client(tmp_path):
         patch("deerflow.config.agents_config.get_paths", return_value=paths_instance),
         patch.object(agents_router, "get_paths", return_value=paths_instance),
         patch.object(agents_router, "get_app_config", _stub_app_config),
+        patch.object(agents_router, "get_agents_api_config", return_value=AgentsApiConfig(enabled=True)),
     ):
         set_agents_api_config(AgentsApiConfig(enabled=True))
         try:
