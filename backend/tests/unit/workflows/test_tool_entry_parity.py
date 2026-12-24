@@ -82,8 +82,10 @@ WRITE = "write_file"
 UPLOAD = "list_uploaded_files"
 
 #: Stock assembly output for the declared ``read`` group: the two config
-#: tools (config order) plus the always-included upload builtin.
-STOCK_READ_NAMES = [READ, KNOWLEDGE, UPLOAD]
+#: tools (config order) plus the always-included upload builtin and the
+#: upstream ``inspect_run_status`` builtin (unconditionally appended by
+#: ``get_available_tools`` on both entries).
+STOCK_READ_NAMES = [READ, KNOWLEDGE, UPLOAD, "inspect_run_status"]
 
 
 def _make_app_config() -> AppConfig:
@@ -320,7 +322,7 @@ async def test_workflow_missing_scope_fails_closed_while_canonical_none_is_uncha
     workflow = await _workflow_tool_names(monkeypatch, definition, knowledge_scope=None)
 
     assert canonical == STOCK_READ_NAMES
-    assert workflow == [READ, UPLOAD]
+    assert workflow == [READ, UPLOAD, "inspect_run_status"]
     # Only the workflow assembly adapted, with the empty fail-closed scope.
     assert env == [KnowledgeScope()]
 
@@ -339,7 +341,7 @@ async def test_empty_declared_kb_set_fails_closed_identically_on_both_entries(
     canonical = _canonical_tool_names(monkeypatch, definition, knowledge_scope=narrowed)
     workflow = await _workflow_tool_names(monkeypatch, definition, knowledge_scope=scope)
 
-    assert canonical == workflow == [READ, UPLOAD]
+    assert canonical == workflow == [READ, UPLOAD, "inspect_run_status"]
     assert len(env) == 2
 
 
@@ -434,7 +436,7 @@ async def test_assemble_under_lead_binding_adapts_once_and_mounts_local_tools_on
         names = [tool.name for tool in result]
         # No duplicate names: knowledge_search wrapped once, local tools
         # mounted once — the request's pair, not both.
-        assert names == [READ, KNOWLEDGE, UPLOAD, "local.sentinel"]
+        assert names == [READ, KNOWLEDGE, UPLOAD, "inspect_run_status", "local.sentinel"]
         assert len(names) == len(set(names))
         # Exactly one adaptation — the request's scope — and one local mount.
         assert len(env) == 1
@@ -467,7 +469,7 @@ async def test_native_task_delegation_under_workflow_binding_fails_closed(env: l
             app_config=app_config,
         )
 
-    assert [tool.name for tool in tools] == [READ, UPLOAD]
+    assert [tool.name for tool in tools] == [READ, UPLOAD, "inspect_run_status"]
     # Exactly one adaptation — the fail-closed stock tail — with the empty
     # scope, never the bound one.
     assert len(env) == 1
@@ -490,7 +492,7 @@ async def test_frozen_skill_eager_filtering_divergence_is_declared(
     workflow = await _workflow_tool_names(monkeypatch, definition, skills=[skill], knowledge_scope=None)
 
     assert canonical == [READ]
-    assert workflow == [READ, UPLOAD]
+    assert workflow == [READ, UPLOAD, "inspect_run_status"]
 
 
 @pytest.mark.asyncio
