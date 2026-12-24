@@ -91,20 +91,24 @@ def test_host_installs_a_resolver_on_app_state(_stub_app_config):
     assert callable(getattr(app.state, RUN_EVIDENCE_READER_RESOLVER_KEY, None))
 
 
-def test_the_installed_resolver_projects_system_role_into_roles(_stub_app_config):
-    """The host's only role concept is the single system_role column; the
-    projection must actually populate ``roles`` from it rather than reading a
-    "roles" attribute the user model never had (which would always resolve to
-    an empty tuple, silently breaking the documented contract)."""
+def test_the_installed_resolver_projects_resolved_platform_role_into_roles(_stub_app_config):
+    """The projection must actually populate ``roles`` from the resolved
+    platform identity (users_ext) the middleware stashed on the request,
+    rather than reading a "roles" attribute the user model never had (which
+    would always resolve to an empty tuple). The legacy ``system_role`` is
+    never consulted; no stashed identity fails closed to ``()``."""
     from app.gateway.app import create_app
+    from app.gateway.authz import _stash_rbac_identity
 
     app = create_app()
     resolver = getattr(app.state, EXTENSION_PRINCIPAL_RESOLVER_KEY)
 
     admin_request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="u1", system_role="admin"), auth_source=None))
-    assert resolver(admin_request).roles == ("admin",)
+    _stash_rbac_identity(admin_request, user_id="u1", department_id=None, role="super_admin")
+    assert resolver(admin_request).roles == ("super_admin",)
 
     plain_request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="u2", system_role="user"), auth_source=None))
+    _stash_rbac_identity(plain_request, user_id="u2", department_id=None, role="user")
     assert resolver(plain_request).roles == ("user",)
 
     no_role_request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="u3", system_role=None), auth_source=None))
@@ -119,23 +123,27 @@ def test_the_installed_resolver_suppresses_admin_for_pat_callers(_stub_app_confi
     capability."""
     from app.gateway.app import create_app
     from app.gateway.auth_disabled import AUTH_SOURCE_PAT, AUTH_SOURCE_SESSION
+    from app.gateway.authz import _stash_rbac_identity
 
     app = create_app()
     resolver = getattr(app.state, EXTENSION_PRINCIPAL_RESOLVER_KEY)
 
     pat_request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="u1", system_role="admin"), auth_source=AUTH_SOURCE_PAT))
+    _stash_rbac_identity(pat_request, user_id="u1", department_id=None, role="super_admin")
     pat_principal = resolver(pat_request)
     assert pat_principal.is_admin is False
-    assert "admin" not in pat_principal.roles
+    assert pat_principal.roles == ()
 
     # Control: the same admin over a session cookie still projects admin.
     session_request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="u1", system_role="admin"), auth_source=AUTH_SOURCE_SESSION))
+    _stash_rbac_identity(session_request, user_id="u1", department_id=None, role="super_admin")
     session_principal = resolver(session_request)
     assert session_principal.is_admin is True
-    assert session_principal.roles == ("admin",)
+    assert session_principal.roles == ("super_admin",)
 
     # A non-admin PAT keeps its plain role: only admin signals are suppressed.
     plain_pat_request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="u2", system_role="user"), auth_source=AUTH_SOURCE_PAT))
+    _stash_rbac_identity(plain_pat_request, user_id="u2", department_id=None, role="user")
     assert resolver(plain_pat_request).roles == ("user",)
 
 
