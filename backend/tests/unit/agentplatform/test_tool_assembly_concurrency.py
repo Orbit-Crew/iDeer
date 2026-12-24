@@ -140,13 +140,13 @@ def test_concurrent_bound_assemblies_isolate_their_scopes(installed_scopes: Simp
         assert not thread.is_alive(), f"thread {thread.name} did not finish"
 
     assert not errors, errors
-    assert _names(results["workflow"]) == ["knowledge_search", "write_file"]
+    assert _names(results["workflow"]) == ["knowledge_search", "write_file", "inspect_run_status"]
     assert _scoped_scope(results["workflow"][0]) is scope_a
-    assert _names(results["lead"]) == ["knowledge_search", "write_file"]
+    assert _names(results["lead"]) == ["knowledge_search", "write_file", "inspect_run_status"]
     assert _scoped_scope(results["lead"][0]) is scope_b
     # Plain thread: no binding → passthrough; the stock knowledge tool stays
     # the untouched stub (no scope was consumed).
-    assert _names(results["plain"]) == ["knowledge_search", "write_file"]
+    assert _names(results["plain"]) == ["knowledge_search", "write_file", "inspect_run_status"]
     assert results["plain"][0] is installed_scopes.knowledge
     assert _scoped_scope(results["plain"][0]) is None
 
@@ -215,7 +215,7 @@ def test_plain_assembly_is_not_blocked_by_in_flight_bound_assemblies(monkeypatch
             include_mcp=False,
             include_upload_tool=False,
         )
-        assert _names(plain) == ["knowledge_search", "write_file"]
+        assert _names(plain) == ["knowledge_search", "write_file", "inspect_run_status"]
         assert plain[0] is stubs.knowledge
 
         release.set()
@@ -328,7 +328,7 @@ def test_canonical_factory_assemblies_isolate_without_global_serialization(insta
         include_mcp=False,
         include_upload_tool=False,
     )
-    assert _names(plain) == ["knowledge_search", "write_file"]
+    assert _names(plain) == ["knowledge_search", "write_file", "inspect_run_status"]
     assert plain[0] is installed_scopes.knowledge
     assert _scoped_scope(plain[0]) is None
     release_a.set()
@@ -339,9 +339,9 @@ def test_canonical_factory_assemblies_isolate_without_global_serialization(insta
     assert not errors, errors
     tools_a = results["a"]
     tools_b = results["b"]
-    assert _names(tools_a) == ["knowledge_search", "write_file", "local.files.read"]
+    assert _names(tools_a) == ["knowledge_search", "write_file", "inspect_run_status", "local.files.read"]
     assert _scoped_scope(tools_a[0]) is scope_a
-    assert _names(tools_b) == ["knowledge_search", "write_file", "local.python"]
+    assert _names(tools_b) == ["knowledge_search", "write_file", "inspect_run_status", "local.python"]
     assert _scoped_scope(tools_b[0]) is scope_b
 
 
@@ -374,7 +374,7 @@ def test_canonical_factory_binding_is_effective_across_run_assembly_and_reset_af
 
     assert graph == "graph"
     assert observed["thread"].startswith("assembly"), "factory did not run on the assembly pool"
-    assert _names(observed["tools"]) == ["knowledge_search", "write_file"]
+    assert _names(observed["tools"]) == ["knowledge_search", "write_file", "inspect_run_status"]
     assert _scoped_scope(observed["tools"][0]) is scope
     # Binding lifecycle: after the factory returns, a plain assembly in the
     # caller's context is a passthrough — the binding never leaks out.
@@ -384,7 +384,7 @@ def test_canonical_factory_binding_is_effective_across_run_assembly_and_reset_af
         include_mcp=False,
         include_upload_tool=False,
     )
-    assert _names(after) == ["knowledge_search", "write_file"]
+    assert _names(after) == ["knowledge_search", "write_file", "inspect_run_status"]
     assert after[0] is installed_scopes.knowledge
 
 
@@ -459,12 +459,12 @@ def test_canonical_run_outer_scope_keeps_lead_and_fails_closed_for_native_task(
 
     lead_a, sub_a = results["a"]
     lead_b, sub_b = results["b"]
-    assert _names(lead_a) == ["knowledge_search", "write_file", "local.files.read"]
+    assert _names(lead_a) == ["knowledge_search", "write_file", "inspect_run_status", "local.files.read"]
     assert _scoped_scope(lead_a[0]) is scope_a
-    assert _names(sub_a) == ["write_file"]
-    assert _names(lead_b) == ["knowledge_search", "write_file", "local.python"]
+    assert _names(sub_a) == ["write_file", "inspect_run_status"]
+    assert _names(lead_b) == ["knowledge_search", "write_file", "inspect_run_status", "local.python"]
     assert _scoped_scope(lead_b[0]) is scope_b
-    assert _names(sub_b) == ["write_file"]
+    assert _names(sub_b) == ["write_file", "inspect_run_status"]
 
     # Plain caller outside the canonical Run contexts remains a passthrough.
     plain = deerflow.tools.get_available_tools(
@@ -473,5 +473,5 @@ def test_canonical_run_outer_scope_keeps_lead_and_fails_closed_for_native_task(
         include_mcp=False,
         include_upload_tool=False,
     )
-    assert _names(plain) == ["knowledge_search", "write_file"]
+    assert _names(plain) == ["knowledge_search", "write_file", "inspect_run_status"]
     assert plain[0] is installed_scopes.knowledge
