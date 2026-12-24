@@ -1,5 +1,6 @@
 """Externalized outputs retain stable, distinct paths for each call and content."""
 
+import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,39 @@ from deerflow.agents.middlewares.tool_output_budget_middleware import (
 )
 from deerflow.config.tool_output_config import ToolOutputConfig
 from deerflow.sandbox.sandbox import Sandbox
+
+
+def _escape_unpaired_surrogates(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return value.encode("utf-8", errors="backslashreplace").decode("utf-8")
+    return value
+
+
+class _SurrogateSafeLogFilter(logging.Filter):
+    """Escape unpaired surrogates in captured log records so pytest-xdist execnet can UTF-8 encode TestReport."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = _escape_unpaired_surrogates(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(_escape_unpaired_surrogates(arg) for arg in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {k: _escape_unpaired_surrogates(v) for k, v in record.args.items()}
+        return True
+
+
+@pytest.fixture(autouse=True)
+def _sanitize_surrogate_logs_for_xdist():
+    mw_logger = logging.getLogger("deerflow.agents.middlewares.tool_output_budget_middleware")
+    log_filter = _SurrogateSafeLogFilter()
+    mw_logger.addFilter(log_filter)
+    try:
+        yield
+    finally:
+        mw_logger.removeFilter(log_filter)
 
 
 def test_the_same_tool_call_gets_the_same_filename():
