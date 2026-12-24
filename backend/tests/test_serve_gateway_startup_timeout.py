@@ -21,6 +21,10 @@ pgrep() { return 1; }
 nginx() { return 0; }
 ss() { return 1; }
 netstat() { return 1; }
+# iDeer's serve.sh runs `uv run alembic ...` before starting services; the
+# fake checkout has no backend package, so stub uv as a successful no-op
+# (the gateway launch string goes through the `sh` stub above, not uv).
+uv() { return 0; }
 powershell.exe() { return 1; }
 lsof() {
     case "$*" in
@@ -36,7 +40,20 @@ lsof() {
 sleep() { printf '%s\n' "$(( $(cat "$TEST_CLOCK") + 1 ))" > "$TEST_CLOCK"; }
 python3() { "$TEST_PYTHON" "$@"; }
 env() {
-    if [ "$1" = python3 ]; then shift; python3 "$@"; else command env "$@"; fi
+    # Skip leading VAR=value assignments, then dispatch on the command:
+    # `python3` and `sh` stay stubbed (iDeer's run_service launches the
+    # gateway through `env VAR=... sh -c ...`, which a real `env` would
+    # exec into a fresh shell without these functions); anything else
+    # (the frontend probe) goes through the real env.
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            python3) shift; python3 "$@"; return ;;
+            sh) shift; sh "$@"; return ;;
+            *=*) shift ;;
+            *) command env "$@"; return ;;
+        esac
+    done
+    command env
 }
 sh() {
     case "$*" in
@@ -61,7 +78,9 @@ def _run_launcher(tmp_path: Path, *, timeout: str | None, ready_at: int = 145, a
     scripts = checkout / "scripts"
     scripts.mkdir(parents=True)
     (checkout / "backend").mkdir()
-    for name in ("serve.sh", "dotenv_exports.py", "wait-for-port.sh", "detect_uv_extras.py"):
+    # _sandbox_config.sh is sourced by iDeer's serve.sh during stop/cleanup;
+    # the real helper resolves the fake config.yaml and reports no sandbox.
+    for name in ("serve.sh", "dotenv_exports.py", "wait-for-port.sh", "detect_uv_extras.py", "_sandbox_config.sh"):
         shutil.copy2(REPO_ROOT / "scripts" / name, scripts / name)
     (scripts / "nginx-local-conf.sh").write_text("printf 'test-nginx.conf\\n'\n", encoding="utf-8", newline="\n")
     (scripts / "config-upgrade.sh").write_text("exit 0\n", encoding="utf-8", newline="\n")
@@ -80,6 +99,10 @@ def _run_launcher(tmp_path: Path, *, timeout: str | None, ready_at: int = 145, a
         DEER_FLOW_HOME=(tmp_path / "runtime").as_posix(),
         DEER_FLOW_PROJECT_ROOT=checkout.as_posix(),
         DEER_FLOW_CONFIG_PATH=(checkout / "config.yaml").as_posix(),
+        # iDeer only runs cleanup-containers.sh when a sandbox cleanup
+        # prefix is configured (or the mode is aio); set one so stop_all
+        # reaches the stub above.
+        DEER_FLOW_SANDBOX_CLEANUP_PREFIX="deer-flow-sandbox",
     )
     if timeout is not None:
         if dotenv:
