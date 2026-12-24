@@ -2262,7 +2262,7 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
                 # identity; otherwise the canonical acquire replaces it.
                 if provider.get_scoped(sandbox_id, thread_id=sandbox_identity, user_id=user_id) is None:
                     sandbox_id = provider.acquire(sandbox_identity, user_id=user_id)
-            if sandbox_id is not None:
+            if sandbox_id is not None and sandbox_identity is not None:
                 sandbox = provider.get(sandbox_id)
                 if sandbox is not None:
                     if runtime.context is not None:
@@ -2366,7 +2366,7 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
                 # (sync-path counterpart).
                 if provider.get_scoped(sandbox_id, thread_id=sandbox_identity, user_id=user_id) is None:
                     sandbox_id = await provider.acquire_async(sandbox_identity, user_id=user_id)
-            if sandbox_id is not None:
+            if sandbox_id is not None and sandbox_identity is not None:
                 sandbox = provider.get(sandbox_id)
                 if sandbox is not None:
                     if runtime.context is not None:
