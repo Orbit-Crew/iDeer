@@ -54,6 +54,10 @@ def _make_ctx(**overrides):
     ctx.mcp_task_repo = None
     ctx.checkpoint_channel_mode = "full"
     ctx.on_run_completed = None
+    ctx.on_run_admitted = None
+    ctx.conversation_reader = None
+    ctx.scheduler_capability = None
+    ctx.scheduled_task_runtime = None
     for k, v in overrides.items():
         setattr(ctx, k, v)
     return ctx
@@ -171,7 +175,7 @@ class TestRunAgentAdditional:
             config={},
         )
 
-        run_manager.set_status.assert_any_call("run_1", RunStatus.error, error="Rolled back by user")
+        run_manager.set_status.assert_any_call("run_1", RunStatus.error, error="Rolled back by user", persist=False)
 
     @pytest.mark.asyncio
     async def test_run_cancelled_rollback_action(self):
@@ -198,11 +202,13 @@ class TestRunAgentAdditional:
             config={},
         )
 
-        run_manager.set_status.assert_any_call("run_1", RunStatus.error, error="Rolled back by user")
+        run_manager.set_status.assert_any_call("run_1", RunStatus.error, error="Rolled back by user", persist=False)
 
     @pytest.mark.asyncio
     async def test_run_with_model_name_resolution(self):
         """Test that model name is updated when agent metadata differs."""
+        from deerflow.agents.lead_agent.agent import LeadAgentAssembly
+
         bridge = _make_bridge()
         run_manager = _make_run_manager()
         record = _make_record(model_name="gpt-4")
@@ -219,7 +225,7 @@ class TestRunAgentAdditional:
             run_manager,
             record,
             ctx=_make_ctx(),
-            agent_factory=lambda *, config: ModelAgent(),
+            agent_factory=lambda *, config: LeadAgentAssembly(graph=ModelAgent(), descriptor=None, effective_model="gpt-4-turbo"),
             graph_input={"messages": []},
             config={},
         )
