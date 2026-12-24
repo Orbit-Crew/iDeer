@@ -190,11 +190,10 @@ def test_missing_transcript_is_reported_without_checkpoint_reconstruction():
 
 
 def test_start_run_installs_fresh_capability_without_persisting_it(monkeypatch):
-    from tests.unit.gateway.test_gateway_services import _make_start_run_persistence_context
-
     from app.gateway import services
     from deerflow.config.app_config import reset_app_config, set_app_config
     from deerflow.runtime.user_context import reset_current_user, set_current_user
+    from tests.test_gateway_services import _make_start_run_persistence_context
 
     async def exercise():
         request, _, threads = _make_start_run_persistence_context()
@@ -231,9 +230,12 @@ def test_start_run_installs_fresh_capability_without_persisting_it(monkeypatch):
         assert callable(captured[4]["ctx"].conversation_reader)
         assert captured[4]["graph_input"] is None
         assert static_resume.kwargs["input"] is None
+        # A bare string is a valid single-message input (add_messages
+        # list-or-single convention); a malformed message dict is rejected
+        # by normalize_input before admission.
         with pytest.raises(HTTPException) as invalid:
-            await services.start_run(RunCreateRequest(input={"messages": "bad input"}, conversation_references=["source"]), "invalid-input", request)
-        assert invalid.value.status_code == 422
+            await services.start_run(RunCreateRequest(input={"messages": [{"role": "user"}]}, conversation_references=["source"]), "invalid-input", request)
+        assert invalid.value.status_code == 400
         # Reusing a key cannot silently reuse a different reference grant.
         body = RunCreateRequest(input={"messages": [{"role": "user", "content": "compare"}]}, conversation_references=["source"])
         keyed = await services.start_run(body, "idempotent", request, idempotency_key="ref-key")
