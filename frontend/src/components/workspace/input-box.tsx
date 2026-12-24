@@ -3352,6 +3352,7 @@ export function InputBox({
           ) : (
             <PromptInputTextarea
               className="min-h-6! w-full min-w-0 p-0! leading-6!"
+              data-testid="chat-input"
               disabled={composerLocked}
               placeholder={t.inputBox.placeholder}
               autoFocus={autoFocus}
