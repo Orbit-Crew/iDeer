@@ -882,7 +882,8 @@ class TestIsCacheStale:
     def test_not_stale_when_not_initialized(self):
         """Cache is not stale when not yet initialized."""
         self._cache_mod._cache_initialized = False
-        assert self._cache_mod._is_cache_stale() is False
+        with patch("deerflow.mcp.cache._plan_mcp_reconciliation_locked", return_value=None):
+            assert self._cache_mod._is_cache_stale() is False
 
     def test_not_stale_when_signature_unchanged(self):
         """Cache is not stale when config path and signature are unchanged."""
@@ -931,7 +932,10 @@ class TestIsCacheStale:
         self._cache_mod._cache_initialized = True
         self._cache_mod._config_signature = None
 
-        with patch("deerflow.mcp.cache._current_config_state", return_value=("/cfg/extensions.json", _SIG_A)):
+        with (
+            patch("deerflow.mcp.cache._current_config_state", return_value=("/cfg/extensions.json", _SIG_A)),
+            patch("deerflow.mcp.cache._plan_mcp_reconciliation_locked", return_value=None),
+        ):
             assert self._cache_mod._is_cache_stale() is False
 
     def test_not_stale_when_current_signature_none(self):
