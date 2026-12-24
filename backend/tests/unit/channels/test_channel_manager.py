@@ -83,9 +83,15 @@ def _make_bus() -> AsyncMock:
 
 
 def _make_manager(**overrides) -> ChannelManager:
+    store = MagicMock()
+    store.get_thread_id = AsyncMock(return_value=None)
+    store.set_thread_id = AsyncMock()
+    store.claim_thread_id = AsyncMock(side_effect=lambda _ch, _chat, thread_id, **_kw: thread_id)
+    store.remove = AsyncMock(return_value=True)
+    store.list_entries = AsyncMock(return_value=[])
     defaults = {
         "bus": _make_bus(),
-        "store": MagicMock(),
+        "store": store,
     }
     defaults.update(overrides)
     return ChannelManager(**defaults)
