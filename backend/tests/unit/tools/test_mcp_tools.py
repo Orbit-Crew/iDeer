@@ -552,6 +552,8 @@ class TestGetMcpTools:
 
         mock_ext_config = MagicMock()
         mock_ext_config.model_extra = model_extra
+        mock_ext_config.get_enabled_mcp_servers.return_value = {name: MagicMock() for name in servers_config}
+        mock_ext_config.model_copy.return_value = mock_ext_config
 
         return {
             "from_file": patch(
@@ -723,6 +725,7 @@ class TestGetMcpTools:
             p["oauth_headers"],
             p["oauth_interceptor"],
             patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client),
+            patch("deerflow.mcp.tools.get_session_pool", return_value=MagicMock()),
             patch("deerflow.mcp.tools._make_session_pool_tool") as mock_wrap,
         ):
             mock_wrap.return_value = MagicMock(name="wrapped_tool")
@@ -753,6 +756,7 @@ class TestGetMcpTools:
             p["oauth_headers"],
             p["oauth_interceptor"],
             patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client),
+            patch("deerflow.mcp.tools.get_session_pool", return_value=MagicMock()),
             patch("deerflow.mcp.tools._make_session_pool_tool") as mock_wrap,
         ):
             from deerflow.mcp.tools import get_mcp_tools
@@ -899,6 +903,7 @@ class TestGetMcpTools:
             p["build_servers"],
             p["oauth_headers"],
             p["oauth_interceptor"],
+            patch("deerflow.mcp.tools.get_session_pool", return_value=MagicMock()),
             patch("langchain_mcp_adapters.client.MultiServerMCPClient", side_effect=RuntimeError("boom")),
         ):
             from deerflow.mcp.tools import get_mcp_tools
