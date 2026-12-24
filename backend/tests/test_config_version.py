@@ -205,7 +205,7 @@ def test_version_41_config_moves_legacy_ragflow_settings_to_tool(tmp_path):
     """The v46 migration keeps provider settings on the RAGFlow tool entry."""
     import subprocess
 
-    repo_root = Path(__file__).resolve().parents[0]
+    repo_root = Path(__file__).resolve().parents[2]
     example_src = repo_root / "config.example.yaml"
     expected_version = yaml.safe_load(example_src.read_text(encoding="utf-8"))["config_version"]
     assert expected_version >= 46
@@ -260,7 +260,7 @@ def test_version_41_tools_only_ragflow_config_enables_knowledge_capability(tmp_p
     """Tools-only legacy configs must not be disabled by the new capability gate."""
     import subprocess
 
-    repo_root = Path(__file__).resolve().parents[0]
+    repo_root = Path(__file__).resolve().parents[2]
     example_src = repo_root / "config.example.yaml"
     expected_version = yaml.safe_load(example_src.read_text(encoding="utf-8"))["config_version"]
     assert expected_version >= 46
@@ -307,7 +307,7 @@ def test_version_45_tools_only_ragflow_config_runs_knowledge_migration(tmp_path)
     """The knowledge migration must run for configs at the former base version."""
     import subprocess
 
-    repo_root = Path(__file__).resolve().parents[0]
+    repo_root = Path(__file__).resolve().parents[2]
     example_src = repo_root / "config.example.yaml"
     expected_version = yaml.safe_load(example_src.read_text(encoding="utf-8"))["config_version"]
     assert expected_version > 45
@@ -357,7 +357,7 @@ def test_version_45_tools_only_lightrag_config_keeps_knowledge_tool_available(tm
     """Upgrading a configured LightRAG provider must enable the new knowledge gate."""
     import subprocess
 
-    repo_root = Path(__file__).resolve().parents[0]
+    repo_root = Path(__file__).resolve().parents[2]
     example_src = repo_root / "config.example.yaml"
     expected_version = yaml.safe_load(example_src.read_text(encoding="utf-8"))["config_version"]
     assert expected_version > 45
@@ -415,7 +415,7 @@ def test_version_45_lightrag_config_preserves_explicit_disabled_gate(tmp_path):
     """Migration must not override an operator's explicit knowledge gate value."""
     import subprocess
 
-    repo_root = Path(__file__).resolve().parents[0]
+    repo_root = Path(__file__).resolve().parents[2]
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         yaml.dump(
