@@ -1904,6 +1904,28 @@ def _proxy_host_cache():
     auth_router._trusted_proxy_host_inflight.clear()
 
 
+def _patch_getaddrinfo(monkeypatch, getaddrinfo):
+    import asyncio
+    import socket
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    real_get_running_loop = asyncio.get_running_loop
+
+    def fake_get_running_loop():
+        loop = real_get_running_loop()
+
+        class _LoopProxy:
+            def __getattr__(self, name):
+                return getattr(loop, name)
+
+            async def getaddrinfo(self, host, port, *args, **kwargs):
+                return await asyncio.to_thread(getaddrinfo, host, port, *args, **kwargs)
+
+        return _LoopProxy()
+
+    monkeypatch.setattr(asyncio, "get_running_loop", fake_get_running_loop)
+
+
 def _fake_getaddrinfo(monkeypatch, answers):
     """Replace the resolver; ``answers`` is consumed one lookup at a time (an exception is raised)."""
     import socket
@@ -1917,7 +1939,7 @@ def _fake_getaddrinfo(monkeypatch, answers):
             raise answer
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0)) for address in answer]
 
-    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    _patch_getaddrinfo(monkeypatch, getaddrinfo)
     return calls
 
 
@@ -1983,7 +2005,7 @@ def _gated_getaddrinfo(monkeypatch, address: str):
         assert release.wait(5), "the gated resolver was never released"
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
 
-    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    _patch_getaddrinfo(monkeypatch, getaddrinfo)
     return calls, entered, release
 
 
