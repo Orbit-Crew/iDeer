@@ -3300,7 +3300,7 @@ export function InputBox({
           {isWelcomeMode &&
             selectedTags.length === 0 &&
             !selectedSlashSkillName && (
-              <div aria-hidden="true" className="h-8 w-full" />
+              <div aria-hidden="true" className="h-6 w-full" />
             )}
           {selectedTags.length > 0 && onRemoveTag && (
             <div
