@@ -304,7 +304,7 @@ async def test_concurrent_initialize_creates_only_one_admin(_setup_auth):
     import httpx
 
     from app.gateway.app import create_app
-    from app.gateway.deps import get_local_provider
+    from app.gateway.routers.auth import _count_active_super_admin_users
 
     app = create_app()
     transport = httpx.ASGITransport(app=app)
@@ -315,7 +315,10 @@ async def test_concurrent_initialize_creates_only_one_admin(_setup_auth):
         )
 
     assert sorted([first.status_code, second.status_code]) == [201, 409]
-    assert await get_local_provider().count_admin_users() == 1
+    # First-admin creation now writes the RBAC users_ext row (role
+    # super_admin); the legacy users.system_role count stays "user", so
+    # assert through the authoritative super-admin count used by the route.
+    assert await _count_active_super_admin_users() == 1
 
 
 @pytest.mark.asyncio
