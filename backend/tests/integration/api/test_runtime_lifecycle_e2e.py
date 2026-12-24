@@ -575,11 +575,11 @@ _UNRESOLVED_AGENT_DETAIL = "knowledge_scope assistant configuration could not be
 @pytest.mark.parametrize(
     ("overrides", "status_code", "detail"),
     [
-        pytest.param({"config": {"configurable": [1]}}, 422, _CONFIG_SECTION_ERROR, id="configurable-list"),
-        pytest.param({"config": {"configurable": "ab"}}, 422, _CONFIG_SECTION_ERROR, id="configurable-string"),
-        pytest.param({"config": {"configurable": [["k", "v"]]}}, 422, _CONFIG_SECTION_ERROR, id="configurable-pairs"),
-        pytest.param({"config": {"context": [1]}}, 422, _CONFIG_SECTION_ERROR, id="context-list"),
-        pytest.param({"config": {"context": "x", "configurable": [1]}}, 422, _CONFIG_SECTION_ERROR, id="both-sections"),
+        pytest.param({"config": {"configurable": [1]}}, 400, _CONFIG_SECTION_ERROR, id="configurable-list"),
+        pytest.param({"config": {"configurable": "ab"}}, 400, _CONFIG_SECTION_ERROR, id="configurable-string"),
+        pytest.param({"config": {"configurable": [["k", "v"]]}}, 400, _CONFIG_SECTION_ERROR, id="configurable-pairs"),
+        pytest.param({"config": {"context": [1]}}, 400, _CONFIG_SECTION_ERROR, id="context-list"),
+        pytest.param({"config": {"context": "x", "configurable": [1]}}, 400, _CONFIG_SECTION_ERROR, id="both-sections"),
         pytest.param(
             {"assistant_id": "bad name!"},
             422,
@@ -628,7 +628,7 @@ def test_malformed_run_body_is_rejected_before_a_run_is_created(isolated_app, ov
         assert response.status_code == status_code, response.text
         body = response.json()
         if detail == _CONFIG_SECTION_ERROR:
-            assert [error["type"] for error in body["detail"]] == [_CONFIG_SECTION_ERROR]
+            assert [error["type"] for error in body["error"]["issues"]] == [_CONFIG_SECTION_ERROR]
         else:
             assert body == {"detail": detail}
         assert not controller.started.is_set()
@@ -652,8 +652,8 @@ def test_thread_create_rejects_an_assistant_id_that_names_no_agent(isolated_app,
             headers={"X-CSRF-Token": csrf_token},
         )
 
-        assert response.status_code == 422, response.text
-        [error] = response.json()["detail"]
+        assert response.status_code == 400, response.text
+        [error] = response.json()["error"]["issues"]
         assert error["loc"] == ["body", "assistant_id"]
         assert f"Invalid assistant_id {assistant_id!r}" in error["msg"]
         assert client.portal.call(partial(isolated_app.state.thread_store.get, thread_id, user_id=None)) is None
