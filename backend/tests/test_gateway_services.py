@@ -5886,7 +5886,12 @@ async def test_agent_knowledge_default_reaches_run_and_idempotent_retry_keeps_or
     async def fake_run_agent(*_args, **kwargs):
         captured.update(kwargs)
 
-    with patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", side_effect=fake_run_agent), patch("app.gateway.services._load_scope_agent_config", new=load):
+    with (
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
+        patch("app.gateway.services._load_scope_agent_config", new=load),
+        patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
+    ):
         record = await start_run(body, "thread-default-scope", request, idempotency_key="request-1")
         await record.task
         assert captured["knowledge_scope"] == scope
@@ -5999,7 +6004,12 @@ async def test_knowledge_default_lookup_does_not_break_new_agent_bootstrap(_stub
 
     request = _make_start_run_request(RunManager(store=MemoryRunStore()))
     load = AsyncMock(side_effect=FileNotFoundError("not created yet"))
-    with patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", new=AsyncMock()), patch("app.gateway.services._load_scope_agent_config", new=load):
+    with (
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", new=AsyncMock()),
+        patch("app.gateway.services._load_scope_agent_config", new=load),
+        patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
+    ):
         record = await start_run(RunCreateRequest(assistant_id="new-researcher", input={"messages": [{"type": "human", "content": "Create this agent"}]}, **bootstrap_kwargs), "thread-bootstrap-default", request)
         await record.task
     load.assert_not_awaited()
