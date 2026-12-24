@@ -15,7 +15,9 @@ def test_browser_ci_installs_chromium_before_running_tests(workflow, job):
     # OS compatibility workaround in an unrelated backend unit test.
     steps = browser_job["steps"]
     installs = [index for index, step in enumerate(steps) if "playwright install chromium --with-deps" in step.get("run", "")]
-    tests = [index for index, step in enumerate(steps) if "pnpm exec playwright test" in step.get("run", "")]
+    # Browser tests may run directly or through a frontend-* test lane
+    # (scripts/run-test-lane.sh), which owns the playwright invocation.
+    tests = [index for index, step in enumerate(steps) if "pnpm exec playwright test" in step.get("run", "") or "run-test-lane.sh frontend-" in step.get("run", "")]
     assert installs, "Browser dependencies must be installed"
     assert tests, "The browser job must execute tests"
     assert max(installs) < min(tests), "Install Chromium before running browser tests"
