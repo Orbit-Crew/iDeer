@@ -80,7 +80,7 @@ class TestModelResponse:
 
     def test_required_fields_only(self):
         """ModelResponse can be constructed with only required fields."""
-        resp = ModelResponse(name="gpt-4", model="gpt-4")
+        resp = ModelResponse(name="gpt-4", model="gpt-4", reasoning={"thinking": "unsupported", "source": "legacy"})
         assert resp.name == "gpt-4"
         assert resp.model == "gpt-4"
         assert resp.display_name is None
@@ -97,6 +97,7 @@ class TestModelResponse:
             description="Anthropic's most capable model",
             supports_thinking=True,
             supports_reasoning_effort=True,
+            reasoning={"thinking": "optional", "source": "legacy"},
         )
         assert resp.name == "claude-3-opus"
         assert resp.model == "claude-3-opus-20240229"
@@ -107,22 +108,22 @@ class TestModelResponse:
 
     def test_display_name_none(self):
         """display_name defaults to None when not provided."""
-        resp = ModelResponse(name="x", model="x")
+        resp = ModelResponse(name="x", model="x", reasoning={"thinking": "unsupported", "source": "legacy"})
         assert resp.display_name is None
 
     def test_description_none(self):
         """description defaults to None when not provided."""
-        resp = ModelResponse(name="x", model="x")
+        resp = ModelResponse(name="x", model="x", reasoning={"thinking": "unsupported", "source": "legacy"})
         assert resp.description is None
 
     def test_supports_thinking_default(self):
         """supports_thinking defaults to False."""
-        resp = ModelResponse(name="x", model="x")
+        resp = ModelResponse(name="x", model="x", reasoning={"thinking": "unsupported", "source": "legacy"})
         assert resp.supports_thinking is False
 
     def test_supports_reasoning_effort_default(self):
         """supports_reasoning_effort defaults to False."""
-        resp = ModelResponse(name="x", model="x")
+        resp = ModelResponse(name="x", model="x", reasoning={"thinking": "unsupported", "source": "legacy"})
         assert resp.supports_reasoning_effort is False
 
     def test_serialization_roundtrip(self):
@@ -134,6 +135,7 @@ class TestModelResponse:
             description="Fast and capable",
             supports_thinking=False,
             supports_reasoning_effort=True,
+            reasoning={"thinking": "unsupported", "source": "legacy"},
         )
         data = original.model_dump()
         restored = ModelResponse(**data)
@@ -141,7 +143,7 @@ class TestModelResponse:
 
     def test_json_serializable(self):
         """ModelResponse can be serialized to JSON string."""
-        resp = ModelResponse(name="x", model="y", supports_thinking=True)
+        resp = ModelResponse(name="x", model="y", supports_thinking=True, reasoning={"thinking": "optional", "source": "legacy"})
         json_str = resp.model_dump_json()
         parsed = json.loads(json_str)
         assert parsed["name"] == "x"
@@ -203,8 +205,8 @@ class TestModelsListResponse:
 
     def test_with_models(self):
         """ModelsListResponse accepts a list of ModelResponse."""
-        m1 = ModelResponse(name="a", model="a")
-        m2 = ModelResponse(name="b", model="b")
+        m1 = ModelResponse(name="a", model="a", reasoning={"thinking": "unsupported", "source": "legacy"})
+        m2 = ModelResponse(name="b", model="b", reasoning={"thinking": "unsupported", "source": "legacy"})
         resp = ModelsListResponse(
             models=[m1, m2],
             token_usage=TokenUsageResponse(enabled=True),
@@ -221,6 +223,7 @@ class TestModelsListResponse:
                 ModelResponse(
                     name="gpt-4",
                     model="gpt-4",
+                    reasoning={"thinking": "unsupported", "source": "legacy"},
                     display_name="GPT-4",
                     supports_thinking=True,
                 ),
@@ -425,6 +428,7 @@ class TestListModels:
             "description",
             "supports_thinking",
             "supports_reasoning_effort",
+            "reasoning",
         }
         for m in data["models"]:
             assert set(m.keys()) == expected_model_keys
@@ -706,6 +710,7 @@ class TestGetModel:
             "description",
             "supports_thinking",
             "supports_reasoning_effort",
+            "reasoning",
         }
         assert set(data.keys()) == expected_keys
 
