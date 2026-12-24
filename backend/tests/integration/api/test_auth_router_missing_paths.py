@@ -101,45 +101,57 @@ class TestValidateStrongPassword:
 
 class TestGetClientIp:
     def test_trusted_proxy_returns_real_ip(self, monkeypatch):
+        import asyncio
+
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": "203.0.113.42"}
-        assert _get_client_ip(req) == "203.0.113.42"
+        assert asyncio.run(_get_client_ip(req)) == "203.0.113.42"
 
     def test_peer_not_in_trusted(self, monkeypatch):
+        import asyncio
+
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "192.168.1.1"
         req.headers = {"x-real-ip": "5.6.7.8"}
-        assert _get_client_ip(req) == "192.168.1.1"
+        assert asyncio.run(_get_client_ip(req)) == "192.168.1.1"
 
     def test_no_trusted_proxies(self, monkeypatch):
+        import asyncio
+
         monkeypatch.delenv("AUTH_TRUSTED_PROXIES", raising=False)
         req = MagicMock()
         req.client.host = "127.0.0.1"
         req.headers = {"x-real-ip": "203.0.113.42"}
-        assert _get_client_ip(req) == "127.0.0.1"
+        assert asyncio.run(_get_client_ip(req)) == "127.0.0.1"
 
     def test_no_client(self):
+        import asyncio
+
         req = MagicMock()
         req.client = None
         req.headers = {}
-        assert _get_client_ip(req) == "unknown"
+        assert asyncio.run(_get_client_ip(req)) == "unknown"
 
     def test_peer_host_not_parseable(self, monkeypatch):
+        import asyncio
+
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "not-an-ip"
         req.headers = {"x-real-ip": "1.2.3.4"}
-        assert _get_client_ip(req) == "not-an-ip"
+        assert asyncio.run(_get_client_ip(req)) == "not-an-ip"
 
     def test_empty_real_ip_with_trusted_proxy(self, monkeypatch):
+        import asyncio
+
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": ""}
-        assert _get_client_ip(req) == "10.5.6.7"
+        assert asyncio.run(_get_client_ip(req)) == "10.5.6.7"
 
 
 # ---------------------------------------------------------------------------
@@ -150,20 +162,23 @@ class TestGetClientIp:
 class TestTrustedProxies:
     def test_empty_env(self, monkeypatch):
         monkeypatch.delenv("AUTH_TRUSTED_PROXIES", raising=False)
-        assert _trusted_proxies() == []
+        assert _trusted_proxies() == ([], [])
 
     def test_single_ip(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.1")
-        assert len(_trusted_proxies()) == 1
+        nets, invalid = _trusted_proxies()
+        assert len(nets) == 1
+        assert invalid == []
 
     def test_invalid_entry_skipped(self, monkeypatch, caplog):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "not-an-ip,10.0.0.0/8")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 1
+        assert invalid == ["not-an-ip"]
 
     def test_empty_entries_ignored(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", ",,,")
-        assert _trusted_proxies() == []
+        assert _trusted_proxies() == ([], [])
 
 
 # ---------------------------------------------------------------------------
@@ -435,6 +450,9 @@ class TestGetMe:
 
         session = AsyncMock()
         session.scalar = AsyncMock(return_value=profile)
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = profile
+        session.execute = AsyncMock(return_value=result)
         context = AsyncMock()
         context.__aenter__ = AsyncMock(return_value=session)
         context.__aexit__ = AsyncMock(return_value=False)
