@@ -45,6 +45,14 @@ def test_browser_stream_enforces_write_permission(monkeypatch, role, writable, b
     monkeypatch.setattr("app.gateway.authz._get_cached_route_provider", lambda _: provider)
     user = SimpleNamespace(id="readonly-demo-owner", system_role=role, oauth_provider=None, oauth_id=None)
     monkeypatch.setattr("app.gateway.deps.get_current_user_from_request", AsyncMock(return_value=user))
+
+    # AuthMiddleware now resolves the authoritative platform role (users_ext)
+    # and never falls back to the legacy system_role. Stub that resolution
+    # with the parametrized role instead of hitting an uninitialized DB.
+    async def _fake_platform_identity(request, resolved_user):
+        return {"user_id": str(resolved_user.id), "department_id": None, "role": resolved_user.system_role}
+
+    monkeypatch.setattr("app.gateway.authz.resolve_platform_identity", _fake_platform_identity)
     monkeypatch.setattr(browser, "_authenticate_ws", AsyncMock(return_value=user))
     monkeypatch.setattr(browser, "_browser_tools_enabled", lambda: True)
     monkeypatch.setattr("deerflow.config.get_app_config", lambda: SimpleNamespace(get_tool_config=lambda _: None))
@@ -133,7 +141,14 @@ def test_browser_stream_enforces_write_permission(monkeypatch, role, writable, b
 @pytest.mark.parametrize("failure", ["none", "resolve", "missing", "decision", "invalid_decision", "unknown_role"])
 @pytest.mark.parametrize("fail_closed", [True, False])
 async def test_browser_stream_uses_shared_authorization_failure_policy(monkeypatch, failure, fail_closed):
-    config = AuthorizationConfig(enabled=True, fail_closed=fail_closed)
+    # An unresolved platform identity falls back to default_role; make that
+    # role unknown to the provider for the unknown_role case (previously the
+    # synthetic user's legacy system_role="admin" was the unknown role).
+    config = AuthorizationConfig(
+        enabled=True,
+        fail_closed=fail_closed,
+        default_role="admin" if failure == "unknown_role" else "user",
+    )
     monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: config)
     decision = AsyncMock(return_value=AuthzDecision(allow=True, reasons=[]))
     if failure == "decision":
