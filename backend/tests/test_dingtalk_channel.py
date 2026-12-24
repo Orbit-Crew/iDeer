@@ -3249,6 +3249,7 @@ class TestDingTalkChannelStartStop:
             channel._card_track_ids["s"] = "t"
             channel._thread = MagicMock()
             channel._thread.join = MagicMock()
+            channel._thread.is_alive.return_value = False
 
             await channel.stop()
             assert channel._running is False

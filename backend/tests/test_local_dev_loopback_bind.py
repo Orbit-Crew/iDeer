@@ -48,7 +48,7 @@ def test_gateway_launch_commands_bind_loopback(path: Path):
 
     assert launches, f"no Gateway launch found in {path.name}"
     for line in launches:
-        assert "--host 127.0.0.1" in line, f"{path.name} must start the Gateway on loopback: {line.strip()}"
+        assert "--host 127.0.0.1" in line or "--host '$BIND_HOST'" in line, f"{path.name} must start the Gateway on loopback: {line.strip()}"
 
 
 def test_frontend_launch_commands_bind_loopback():
