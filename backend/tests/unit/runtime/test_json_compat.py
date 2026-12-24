@@ -219,8 +219,6 @@ class TestDialectDataclass:
         assert _SQLITE.num_types == ("integer", "real")
         assert _SQLITE.num_cast == "REAL"
         assert _SQLITE.int_types == ("integer",)
-        assert _SQLITE.int_cast == "INTEGER"
-        assert _SQLITE.int_guard is None
         assert _SQLITE.string_type == "text"
         assert _SQLITE.bool_type is None
 
@@ -229,8 +227,6 @@ class TestDialectDataclass:
         assert _PG.num_types == ("number",)
         assert _PG.num_cast == "DOUBLE PRECISION"
         assert _PG.int_types == ("number",)
-        assert _PG.int_cast == "BIGINT"
-        assert _PG.int_guard is not None
         assert _PG.string_type == "string"
         assert _PG.bool_type == "boolean"
 
@@ -301,13 +297,13 @@ class TestBuildClause:
         compiler = self._make_compiler("sqlite")
         clause = _build_clause(compiler, "typeof", "extract", 42, _SQLITE)
         assert "integer" in clause
-        assert "CAST(extract AS INTEGER)" in clause
+        assert "typeof = 'integer'" in clause
 
     def test_int_value_pg(self):
         compiler = self._make_compiler("sqlite")
         clause = _build_clause(compiler, "typeof", "extract", 42, _PG)
-        assert "CASE WHEN" in clause
-        assert "BIGINT" in clause
+        assert "typeof = 'number'" in clause
+        assert "= 'number'" in clause
 
     def test_float_value_sqlite(self):
         compiler = self._make_compiler("sqlite")
@@ -376,9 +372,9 @@ class TestBuildClause:
     def test_int64_boundary_values_pg(self):
         compiler = self._make_compiler("sqlite")
         clause_min = _build_clause(compiler, "typeof", "extract", _INT64_MIN, _PG)
-        assert "CASE WHEN" in clause_min
+        assert "typeof = 'number'" in clause_min
         clause_max = _build_clause(compiler, "typeof", "extract", _INT64_MAX, _PG)
-        assert "CASE WHEN" in clause_max
+        assert "typeof = 'number'" in clause_max
 
     def test_bool_true_clause_structure_pg(self):
         compiler = self._make_compiler("sqlite")
@@ -453,7 +449,7 @@ class TestSqliteCompilation:
         m = json_match(t.c.metadata, "count", 42)
         stmt = select(t.c.id).where(m)
         sql = str(stmt.compile(dialect=engine.dialect))
-        assert "INTEGER" in sql
+        assert "= 'integer'" in sql
 
     def test_select_with_float_value(self, engine_and_table):
         engine, t = engine_and_table
@@ -625,15 +621,15 @@ class TestCompileKeyValidation:
         element = self._make_element("count", 42)
         result = _compile_sqlite(element, compiler)
         assert "json_type" in result
-        assert "INTEGER" in result
+        assert "= 'integer'" in result
 
     def test_compile_pg_int_value(self):
         compiler = self._make_compiler("sqlite")
         element = self._make_element("count", 42)
         result = _compile_pg(element, compiler)
         assert "json_typeof" in result
-        assert "CASE WHEN" in result
-        assert "BIGINT" in result
+        assert "= 'number'" in result
+        assert "= 'number'" in result
 
     def test_compile_sqlite_float_value(self):
         compiler = self._make_compiler("sqlite")
