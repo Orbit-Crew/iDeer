@@ -863,7 +863,8 @@ def test_static_breakpoint_resumes_with_null_input(isolated_app, checkpoint_mode
 
             def send_to_gateway(request):
                 assert "input" not in json.loads(request.content)
-                return client.request(request.method, f"/api{request.url.path}", content=request.content, headers=dict(request.headers))
+                r = client.request(request.method, f"/api{request.url.path}", content=request.content, headers=dict(request.headers))
+                return httpx.Response(r.status_code, headers=r.headers, content=r.content)
 
             with httpx.Client(base_url="http://testserver", transport=httpx.MockTransport(send_to_gateway)) as transport:
                 sdk = SyncLangGraphClient(transport)
