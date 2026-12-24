@@ -1693,8 +1693,10 @@ def _validate_local_bash_root_path_args(command_name: str, tokens: list[str], st
         index += 1
 
 
-def _validate_local_bash_shell_tokens(command: str, allowed_paths: list[str], tokens: list[str], thread_data: ThreadDataState | None = None) -> None:
+def _validate_local_bash_shell_tokens(command: str, allowed_paths: list[str], tokens: list[str] | None = None, thread_data: ThreadDataState | None = None) -> None:
     """Conservatively reject relative path escapes missed by absolute-path scanning."""
+    if tokens is None:
+        tokens = shlex.split(command)
     if re.search(r"\$\([^)]*\b(?:cd|pushd)\b", command):
         raise PermissionError(f"Unsafe working directory change in command substitution. Use paths under {VIRTUAL_PATH_PREFIX}")
     if _CDPATH_PATTERN.search(command):

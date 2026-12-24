@@ -233,7 +233,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
         input,
         page.getByTestId("add-attachments-button"),
         page.getByTestId("model-selector-trigger"),
-        page.getByTestId("skill-selector-trigger"),
+        page.getByTestId("mention-button"),
       ];
       if (voiceInputSupported) {
         reachableControls.push(voiceInput);
@@ -249,7 +249,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
         "Reachable draft",
       );
       await page.getByTestId("model-selector-trigger").click({ trial: true });
-      await page.getByTestId("skill-selector-trigger").click({ trial: true });
+      await page.getByTestId("mention-button").click({ trial: true });
       await page.getByTestId("add-attachments-button").click({ trial: true });
       await page.getByRole("tab", { name: /Creative Design/ }).click();
       for (const pill of await page
@@ -350,7 +350,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     await expect(modelTrigger).toContainText(nextModel);
     await expectWelcomeLayoutUnchanged(page, initialLayout, "model selection");
 
-    const skillTrigger = page.getByTestId("skill-selector-trigger");
+    const skillTrigger = page.getByTestId("mention-button");
     await skillTrigger.click();
     await expect(page.getByTestId("slash-overlay")).toBeVisible();
     await expectWelcomeLayoutUnchanged(
@@ -502,7 +502,7 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     await publishedDetail;
 
     // The entry stays available inside the expert session...
-    await expect(page.getByTestId("skill-selector-trigger")).toBeVisible();
+    await expect(page.getByTestId("mention-button")).toBeVisible();
     const textarea = page.getByTestId("chat-input");
     await textarea.click();
     await textarea.pressSequentially("/");
