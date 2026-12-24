@@ -689,11 +689,16 @@ async def test_graph_assembly_failure_has_partial_coverage(evidence):
 
 
 def test_migration_is_additive_current_chain():
+    from alembic.config import Config as AlembicConfig
     from alembic.script import ScriptDirectory
 
     from deerflow.persistence.bootstrap import _MIGRATIONS_DIR
+    from deerflow.persistence.migrations._chain_meta import version_locations
 
-    script = ScriptDirectory(str(_MIGRATIONS_DIR))
+    cfg = AlembicConfig()
+    cfg.set_main_option("script_location", str(_MIGRATIONS_DIR))
+    cfg.set_main_option("version_locations", version_locations(_MIGRATIONS_DIR))
+    script = ScriptDirectory.from_config(cfg)
     rev = script.get_revision("0045_completed_run_evidence")
     assert rev.down_revision == "0044_channel_runtime_configs"
 
