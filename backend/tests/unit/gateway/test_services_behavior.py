@@ -46,17 +46,28 @@ def test_prompt_template_hash_is_stable_for_task_history() -> None:
 
 
 class TestNormalizeInputPassthrough:
-    """Cover the else branch at line 110 where message is not dict and not BaseMessage."""
+    """Verify normalize_input coerces valid messages and rejects invalid types."""
 
     def test_non_dict_non_basemessage_passthrough(self):
+        from fastapi import HTTPException
+        from langchain_core.messages import HumanMessage
+
         from app.gateway.services import normalize_input
 
-        # A plain string is neither a dict nor a BaseMessage → else branch
-        result = normalize_input({"messages": ["just a string", 42]})
-        assert result["messages"][0] == "just a string"
-        assert result["messages"][1] == 42
+        result = normalize_input({"messages": ["just a string"]})
+        assert len(result["messages"]) == 1
+        assert isinstance(result["messages"][0], HumanMessage)
+        assert result["messages"][0].content == "just a string"
+
+        with pytest.raises(HTTPException) as exc_info:
+            normalize_input({"messages": ["just a string", 42]})
+        assert exc_info.value.status_code == 400
+        assert "input.messages[1]" in exc_info.value.detail
 
     def test_mixed_message_types(self):
+        from fastapi import HTTPException
+        from langchain_core.messages import HumanMessage
+
         from app.gateway.services import normalize_input
 
         result = normalize_input(
@@ -64,15 +75,26 @@ class TestNormalizeInputPassthrough:
                 "messages": [
                     {"role": "user", "content": "dict msg"},
                     "plain string",
-                    12345,
                 ]
             }
         )
-        assert len(result["messages"]) == 3
-        # first converted, rest passed through
+        assert len(result["messages"]) == 2
         assert result["messages"][0].content == "dict msg"
-        assert result["messages"][1] == "plain string"
-        assert result["messages"][2] == 12345
+        assert isinstance(result["messages"][1], HumanMessage)
+        assert result["messages"][1].content == "plain string"
+
+        with pytest.raises(HTTPException) as exc_info:
+            normalize_input(
+                {
+                    "messages": [
+                        {"role": "user", "content": "dict msg"},
+                        "plain string",
+                        12345,
+                    ]
+                }
+            )
+        assert exc_info.value.status_code == 400
+        assert "input.messages[2]" in exc_info.value.detail
 
     def test_basemessage_instance_passthrough(self):
         """Line 100: BaseMessage instances are appended directly."""
