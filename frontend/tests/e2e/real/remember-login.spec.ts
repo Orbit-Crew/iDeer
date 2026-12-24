@@ -37,6 +37,7 @@ test("login choice controls session cookie persistence", async ({ page }) => {
   ).toMatchObject({ expires: -1, httpOnly: true });
 
   await page.context().clearCookies();
+  await page.goto("about:blank");
 
   const persistentCookies = await login(true);
   const persistentAccessCookie = persistentCookies.find(

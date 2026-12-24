@@ -334,7 +334,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
           <ScrollArea className="h-full min-h-0 rounded-lg border">
             <div className="space-y-8 p-6">
               {effectiveSection === "models" && <ModelSettingsPage />}
-              {effectiveSection === "users" && isAdmin && <UserSettingsPage />}
+              {/* Users tab hidden: iDeer manages users via users_ext-backed /admin surface, not legacy /api/v1/admin/users. */}
               {effectiveSection === "account" && <AccountSettingsPage />}
               {effectiveSection === "appearance" && <AppearanceSettingsPage />}
               {effectiveSection === "memory" && <MemorySettingsPage />}

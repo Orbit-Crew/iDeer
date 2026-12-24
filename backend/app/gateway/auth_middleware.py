@@ -153,6 +153,29 @@ class AuthMiddleware(BaseHTTPMiddleware):
                             ).model_dump()
                         },
                     )
+                try:
+                    from sqlalchemy import select
+
+                    from app.agentplatform.rbac_models import UserModel
+                    from deerflow.persistence.engine import get_session_factory
+
+                    sf = get_session_factory()
+                    if sf is not None:
+                        async with sf() as session:
+                            ext_result = await session.execute(select(UserModel).where(UserModel.id == owner_user_id))
+                            ext_owner = ext_result.scalar_one_or_none()
+                        if ext_owner is not None and getattr(ext_owner, "disabled", False):
+                            return JSONResponse(
+                                status_code=401,
+                                content={
+                                    "detail": AuthErrorResponse(
+                                        code=AuthErrorCode.ACCOUNT_DISABLED,
+                                        message="Account disabled",
+                                    ).model_dump()
+                                },
+                            )
+                except Exception:
+                    logger.warning("Internal-owner suspension check skipped: users_ext lookup failed", exc_info=True)
 
         auth_source = AUTH_SOURCE_SESSION
         access_token = request.cookies.get("access_token")

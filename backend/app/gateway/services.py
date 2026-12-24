@@ -8,7 +8,6 @@ frames, and consuming stream bridge events.  Router modules
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import hashlib
 import inspect
 import json
@@ -18,7 +17,6 @@ import re
 import threading
 import uuid
 from collections.abc import AsyncIterator, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
@@ -1258,8 +1256,6 @@ def inject_authenticated_user_context(
     # cache above.
     if resolved_role is None and cached_identity is None and auth_source is None:
         resolved_role = getattr(user, "system_role", None)
-    if resolved_role is None and internal_owner_user is not None:
-        resolved_role = getattr(internal_owner_user, "system_role", None)
     if resolved_role is not None:
         runtime_context["user_role"] = resolved_role
     runtime_context["oauth_provider"] = getattr(user, "oauth_provider", None)
@@ -1283,9 +1279,6 @@ async def resolve_trusted_internal_owner_for_attribution(request: Request, owner
             sanitize_log_param(owner_user_id),
         )
         return None
-
-
-_AGENT_FACTORY_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="agent-factory")
 
 
 def resolve_agent_factory(assistant_id: str | None):
@@ -2695,6 +2688,37 @@ async def start_run(
             status_code=401,
             detail=AuthErrorResponse(code=AuthErrorCode.ACCOUNT_DISABLED, message="Account disabled").model_dump(),
         )
+    if owner_user_id and not is_auth_disabled():
+        try:
+            from sqlalchemy import select
+
+            from app.agentplatform.rbac_models import UserModel
+            from deerflow.persistence.engine import get_session_factory
+
+            sf = get_session_factory()
+            if sf is not None:
+                async with sf() as session:
+                    ext_result = await session.execute(select(UserModel).where(UserModel.id == owner_user_id))
+                    ext_owner = ext_result.scalar_one_or_none()
+                if ext_owner is not None:
+                    if getattr(ext_owner, "disabled", False):
+                        from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
+
+                        raise HTTPException(
+                            status_code=401,
+                            detail=AuthErrorResponse(code=AuthErrorCode.ACCOUNT_DISABLED, message="Account disabled").model_dump(),
+                        )
+                    ext_role = getattr(ext_owner, "role", None)
+                    ext_dept = getattr(ext_owner, "department_id", None)
+                    request.state._ideer_rbac_user = {
+                        "user_id": owner_user_id,
+                        "role": ext_role.value if hasattr(ext_role, "value") else str(ext_role),
+                        "department_id": str(ext_dept) if ext_dept is not None else None,
+                    }
+        except HTTPException:
+            raise
+        except Exception:
+            logger.warning("Internal-owner users_ext lookup failed during run admission", exc_info=True)
     inject_authenticated_user_context(
         config,
         request,
@@ -2734,13 +2758,7 @@ async def start_run(
     if canonical_factory is not None:
         agent_factory = canonical_factory
     else:
-        ctx = contextvars.copy_context()
-        agent_factory = await asyncio.get_running_loop().run_in_executor(
-            _AGENT_FACTORY_EXECUTOR,
-            ctx.run,
-            resolve_agent_factory,
-            body.assistant_id,
-        )
+        agent_factory = await run_assembly(resolve_agent_factory, body.assistant_id)
     if canonical_run_id:
         for container_name in ("context", "configurable"):
             container = config.setdefault(container_name, {})

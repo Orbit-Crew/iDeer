@@ -97,14 +97,18 @@ async def test_register_reads_registration_gate_off_the_loop(client: httpx.Async
     local_provider.create_user.assert_not_called()
 
 
-async def test_setup_status_reads_registration_gate_off_the_loop(client: httpx.AsyncClient) -> None:
+async def test_setup_status_reads_registration_gate_off_the_loop(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.gateway.routers.auth._count_active_super_admin_users", AsyncMock(return_value=0))
     response = await client.get("/api/v1/auth/setup-status")
 
     assert response.status_code == 200
     assert response.json() == {"needs_setup": True, "registration_enabled": False}
 
 
-async def test_providers_reads_oidc_config_off_the_loop(client: httpx.AsyncClient) -> None:
+async def test_providers_reads_oidc_config_off_the_loop(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    mock_service = AsyncMock()
+    mock_service.discover = AsyncMock(return_value={})
+    monkeypatch.setattr("app.gateway.routers.auth._get_oidc_service", lambda: mock_service)
     response = await client.get("/api/v1/auth/providers")
 
     assert response.status_code == 200

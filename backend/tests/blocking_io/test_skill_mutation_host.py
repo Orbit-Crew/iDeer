@@ -103,7 +103,10 @@ async def test_host_check_evidence_publication_revert_and_admin_are_off_loop(dur
 
         @app.middleware("http")
         async def identity(request: Request, call_next):
+            from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED
+
             request.state.user = SimpleNamespace(id="admin", system_role="admin")
+            request.state.auth_source = AUTH_SOURCE_AUTH_DISABLED
             return await call_next(request)
 
         app.include_router(router)

@@ -4,8 +4,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
-from test_client import client as client
-from test_client import mock_app_config as mock_app_config
+
+from tests.unit.models.test_client import client as client
+from tests.unit.models.test_client import mock_app_config as mock_app_config
 
 
 @pytest.mark.parametrize(("last_text", "initial_input"), [(" world", 10), ("", 10), (" world", 12)])

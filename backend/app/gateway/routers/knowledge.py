@@ -15,7 +15,7 @@ from app.gateway.deps import get_config
 from app.gateway.knowledge_scope_admission import assistant_supports_knowledge_scope
 from deerflow.config.agents_config import load_agent_config
 from deerflow.config.app_config import AppConfig
-from deerflow.knowledge import KnowledgeRequestContext, RetrievalCatalogPage
+from deerflow.knowledge import RetrievalCatalogPage
 from deerflow.knowledge.providers import get_knowledge_capabilities, resolve_knowledge_provider
 from deerflow.runtime.user_context import get_effective_user_id
 
@@ -83,6 +83,9 @@ async def knowledge_capabilities(
     }
 
 
+_CATALOG_GOVERNANCE_DENIED_DETAIL = "Knowledge retrieval catalog enumeration is disabled until Resource Governance visibility filtering is attached; use /api/resources to list authorized knowledge bases."
+
+
 @router.get("/retrieval-catalog/datasets")
 @require_permission("threads", "read")
 async def list_retrieval_catalog_datasets(
@@ -93,8 +96,9 @@ async def list_retrieval_catalog_datasets(
     search: Annotated[str, Query(max_length=256)] = "",
     config: AppConfig = Depends(get_config),
 ) -> dict[str, Any]:
-    provider = await _scope_catalog(config, agent_name, request, "catalog")
-    return await _catalog_result(provider.catalog(context=KnowledgeRequestContext(user_id=get_effective_user_id(), agent_name=agent_name), page=page, page_size=page_size, search=search))
+    # Fail closed: upstream RAGFlowKnowledgeProvider.catalog() enumerates raw
+    # provider datasets without intersecting iDeer Resource Governance visibility.
+    raise HTTPException(status_code=403, detail=_CATALOG_GOVERNANCE_DENIED_DETAIL)
 
 
 @router.get("/retrieval-catalog/datasets/{dataset_id:path}/documents")
@@ -108,5 +112,6 @@ async def list_retrieval_catalog_documents(
     search: Annotated[str, Query(max_length=256)] = "",
     config: AppConfig = Depends(get_config),
 ) -> dict[str, Any]:
-    provider = await _scope_catalog(config, agent_name, request, "documents")
-    return await _catalog_result(provider.documents(dataset_id, context=KnowledgeRequestContext(user_id=get_effective_user_id(), agent_name=agent_name), page=page, page_size=page_size, search=search))
+    # Fail closed: upstream RAGFlowKnowledgeProvider.documents() exposes raw
+    # provider documents without intersecting iDeer Resource Governance visibility.
+    raise HTTPException(status_code=403, detail=_CATALOG_GOVERNANCE_DENIED_DETAIL)

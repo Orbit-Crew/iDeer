@@ -4,9 +4,9 @@ import pytest
 import pytest_asyncio
 from deerflow_extension_api import ExecutionFence
 from sqlalchemy import insert
-from test_run_repository import _cleanup, _make_repo
 
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
+from tests.unit.runtime.test_run_repository import _cleanup, _make_repo
 
 
 @pytest_asyncio.fixture

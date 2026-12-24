@@ -48,8 +48,23 @@ class FakeRegistry:
     def middlewares(self, contributor: Any) -> None:
         self.middleware_contributors.append(contributor)
 
+    def tools(self, contributor: Any) -> None:
+        return None
+
+    def tool_scopes(self, adapter: Any) -> None:
+        return None
+
+    def subagent_middlewares(self, source: Any) -> None:
+        return None
+
+    def builtin_tools(self, overrides: Any) -> None:
+        return None
+
     def task_lifecycle(self, contributor: Any) -> None:
         self.task_lifecycle_contributors.append(contributor)
+
+    def runtime_evidence(self, hooks: Any) -> None:
+        return None
 
     def system_model_observer(self, observer: Any) -> None:
         self.system_model_observers.append(observer)

@@ -7,10 +7,7 @@ import pytest
 from PIL import Image, ImageDraw
 from pptx import Presentation
 
-SCRIPT = (
-    Path(__file__).resolve().parents[4]
-    / "skills/public/ppt-generation/scripts/generate.py"
-)
+SCRIPT = Path(__file__).resolve().parents[4] / "resources/skills/ppt-generation/scripts/generate.py"
 generate_ppt = runpy.run_path(str(SCRIPT))["generate_ppt"]
 COLORS = {"R": (240, 0, 0), "G": (0, 220, 0), "B": (0, 0, 240), "Y": (240, 220, 0)}
 
@@ -30,9 +27,7 @@ COLORS = {"R": (240, 0, 0), "G": (0, 220, 0), "B": (0, 0, 240), "Y": (240, 220, 
         (8, "GYRB"),
     ],
 )
-def test_ppt_preserves_display_orientation(
-    tmp_path, aspect_ratio, orientation, corners
-):
+def test_ppt_preserves_display_orientation(tmp_path, aspect_ratio, orientation, corners):
     image_path = tmp_path / "photo.jpg"
     with Image.new("RGB", (96, 64)) as image:
         draw = ImageDraw.Draw(image)
@@ -70,7 +65,5 @@ def test_ppt_preserves_display_orientation(
         ]
         for point, color in zip(points, corners, strict=True):
             assert embedded.getpixel(point) == pytest.approx(COLORS[color], abs=10)
-    assert picture.width / picture.height == pytest.approx(
-        expected_size[0] / expected_size[1], rel=1e-5
-    )
+    assert picture.width / picture.height == pytest.approx(expected_size[0] / expected_size[1], rel=1e-5)
     assert "Title: Photo" in presentation.slides[0].notes_slide.notes_text_frame.text

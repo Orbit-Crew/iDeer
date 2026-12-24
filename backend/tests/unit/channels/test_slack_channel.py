@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.channels.message_bus import InboundMessageType, MessageBus, OutboundMessage, ResolvedAttachment
-from app.channels.slack import SlackChannel, _normalize_allowed_users
+from app.channels.slack import SlackChannel
 
 
 def _run(coro):
@@ -68,71 +68,8 @@ def _make_attachment(
 
 
 # ---------------------------------------------------------------------------
-# _normalize_allowed_users tests
+# _normalize_allowed_users was replaced by app.channels.allowed_users.parse_allowed_users.
 # ---------------------------------------------------------------------------
-
-
-class TestNormalizeAllowedUsers:
-    def test_none_returns_empty_set(self):
-        assert _normalize_allowed_users(None) == set()
-
-    def test_empty_list_returns_empty_set(self):
-        assert _normalize_allowed_users([]) == set()
-
-    def test_single_string(self):
-        assert _normalize_allowed_users("U123") == {"U123"}
-
-    def test_list_of_strings(self):
-        result = _normalize_allowed_users(["U111", "U222", "U333"])
-        assert result == {"U111", "U222", "U333"}
-
-    def test_tuple_input(self):
-        result = _normalize_allowed_users(("U111", "U222"))
-        assert result == {"U111", "U222"}
-
-    def test_set_input(self):
-        result = _normalize_allowed_users({"U111", "U222"})
-        assert result == {"U111", "U222"}
-
-    def test_numeric_values_converted_to_string(self):
-        result = _normalize_allowed_users([123, 456])
-        assert result == {"123", "456"}
-
-    def test_integer_scalar_treated_as_single_value_with_warning(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="app.channels.slack"):
-            result = _normalize_allowed_users(99999)
-        assert result == {"99999"}
-        assert "treating int as one string value" in caplog.text
-
-    def test_float_scalar_treated_as_single_value_with_warning(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="app.channels.slack"):
-            result = _normalize_allowed_users(3.14)
-        assert result == {"3.14"}
-        assert "treating float as one string value" in caplog.text
-
-    def test_dict_scalar_treated_as_single_value_with_warning(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="app.channels.slack"):
-            result = _normalize_allowed_users({"key": "val"})
-        assert result == {"{'key': 'val'}"}
-        assert "treating dict as one string value" in caplog.text
-
-    def test_empty_string_filtered_out(self):
-        result = _normalize_allowed_users(["", "U111", ""])
-        assert result == {"U111"}
-
-    def test_list_with_empty_string_filtered(self):
-        result = _normalize_allowed_users([""])
-        assert result == set()
-
-    def test_numeric_zero_kept(self):
-        """0 is falsy but str(0) = '0' is truthy, so it is kept."""
-        result = _normalize_allowed_users([0])
-        assert result == {"0"}
-
-    def test_none_values_in_list_filtered(self):
-        """str(None) = 'None' which is truthy, so it is kept."""
-        result = _normalize_allowed_users([None])
-        assert result == {"None"}
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
+import asyncio
 import time
 from types import SimpleNamespace
-import asyncio
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
@@ -749,6 +749,7 @@ async def test_oidc_auto_create_with_session_factory_creates_passwordless_user(t
     finally:
         await close_engine()
 
+
 def test_oidc_callback_rejects_non_ascii_state_as_mismatch(monkeypatch):
     """A percent-encoded non-ASCII ``state`` is a 403 mismatch, not a 500."""
     from types import SimpleNamespace
@@ -778,6 +779,7 @@ def test_oidc_callback_rejects_non_ascii_state_as_mismatch(monkeypatch):
     assert response.status_code == 403
     assert response.json()["detail"] == "OIDC state mismatch"
 
+
 def _metadata() -> OIDCMetadata:
     return OIDCMetadata(
         issuer="https://issuer.example.com",
@@ -787,12 +789,14 @@ def _metadata() -> OIDCMetadata:
         jwks_uri="https://issuer.example.com/jwks",
     )
 
+
 def _service_with_signing_key() -> tuple[OIDCService, object]:
     service = OIDCService()
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     service._load_jwks = AsyncMock(return_value={})
     service._resolve_signing_key = AsyncMock(return_value=private_key.public_key())
     return service, private_key
+
 
 def _id_token(private_key, nonce: str) -> str:
     now = int(time.time())
@@ -802,6 +806,7 @@ def _id_token(private_key, nonce: str) -> str:
         algorithm="RS256",
         headers={"kid": "k1"},
     )
+
 
 @pytest.mark.asyncio
 async def test_id_token_nonce_mismatch_with_non_ascii_is_rejected_not_a_type_error():
@@ -814,6 +819,7 @@ async def test_id_token_nonce_mismatch_with_non_ascii_is_rejected_not_a_type_err
     with pytest.raises(OIDCValidationError, match="nonce does not match"):
         await service.validate_id_token(metadata=_metadata(), client_id="deer-flow", id_token=_id_token(private_key, "nònce-é"), nonce="expected")
 
+
 @pytest.mark.asyncio
 async def test_id_token_nonce_match_with_non_ascii_is_accepted():
     """A matching non-ASCII nonce keeps its bytes: equality survives the comparison."""
@@ -822,6 +828,7 @@ async def test_id_token_nonce_match_with_non_ascii_is_accepted():
     claims = await service.validate_id_token(metadata=_metadata(), client_id="deer-flow", id_token=_id_token(private_key, "nònce-é"), nonce="nònce-é")
 
     assert claims["nonce"] == "nònce-é"
+
 
 @pytest.mark.asyncio
 async def test_id_token_nonce_claim_of_non_string_type_is_rejected_not_an_attribute_error():
@@ -833,6 +840,7 @@ async def test_id_token_nonce_claim_of_non_string_type_is_rejected_not_an_attrib
 
     with pytest.raises(OIDCValidationError, match="nonce claim is not a string"):
         await service.validate_id_token(metadata=_metadata(), client_id="deer-flow", id_token=_id_token(private_key, 12345), nonce="expected")
+
 
 def _service_answering(responses: dict[str, object]) -> OIDCService:
     """OIDCService whose HTTP client answers each URL path from ``responses``.
@@ -848,6 +856,7 @@ def _service_answering(responses: dict[str, object]) -> OIDCService:
     service._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return service
 
+
 def _signed_provider() -> tuple[str, dict]:
     """Return an ID token for ``_ISSUER`` and the JWKS that verifies it."""
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -860,6 +869,18 @@ def _signed_provider() -> tuple[str, dict]:
     )
     jwk = RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
     return id_token, {"keys": [{**jwk, "kid": "k1"}]}
+
+
+_ISSUER = "https://issuer.example.com"
+_HTML_PAGE = "<html><body><h1>Sign in</h1></body></html>"
+_DISCOVERY = {
+    "issuer": _ISSUER,
+    "authorization_endpoint": f"{_ISSUER}/authorize",
+    "token_endpoint": f"{_ISSUER}/token",
+    "jwks_uri": f"{_ISSUER}/jwks",
+    "userinfo_endpoint": f"{_ISSUER}/userinfo",
+}
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -882,6 +903,7 @@ async def test_oidc_discover_wraps_malformed_document_and_does_not_cache_it(docu
         assert service._metadata_cache == {}
     finally:
         await service.close()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -906,6 +928,7 @@ async def test_oidc_discover_reports_wrong_typed_issuer_apart_from_missing_one(d
     finally:
         await service.close()
 
+
 @pytest.mark.asyncio
 async def test_oidc_discover_override_fills_an_endpoint_the_document_omits():
     service = _service_answering({"/.well-known/openid-configuration": {key: value for key, value in _DISCOVERY.items() if key != "authorization_endpoint"}})
@@ -916,6 +939,7 @@ async def test_oidc_discover_override_fills_an_endpoint_the_document_omits():
 
     assert metadata.authorization_endpoint == f"{_ISSUER}/custom-auth"
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [_HTML_PAGE, ["id_token"]], ids=["html", "json-list"])
 async def test_oidc_exchange_code_wraps_malformed_token_response(body):
@@ -925,6 +949,7 @@ async def test_oidc_exchange_code_wraps_malformed_token_response(body):
             await service.exchange_code(_metadata(), "deer-flow", "secret", "code", "https://app.example.com/callback")
     finally:
         await service.close()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [_HTML_PAGE, [{"kty": "RSA"}], {"keys": "k1"}], ids=["html", "json-list", "keys-not-a-list"])
@@ -937,6 +962,7 @@ async def test_oidc_load_jwks_wraps_malformed_jwks_and_does_not_cache_it(body):
     finally:
         await service.close()
 
+
 @pytest.mark.asyncio
 async def test_oidc_signing_key_lookup_skips_non_object_jwks_entries():
     id_token, jwks = _signed_provider()
@@ -948,6 +974,7 @@ async def test_oidc_signing_key_lookup_skips_non_object_jwks_entries():
 
     assert claims["sub"] == "s1"
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("id_token", ["not-a-jwt", 12345], ids=["garbage", "non-string"])
 async def test_oidc_validate_id_token_rejects_malformed_token_header(id_token):
@@ -958,6 +985,7 @@ async def test_oidc_validate_id_token_rejects_malformed_token_header(id_token):
             await service.validate_id_token(_metadata(), "deer-flow", id_token)
     finally:
         await service.close()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [_HTML_PAGE, ["sub"]], ids=["html", "json-list"])
@@ -973,6 +1001,7 @@ async def test_oidc_callback_falls_back_to_id_token_when_userinfo_body_is_malfor
 
     assert identity.subject == "s1"
     assert identity.email == "user@example.com"
+
 
 def _oidc_router_client(monkeypatch, service: OIDCService):
     from types import SimpleNamespace
@@ -993,6 +1022,7 @@ def _oidc_router_client(monkeypatch, service: OIDCService):
     app.include_router(auth_router.router)
     return TestClient(app, follow_redirects=False)
 
+
 def test_oidc_login_returns_502_when_discovery_is_an_html_page(monkeypatch):
     service = _service_answering({"/.well-known/openid-configuration": _HTML_PAGE})
     client = _oidc_router_client(monkeypatch, service)
@@ -1003,6 +1033,7 @@ def test_oidc_login_returns_502_when_discovery_is_an_html_page(monkeypatch):
 
     assert response.status_code == 502
     assert response.json() == {"detail": "Failed to connect to SSO provider"}
+
 
 def test_oidc_callback_redirects_sso_failed_when_token_response_is_an_html_page(monkeypatch):
     from app.gateway.auth.oidc_state import OIDCStatePayload, _sign_state_payload

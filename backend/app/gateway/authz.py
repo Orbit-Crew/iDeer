@@ -433,6 +433,7 @@ def platform_role_for_request(request: Request | None, user: Any) -> str | None:
         cached = _cached_rbac_identity(request, str(getattr(user, "id", "")))
         if cached is not None:
             return str(cached["role"])
+        return None
     role = getattr(user, "system_role", None)
     if role == INTERNAL_SYSTEM_ROLE:
         return None
@@ -681,15 +682,24 @@ async def _aget_cached_plugin_provider(config: AuthorizationConfig) -> Authoriza
     return provider
 
 
-def _plugin_request_principal(request: Request, authz_config: AuthorizationConfig) -> Principal | None:
+def _plugin_request_principal(request: Request, authz_config: AuthorizationConfig, *, platform_role: str | None = None) -> Principal | None:
     """Build the request-scoped Principal, or ``None`` when the caller is anonymous."""
     user = getattr(getattr(request, "state", None), "user", None)
     if user is None:
         return None
     return build_principal_from_context(
-        _route_authz_context(user, is_internal=_is_internal_caller(request, user)),
+        _route_authz_context(user, is_internal=_is_internal_caller(request, user), platform_role=platform_role),
         default_role=authz_config.default_role,
     )
+
+
+def _cached_platform_role(request: Request, user: Any) -> str | None:
+    """Return the cached ``users_ext`` platform role for *user*, never falling back to legacy ``system_role``."""
+    user_id = getattr(user, "id", None)
+    if user_id is None:
+        return None
+    cached = _cached_rbac_identity(request, str(user_id))
+    return str(cached["role"]) if cached is not None else None
 
 
 def resolve_plugin_authorization(request: Request) -> tuple[AuthorizationProvider | None, Principal | None, AppConfig | None]:
@@ -718,7 +728,9 @@ def resolve_plugin_authorization(request: Request) -> tuple[AuthorizationProvide
     except Exception:
         logger.warning("Failed to resolve authorization provider for plugin resources", exc_info=True)
         raise _PluginAuthorizationUnavailable(fail_closed=getattr(authz_config, "fail_closed", False) is True) from None
-    return provider, _plugin_request_principal(request, authz_config), app_config
+    user = getattr(getattr(request, "state", None), "user", None)
+    platform_role = None if (user is None or _is_internal_caller(request, user)) else _cached_platform_role(request, user)
+    return provider, _plugin_request_principal(request, authz_config, platform_role=platform_role), app_config
 
 
 async def aresolve_plugin_authorization(request: Request) -> tuple[AuthorizationProvider | None, Principal | None, AppConfig | None]:
@@ -744,7 +756,13 @@ async def aresolve_plugin_authorization(request: Request) -> tuple[Authorization
     except Exception:
         logger.warning("Failed to resolve authorization provider for plugin resources", exc_info=True)
         raise _PluginAuthorizationUnavailable(fail_closed=getattr(authz_config, "fail_closed", False) is True) from None
-    return provider, _plugin_request_principal(request, authz_config), app_config
+    user = getattr(getattr(request, "state", None), "user", None)
+    if user is None or _is_internal_caller(request, user):
+        platform_role = None
+    else:
+        identity = await resolve_platform_identity(request, user)
+        platform_role = str(identity["role"]) if identity is not None else None
+    return provider, _plugin_request_principal(request, authz_config, platform_role=platform_role), app_config
 
 
 async def authorize_plugin_action_for_request(request: Request, *, namespace: str, action_name: str) -> None:

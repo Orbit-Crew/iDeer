@@ -1717,12 +1717,9 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     # Automations API is mounted at /api/automations
     app.include_router(automations.router)
 
-    # Admin user management (list + role assignment; RFC #4063 / #3462 gap 2).
-    # Registered only when auth is enabled — the surface is meaningless (and
-    # the guards unreachable) without authenticated callers.
-    from app.gateway.routers import admin_users
-
-    app.include_router(admin_users.router)
+    # Upstream /api/v1/admin/users writes only to legacy users.system_role and
+    # does not sync users_ext (iDeer's authoritative RBAC table). Unmounted to
+    # prevent split-brain; enterprise user management lives at /api/admin/users.
 
     # MCP API is mounted at /api/mcp
     app.include_router(capabilities.router)

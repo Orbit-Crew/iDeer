@@ -38,6 +38,7 @@ from tests.support.opensandbox_fakes import (
     _stub_config,
 )
 
+
 class _TerminalApiError(RuntimeError):
     def __init__(self, message: str, status_code: int = 404) -> None:
         super().__init__(message)
@@ -1404,24 +1405,32 @@ def test_remote_grep_reports_single_file_overflow(tmp_path, monkeypatch, entries
     assert len(matches) == 50
     assert reported is truncated
 
+
+from dataclasses import dataclass, field
+
+
 @dataclass
 class _Message:
     text: str
 
+
 @dataclass
 class _Result:
     text: str | None
+
 
 @dataclass
 class _Logs:
     stdout: list[_Message] = field(default_factory=list)
     stderr: list[_Message] = field(default_factory=list)
 
+
 @dataclass
 class _Execution:
     exit_code: int | None = 0
     logs: _Logs = field(default_factory=_Logs)
     result: list[_Result] = field(default_factory=list)
+
 
 def _execution(*, stdout: tuple[str, ...] = (), stderr: tuple[str, ...] = (), result: tuple[str, ...] = (), exit_code: int | None = 0) -> _Execution:
     return _Execution(
@@ -1433,6 +1442,7 @@ def _execution(*, stdout: tuple[str, ...] = (), stderr: tuple[str, ...] = (), re
         result=[_Result(text) for text in result],
     )
 
+
 @dataclass
 class _FakeRunCommandOpts:
     background: bool = False
@@ -1441,6 +1451,7 @@ class _FakeRunCommandOpts:
     uid: int | None = None
     gid: int | None = None
     envs: dict[str, str] | None = None
+
 
 class _FakeFiles:
     def __init__(self, owner: _FakeRemote) -> None:
@@ -1484,6 +1495,7 @@ class _FakeFiles:
         while parent:
             self._owner.directories.add(parent)
             parent = parent.rsplit("/", 1)[0]
+
 
 class _FakeCommands:
     def __init__(self, owner: _FakeRemote) -> None:
@@ -1564,6 +1576,7 @@ class _FakeCommands:
             status = 0 if rows else 1
         return _execution(stdout=(*rows, "", f"__DF_SEARCH_STATUS__:{status}"))
 
+
 class _FakeRemote:
     def __init__(self, remote_id: str, *, bootstrap_exit_code: int | None = 0) -> None:
         self.id = remote_id
@@ -1589,6 +1602,7 @@ class _FakeRemote:
     def destroy(self) -> None:
         self.destroy_calls += 1
 
+
 class _FakeSandboxClass:
     def __init__(self, remote_factory=None) -> None:
         self.remote_factory = remote_factory
@@ -1602,13 +1616,16 @@ class _FakeSandboxClass:
         self.remotes.append(remote)
         return remote
 
+
 class _FakeConnectionConfig:
     def __init__(self, **kwargs: Any) -> None:
         self.kwargs = kwargs
 
+
 def _stub_config(attrs: dict[str, Any] | None = None) -> types.SimpleNamespace:
     values = {"idle_timeout": 0, **(attrs or {})}
     return types.SimpleNamespace(sandbox=types.SimpleNamespace(**values))
+
 
 def _install(monkeypatch: pytest.MonkeyPatch, *, sdk: _FakeSandboxClass | None = None, config: dict[str, Any] | None = None) -> tuple[OpenSandboxProvider, _FakeSandboxClass]:
     fake_sdk = sdk or _FakeSandboxClass()

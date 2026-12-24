@@ -6,8 +6,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from deerflow_extension_api.plugins import ModelTool, PluginContribution
-from test_extension_task_store_runtime import _CapturingSubagent
-from test_extension_task_store_runtime import _subagent_env as _subagent_env
 
 from deerflow.config.subagent_batches_config import SubagentBatchesConfig
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
@@ -16,6 +14,8 @@ from deerflow.extensions.plugin_tools import plugin_tool_name
 from deerflow.extensions.registry import ExtensionRegistry
 from deerflow.subagents import batch_service as service_module
 from deerflow.tools import tools as assembly
+from tests.unit.gateway.test_extension_task_store_runtime import _CapturingSubagent
+from tests.unit.gateway.test_extension_task_store_runtime import _subagent_env as _subagent_env
 
 
 def _generation(name):

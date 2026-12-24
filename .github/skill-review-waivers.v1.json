@@ -8,8 +8,9 @@
       "path": "scripts/improve_description.py",
       "line": 35,
       "evidence": "subprocess.run",
-      "file_sha256": "sha256:012fea5d15d747608de6b30eb8d403a48ed96c1062395993393ca07171ecaed1",
+      "file_sha256": "sha256:ec2012ecfc93aa2e660ab759b3b36057d9af99c2101ebc94b1c1118e035e49cc",
       "preapproved_file_sha256s": [
+        "sha256:012fea5d15d747608de6b30eb8d403a48ed96c1062395993393ca07171ecaed1",
         "sha256:2877bde08bf3f437b9dae3d57585a0840b9b1024736d2e5c6c657b71899269d0",
         "sha256:83e82d6049147a1d8b28a5155b35eed270e9053e9bde8f99893b597a2e7c3974"
       ],
@@ -21,27 +22,17 @@
       "source": "skillscan",
       "rule_id": "python-subprocess",
       "path": "scripts/run_eval.py",
-      "line": 85,
+      "line": 92,
       "evidence": "subprocess.Popen",
-      "file_sha256": "sha256:43e3b8f80dbf69c343967ba77e268fae991d9fa3ed68b32a0ff02532cd48657f",
+      "file_sha256": "sha256:86537f718f6d0c13f4a3fa7576c7f4729d99953ef0e74bf8b0a8fe9830e46f9e",
       "preapproved_file_sha256s": [
+        "sha256:43e3b8f80dbf69c343967ba77e268fae991d9fa3ed68b32a0ff02532cd48657f",
         "sha256:ea2521ba41c8fd16b2900758c890bb6c6d2b4b01da10b4a860facb8587ed0bde",
         "sha256:f86a5c9a3339ae90ffd59635201d09f2c8019dc35b72e517228d31d6b3e1912c",
         "sha256:bd7bc409540265f91eac3f2c82e104b6db0e0aeb12b3aa7ef4d79116cff8791b",
         "sha256:9de295d782b3d8e88b03c2489ea2bac64c894bab1f88302ce68b8fc61f72c535"
       ],
       "reason": "Required Claude CLI invocation uses a fixed executable, an argv list, captured output streams, and shell=False.",
-      "expires_on": "2027-02-28"
-    },
-    {
-      "package": "resources/skills/music-generation",
-      "source": "skillscan",
-      "rule_id": "secret-env-assignment",
-      "path": "scripts/generate.py",
-      "line": 27,
-      "evidence": "[redacted]",
-      "file_sha256": "sha256:e507b3bf42f3252849f5be18f07838c14e2be8c192e6f97c016c20e2b42f7287",
-      "reason": "Upstream script reads MINIMAX_API_KEY via os.getenv into a local named api_key; this is documented runtime configuration, not a hardcoded credential.",
       "expires_on": "2027-02-28"
     },
     {
