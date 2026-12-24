@@ -133,11 +133,22 @@ class _FakeCommands:
             return _execution(stderr=("stream ended",), exit_code=None)
         if "__DF_SEARCH_STATUS__:" in command:
             return self._search(command)
+        if "__DF_OUTPUT_SYNC__:" in command:
+            return self._output_sync(command)
         if command.startswith("find ") or "find -H " in command:
             return self._find(command)
         if command.startswith(("grep ", "{ grep ")):
             return self._grep(command)
         return _execution()
+
+    def _output_sync(self, command: str) -> _Execution:
+        import base64
+
+        match = re.search(r"find\s+(\S+)\s+-type f -print0", command)
+        root = (match.group(1).strip("'\"") if match else "/mnt/user-data/outputs").rstrip("/") or "/"
+        matches = [path for path in self._owner.file_data if path.startswith(f"{root}/")]
+        listing = b"".join(f"{path}\0".encode() for path in matches)
+        return _execution(stdout=(base64.b64encode(listing).decode(), "__DF_OUTPUT_SYNC__:0:0:0"), exit_code=0)
 
     def _find(self, command: str) -> _Execution:
         match = re.search(r"(?:^|[\s;{])find(?:\s+-[HLP])*\s+(\S+)", command)

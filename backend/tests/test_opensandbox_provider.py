@@ -465,7 +465,7 @@ def test_output_sync_rejects_unconfined_paths(output_sync_provider, remote_path)
 
 @pytest.mark.parametrize("link_root", [True, False])
 def test_output_sync_rejects_host_symlink_components(output_sync_provider, tmp_path, link_root):
-    from support.symlinks import symlink_or_skip
+    from tests.support.symlinks import symlink_or_skip
 
     provider, remote, sandbox_id, outputs = output_sync_provider
     outside = tmp_path / "outside"
@@ -713,7 +713,7 @@ def test_output_sync_real_shell_find_walk_error_preserves_only_complete_listing(
 
 
 def test_output_sync_real_shell_does_not_follow_remote_links(output_sync_shell, tmp_path, caplog):
-    from support.symlinks import symlink_or_skip
+    from tests.support.symlinks import symlink_or_skip
 
     provider, remote, sandbox_id, outputs, native, _ = output_sync_shell
     outside = tmp_path / "remote-outside"
