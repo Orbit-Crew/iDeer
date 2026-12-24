@@ -145,6 +145,9 @@ def test_all_external_run_entrypoints_reject_sandbox_before_worker(monkeypatch, 
     app.include_router(thread_runs.router)
     app.state.stream_bridge = SimpleNamespace()
     app.state.run_manager = SimpleNamespace(create_or_reject=AsyncMock())
+    # iDeer's start_run fetches the existing thread before normalizing input;
+    # give the permissive stub the async ``get`` that fetch awaits.
+    app.state.thread_store.get = AsyncMock(return_value={"metadata": {}})
     monkeypatch.setattr(services, "get_run_context", lambda _request: SimpleNamespace(thread_store=app.state.thread_store))
     monkeypatch.setattr(services, "resolve_agent_factory", lambda _assistant: object())
     worker = AsyncMock()
