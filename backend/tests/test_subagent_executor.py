@@ -7348,7 +7348,12 @@ class TestCreateAgent:
 
         captured = {}
         monkeypatch.setattr(executor_mod, "create_chat_model", lambda **kw: SimpleNamespace(name=kw["name"]))
-        monkeypatch.setattr(executor_mod, "create_agent", lambda **kw: captured.update(middleware=kw["middleware"]))
+
+        def fake_create_agent(**kw):
+            captured["middleware"] = kw["middleware"]
+            return SimpleNamespace(get_graph=lambda: SimpleNamespace(nodes={}))
+
+        monkeypatch.setattr(executor_mod, "create_agent", fake_create_agent)
         middleware_module = sys.modules["deerflow.agents.middlewares.tool_error_handling_middleware"]
 
         class _BridgeSource:
@@ -7363,13 +7368,13 @@ class TestCreateAgent:
         executor = SubagentExecutor(config=base_config, tools=[], app_config=SimpleNamespace(models=[SimpleNamespace(name="m")]))
 
         # No provider registered → upstream chain untouched.
-        executor._create_agent()
+        asyncio.run(executor._create_agent())
         assert captured["middleware"] == []
 
         # Provider with an empty pending set → still untouched.
         reset_default_extension_seams()
         set_default_subagent_middlewares(_BridgeSource([]), owner="test:seam")
-        executor._create_agent()
+        asyncio.run(executor._create_agent())
         assert captured["middleware"] == []
 
         # Provider with pending workflow middlewares → appended after upstream.
@@ -7378,7 +7383,7 @@ class TestCreateAgent:
         reset_default_extension_seams()
         set_default_subagent_middlewares(_BridgeSource([pending_one, pending_two]), owner="test:seam")
         try:
-            executor._create_agent()
+            asyncio.run(executor._create_agent())
         finally:
             reset_default_extension_seams()
         assert captured["middleware"] == [upstream, pending_one, pending_two]
