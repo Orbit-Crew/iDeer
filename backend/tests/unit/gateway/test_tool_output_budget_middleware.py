@@ -958,7 +958,8 @@ class TestBashExitMarkerPreservation:
         ``tests/conftest.py`` mocks ``deerflow.subagents.executor``, so the
         production harvest helpers are loaded under a unique module name.
         """
-        path = pathlib.Path(__file__).parents[1] / "packages/harness/deerflow/subagents/executor.py"
+        # parents[3] is backend/ after the test was layered into unit/gateway/.
+        path = pathlib.Path(__file__).parents[3] / "packages/harness/deerflow/subagents/executor.py"
         spec = importlib.util.spec_from_file_location("_budget_exit_marker_executor", path)
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
