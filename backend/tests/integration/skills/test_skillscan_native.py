@@ -2120,7 +2120,7 @@ def test_bundled_public_skill_scripts_report_no_secret_assignment() -> None:
     hostile review material that the reviewer withholds from SkillScan, and declaration
     scanning of real ``SKILL.md`` prose is governed by a separate rule.
     """
-    skills_public_dir = Path(__file__).resolve().parents[2] / "skills" / "public"
+    skills_public_dir = Path(__file__).resolve().parents[4] / "skills" / "public"
     offenders: dict[str, list[tuple[str | None, int | None]]] = {}
     for skill_dir in sorted(path for path in skills_public_dir.iterdir() if path.is_dir()):
         hits = [finding for finding in _secret_assignments(scan_skill_dir(skill_dir)["findings"]) if (finding["file"] or "").endswith(".py")]
