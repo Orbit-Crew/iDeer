@@ -862,6 +862,91 @@ def _notification_startup_config(*, channel_connections_enabled: bool = True):
     )
 
 
+class _EmptyScalars:
+    """Empty ``Result.scalars()`` stand-in: iterable, and ``.all()`` returns []."""
+
+    def __iter__(self):
+        return iter(())
+
+    def all(self):
+        return []
+
+
+class _EmptyResult:
+    """Empty ``Result`` stand-in for startup queries against the fake session.
+
+    ``AsyncSession.execute`` is awaited by production code, but the result
+    accessors (``.all()``, ``.scalars()``, ``.scalar_one_or_none()``) are
+    synchronous. A bare ``MagicMock``/``AsyncMock`` session makes those
+    accessors return coroutines, which the canonical-storage reconciliation
+    (added after these helpers were written) then tries to iterate.
+    """
+
+    rowcount = 0
+
+    def all(self):
+        return []
+
+    def scalars(self):
+        return _EmptyScalars()
+
+    def mappings(self):
+        return _EmptyScalars()
+
+    def scalar_one_or_none(self):
+        return None
+
+    def scalar(self):
+        return None
+
+    def first(self):
+        return None
+
+
+class _EmptySession:
+    """Async-context session that reports no rows for every query."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def execute(self, *_args, **_kwargs):
+        return _EmptyResult()
+
+    async def get(self, *_args, **_kwargs):
+        return None
+
+    async def commit(self):
+        return None
+
+    async def rollback(self):
+        return None
+
+    async def flush(self):
+        return None
+
+    async def refresh(self, *_args, **_kwargs):
+        return None
+
+    def add(self, *_args, **_kwargs):
+        return None
+
+    def add_all(self, *_args, **_kwargs):
+        return None
+
+    def delete(self, *_args, **_kwargs):
+        return None
+
+    def expunge(self, *_args, **_kwargs):
+        return None
+
+
+def _empty_session_factory():
+    return _EmptySession()
+
+
 async def _run_lifespan_with_notification_worker(*, channel_service_available: bool, visible_only_after_start: bool = False):
     from app.gateway.app import lifespan
 
@@ -879,7 +964,7 @@ async def _run_lifespan_with_notification_worker(*, channel_service_available: b
     scheduled_service = MagicMock()
     scheduled_service.start = AsyncMock()
     scheduled_service.stop = AsyncMock()
-    session_factory = MagicMock()
+    session_factory = _empty_session_factory
     shutdown_events: list[str] = []
 
     channel_service_started = False
@@ -990,7 +1075,7 @@ def test_lifespan_detaches_the_outbox_when_the_delivery_worker_cannot_start() ->
             patch("app.channels.service.start_channel_service", AsyncMock(return_value=fake_service)),
             patch("app.channels.service.get_channel_service", return_value=fake_service),
             patch("app.channels.service.stop_channel_service", AsyncMock()),
-            patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock()),
+            patch("deerflow.persistence.engine.get_session_factory", return_value=_empty_session_factory),
             patch("app.scheduler.ScheduledTaskService", return_value=scheduled_service),
             patch("app.scheduler.notification_delivery.NotificationDeliveryWorker", return_value=worker_instance),
             patch("deerflow.persistence.run.RunRepository"),
