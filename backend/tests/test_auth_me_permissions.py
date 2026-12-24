@@ -224,6 +224,17 @@ async def test_me_falls_back_to_fresh_resolution_without_middleware_context(monk
         _stub_platform_identity,
     )
 
+    async def _stub_resolve_platform_identity(request, user):
+        # The middleware-less fallback resolves permissions through
+        # resolve_platform_identity (the RBAC users_ext lookup), not through
+        # _platform_identity_for_user; stub it so the test stays offline.
+        return {"user_id": str(user.id), "department_id": None, "role": "user"}
+
+    monkeypatch.setattr(
+        "app.gateway.authz.resolve_platform_identity",
+        _stub_resolve_platform_identity,
+    )
+
     response = await get_me(_fallback_request(_stub_user(), "session"))
 
     assert response.permissions == _ALL_PERMISSIONS
@@ -236,8 +247,9 @@ async def test_me_fallback_mirrors_authenticate_internal_caller_semantics(monkey
 
     captured = {}
 
-    async def fake_resolve(user, *, is_internal):
+    async def fake_resolve(user, *, is_internal, platform_role=None):
         captured["is_internal"] = is_internal
+        captured["platform_role"] = platform_role
         return ["threads:read"]
 
     monkeypatch.setattr("app.gateway.authz.resolve_route_permissions", fake_resolve)
@@ -257,3 +269,5 @@ async def test_me_fallback_mirrors_authenticate_internal_caller_semantics(monkey
 
     assert response.permissions == ["threads:read"]
     assert captured["is_internal"] is True
+    # Internal callers are trusted: no platform role is presented.
+    assert captured["platform_role"] is None
