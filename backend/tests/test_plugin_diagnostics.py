@@ -29,6 +29,7 @@ def diagnostics_client(monkeypatch):
         user = users.get(request.cookies.get("access_token"))
         if user is None:
             raise HTTPException(401, "Not authenticated")
+        request.state._ideer_rbac_user = {"user_id": user.id, "department_id": None, "role": user.system_role}
         return user
 
     monkeypatch.setattr("app.gateway.deps.get_current_user_from_request", resolve_session)
@@ -106,6 +107,10 @@ def test_admin_pat_has_no_diagnostic_access(diagnostics_client, monkeypatch, all
     if allow_route:
         # Pin the route's own admin guard even if an alternative host admits PATs.
         monkeypatch.setattr("app.gateway.auth.pat.is_pat_allowed_route", lambda method, path: True)
+        monkeypatch.setattr(
+            "app.gateway.authz._cached_rbac_identity",
+            lambda _request, user_id: {"user_id": user_id, "department_id": None, "role": "admin"},
+        )
     response = client.get(URL, headers={"Authorization": "Bearer fixture-token"})
     assert response.status_code == 403
 
