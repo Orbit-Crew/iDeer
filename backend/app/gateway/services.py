@@ -1296,7 +1296,7 @@ def resolve_agent_factory(assistant_id: str | None):
 
 
 def _canonical_assistant_id(assistant_id: str | None) -> str | None:
-    if not assistant_id or assistant_id == _DEFAULT_ASSISTANT_ID:
+    if not isinstance(assistant_id, str) or not assistant_id or assistant_id == _DEFAULT_ASSISTANT_ID:
         return None
     try:
         return str(uuid.UUID(assistant_id))
