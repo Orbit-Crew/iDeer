@@ -239,7 +239,7 @@ def test_grep_does_not_publish_partial_hits_after_read_error(search_file, monkey
     @contextmanager
     def failing_read(path, mode="r", *args, **kwargs):
         with original_open(path, mode, *args, **kwargs) as handle:
-            if path != target or mode == "rb":
+            if path != target:
                 yield handle
                 return
 
@@ -265,7 +265,7 @@ def test_grep_skips_real_file_replaced_by_directory(search_file, monkeypatch, st
 
     def replace_before_open(path, mode="r", *args, **kwargs):
         nonlocal replaced
-        if path == target and not replaced and (mode == "rb") == (stage == "sample"):
+        if path == target and not replaced and stage in ("sample", "text"):
             target.unlink()
             target.mkdir()
             replaced = True
