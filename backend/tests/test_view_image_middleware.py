@@ -1098,18 +1098,13 @@ class TestWrapModelCallInjection:
         mw.wrap_model_call(request, handler)
         assert seen["messages"] == [HumanMessage(content="hi")]
 
-    def test_appends_image_context_human_message_when_ready(self, tmp_path):
+    def test_appends_image_context_human_message_when_ready(self, tmp_path, monkeypatch):
         mw = ViewImageMiddleware()
-        png = tmp_path / "img.png"
-        png.write_bytes(b"\x89PNG-fake")
-        assistant = AIMessage(content="", tool_calls=[_view_image_call("c1")])
-        state = {
-            "messages": [assistant, ToolMessage(content="ok", tool_call_id="c1")],
-            "viewed_images": {
-                "/img.png": {"mime_type": "image/png", "actual_path": str(png), "size": png.stat().st_size},
-            },
-        }
-        request = self._make_request(list(state["messages"]), state=state)
+        virtual_path, image_metadata = _authorized_host_view(tmp_path, monkeypatch)
+        assistant = AIMessage(content="", tool_calls=[_view_image_call("c1", virtual_path)])
+        messages = [assistant, ToolMessage(content="ok", tool_call_id="c1")]
+        request = _model_request(messages, {virtual_path: image_metadata})
+        request.runtime.context = {"user_id": "user-test", "thread_id": "thread-test"}
         seen = {}
 
         def handler(req):
