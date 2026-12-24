@@ -234,9 +234,13 @@ def test_convert_messages_ai_with_tool_calls():
 
 @pytest.mark.parametrize("call_id", ["tc1", "0", " tc1 "])
 def test_convert_messages_tool_message(call_id, caplog):
-    model = _make_model()
     tool_msg = ToolMessage(content="result data", tool_call_id=call_id)
+    # Construct the model inside the at_level block: _make_model() logs at INFO,
+    # and a previous test on the same worker may have left the deerflow logger
+    # hierarchy at INFO (apply_logging_level), which would otherwise leak the
+    # INFO record into record_tuples.
     with caplog.at_level(logging.WARNING, logger="deerflow.models.openai_codex_provider"):
+        model = _make_model()
         _, items = model._convert_messages([tool_msg])
     assert items[0]["type"] == "function_call_output"
     assert items[0]["call_id"] == call_id
@@ -285,7 +289,6 @@ def test_convert_messages_omits_paired_calls_and_results_with_blank_ids(blank_id
     ],
 )
 def test_convert_messages_omits_tool_results_with_blank_call_ids(blank_id, content, content_length, caplog):
-    model = _make_model()
     orphaned_result = ToolMessage(content=content, tool_call_id=blank_id)
     original_result = orphaned_result.model_dump()
     messages = [
@@ -297,7 +300,12 @@ def test_convert_messages_omits_tool_results_with_blank_call_ids(blank_id, conte
         AIMessage(content="Done."),
     ]
 
+    # Construct the model inside the at_level block: _make_model() logs at INFO,
+    # and a previous test on the same worker may have left the deerflow logger
+    # hierarchy at INFO (apply_logging_level), which would otherwise leak the
+    # INFO record into record_tuples.
     with caplog.at_level(logging.WARNING, logger="deerflow.models.openai_codex_provider"):
+        model = _make_model()
         instructions, items = model._convert_messages(messages)
 
     assert instructions == "Follow the instructions."
