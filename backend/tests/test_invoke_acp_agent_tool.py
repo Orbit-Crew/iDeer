@@ -1170,6 +1170,7 @@ async def test_invoke_acp_agent_spawns_the_path_resolved_command(monkeypatch, tm
     async def _spying_spawn_agent_process(client, cmd, *args, env=None, cwd=None):
         captured["cmd"] = cmd
         async with real_spawn_agent_process(client, cmd, *args, env=env, cwd=cwd) as (conn, proc):
+            captured["proc"] = proc
             yield conn, proc
 
     monkeypatch.setattr(acp_module, "spawn_agent_process", _spying_spawn_agent_process)
@@ -1218,6 +1219,7 @@ async def test_invoke_acp_agent_spawns_an_absolute_command_without_an_extension(
     async def _spying_spawn_agent_process(client, cmd, *args, env=None, cwd=None):
         captured["cmd"] = cmd
         async with real_spawn_agent_process(client, cmd, *args, env=env, cwd=cwd) as (conn, proc):
+            captured["proc"] = proc
             yield conn, proc
 
     monkeypatch.setattr(acp_module, "spawn_agent_process", _spying_spawn_agent_process)
@@ -1457,6 +1459,7 @@ async def test_invoke_acp_agent_resolves_against_the_agent_configured_path(monke
     async def _spying_spawn_agent_process(client, cmd, *args, env=None, cwd=None):
         captured["cmd"] = cmd
         async with real_spawn_agent_process(client, cmd, *args, env=env, cwd=cwd) as (conn, proc):
+            captured["proc"] = proc
             yield conn, proc
 
     monkeypatch.setattr(acp_module, "spawn_agent_process", _spying_spawn_agent_process)
