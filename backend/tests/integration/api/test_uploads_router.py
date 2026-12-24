@@ -2460,8 +2460,9 @@ def test_upload_files_no_filename_skipped(tmp_path):
         file = UploadFile(filename=None, file=BytesIO(b"data"))
         result = asyncio.run(uploads.upload_files("thread-local", files=[file]))
 
-    assert result.success is True
+    assert result.success is False
     assert result.files == []
+    assert result.skipped_files == ["(unnamed file)"]
 
 
 def test_upload_files_unsafe_path_error_skipped(tmp_path):
@@ -2565,7 +2566,7 @@ def test_upload_files_generic_error_returns_500(tmp_path):
             asyncio.run(call_unwrapped(uploads.upload_files, "thread-local", request=MagicMock(), files=[file], config=SimpleNamespace()))
 
     assert exc_info.value.status_code == 500
-    assert "boom" in exc_info.value.detail
+    assert exc_info.value.detail == "Failed to upload test.txt."
 
 
 def test_upload_files_http_exception_during_write_is_reraised(tmp_path):

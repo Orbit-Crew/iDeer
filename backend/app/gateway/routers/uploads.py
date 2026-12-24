@@ -531,7 +531,7 @@ async def upload_files(
                         delete_package(thread_id, package_id)
                     except FileNotFoundError:
                         pass
-                raise HTTPException(status_code=500, detail=f"Failed to upload {file.filename}: {str(e)}")
+                raise HTTPException(status_code=500, detail=f"Failed to upload {file.filename}.")
 
             # Local wire contract: the sandbox-relative path, not the host
             # uploads dir (the list endpoint below reports the same shape).
