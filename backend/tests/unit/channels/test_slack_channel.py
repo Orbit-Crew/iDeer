@@ -84,7 +84,7 @@ class TestSlackChannelInit:
         assert channel._socket_client is None
         assert channel._web_client is None
         assert channel._loop is None
-        assert channel._allowed_users == set()
+        assert channel._allowed_users is None
         assert channel._running is False
 
     def test_init_with_allowed_users(self):
@@ -97,7 +97,7 @@ class TestSlackChannelInit:
 
     def test_init_default_allowed_users_empty(self):
         channel = _make_channel(config={})
-        assert channel._allowed_users == set()
+        assert channel._allowed_users is None
 
 
 # ---------------------------------------------------------------------------
