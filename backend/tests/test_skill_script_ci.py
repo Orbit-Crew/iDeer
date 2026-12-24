@@ -1,9 +1,15 @@
-"""Keep the root public-skill regression suite covered by Skill Review CI."""
+"""Keep the iDeer skill regression suite wired into CI.
+
+iDeer keeps runtime skills under ``resources/skills/`` (``skills/public/`` is
+the upstream landing zone only) and the skill script tests under
+``backend/tests/unit/skills/``. The backend-standard lane runs pytest from
+``backend/``, so those test modules are covered there; Skill Review CI is
+review-only and must at least trigger on skill package changes.
+"""
 
 from __future__ import annotations
 
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +18,8 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = REPO_ROOT / "backend"
+SKILL_TESTS_DIR = BACKEND_DIR / "tests" / "unit" / "skills"
 
 
 def _workflow() -> dict:
@@ -23,28 +31,21 @@ def _workflow() -> dict:
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_skill_script_changes_trigger_skill_review_ci(event: str) -> None:
     paths = _workflow()["on"][event]["paths"]
-    assert "tests/skills/**" in paths
-    assert "skills/public/**" in paths
+    assert "resources/skills/**" in paths
 
 
-def test_skill_ci_collects_every_root_skill_test_module() -> None:
-    workflow = _workflow()
-    job = workflow["jobs"].get("skill-tests")
-    assert job is not None, "Skill Review CI must run public-skill script tests independently of package review"
-    assert not job.get("needs"), "package review failures must not skip the script tests"
-    assert job["if"] == workflow["jobs"]["skill-review"]["if"]
-    step = next(step for step in job["steps"] if "python -m pytest" in step.get("run", ""))
-    command = next(shlex.split(line) for line in step["run"].splitlines() if "python -m pytest" in line)
-    assert command[:6] == ["uv", "run", "--locked", "python", "-m", "pytest"]
-    working_directory = REPO_ROOT / step.get("working-directory", job.get("defaults", {}).get("run", {}).get("working-directory", "."))
-    selection = [argument for argument in command[6:] if not argument.startswith("-")]
-    assert len(selection) == 1
-    assert (working_directory / selection[0]).resolve() == REPO_ROOT / "tests/skills"
+def test_backend_skill_test_modules_all_collect() -> None:
+    """Every ``backend/tests/unit/skills/test_*.py`` module must collect.
 
+    The backend-standard lane runs pytest from ``backend/`` over the whole
+    test tree, so a module that fails collection would surface there — this
+    pins the inventory locally, with the same basename-equality check the
+    upstream root ``tests/skills`` version used.
+    """
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", *command[6:], "--collect-only", "-p", "no:cacheprovider"],
-        cwd=working_directory,
+        [sys.executable, "-m", "pytest", "tests/unit/skills", "--collect-only", "-q", "-p", "no:cacheprovider"],
+        cwd=BACKEND_DIR,
         env=env,
         capture_output=True,
         text=True,
@@ -54,6 +55,6 @@ def test_skill_ci_collects_every_root_skill_test_module() -> None:
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     collected = {Path(line.split("::", 1)[0]).name for line in result.stdout.splitlines() if "::" in line}
-    expected = {path.name for path in (REPO_ROOT / "tests/skills").glob("test_*.py")}
+    expected = {path.name for path in SKILL_TESTS_DIR.glob("test_*.py")}
     assert expected
     assert collected == expected, output
