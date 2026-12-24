@@ -140,7 +140,7 @@ class TestInit:
         assert ch._thread is None
         assert ch._tg_loop is None
         assert ch._main_loop is None
-        assert ch._allowed_users == set()
+        assert ch._allowed_users is None
         assert ch._last_bot_message == {}
         assert ch._running is False
 
@@ -150,7 +150,7 @@ class TestInit:
 
     def test_allowed_users_invalid_values_ignored(self):
         ch = _make_channel({"bot_token": "t", "allowed_users": ["abc", None, "xyz"]})
-        assert ch._allowed_users == set()
+        assert ch._allowed_users is None
 
     def test_allowed_users_mixed(self):
         ch = _make_channel({"bot_token": "t", "allowed_users": [10, "bad", 20, None]})
@@ -158,7 +158,7 @@ class TestInit:
 
     def test_allowed_users_missing_key(self):
         ch = _make_channel({"bot_token": "t"})
-        assert ch._allowed_users == set()
+        assert ch._allowed_users is None
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +211,7 @@ class TestStart:
         # Verify the current handler set: /start, /bootstrap, /new, /status,
         # /models, /memory, /agent, /goal, /help, command text, plain text, files.
         # v2.1.0 registers the /agent command handler alongside the others.
-        assert mock_app.add_handler.call_count == 12
+        assert mock_app.add_handler.call_count == 13
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +327,7 @@ class TestSend:
 
         await ch.send(msg)
 
-        bot.send_message.assert_awaited_once_with(chat_id=12345, text="reply", reply_to_message_id=10)
+        bot.send_message.assert_awaited_once_with(chat_id=12345, text="reply", reply_to_message_id=10, allow_sending_without_reply=True)
 
     @pytest.mark.asyncio
     async def test_send_retry_then_success(self):
@@ -667,7 +667,7 @@ class TestSendRunningReply:
 
         await ch._send_running_reply("12345", 42)
 
-        bot.send_message.assert_awaited_once_with(chat_id=12345, text="Working on it...", reply_to_message_id=42)
+        bot.send_message.assert_awaited_once_with(chat_id=12345, text="Working on it...", reply_to_message_id=42, allow_sending_without_reply=True)
 
     @pytest.mark.asyncio
     async def test_exception_caught(self):
@@ -739,7 +739,7 @@ class TestRunPolling:
         ch = _make_channel(running=True)
         mock_loop, mock_set = self._run_with_mocks(ch)
 
-        mock_set.assert_called_once_with(mock_loop)
+        mock_set.assert_has_calls([call(mock_loop), call(None)])
         mock_loop.run_until_complete.assert_any_call(ch._application.initialize())
         mock_loop.run_until_complete.assert_any_call(ch._application.start())
         mock_loop.run_until_complete.assert_any_call(ch._application.updater.start_polling())
