@@ -102,12 +102,15 @@ async def test_admission_hook_holds_durable_thread_exclusivity_until_checkpoint_
             config={},
         )
     )
-    await asyncio.wait_for(hook_entered.wait(), timeout=1)
+    # Generous bounds: the task does ~10ms of pure-async work, but a busy
+    # xdist worker can starve the event loop past a 1s wall-clock deadline
+    # (CI showed the task completing with result=None after TimeoutError).
+    await asyncio.wait_for(hook_entered.wait(), timeout=10)
     with pytest.raises(ConflictError, match="active run"):
         await peer.create_or_reject("retention-admission-race")
 
     release_hook.set()
-    await asyncio.wait_for(task, timeout=1)
+    await asyncio.wait_for(task, timeout=10)
     assert record.status == RunStatus.success
 
 
