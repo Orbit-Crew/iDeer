@@ -177,9 +177,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
       () => ({
         channels: channelsAvailable,
         integrations: integrationsAvailable,
-        users: isAdmin,
+        users: false,
       }),
-      [channelsAvailable, integrationsAvailable, isAdmin],
+      [channelsAvailable, integrationsAvailable],
     );
 
   // A deep link (or stale trigger) onto a capability section that the
@@ -248,21 +248,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
       { id: "tools", label: t.settings.sections.tools, icon: WrenchIcon },
       { id: "about", label: t.settings.sections.about, icon: InfoIcon },
     ];
-    // User management is meaningless (and confusing) for non-admins, so the
-    // entry point itself is hidden; the page still guards independently in
-    // case a stale dialog store ever activates the section.
-    if (isAdmin) {
-      items.splice(1, 0, {
-        id: "users",
-        label: t.settings.sections.users,
-        icon: UserCogIcon,
-      });
-    }
+    // Legacy /api/v1/admin/users is unmounted; iDeer manages users via the
+    // users_ext-backed /admin surface instead of Settings → Users.
     return items;
   }, [
-    isAdmin,
     t.settings.sections.models,
-    t.settings.sections.users,
     t.settings.sections.account,
     t.settings.sections.appearance,
     t.settings.sections.channels,

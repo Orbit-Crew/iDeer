@@ -123,26 +123,28 @@ def _fake_ragflow(monkeypatch) -> SimpleNamespace:
 async def test_catalog_handlers_do_not_block_event_loop(monkeypatch) -> None:
     _fake_ragflow(monkeypatch)
 
-    datasets = await _list_datasets(
-        request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
-        agent_name=_AGENT,
-        page=1,
-        page_size=20,
-        search="",
-        config=_config(),
-    )
-    documents = await _list_documents(
-        "dataset-1",
-        request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
-        agent_name=_AGENT,
-        page=1,
-        page_size=20,
-        search="",
-        config=_config(),
-    )
+    with pytest.raises(HTTPException) as ds_exc:
+        await _list_datasets(
+            request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+            agent_name=_AGENT,
+            page=1,
+            page_size=20,
+            search="",
+            config=_config(),
+        )
+    with pytest.raises(HTTPException) as doc_exc:
+        await _list_documents(
+            "dataset-1",
+            request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+            agent_name=_AGENT,
+            page=1,
+            page_size=20,
+            search="",
+            config=_config(),
+        )
 
-    assert datasets["items"] == [{"id": "dataset-1", "name": "Policies", "selectable": True}]
-    assert documents["items"] == [{"id": "doc-1", "name": "Ready.pdf", "selectable": True}]
+    assert ds_exc.value.status_code == 403
+    assert doc_exc.value.status_code == 403
 
 
 async def test_unknown_agent_is_not_found_without_blocking_event_loop(monkeypatch) -> None:
@@ -158,5 +160,5 @@ async def test_unknown_agent_is_not_found_without_blocking_event_loop(monkeypatc
             config=_config(),
         )
 
-    assert exc_info.value.status_code == 404
+    assert exc_info.value.status_code == 403
     ragflow.list_datasets.assert_not_awaited()

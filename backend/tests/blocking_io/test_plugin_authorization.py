@@ -78,7 +78,11 @@ def _plugin_extensions() -> object:
 def _unknown_request(*, extensions: object, user_id: str = "user-1") -> SimpleNamespace:
     return SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(extensions=extensions)),
-        state=SimpleNamespace(user=SimpleNamespace(id=user_id, system_role="user", oauth_provider=None, oauth_id=None), auth_source=AUTH_SOURCE_SESSION),
+        state=SimpleNamespace(
+            user=SimpleNamespace(id=user_id, system_role="user", oauth_provider=None, oauth_id=None),
+            auth_source=AUTH_SOURCE_SESSION,
+            _ideer_rbac_user={"user_id": user_id, "role": "user", "department_id": None},
+        ),
         headers={},
     )
 
@@ -90,6 +94,7 @@ def _action_request(extensions: object) -> Request:
     request = Request({"type": "http", "app": app, "headers": [], "method": "POST"})
     request.state.user = user
     request.state.auth_source = AUTH_SOURCE_SESSION
+    request.state._ideer_rbac_user = {"user_id": str(user.id), "role": "user", "department_id": None}
     setattr(app.state, EXTENSION_PRINCIPAL_RESOLVER_KEY, lambda incoming: ExtensionPrincipal(str(incoming.state.user.id)))
     return request
 
