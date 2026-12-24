@@ -21,7 +21,7 @@ services:
     volumes:
       - openviking-data:/app/.openviking
     networks:
-      - deer-flow
+      - ideer
     restart: unless-stopped
     healthcheck:
       test:
