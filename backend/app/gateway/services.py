@@ -2549,6 +2549,8 @@ async def start_run(
     # Validate checkpoint admission before the durable run row is created.
     command = getattr(body, "command", None)
     if command and command.get("resume") is not None:
+        if body.input is not None:
+            normalize_input(body.input, trusted_internal=is_internal_caller)
         graph_input: Any = Command(resume=command["resume"])
     elif command:
         graph_input = Command(**command)
