@@ -500,7 +500,7 @@ class TestLoopDetection:
         assert warning.name == "loop_warning"
         assert "present_files" in warning.content
         assert "/mnt/user-data/outputs" in warning.content
-        assert "allowed and required even after this warning" in warning.content
+        assert "with one present_files call before answering" in warning.content
         assert "Stop calling tools" not in warning.content
 
     def test_present_files_call_after_identical_call_warning_is_not_stopped(self):
@@ -1920,7 +1920,7 @@ class TestToolFrequencyDetection:
         assert "read_file" in warning and "2" in warning
         assert "present_files" in warning
         assert "/mnt/user-data/outputs" in warning
-        assert "allowed and required even after this warning" in warning
+        assert "with one present_files call before answering" in warning
         assert "Stop calling tools" not in warning
 
         present_call = [{"name": "present_files", "id": "call_present", "args": {"filepaths": ["/mnt/user-data/outputs/report.html"]}}]
@@ -2558,7 +2558,7 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
         assert "bash" in queued[0] and "30" in queued[0]
         assert "present_files" in queued[0]
         assert "/mnt/user-data/outputs" in queued[0]
-        assert "allowed and required even after this warning" in queued[0]
+        assert "with one present_files call before answering" in queued[0]
 
         present_call = [{"name": "present_files", "id": "call_present", "args": {"filepaths": ["/mnt/user-data/outputs/2026H1_sales_report.html"]}}]
         assert mw._apply(_make_state(tool_calls=present_call), runtime) is None
@@ -2623,14 +2623,14 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
         assert len(warnings) == 1
         warning_text = warnings[0].content
         assert "bash" in warning_text
-        assert "2/5" in warning_text
-        assert "hard limit (5)" in warning_text
+        assert "called bash 2 times" in warning_text
+        assert "Stop calling bash and wrap up now." in warning_text
         assert "do not repeat this tool call" not in warning_text
         assert "Stop calling tools" not in warning_text
-        assert "minimal remaining build and validation steps" in warning_text
+        assert "Stop calling bash and wrap up now." in warning_text
         assert "/mnt/user-data/outputs" in warning_text
         assert "present_files" in warning_text
-        assert "allowed and required even after this warning" in warning_text
+        assert "with one present_files call before answering" in warning_text
         assert result["messages"][-1].content == "Report generated, validated, and delivered."
         assert not any("FORCED STOP" in str(message.content) for message in result["messages"])
         assert mw.consume_stop_reason("pre-output-run") is None
@@ -2644,7 +2644,7 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
 
         assert mw._apply(_make_state(tool_calls=[_bash_call("s1")]), runtime) is None
         assert mw._apply(_make_state(tool_calls=[_bash_call("s2")]), runtime) is None
-        assert "2/4" in mw._pending_warnings[_pending_key()][0]
+        assert "called bash 2 times" in mw._pending_warnings[_pending_key()][0]
         assert mw._apply(_make_state(tool_calls=[_bash_call("s3")]), runtime) is None
 
         stopped = mw._apply(_make_state(tool_calls=[_bash_call("s4")]), runtime)
@@ -2662,8 +2662,8 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
             assert mw._apply(_make_state(tool_calls=[_bash_call(f"step_{i}")]), runtime) is None
 
         warning = mw._pending_warnings[_pending_key()][0]
-        assert "30/50" in warning
-        assert "minimal remaining build and validation steps" in warning
+        assert "called bash 30 times" in warning
+        assert "Stop calling bash and wrap up now." in warning
         assert "do not repeat this tool call" not in warning
 
         # Calls 31-49 stay below the hard limit without forcing a stop.
