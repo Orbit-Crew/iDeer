@@ -3163,19 +3163,22 @@ def _make_mock_cm(session: MagicMock | None = None) -> MagicMock:
 
 def _insert_live_entry(
     pool: MCPSessionPool,
-    key: tuple[str, str],
+    key: tuple[str, str] | tuple[str, str, asyncio.AbstractEventLoop, str],
     *,
     loop: asyncio.AbstractEventLoop | None = None,
+    domain: str = "deployment",
     owner_raises: bool = False,
 ):
     """Register a synthetic pool entry whose owner task waits on its close event.
 
-    Upstream entries are ``(session, owning_loop, owner_task, close_event)``
-    and teardown always runs in the owner task, so tests simulate owners with
-    a real task that parks on ``close_evt`` (and optionally raises afterwards
-    to exercise the error-swallowing paths).
+    Upstream entries are keyed by ``(server_name, scope_key, owning_loop, domain)``
+    with values ``(session, owning_loop, owner_task, close_event)`` and teardown
+    always runs in the owner task, so tests simulate owners with a real task
+    that parks on ``close_evt`` (and optionally raises afterwards to exercise
+    the error-swallowing paths).
     """
     loop = loop if loop is not None else asyncio.get_running_loop()
+    full_key = key if len(key) == 4 else (key[0], key[1], loop, domain)
 
     async def _owner(close_evt: asyncio.Event) -> None:
         await close_evt.wait()
@@ -3185,7 +3188,7 @@ def _insert_live_entry(
     close_evt = asyncio.Event()
     task = loop.create_task(_owner(close_evt))
     session = MagicMock()
-    pool._entries[key] = (session, loop, task, close_evt)
+    pool._entries[full_key] = (session, loop, task, close_evt)
     return session, task, close_evt
 
 
@@ -3209,7 +3212,7 @@ async def test_closed_foreign_loop_entry_is_never_reused():
 
     # Manually insert an entry owned by the closed foreign loop, under the
     # foreign loop's own key.
-    pool._entries[("s1", "sc1", foreign_loop)] = (old_session, foreign_loop, MagicMock(), asyncio.Event())
+    pool._entries[("s1", "sc1", foreign_loop, "deployment")] = (old_session, foreign_loop, MagicMock(), asyncio.Event())
 
     new_session = _make_mock_session()
     new_cm = _make_mock_cm(new_session)
@@ -3219,8 +3222,8 @@ async def test_closed_foreign_loop_entry_is_never_reused():
     assert result is new_session
     # The current loop got its own fresh session; the stale foreign entry
     # stays put (LRU eviction retires it later).
-    assert pool._entries[("s1", "sc1", asyncio.get_running_loop())][0] is new_session
-    assert pool._entries[("s1", "sc1", foreign_loop)][0] is old_session
+    assert pool._entries[("s1", "sc1", asyncio.get_running_loop(), "deployment")][0] is new_session
+    assert pool._entries[("s1", "sc1", foreign_loop, "deployment")][0] is old_session
     foreign_loop.close()
 
 
@@ -3252,11 +3255,12 @@ async def test_close_scope_no_sessions():
 async def test_close_scope_handles_close_error():
     """close_scope swallows owner teardown errors."""
     pool = MCPSessionPool()
-    _session, task, _evt = _insert_live_entry(pool, ("s1", "t1"), owner_raises=True)
+    loop = asyncio.get_running_loop()
+    _session, task, _evt = _insert_live_entry(pool, ("s1", "t1"), loop=loop, owner_raises=True)
 
     # Should not raise
     await pool.close_scope("t1")
-    assert ("s1", "t1") not in pool._entries
+    assert ("s1", "t1", loop, "deployment") not in pool._entries
     assert task.done()
 
 
@@ -3264,15 +3268,16 @@ async def test_close_scope_handles_close_error():
 async def test_close_server():
     """close_server shuts down all sessions for a given server."""
     pool = MCPSessionPool()
-    _s1, t1, _e1 = _insert_live_entry(pool, ("srv1", "t1"))
-    _s2, t2, _e2 = _insert_live_entry(pool, ("srv1", "t2"))
-    _insert_live_entry(pool, ("srv2", "t1"))
+    loop = asyncio.get_running_loop()
+    _s1, t1, _e1 = _insert_live_entry(pool, ("srv1", "t1"), loop=loop)
+    _s2, t2, _e2 = _insert_live_entry(pool, ("srv1", "t2"), loop=loop)
+    _insert_live_entry(pool, ("srv2", "t1"), loop=loop)
 
     await pool.close_server("srv1")
 
-    assert ("srv1", "t1") not in pool._entries
-    assert ("srv1", "t2") not in pool._entries
-    assert ("srv2", "t1") in pool._entries
+    assert ("srv1", "t1", loop, "deployment") not in pool._entries
+    assert ("srv1", "t2", loop, "deployment") not in pool._entries
+    assert ("srv2", "t1", loop, "deployment") in pool._entries
     assert t1.done()
     assert t2.done()
 
@@ -3286,10 +3291,11 @@ async def test_close_server_no_sessions():
 @pytest.mark.asyncio
 async def test_close_server_handles_error():
     pool = MCPSessionPool()
-    _session, task, _evt = _insert_live_entry(pool, ("s1", "t1"), owner_raises=True)
+    loop = asyncio.get_running_loop()
+    _session, task, _evt = _insert_live_entry(pool, ("s1", "t1"), loop=loop, owner_raises=True)
     # Should not raise
     await pool.close_server("s1")
-    assert ("s1", "t1") not in pool._entries
+    assert ("s1", "t1", loop, "deployment") not in pool._entries
     assert task.done()
 
 
