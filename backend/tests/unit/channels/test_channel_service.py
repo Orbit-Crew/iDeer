@@ -771,7 +771,7 @@ class TestSingletonFunctions:
         svc_mod._channel_service = None
         try:
             result = await svc_mod.start_channel_service("fake_config")
-            mock_svc_cls.from_app_config.assert_called_once_with("fake_config", get_stream_bridge=None)
+            mock_svc_cls.from_app_config.assert_called_once_with("fake_config", get_stream_bridge=None, credentials_cipher=None, multi_process=False, lease_owner_id=None)
             mock_instance.start.assert_awaited_once()
             assert result is mock_instance
             assert svc_mod._channel_service is mock_instance
@@ -830,13 +830,13 @@ class TestRegistries:
     def test_channel_registry_entries(self):
         from app.channels.service import _CHANNEL_REGISTRY
 
-        expected = {"buzz", "dingtalk", "discord", "feishu", "github", "slack", "telegram", "wechat", "wecom"}
+        expected = {"buzz", "dingtalk", "discord", "feishu", "github", "qq", "slack", "telegram", "wechat", "wecom"}
         assert set(_CHANNEL_REGISTRY.keys()) == expected
 
     def test_channel_credential_keys_entries(self):
         from app.channels.service import _CHANNEL_CREDENTIAL_KEYS
 
-        expected = {"buzz", "dingtalk", "discord", "feishu", "slack", "telegram", "wechat", "wecom"}
+        expected = {"buzz", "dingtalk", "discord", "feishu", "qq", "slack", "telegram", "wechat", "wecom"}
         assert set(_CHANNEL_CREDENTIAL_KEYS.keys()) == expected
 
     def test_env_var_constants(self):
@@ -1062,7 +1062,7 @@ class TestCoverageCompleteness:
         svc_mod._channel_service = None
         try:
             result = await svc_mod.start_channel_service()
-            mock_svc_cls.from_app_config.assert_called_once_with(None, get_stream_bridge=None)
+            mock_svc_cls.from_app_config.assert_called_once_with(None, get_stream_bridge=None, credentials_cipher=None, multi_process=False, lease_owner_id=None)
             assert result is mock_instance
         finally:
             svc_mod._channel_service = original
