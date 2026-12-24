@@ -1221,7 +1221,7 @@ class TestInit:
 
     def test_channel_store_path_from_config(self):
         store = MagicMock()
-        store._path = Path("/data/channels/store.json")
+        store.channels_dir = Path("/data/channels")
         config = {"bot_token": "t", "channel_store": store}
         ch = _make_channel(config=config)
         assert ch._thread_store_path == Path("/data/channels/discord_threads.json")
