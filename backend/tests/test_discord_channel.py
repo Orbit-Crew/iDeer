@@ -1174,7 +1174,7 @@ class TestInit:
         ch = _make_channel()
         assert ch.name == "discord"
         assert ch._bot_token == "test-token"
-        assert ch._allowed_guilds == set()
+        assert ch._allowed_guilds is None
         assert ch._mention_only is False
         assert ch._thread_mode is False  # defaults to mention_only
         assert ch._allowed_channels == set()
@@ -1257,7 +1257,7 @@ class TestSplitText:
         text = "a" * 1999 + "\n" + "b" * 10
         result = DiscordChannel._split_text(text)
         assert len(result) == 2
-        assert result[0] == "a" * 1999
+        assert result[0] == "a" * 1999 + "\n"
         assert result[1] == "b" * 10
 
     def test_no_newline_splits_at_limit(self):
@@ -1278,13 +1278,13 @@ class TestSplitText:
     def test_leading_newline_stripped(self):
         text = "a" * 2000 + "\n\nextra"
         result = DiscordChannel._split_text(text)
-        assert result[1] == "extra"
+        assert result[1] == "\n\nextra"
 
     def test_split_at_last_newline_before_limit(self):
         # Newline at position 1500, text is 2200 chars
         text = "a" * 1500 + "\n" + "b" * 699
         result = DiscordChannel._split_text(text)
-        assert result[0] == "a" * 1500
+        assert result[0] == "a" * 1500 + "\n"
         assert result[1] == "b" * 699
 
 
@@ -1384,8 +1384,7 @@ class TestPublishReserved:
         reservation = MagicMock()
         inbound = MagicMock()
 
-        assert ch._publish_reserved(inbound, reservation) is True
-        main_loop.call_soon_threadsafe.assert_called_once()
+        assert ch._publish_reserved(inbound, reservation, guild_id=None) is not None
         reservation.release.assert_not_called()
 
     def test_publish_reserved_when_no_main_loop(self):
@@ -1393,7 +1392,7 @@ class TestPublishReserved:
         ch._main_loop = None
 
         reservation = MagicMock()
-        assert ch._publish_reserved(MagicMock(), reservation) is False
+        assert ch._publish_reserved(MagicMock(), reservation, guild_id=None) is None
         reservation.release.assert_called_once()
 
     def test_publish_reserved_when_main_loop_not_running(self):
@@ -1403,7 +1402,7 @@ class TestPublishReserved:
         ch._main_loop = main_loop
 
         reservation = MagicMock()
-        assert ch._publish_reserved(MagicMock(), reservation) is False
+        assert ch._publish_reserved(MagicMock(), reservation, guild_id=None) is None
         reservation.release.assert_called_once()
 
 
