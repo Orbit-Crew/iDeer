@@ -4,13 +4,26 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
 import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 
 from app.gateway import context_usage
+from app.gateway.auth.models import User
 from app.gateway.routers import thread_runs
+
+_TEST_USER_ID = "11111111-1111-1111-1111-111111111111"
+
+
+def _stable_test_user() -> User:
+    return User(
+        id=UUID(_TEST_USER_ID),
+        email="router-test@example.com",
+        password_hash="x",
+        system_role="user",
+    )
 
 
 def _aggregate_result() -> dict:
@@ -37,7 +50,7 @@ def _make_run_store(*, model_name: str | None = None) -> MagicMock:
 
 
 def _make_app(run_store: MagicMock):
-    app = make_authed_test_app()
+    app = make_authed_test_app(user_factory=_stable_test_user)
     app.include_router(thread_runs.router)
     app.state.run_store = run_store
     return app
@@ -58,7 +71,7 @@ def test_thread_token_usage_returns_stable_shape(monkeypatch: pytest.MonkeyPatch
         **_aggregate_result(),
         "context_usage": None,
     }
-    run_store.aggregate_tokens_by_thread.assert_awaited_once_with("thread-1", user_id=None)
+    run_store.aggregate_tokens_by_thread.assert_awaited_once_with("thread-1", user_id=_TEST_USER_ID)
     build_context_usage.assert_awaited_once()
 
 
@@ -72,7 +85,7 @@ def test_thread_token_usage_can_include_active_runs(monkeypatch: pytest.MonkeyPa
         response = client.get("/api/threads/thread-1/token-usage?include_active=true")
 
     assert response.status_code == 200
-    run_store.aggregate_tokens_by_thread.assert_awaited_once_with("thread-1", include_active=True, user_id=None)
+    run_store.aggregate_tokens_by_thread.assert_awaited_once_with("thread-1", include_active=True, user_id=_TEST_USER_ID)
 
 
 def test_thread_token_usage_serializes_context_percentage(monkeypatch: pytest.MonkeyPatch) -> None:
