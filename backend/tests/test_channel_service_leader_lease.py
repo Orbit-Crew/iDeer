@@ -502,8 +502,8 @@ async def test_gateway_lifespan_passes_the_gate_signal_and_the_run_worker_id():
         patch("app.gateway.app.get_gateway_config", return_value=MagicMock(host="x", port=0)),
         patch("app.gateway.app.langgraph_runtime", runtime),
         patch("app.gateway.app.multi_process_deployment", return_value=True) as signal,
-        # The real configure_logging would raise the root logger to INFO for every later test.
-        patch("app.gateway.app.configure_logging"),
+        # The real apply_logging_level would raise the root logger to INFO for every later test.
+        patch("app.gateway.app.apply_logging_level"),
         patch("deerflow.skills.projection.ensure_public_skill_projection"),
         patch("app.gateway.app.auth.close_oidc_service", AsyncMock()),
         patch("app.channels.service.start_channel_service", side_effect=fake_start),
