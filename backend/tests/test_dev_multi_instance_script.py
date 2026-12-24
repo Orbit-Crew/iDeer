@@ -758,6 +758,9 @@ def stubbed_harness(tmp_path):
         DEERFLOW_MI_POSTGRES_PORT=str(ports["pg"]),
         DEERFLOW_MI_REDIS_PORT=str(ports["redis"]),
         DEERFLOW_MI_HEALTH_TIMEOUT="20",
+        # Exercise narrow non-TTY `ps` width (e.g. CI runners) so command
+        # matching in live_pid cannot silently truncate long paths.
+        COLUMNS="80",
     )
 
     def run(*args: str) -> subprocess.CompletedProcess:

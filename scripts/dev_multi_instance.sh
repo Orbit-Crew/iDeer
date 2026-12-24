@@ -112,7 +112,7 @@ live_pid() {
     pid="$(cat "$(pid_file "$1")" 2>/dev/null || true)"
     [ -n "$pid" ] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
-    command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+    command="$(ps -ww -p "$pid" -o command= 2>/dev/null || true)"
     case "$command" in
         *"$2"*) printf '%s' "$pid" ;;
         *) return 1 ;;
