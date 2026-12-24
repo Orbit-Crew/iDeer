@@ -1679,12 +1679,19 @@ async def test_invoke_acp_agent_returns_no_response_when_empty(monkeypatch, tmp_
         async def prompt(self, **kwargs):
             pass
 
+    class DummyProc:
+        stderr = None
+        returncode = 0
+
+        async def wait(self):
+            return 0
+
     class DummyProcessContext:
         def __init__(self, client, cmd, *args, env=None, cwd):
             pass
 
         async def __aenter__(self):
-            return DummyConn(), object()
+            return DummyConn(), DummyProc()
 
         async def __aexit__(self, exc_type, exc, tb):
             return False
