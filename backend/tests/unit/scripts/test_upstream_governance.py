@@ -334,14 +334,14 @@ def test_harness_pyproject_is_byte_identical_to_upstream_baseline():
     # manifest (a third dependency, comment edits, version bumps) must now fail
     # closed here instead of waiting for the next Wave 0 sweep.
     # Expected blob: git rev-parse
-    # 345f08be00c8a9495079b732a39b46aa9af1584e:backend/packages/harness/pyproject.toml
-    # (upstream v2.1.0 baseline, an ancestor of develop). hash-object works at
+    # 58fc5bd5b8e6ea46538e9481ba06ca2a46e14e2a:backend/packages/harness/pyproject.toml
+    # (upstream v2.2.0 baseline, an ancestor of develop). hash-object works at
     # any checkout depth, so the gate holds in shallow CI clones too.
-    expected_blob = "099a1e0d4ff89ac556ac6606d277b574bfe33834"
+    expected_blob = "4ad9b780622af9c3ea4618f069a00bda2da15bde"
     actual_blob = run(ROOT, "hash-object", "backend/packages/harness/pyproject.toml")
     assert actual_blob == expected_blob, (
         "backend/packages/harness/pyproject.toml drifted from the upstream "
-        f"v2.1.0 baseline blob {expected_blob} (found {actual_blob}); the "
+        f"v2.2.0 baseline blob {expected_blob} (found {actual_blob}); the "
         "PATCH-037 retirement promised zero diff — restore the upstream "
         "content, or record an intentional divergence in the ledger first"
     )
