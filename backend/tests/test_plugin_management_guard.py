@@ -147,7 +147,8 @@ def _plain_request(*, user: object = _DEFAULT_USER, auth_source: str = AUTH_SOUR
     """A request-like object; pass ``user=None`` for an anonymous caller."""
     if user is _DEFAULT_USER:
         user = SimpleNamespace(id="user-1", system_role="user", oauth_provider=None, oauth_id=None)
-    return SimpleNamespace(app=app, state=SimpleNamespace(user=user, auth_source=auth_source), headers={})
+    rbac_user = {"user_id": str(user.id), "department_id": None, "role": str(user.system_role)} if user is not None and getattr(user, "id", None) is not None and getattr(user, "system_role", None) is not None else None
+    return SimpleNamespace(app=app, state=SimpleNamespace(user=user, auth_source=auth_source, _ideer_rbac_user=rbac_user), headers={})
 
 
 # --- 1. The public guard -------------------------------------------------------
