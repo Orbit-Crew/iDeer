@@ -139,8 +139,14 @@ def test_assemble_lead_agent_builds_from_frozen_inputs(monkeypatch):
     assert result.descriptor is None  # no observers registered
 
 
-def test_assemble_lead_agent_keeps_skill_allowed_tools_as_metadata(monkeypatch):
-    """Skill allowed-tools is compatibility metadata and does not narrow tools."""
+def test_assemble_lead_agent_filters_tools_by_frozen_skill_allowed_tools(monkeypatch):
+    """Frozen skill allowed_tools narrows the executable tool set.
+
+    A frozen skill's allowlist is an execution policy for the resource
+    closure, not just catalog metadata: tools outside it may be installed
+    but are not executable through this run (develop behavior, agent.py
+    ``filter_tools_by_skill_allowed_tools``).
+    """
     import deerflow.tools.tools as tools_module
 
     app_config = _make_app_config()
@@ -159,7 +165,7 @@ def test_assemble_lead_agent_keeps_skill_allowed_tools_as_metadata(monkeypatch):
     )
 
     tool_names = {tool.name for tool in result.graph["tools"]}
-    assert {"read_file", "write_file"} <= tool_names
+    assert tool_names == {"read_file"}
 
 
 def test_assemble_lead_agent_records_resource_identity_in_policies(monkeypatch):
