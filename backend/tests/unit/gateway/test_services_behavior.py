@@ -1087,11 +1087,12 @@ class TestSSEConsumer:
 
     @pytest.mark.asyncio
     async def test_sse_consumer_yields_heartbeat(self):
-        from app.gateway.services import HEARTBEAT_SENTINEL, sse_consumer
+        from app.gateway.services import END_SENTINEL, HEARTBEAT_SENTINEL, sse_consumer
 
         bridge = MagicMock()
         record = MagicMock()
         record.run_id = "run-hb"
+        record.user_id = "user-1"
         record.status = MagicMock()
         record.on_disconnect = MagicMock()
 
@@ -1100,9 +1101,11 @@ class TestSSEConsumer:
         request.is_disconnected = AsyncMock(return_value=False)
 
         run_mgr = MagicMock()
+        run_mgr.get = AsyncMock(return_value=record)
 
         async def mock_subscribe(*args, **kwargs):
             yield HEARTBEAT_SENTINEL
+            yield END_SENTINEL
 
         bridge.subscribe = mock_subscribe
 
@@ -1110,8 +1113,9 @@ class TestSSEConsumer:
         async for frame in sse_consumer(bridge, record, request, run_mgr):
             frames.append(frame)
 
-        assert len(frames) == 1
+        assert len(frames) == 2
         assert frames[0] == ": heartbeat\n\n"
+        assert "event: end" in frames[1]
 
     @pytest.mark.asyncio
     async def test_sse_consumer_yields_end(self):
@@ -1146,7 +1150,7 @@ class TestSSEConsumer:
 
     @pytest.mark.asyncio
     async def test_sse_consumer_yields_data_frame(self):
-        from app.gateway.services import sse_consumer
+        from app.gateway.services import END_SENTINEL, sse_consumer
 
         bridge = MagicMock()
         record = MagicMock()
@@ -1165,11 +1169,9 @@ class TestSSEConsumer:
         entry.data = {"messages": [{"content": "hello"}]}
         entry.id = "evt-1"
 
-        end_sentinel = MagicMock()
-        end_sentinel.id = "evt-end"
-
         async def mock_subscribe(*args, **kwargs):
             yield entry
+            yield END_SENTINEL
 
         bridge.subscribe = mock_subscribe
 
@@ -1177,9 +1179,10 @@ class TestSSEConsumer:
         async for frame in sse_consumer(bridge, record, request, run_mgr):
             frames.append(frame)
 
-        assert len(frames) == 1
+        assert len(frames) == 2
         assert "event: values" in frames[0]
         assert "hello" in frames[0]
+        assert "event: end" in frames[1]
 
     @pytest.mark.asyncio
     async def test_sse_consumer_breaks_on_disconnect(self):
@@ -1242,9 +1245,11 @@ class TestSSEConsumer:
         run_mgr.cancel = AsyncMock()
 
         async def mock_subscribe(*args, **kwargs):
-            # yield nothing - disconnected immediately
-            return
-            yield  # make it an async generator
+            entry = MagicMock()
+            entry.event = "values"
+            entry.data = {"x": 1}
+            entry.id = "evt-1"
+            yield entry
 
         bridge.subscribe = mock_subscribe
 
@@ -1273,8 +1278,11 @@ class TestSSEConsumer:
         run_mgr.cancel = AsyncMock()
 
         async def mock_subscribe(*args, **kwargs):
-            return
-            yield
+            entry = MagicMock()
+            entry.event = "values"
+            entry.data = {"x": 1}
+            entry.id = "evt-1"
+            yield entry
 
         bridge.subscribe = mock_subscribe
 
@@ -1303,8 +1311,11 @@ class TestSSEConsumer:
         run_mgr.cancel = AsyncMock()
 
         async def mock_subscribe(*args, **kwargs):
-            return
-            yield
+            entry = MagicMock()
+            entry.event = "values"
+            entry.data = {"x": 1}
+            entry.id = "evt-1"
+            yield entry
 
         bridge.subscribe = mock_subscribe
 
@@ -1317,7 +1328,7 @@ class TestSSEConsumer:
     @pytest.mark.asyncio
     async def test_sse_consumer_with_last_event_id(self):
         """Cover the Last-Event-ID header being passed to subscribe."""
-        from app.gateway.services import sse_consumer
+        from app.gateway.services import END_SENTINEL, sse_consumer
 
         bridge = MagicMock()
         record = MagicMock()
@@ -1335,8 +1346,7 @@ class TestSSEConsumer:
 
         async def mock_subscribe(*args, **kwargs):
             subscribe_calls.append(kwargs)
-            return
-            yield
+            yield END_SENTINEL
 
         bridge.subscribe = mock_subscribe
 
