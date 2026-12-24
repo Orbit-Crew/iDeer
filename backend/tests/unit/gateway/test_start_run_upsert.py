@@ -36,6 +36,7 @@ def _mock_deps(release: asyncio.Event, get_side_effect=None):
 
     run_ctx = MagicMock()
     run_ctx.thread_store = MagicMock()
+    run_ctx.thread_store.check_access = AsyncMock(return_value=True)
     run_ctx.thread_store.get = AsyncMock(side_effect=_get)
     run_ctx.thread_store.create = AsyncMock(side_effect=_blocked_create)
     run_ctx.thread_store.update_status = AsyncMock()
