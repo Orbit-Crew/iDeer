@@ -960,12 +960,19 @@ class TestGetMcpTools:
         wrapped_stdio.func = None
         wrapped_stdio.coroutine = AsyncMock()
 
+        # Use a fresh session pool: the global singleton retains bindings
+        # installed by earlier tests on the same xdist worker, and a stale
+        # 'srv1' binding with a different fingerprint makes ensure_binding
+        # raise StaleMCPBindingError.
+        from deerflow.mcp.session_pool import MCPSessionPool
+
         with (
             p["from_file"],
             p["build_servers"],
             p["oauth_headers"],
             p["oauth_interceptor"],
             patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client),
+            patch("deerflow.mcp.tools.get_session_pool", return_value=MCPSessionPool()),
             patch("deerflow.mcp.tools._make_session_pool_tool", return_value=wrapped_stdio) as mock_wrap,
             patch("deerflow.mcp.tools.make_sync_tool_wrapper", return_value=lambda: "sync"),
         ):
