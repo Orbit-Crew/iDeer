@@ -877,7 +877,25 @@ class TestStopContainer:
             )
 
         with patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "docker", stderr="fail")):
-            # Should not raise
+            # Non-missing-container errors propagate so callers do not treat a
+            # possibly-still-running container as cleanly stopped.
+            with pytest.raises(subprocess.CalledProcessError):
+                backend._stop_container("cid_123")
+
+    def test_no_such_container_does_not_raise(self):
+        with patch.object(LocalContainerBackend, "_detect_runtime", return_value="docker"):
+            backend = LocalContainerBackend(
+                image="test",
+                base_port=8080,
+                container_prefix="ideer",
+                config_mounts=[],
+                environment={},
+            )
+
+        with patch(
+            "subprocess.run",
+            side_effect=subprocess.CalledProcessError(1, "docker", stderr="Error response from daemon: No such container: cid_123"),
+        ):
             backend._stop_container("cid_123")
 
 
