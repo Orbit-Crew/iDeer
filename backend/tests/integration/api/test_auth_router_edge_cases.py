@@ -619,7 +619,12 @@ class TestMeProfileResolution:
 
     def _me_patches(self, user, scalar_return):
         session = AsyncMock()
-        session.scalar = AsyncMock(side_effect=scalar_return) if isinstance(scalar_return, list) else AsyncMock(return_value=scalar_return)
+        if isinstance(scalar_return, list):
+            session.scalar = AsyncMock(side_effect=scalar_return)
+            session.execute = AsyncMock(side_effect=[MagicMock(scalar_one_or_none=MagicMock(return_value=v)) for v in scalar_return])
+        else:
+            session.scalar = AsyncMock(return_value=scalar_return)
+            session.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=scalar_return)))
         context = AsyncMock()
         context.__aenter__ = AsyncMock(return_value=session)
         context.__aexit__ = AsyncMock(return_value=False)
@@ -727,25 +732,37 @@ class TestLoginRateLimit:
 
     @pytest.mark.asyncio
     async def test_served_lockout_is_cleared(self):
-        from app.gateway.routers.auth import _check_rate_limit, _login_attempts
+        from app.gateway.auth.login_throttle import install_login_throttle_store, reset_login_throttle_store
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+        from deerflow.persistence.login_throttle.base import LoginThrottleRecord
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         ip = "10.0.0.99"
-        _login_attempts[ip] = (99, time.time() - 7200, 3600.0)
-        await _check_rate_limit(ip)
-        assert ip not in _login_attempts
+        store._records[ip] = LoginThrottleRecord(fail_count=99, locked_at=time.time() - 7200, lock_duration=3600.0)
+        install_login_throttle_store(store)
+        try:
+            await _check_rate_limit(ip)
+            assert await store.get(ip) is None
+        finally:
+            reset_login_throttle_store()
 
     @pytest.mark.asyncio
     async def test_rate_limit_raised_while_locked(self):
-        from app.gateway.routers.auth import _check_rate_limit, _login_attempts
+        from app.gateway.auth.login_throttle import install_login_throttle_store, reset_login_throttle_store
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+        from deerflow.persistence.login_throttle.base import LoginThrottleRecord
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         ip = "10.0.0.100"
-        _login_attempts[ip] = (99, time.time(), 3600.0)
-        with pytest.raises(HTTPException) as exc_info:
-            await _check_rate_limit(ip)
-        assert exc_info.value.status_code == 429
-        assert "Too many login" in str(exc_info.value.detail)
+        store._records[ip] = LoginThrottleRecord(fail_count=99, locked_at=time.time(), lock_duration=3600.0)
+        install_login_throttle_store(store)
+        try:
+            with pytest.raises(HTTPException) as exc_info:
+                await _check_rate_limit(ip)
+            assert exc_info.value.status_code == 429
+            assert "Too many login" in str(exc_info.value.detail)
+        finally:
+            reset_login_throttle_store()
 
 
 # ---------------------------------------------------------------------------
