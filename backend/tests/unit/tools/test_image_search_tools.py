@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from deerflow.community.image_search.tools import _search_images, image_search_tool
 
 # ---------------------------------------------------------------------------
@@ -106,18 +108,15 @@ class TestSearchImages:
         assert results == []
 
     def test_search_ddgs_import_error(self):
-        with patch.dict("sys.modules", {"ddgs": None}):
-            results = _search_images("query")
-        assert results == []
+        with patch.dict("sys.modules", {"ddgs": None}), pytest.raises(RuntimeError, match="not installed"):
+            _search_images("query")
 
     def test_search_exception(self):
         mock_ddgs = MagicMock()
         mock_ddgs.images.side_effect = RuntimeError("network error")
 
-        with patch("ddgs.DDGS", return_value=mock_ddgs):
-            results = _search_images("query")
-
-        assert results == []
+        with patch("ddgs.DDGS", return_value=mock_ddgs), pytest.raises(RuntimeError, match="network error"):
+            _search_images("query")
 
     def test_search_with_partial_filters(self):
         mock_ddgs = MagicMock()
@@ -140,7 +139,8 @@ class TestSearchImages:
 
 
 class TestImageSearchTool:
-    def test_returns_results_json(self):
+    @pytest.mark.asyncio
+    async def test_returns_results_json(self):
         mock_results = _sample_ddgs_results()
 
         with (
@@ -148,7 +148,7 @@ class TestImageSearchTool:
             patch("deerflow.community.image_search.tools._search_images", return_value=mock_results),
         ):
             mock_config_fn.return_value.get_tool_config.return_value = None
-            result = image_search_tool.func(query="cats")
+            result = await image_search_tool.ainvoke({"query": "cats"})
 
         data = json.loads(result)
         assert data["query"] == "cats"
@@ -159,19 +159,21 @@ class TestImageSearchTool:
         assert data["results"][0]["thumbnail_url"] == "http://img1.jpg"
         assert "usage_hint" in data
 
-    def test_returns_error_on_no_results(self):
+    @pytest.mark.asyncio
+    async def test_returns_error_on_no_results(self):
         with (
             patch("deerflow.community.image_search.tools.get_app_config") as mock_config_fn,
             patch("deerflow.community.image_search.tools._search_images", return_value=[]),
         ):
             mock_config_fn.return_value.get_tool_config.return_value = None
-            result = image_search_tool.func(query="nonexistent")
+            result = await image_search_tool.ainvoke({"query": "nonexistent"})
 
         data = json.loads(result)
         assert "error" in data
         assert data["query"] == "nonexistent"
 
-    def test_config_override_max_results(self):
+    @pytest.mark.asyncio
+    async def test_config_override_max_results(self):
         mock_results = _sample_ddgs_results()
 
         with (
@@ -180,13 +182,14 @@ class TestImageSearchTool:
         ):
             config = _make_tool_config(max_results=10)
             mock_config_fn.return_value.get_tool_config.return_value = config
-            image_search_tool.func(query="cats", max_results=5)
+            await image_search_tool.ainvoke({"query": "cats", "max_results": 5})
 
         # Should use config max_results=10 instead of passed 5
         call_kwargs = mock_search.call_args[1]
         assert call_kwargs["max_results"] == 10
 
-    def test_no_config_override_when_not_set(self):
+    @pytest.mark.asyncio
+    async def test_no_config_override_when_not_set(self):
         mock_results = _sample_ddgs_results()
 
         with (
@@ -195,12 +198,13 @@ class TestImageSearchTool:
         ):
             config = _make_tool_config()  # no max_results in model_extra
             mock_config_fn.return_value.get_tool_config.return_value = config
-            image_search_tool.func(query="cats", max_results=7)
+            await image_search_tool.ainvoke({"query": "cats", "max_results": 7})
 
         call_kwargs = mock_search.call_args[1]
         assert call_kwargs["max_results"] == 7
 
-    def test_none_config_no_override(self):
+    @pytest.mark.asyncio
+    async def test_none_config_no_override(self):
         mock_results = _sample_ddgs_results()
 
         with (
@@ -208,12 +212,13 @@ class TestImageSearchTool:
             patch("deerflow.community.image_search.tools._search_images", return_value=mock_results) as mock_search,
         ):
             mock_config_fn.return_value.get_tool_config.return_value = None
-            image_search_tool.func(query="cats", max_results=3)
+            await image_search_tool.ainvoke({"query": "cats", "max_results": 3})
 
         call_kwargs = mock_search.call_args[1]
         assert call_kwargs["max_results"] == 3
 
-    def test_passes_optional_filters(self):
+    @pytest.mark.asyncio
+    async def test_passes_optional_filters(self):
         mock_results = _sample_ddgs_results()
 
         with (
@@ -221,12 +226,14 @@ class TestImageSearchTool:
             patch("deerflow.community.image_search.tools._search_images", return_value=mock_results) as mock_search,
         ):
             mock_config_fn.return_value.get_tool_config.return_value = None
-            image_search_tool.func(
-                query="cats",
-                max_results=5,
-                size="Large",
-                type_image="photo",
-                layout="Wide",
+            await image_search_tool.ainvoke(
+                {
+                    "query": "cats",
+                    "max_results": 5,
+                    "size": "Large",
+                    "type_image": "photo",
+                    "layout": "Wide",
+                }
             )
 
         call_kwargs = mock_search.call_args[1]
@@ -234,13 +241,14 @@ class TestImageSearchTool:
         assert call_kwargs["type_image"] == "photo"
         assert call_kwargs["layout"] == "Wide"
 
-    def test_default_values(self):
+    @pytest.mark.asyncio
+    async def test_default_values(self):
         with (
             patch("deerflow.community.image_search.tools.get_app_config") as mock_config_fn,
             patch("deerflow.community.image_search.tools._search_images", return_value=[]) as mock_search,
         ):
             mock_config_fn.return_value.get_tool_config.return_value = None
-            image_search_tool.func(query="test")
+            await image_search_tool.ainvoke({"query": "test"})
 
         call_kwargs = mock_search.call_args[1]
         assert call_kwargs["max_results"] == 5
@@ -248,8 +256,9 @@ class TestImageSearchTool:
         assert call_kwargs["type_image"] is None
         assert call_kwargs["layout"] is None
 
-    def test_result_normalization_missing_fields(self):
-        # Results with missing fields
+    @pytest.mark.asyncio
+    async def test_result_normalization_missing_fields(self):
+        # Rows without any safe image/thumbnail URL are dropped by normalization.
         raw_results = [
             {"title": "Has title"},
             {"thumbnail": "http://thumb.jpg"},
@@ -261,11 +270,10 @@ class TestImageSearchTool:
             patch("deerflow.community.image_search.tools._search_images", return_value=raw_results),
         ):
             mock_config_fn.return_value.get_tool_config.return_value = None
-            result = image_search_tool.func(query="test")
+            result = await image_search_tool.ainvoke({"query": "test"})
 
         data = json.loads(result)
-        assert data["total_results"] == 3
-        assert data["results"][0]["image_url"] == ""  # no thumbnail
-        assert data["results"][1]["title"] == ""  # no title
-        assert data["results"][2]["title"] == ""
-        assert data["results"][2]["image_url"] == ""
+        assert data["total_results"] == 1
+        assert data["results"][0]["image_url"] == ""
+        assert data["results"][0]["thumbnail_url"] == "http://thumb.jpg"
+        assert data["results"][0]["title"] == ""
