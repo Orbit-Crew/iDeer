@@ -3297,9 +3297,11 @@ export function InputBox({
           </div>
         )}
         <PromptInputHeader className="flex-wrap px-3 pt-3 pb-0 empty:hidden">
-          {isWelcomeMode && selectedTags.length === 0 && (
-            <div aria-hidden="true" className="h-8 w-full" />
-          )}
+          {isWelcomeMode &&
+            selectedTags.length === 0 &&
+            !selectedSlashSkillName && (
+              <div aria-hidden="true" className="h-8 w-full" />
+            )}
           {selectedTags.length > 0 && onRemoveTag && (
             <div
               className="flex flex-wrap items-center gap-1"
