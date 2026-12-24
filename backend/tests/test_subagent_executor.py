@@ -5917,35 +5917,36 @@ class TestToolReceiptHarvest:
             return TestToolReceiptHarvest._ImmediateSlot()
 
     class _ThreadSubmitter:
-        """Run submitted coroutines on test-owned threads, not global loops."""
+        """Run submitted coroutines on test-owned persistent loops, not global loops.
+
+        Mirrors ``_submit_to_isolated_loop_in_context``: the loop keeps running
+        after the submitted coroutine returns, so detached executions (hard
+        timeout supervision) finish their teardown. ``asyncio.run`` would cancel
+        those tasks on return, which production never does.
+        """
 
         def __init__(self):
-            self.threads = []
+            self.loops = []
 
         def submit(self, context, coroutine_factory):
-            from concurrent.futures import Future
-
-            future = Future()
-
-            def run():
-                try:
-                    value = context.run(lambda: asyncio.run(coroutine_factory()))
-                except BaseException as exc:
-                    if not future.cancelled():
-                        future.set_exception(exc)
-                else:
-                    if not future.cancelled():
-                        future.set_result(value)
-
-            thread = threading.Thread(target=run, daemon=True)
-            self.threads.append(thread)
+            loop = asyncio.new_event_loop()
+            thread = threading.Thread(target=loop.run_forever, daemon=True)
+            self.loops.append((loop, thread))
             thread.start()
-            return future
+            return context.run(lambda: asyncio.run_coroutine_threadsafe(coroutine_factory(), loop))
 
         def close(self):
-            for thread in self.threads:
+            for loop, thread in self.loops:
+                loop.call_soon_threadsafe(loop.stop)
                 thread.join(timeout=3)
                 assert not thread.is_alive()
+                pending = asyncio.all_tasks(loop)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                loop.run_until_complete(loop.shutdown_asyncgens())
+                loop.close()
 
     def test_harvest_uses_current_scan_when_latest_chunk_ends_in_tool_result(self, classes, msg, monkeypatch):
         executor_module = importlib.import_module("deerflow.subagents.executor")
