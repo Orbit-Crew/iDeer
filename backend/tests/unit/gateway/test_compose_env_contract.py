@@ -45,6 +45,10 @@ _INTENTIONALLY_DEPLOY_SIDE_ONLY: dict[str, str] = {
     # the frontend app/api route handlers) to reach the gateway; exported on
     # the frontend service only, never consumed by backend/app.
     "IDEER_INTERNAL_GATEWAY_BASE_URL": ("consumed by the frontend server (frontend/src/core/auth/gateway-config.ts, frontend/src/app/api/**), not by backend/app"),
+    # DEER_FLOW_* twin of the IDEER_* entry above: the frontend server falls
+    # back to it (frontend/src/core/auth/gateway-config.ts); exported on the
+    # frontend service only, never consumed by backend/app.
+    "DEER_FLOW_INTERNAL_GATEWAY_BASE_URL": ("consumed by the frontend server (frontend/src/core/auth/gateway-config.ts), not by backend/app"),
     # Deprecated since v2.1.0: the managed /mnt/skills projection replaced the
     # host skills-path translation (see CHANGELOG v2.1.0). No runtime consumer;
     # the compose files still export the names for older deploy tooling.
