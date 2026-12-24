@@ -146,6 +146,15 @@ EXPECTED_ENV_FILES = {
     "gateway": "../.env",
 }
 
+# The intranet stack is driven by deploy-intranet.sh, which exports explicit
+# operator env files; its services require them instead of falling back to
+# repo-relative defaults.
+INTRANET_ENV_FILES = {
+    "frontend": "${IDEER_FRONTEND_ENV_FILE:?IDEER_FRONTEND_ENV_FILE must be set}",
+    "gateway": "${IDEER_ENV_FILE:?IDEER_ENV_FILE must be set}",
+    "workflow-worker": "${IDEER_ENV_FILE:?IDEER_ENV_FILE must be set}",
+}
+
 
 @pytest.mark.parametrize("variant", sorted(COMPOSE_PATHS))
 def test_compose_env_files_are_optional(variant: str):
@@ -154,8 +163,20 @@ def test_compose_env_files_are_optional(variant: str):
     Both are gitignored, so a fresh checkout has neither. ``make up`` seeds
     config.yaml but not these, and the short ``- ../.env`` form makes Compose
     abort with ``env file ... not found`` before building anything.
+
+    The intranet stack is the exception: deploy-intranet.sh exports explicit
+    operator env files, so its services require them by name. The openviking
+    file is a base overlay that declares no env_file of its own.
     """
     compose = yaml.safe_load(COMPOSE_PATHS[variant].read_text(encoding="utf-8"))
+    if variant == "openviking":
+        assert all("env_file" not in service for service in compose["services"].values())
+        return
+    if variant == "intranet":
+        for service_name, entry in INTRANET_ENV_FILES.items():
+            assert compose["services"][service_name]["env_file"] == [entry], f"intranet {service_name} env_file must be the required operator file; got: {compose['services'][service_name].get('env_file')!r}"
+        assert "provisioner" not in compose["services"]
+        return
     for service_name, path in EXPECTED_ENV_FILES.items():
         if variant == "prod" and service_name in {"gateway", "provisioner"}:
             path = "${DEER_FLOW_COMPOSE_ENV_FILE:-../.env}"
@@ -182,13 +203,25 @@ def _render(tmp_path: Path, variant: str) -> subprocess.CompletedProcess[str]:
         DEER_FLOW_EXTENSIONS_CONFIG_PATH=str(tmp_path / "extensions_config.json"),
         BETTER_AUTH_SECRET="test-secret",
         DEER_FLOW_INTERNAL_AUTH_TOKEN="test-token",
+        # deploy-intranet.sh exports these; point them at the checkout copy
+        # so the intranet stack renders against the same probe files.
+        IDEER_ENV_FILE=str(tmp_path / ".env"),
+        IDEER_FRONTEND_ENV_FILE=str(tmp_path / "frontend" / ".env"),
+        IDEER_HOME=str(tmp_path / "home"),
+        IDEER_REPO_ROOT=str(tmp_path),
+        IDEER_CONFIG_PATH=str(tmp_path / "config.yaml"),
+        IDEER_EXTENSIONS_CONFIG_PATH=str(tmp_path / "extensions_config.json"),
+        IDEER_INTERNAL_AUTH_TOKEN="test-token",
     )
+    compose_files: list[str] = []
+    for compose_path in (COMPOSE_PATHS["prod"], COMPOSE_PATHS[variant]) if variant == "openviking" else (COMPOSE_PATHS[variant],):
+        compose_files.extend(["-f", str(docker_dir / compose_path.name)])
     return subprocess.run(
         # Enable every profile so profile-gated services (the dev provisioner)
         # still render: `config` omits them otherwise, and these assertions are
         # about a present .env reaching each service, not about what `up`
         # starts by default.
-        [DOCKER, "compose", "--profile", "*", "-p", "deer-flow-env-file-test", "-f", str(docker_dir / COMPOSE_PATHS[variant].name), "config", "--format", "json"],
+        [DOCKER, "compose", "--profile", "*", "-p", "deer-flow-env-file-test", *compose_files, "config", "--format", "json"],
         env=env,
         capture_output=True,
         text=True,
@@ -200,6 +233,12 @@ def _render(tmp_path: Path, variant: str) -> subprocess.CompletedProcess[str]:
 @requires_docker_compose
 @pytest.mark.parametrize("variant", sorted(COMPOSE_PATHS))
 def test_real_compose_renders_a_checkout_without_env_files(tmp_path, variant: str):
+    if variant == "intranet":
+        # Required operator env files must exist (empty is fine); the
+        # assertion is that no repo-relative fallback is demanded.
+        (tmp_path / "frontend").mkdir()
+        (tmp_path / ".env").write_text("", encoding="utf-8")
+        (tmp_path / "frontend" / ".env").write_text("", encoding="utf-8")
     result = _render(tmp_path, variant)
 
     assert result.returncode == 0, f"{variant} compose must render without .env files:\n{result.stderr}"
@@ -217,8 +256,9 @@ def test_real_compose_still_loads_env_files_that_exist(tmp_path, variant: str):
 
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]
-    for service_name, path in EXPECTED_ENV_FILES.items():
-        key, value = ("FRONTEND_ENV_PROBE", "from-frontend-env") if path.startswith("../frontend/") else ("ROOT_ENV_PROBE", "from-root-env")
+    expectations = INTRANET_ENV_FILES if variant == "intranet" else EXPECTED_ENV_FILES
+    for service_name, path in expectations.items():
+        key, value = ("FRONTEND_ENV_PROBE", "from-frontend-env") if service_name == "frontend" else ("ROOT_ENV_PROBE", "from-root-env")
         assert services[service_name]["environment"].get(key) == value, f"{variant} {service_name} must still load {path}"
 
 
