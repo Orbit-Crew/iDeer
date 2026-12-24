@@ -1059,6 +1059,7 @@ class TestInitializeMcpTools:
         with (
             patch("deerflow.mcp.tools.get_mcp_tools", new_callable=AsyncMock, return_value=[]),
             patch("deerflow.mcp.cache._current_config_state", return_value=config_state),
+            patch("deerflow.mcp.cache._load_stable_mcp_config", return_value=MagicMock(mcp_servers={})),
         ):
             await self._cache_mod.initialize_mcp_tools()
 
@@ -1094,7 +1095,7 @@ class TestGetCachedMcpTools:
         self._cache_mod._config_path = "/cfg/extensions.json"
         self._cache_mod._config_signature = _SIG_A
 
-        with patch("deerflow.mcp.cache._is_cache_stale", return_value=False):
+        with patch("deerflow.mcp.cache._plan_mcp_reconciliation_locked", return_value=None):
             result = self._cache_mod.get_cached_mcp_tools()
 
         assert result == mock_tools
