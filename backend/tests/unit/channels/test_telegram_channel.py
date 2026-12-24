@@ -150,7 +150,7 @@ class TestInit:
 
     def test_allowed_users_invalid_values_ignored(self):
         ch = _make_channel({"bot_token": "t", "allowed_users": ["abc", None, "xyz"]})
-        assert ch._allowed_users is None
+        assert ch._allowed_users == set()
 
     def test_allowed_users_mixed(self):
         ch = _make_channel({"bot_token": "t", "allowed_users": [10, "bad", 20, None]})
@@ -744,9 +744,8 @@ class TestRunPolling:
         mock_loop, mock_set = self._run_with_mocks(ch)
 
         mock_set.assert_has_calls([call(mock_loop), call(None)])
-        mock_loop.run_until_complete.assert_any_call(ch._application.initialize())
-        mock_loop.run_until_complete.assert_any_call(ch._application.start())
-        mock_loop.run_until_complete.assert_any_call(ch._application.updater.start_polling())
+        mock_loop.create_task.assert_called_once()
+        mock_loop.run_until_complete.assert_any_call(mock_loop.create_task.return_value)
         mock_loop.run_forever.assert_called_once()
 
     def test_run_polling_exception_while_running(self):
@@ -773,9 +772,8 @@ class TestRunPolling:
     def test_run_polling_shutdown_updater_running(self):
         ch = _make_channel(running=True)
         mock_loop, _ = self._run_with_mocks(ch, updater_running=True)
-        # Shutdown sequence: stop updater, stop app, shutdown app (3 calls)
-        # Plus 3 calls from the startup sequence = at least 6
-        assert mock_loop.run_until_complete.call_count >= 6
+        # Bootstrap task + shutdown_asyncgens (cleanup wrapped future runs inside finally)
+        assert mock_loop.run_until_complete.call_count >= 2
 
     def test_run_polling_shutdown_exception(self):
         ch = _make_channel(running=True)
@@ -791,7 +789,9 @@ class TestRunPolling:
     def test_run_polling_sets_event_loop(self):
         ch = _make_channel(running=True)
         _, mock_set = self._run_with_mocks(ch)
-        mock_set.assert_called_once()
+        assert mock_set.call_count == 2
+        assert mock_set.call_args_list[0].args == (ch._tg_loop,)
+        assert mock_set.call_args_list[1].args == (None,)
 
 
 # ---------------------------------------------------------------------------
