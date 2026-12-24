@@ -263,6 +263,10 @@ class TestFeishuChannelStart:
                 "lark_oapi.api": MagicMock(),
                 "lark_oapi.api.im": MagicMock(),
                 "lark_oapi.api.im.v1": mock_im_v1,
+                "lark_oapi.event": MagicMock(),
+                "lark_oapi.event.callback": MagicMock(),
+                "lark_oapi.event.callback.model": MagicMock(),
+                "lark_oapi.event.callback.model.p2_card_action_trigger": MagicMock(),
             },
         ):
             await ch.start()
@@ -281,6 +285,10 @@ class TestFeishuChannelStart:
                 "lark_oapi.api": MagicMock(),
                 "lark_oapi.api.im": MagicMock(),
                 "lark_oapi.api.im.v1": mock_im_v1,
+                "lark_oapi.event": MagicMock(),
+                "lark_oapi.event.callback": MagicMock(),
+                "lark_oapi.event.callback.model": MagicMock(),
+                "lark_oapi.event.callback.model.p2_card_action_trigger": MagicMock(),
             },
         ):
             await ch.start()
@@ -298,6 +306,10 @@ class TestFeishuChannelStart:
                 "lark_oapi.api": MagicMock(),
                 "lark_oapi.api.im": MagicMock(),
                 "lark_oapi.api.im.v1": mock_im_v1,
+                "lark_oapi.event": MagicMock(),
+                "lark_oapi.event.callback": MagicMock(),
+                "lark_oapi.event.callback.model": MagicMock(),
+                "lark_oapi.event.callback.model.p2_card_action_trigger": MagicMock(),
             },
         ):
             await ch.start()
@@ -327,6 +339,10 @@ class TestFeishuChannelStart:
                 "lark_oapi.api": MagicMock(),
                 "lark_oapi.api.im": MagicMock(),
                 "lark_oapi.api.im.v1": mock_im_v1,
+                "lark_oapi.event": MagicMock(),
+                "lark_oapi.event.callback": MagicMock(),
+                "lark_oapi.event.callback.model": MagicMock(),
+                "lark_oapi.event.callback.model.p2_card_action_trigger": MagicMock(),
             },
         ):
             with patch("threading.Thread") as mock_thread_cls:
@@ -353,6 +369,10 @@ class TestFeishuChannelStart:
                 "lark_oapi.api": MagicMock(),
                 "lark_oapi.api.im": MagicMock(),
                 "lark_oapi.api.im.v1": MagicMock(),
+                "lark_oapi.event": MagicMock(),
+                "lark_oapi.event.callback": MagicMock(),
+                "lark_oapi.event.callback.model": MagicMock(),
+                "lark_oapi.event.callback.model.p2_card_action_trigger": MagicMock(),
             },
         ):
             with patch("threading.Thread") as mock_thread_cls:
@@ -374,6 +394,7 @@ class TestFeishuChannelStop:
         ch = _make_channel()
         ch._running = True
         mock_thread = MagicMock()
+        mock_thread.is_alive.return_value = False
         ch._thread = mock_thread
         task = asyncio.get_running_loop().create_task(_hang_forever())
         ch._background_tasks = {task}
@@ -2243,10 +2264,15 @@ class TestStartStopIntegration:
                 "lark_oapi.api": MagicMock(),
                 "lark_oapi.api.im": MagicMock(),
                 "lark_oapi.api.im.v1": MagicMock(),
+                "lark_oapi.event": MagicMock(),
+                "lark_oapi.event.callback": MagicMock(),
+                "lark_oapi.event.callback.model": MagicMock(),
+                "lark_oapi.event.callback.model.p2_card_action_trigger": MagicMock(),
             },
         ):
             with patch("threading.Thread") as mock_thread_cls:
                 mock_thread = MagicMock()
+                mock_thread.is_alive.return_value = False
                 mock_thread_cls.return_value = mock_thread
                 await ch.start()
 
