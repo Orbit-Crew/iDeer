@@ -273,7 +273,6 @@ async def test_route_permissions_read_config_in_a_worker_with_the_caller_context
     import app.gateway.authz as authz_module
 
     monkeypatch.setattr(authz_module, "_route_provider_cache", {})
-    monkeypatch.setattr(authz_module, "_route_provider_config_id", None)
     monkeypatch.setattr(authz_module, "_route_provider_config_sig", None)
     read_threads: list[int] = []
     read_config = authz_module._get_route_authorization_config

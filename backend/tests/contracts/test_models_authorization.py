@@ -299,6 +299,13 @@ def test_list_models_internal_caller_with_bound_owner_uses_owner_role(monkeypatc
         "app.gateway.services.get_local_provider",
         lambda: SimpleNamespace(get_user=AsyncMock(return_value=admin_owner)),
     )
+    # Production AuthMiddleware resolves the owner's platform role from
+    # users_ext and caches it on request.state; model that cache seam so the
+    # owner (not the synthetic internal caller) drives platform_role.
+    monkeypatch.setattr(
+        "app.gateway.authz._cached_rbac_identity",
+        lambda request, user_id: {"user_id": "admin-1", "role": "admin"} if user_id == "admin-1" else None,
+    )
 
     app_config = _make_app_config(["cheap", "premium"])
     app = _internal_caller_app(app_config, internal_user)
