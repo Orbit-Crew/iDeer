@@ -75,7 +75,9 @@ async def test_evidence_agent_is_effective_canonical_id_not_routing_or_display_n
     manager = RunManager(store=MemoryRunStore())
     request = SimpleNamespace(
         headers={},
-        state=SimpleNamespace(),
+        # Canonical alias resolution requires the authenticated caller that
+        # AuthMiddleware stamps onto request.state in production.
+        state=SimpleNamespace(user=SimpleNamespace(id="owner")),
         app=SimpleNamespace(
             state=SimpleNamespace(
                 run_manager=manager,
@@ -94,6 +96,9 @@ async def test_evidence_agent_is_effective_canonical_id_not_routing_or_display_n
     body = RunCreateRequest(assistant_id="lead_agent", input={"messages": [{"role": "user", "content": "hello"}]}, context={"agent_name": "researcher"}, metadata={"evidence_agent_id": "forged"})
     with (
         patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        # Canonical alias resolution needs catalog persistence; this test
+        # pins evidence_agent_id provenance, not alias resolution.
+        patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
         patch("app.gateway.services._load_scope_agent_config", new=AsyncMock(return_value=agent)),
         patch("app.gateway.services.run_agent", new=AsyncMock()),
         patch.object(manager, "create_or_reject", wraps=manager.create_or_reject) as admission,
