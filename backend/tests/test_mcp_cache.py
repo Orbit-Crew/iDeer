@@ -1024,24 +1024,26 @@ class TestInitializeMcpTools:
         self._cache_mod._mcp_tools_cache = self._orig_mcp_tools_cache
 
     @pytest.mark.asyncio
-    async def test_initialize_loads_tools(self):
+    async def test_initialize_loads_tools(self, tmp_path, monkeypatch, cache_globals):
         """Initialize loads tools from get_mcp_tools."""
+        cfg_path = tmp_path / "extensions.json"
+        _write_extensions_config(cfg_path, {"s1": _server("npx")})
+        monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(cfg_path))
         self._cache_mod._cache_initialized = False
         self._cache_mod._mcp_tools_cache = None
 
         mock_tools = [MagicMock(), MagicMock()]
-        config_state = ("/cfg/extensions.json", _SIG_A)
 
-        with (
-            patch("deerflow.mcp.tools.get_mcp_tools", new_callable=AsyncMock, return_value=mock_tools),
-            patch("deerflow.mcp.cache._current_config_state", return_value=config_state),
-        ):
-            result = await self._cache_mod.initialize_mcp_tools()
+        async def _fake(**_kwargs):
+            return mock_tools
+
+        _patch_discovery(monkeypatch, _fake)
+        result = await self._cache_mod.initialize_mcp_tools()
 
         assert result == mock_tools
         assert self._cache_mod._cache_initialized is True
-        assert self._cache_mod._config_path == "/cfg/extensions.json"
-        assert self._cache_mod._config_signature == _SIG_A
+        assert self._cache_mod._config_path == cfg_path
+        assert self._cache_mod._config_signature is not None
 
     @pytest.mark.asyncio
     async def test_initialize_idempotent(self):
@@ -1104,33 +1106,20 @@ class TestGetCachedMcpTools:
 
         assert result == mock_tools
 
-    def test_resets_when_stale(self):
+    def test_resets_when_stale(self, tmp_path, monkeypatch, cache_globals):
         """Resets cache when stale, then re-initializes."""
-        self._cache_mod._cache_initialized = True
-        self._cache_mod._mcp_tools_cache = [MagicMock()]
-        self._cache_mod._config_path = "/cfg/extensions.json"
-        self._cache_mod._config_signature = _SIG_A
+        cfg_path = tmp_path / "extensions.json"
+        _write_extensions_config(cfg_path, {"s1": _server("old")})
+        _initialize_against(monkeypatch, cfg_path)
 
+        _write_extensions_config(cfg_path, {"s1": _server("new")})
         new_tools = [MagicMock(), MagicMock()]
-        config_state = ("/cfg/extensions.json", _SIG_B)
 
-        # The real invalidation retires the session pool and clears the state,
-        # which triggers lazy init. We patch the locked invalidation helper to
-        # do exactly that and hand back a (mock) retired pool.
-        def _invalidate_and_reset_state():
-            self._cache_mod._mcp_tools_cache = None
-            self._cache_mod._cache_initialized = False
-            self._cache_mod._config_path = None
-            self._cache_mod._config_signature = None
-            return MagicMock()
+        async def _fake_new(**_kwargs):
+            return new_tools
 
-        with (
-            patch("deerflow.mcp.cache._is_cache_stale", return_value=True),
-            patch("deerflow.mcp.cache._reset_mcp_tools_cache_state_and_retire_pool_locked", side_effect=_invalidate_and_reset_state),
-            patch("deerflow.mcp.tools.get_mcp_tools", new_callable=AsyncMock, return_value=new_tools),
-            patch("deerflow.mcp.cache._current_config_state", return_value=config_state),
-        ):
-            result = self._cache_mod.get_cached_mcp_tools()
+        _patch_discovery(monkeypatch, _fake_new)
+        result = self._cache_mod.get_cached_mcp_tools()
 
         assert result == new_tools
 
