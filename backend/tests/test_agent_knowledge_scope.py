@@ -39,8 +39,11 @@ def test_agent_config_validates_and_preserves_knowledge_default():
 
 @pytest.fixture
 def agent_home(tmp_path, monkeypatch):
+    from deerflow.config.agents_api_config import AgentsApiConfig
+
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
     monkeypatch.setattr("deerflow.config.paths._paths", None)
+    monkeypatch.setattr("app.gateway.routers.agents.get_agents_api_config", lambda: AgentsApiConfig(enabled=True))
     load_agents_api_config_from_dict({"enabled": True})
     yield
     load_agents_api_config_from_dict({})
