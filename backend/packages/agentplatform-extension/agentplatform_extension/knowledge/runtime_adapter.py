@@ -208,9 +208,11 @@ async def _search_legacy_ragflow(
             max_chars_per_chunk=settings.max_chars_per_chunk,
             max_total_chars=settings.max_total_chars,
         )
+        from deerflow.community.provider_credentials import redact_secret
+
         return {
             **result,
-            "__agentplatform_model_text": provider._redact_api_key(formatted, provider._api_key(settings)),
+            "__agentplatform_model_text": redact_secret(formatted, provider._api_key(settings)),
         }
     except Exception as exc:
         return provider._tool_error(exc, settings)

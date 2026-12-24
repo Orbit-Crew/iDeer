@@ -130,20 +130,6 @@ def _api_key(settings: _RAGFlowRetrievalSettings) -> str | None:
     return resolve_api_key(settings.api_key)
 
 
-def _redact_api_key(value: object, api_key: str | None) -> str:
-    """API-key-only redaction (no UUID scrubbing) — enterprise legacy compat.
-
-    Retained for the agentplatform-extension RAGFlow legacy path
-    (``knowledge/runtime_adapter._search_legacy_ragflow``, Wave 0-C 51d78d5d0);
-    upstream v2.2.0 inlines ``redact_secret`` on the success path. Equivalent to
-    ``redact_secret`` (REDACTION_MARKER == "[REDACTED]"). See PATCH-022.
-    """
-    text = str(value)
-    if api_key:
-        text = text.replace(api_key, "[REDACTED]")
-    return text
-
-
 def _redact_error(value: object, api_key: str | None) -> str:
     """Redact provider credentials and opaque dataset IDs on error paths."""
     return _RAGFLOW_UUID_PATTERN.sub("[DATASET_ID]", redact_secret(value, api_key))
