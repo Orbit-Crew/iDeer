@@ -828,12 +828,12 @@ class TestHandleCommand:
         mgr = _make_manager()
         mgr.store.get_thread_id.return_value = None
 
-        with patch.object(mgr, "_fetch_gateway", new_callable=AsyncMock, return_value="model list"):
+        with patch.object(mgr, "_fetch_gateway_json", new_callable=AsyncMock, return_value={"models": [{"name": "gpt-4"}]}):
             msg = _make_inbound(msg_type=InboundMessageType.COMMAND, text="/models")
             with patch.object(mgr.bus, "publish_outbound", new_callable=AsyncMock) as mock_pub:
                 await mgr._handle_command(msg)
                 outbound = mock_pub.call_args[0][0]
-                assert "model list" in outbound.text
+                assert "gpt-4" in outbound.text
 
     @pytest.mark.asyncio
     async def test_memory_command(self):
