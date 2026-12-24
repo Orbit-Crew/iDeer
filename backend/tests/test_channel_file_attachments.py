@@ -1405,7 +1405,11 @@ class TestBaseChannelOnOutbound:
         _run(ch._on_outbound(msg))
 
         # send() succeeded, send_file returned False
-        assert len(ch.sent_messages) == 1
+        # Original message first, then attachment-delivery feedback for the failed file.
+        assert len(ch.sent_messages) == 2
+        assert ch.sent_messages[0] is msg
+        assert "a.txt" in ch.sent_messages[1].text
+        assert ch.sent_messages[1].attachments == []
 
 
 # ---------------------------------------------------------------------------
