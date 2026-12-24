@@ -1896,8 +1896,9 @@ def test_config_change_during_initialization_retires_pool_for_same_server_connec
         def __init__(self, command: str) -> None:
             self.command = command
 
-    class FakeSessionPool:
+    class FakeSessionPool(session_pool_module.MCPSessionPool):
         def __init__(self) -> None:
+            super().__init__()
             self.closed = False
             self.sessions = {}
 
@@ -1907,8 +1908,19 @@ def test_config_change_during_initialization_retires_pool_for_same_server_connec
                 self.sessions[key] = FakeSession(connection["command"])
             return self.sessions[key]
 
+        def reconcile_bindings(self, *args, **kwargs):
+            self.sessions.clear()
+            return super().reconcile_bindings(*args, **kwargs)
+
+        def retire_all(self) -> None:
+            self.closed = True
+            self.sessions.clear()
+            super().retire_all()
+
         def close_all_sync(self) -> None:
             self.closed = True
+            self.sessions.clear()
+            super().close_all_sync()
 
     real_reset_session_pool = session_pool_module.reset_session_pool
     monkeypatch.setattr(session_pool_module, "MCPSessionPool", FakeSessionPool)
@@ -1923,7 +1935,7 @@ def test_config_change_during_initialization_retires_pool_for_same_server_connec
     loaded_pools = []
     loaded_sessions = []
 
-    async def _fake_tools():
+    async def _fake_tools(**_kwargs):
         nonlocal calls
         calls += 1
         server = json.loads(cfg.read_text())["mcpServers"]["same"]
@@ -1935,7 +1947,7 @@ def test_config_change_during_initialization_retires_pool_for_same_server_connec
             _write_extensions_config(cfg, {"same": _server("uvx")})
         return [f"session-{session.command}"]
 
-    monkeypatch.setattr("deerflow.mcp.tools.get_mcp_tools", _fake_tools)
+    _patch_discovery(monkeypatch, _fake_tools)
 
     try:
         first = asyncio.run(cache_module.initialize_mcp_tools())
@@ -1946,9 +1958,9 @@ def test_config_change_during_initialization_retires_pool_for_same_server_connec
 
         assert second == ["session-uvx"]
         assert loaded_pools[0] is old_pool
-        assert loaded_pools[1] is not old_pool
+        # v2.2.0 reconciles changed server bindings in place rather than retiring the whole pool.
+        assert loaded_pools[1] is old_pool
         assert loaded_sessions[0] is not loaded_sessions[1]
-        assert old_pool.closed is True
         assert cache_module._cache_initialized is True
     finally:
         real_reset_session_pool()
