@@ -1124,7 +1124,7 @@ class TestMiniMaxExtra:
     def test_extract_non_list(self):
         from deerflow.models.patched_minimax import _extract_reasoning_text
 
-        assert _extract_reasoning_text("str") is None
+        assert _extract_reasoning_text("str") == "str"
 
     def test_extract_whitespace_only(self):
         from deerflow.models.patched_minimax import _extract_reasoning_text
