@@ -587,23 +587,30 @@ class TestLoginDisabledUser:
     authorization (users_ext), never by consulting RBAC during login."""
 
     def test_login_does_not_consult_rbac_profile(self):
+        from app.gateway.auth.login_throttle import install_login_throttle_store, reset_login_throttle_store
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+
         user = _fake_user()
         provider = _patch_provider(authenticate_return=user)
 
         def _no_db(*args, **kwargs):
             raise AssertionError("login must not read the RBAC profile")
 
-        with (
-            patch("app.gateway.routers.auth.get_local_provider", return_value=provider),
-            patch("deerflow.persistence.engine.get_session_factory", side_effect=_no_db),
-            patch("app.gateway.routers.auth._get_client_ip", return_value="127.0.0.1"),
-        ):
-            app = _make_app()
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/v1/auth/login/local",
-                    data={"username": "disabled@example.com", "password": "AnyPass123!"},
-                )
+        install_login_throttle_store(MemoryLoginThrottleStore())
+        try:
+            with (
+                patch("app.gateway.routers.auth.get_local_provider", return_value=provider),
+                patch("deerflow.persistence.engine.get_session_factory", side_effect=_no_db),
+                patch("app.gateway.routers.auth._get_client_ip", return_value="127.0.0.1"),
+            ):
+                app = _make_app()
+                with TestClient(app) as client:
+                    resp = client.post(
+                        "/api/v1/auth/login/local",
+                        data={"username": "disabled@example.com", "password": "AnyPass123!"},
+                    )
+        finally:
+            reset_login_throttle_store()
 
         assert resp.status_code == 200
         assert resp.json()["needs_setup"] is False
