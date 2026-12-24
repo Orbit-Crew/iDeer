@@ -78,6 +78,8 @@ def _make_bus() -> AsyncMock:
     bus.open_inbound = MagicMock()
     bus.close_inbound = MagicMock(return_value=0)
     bus.discard_pending_inbound = MagicMock(return_value=0)
+    bus.get_inbound_nowait = MagicMock(side_effect=asyncio.QueueEmpty)
+    bus.inbound_task_done = MagicMock()
     bus.get_inbound.side_effect = _hang
     return bus
 
