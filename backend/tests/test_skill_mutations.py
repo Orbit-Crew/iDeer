@@ -720,7 +720,13 @@ async def test_admin_recovery_reports_unresolved_barrier_and_allows_retry(host, 
 
     @app.middleware("http")
     async def identity(request: Request, call_next):
+        from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED
+
+        # is_admin_user only trusts the stubbed system_role under the
+        # auth-disabled source; without it the RBAC lookup runs against an
+        # uninitialized database and the route fails closed with 503.
         request.state.user = SimpleNamespace(id="admin", system_role="admin")
+        request.state.auth_source = AUTH_SOURCE_AUTH_DISABLED
         return await call_next(request)
 
     app.include_router(router)
