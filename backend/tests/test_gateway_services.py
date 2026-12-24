@@ -3181,6 +3181,7 @@ async def test_clarification_reply_scope_uses_current_selection_or_recovers_when
             "app.gateway.services._load_scope_agent_config",
             new=AsyncMock(return_value=SimpleNamespace(tool_groups=["knowledge"])),
         ),
+        patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
     ):
         record = await start_run(body, "thread-clarification-scope", request)
         await record.task
@@ -3289,6 +3290,7 @@ async def test_edit_replay_scope_uses_current_selection_or_recovers_when_omitted
             "app.gateway.services._load_scope_agent_config",
             new=AsyncMock(return_value=SimpleNamespace(tool_groups=["knowledge"])),
         ),
+        patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
     ):
         record = await start_run(body, "thread-edit-scope", request)
         await record.task
@@ -5947,7 +5949,12 @@ async def test_initially_unbound_agent_retry_preserves_original_run(_stub_app_co
             store = MemoryRunStore()
         owner = RunManager(store=store, worker_id="owner")
         request = _make_start_run_request(owner)
-        with patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", new=worker), patch("app.gateway.services._load_scope_agent_config", new=load):
+        with (
+            patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+            patch("app.gateway.services.run_agent", new=worker),
+            patch("app.gateway.services._load_scope_agent_config", new=load),
+            patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
+        ):
             if record_format == "current":
                 original = await start_run(body, "thread-unbound", request, idempotency_key="request-1")
                 await original.task
