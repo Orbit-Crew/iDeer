@@ -1316,6 +1316,9 @@ class _CanonicalViewProvider(_SyncProvider):
         self.user_ids.append(user_id)
         return f"sandbox:{thread_id}"
 
+    def get(self, sandbox_id: str) -> Sandbox | None:
+        return SimpleNamespace(id=sandbox_id)  # type: ignore[return-value]
+
 
 class _AsyncCanonicalViewProvider(_AsyncOnlyProvider):
     supports_agent_skill_isolation = True
