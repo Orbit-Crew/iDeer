@@ -33,6 +33,13 @@ def evidence_app(monkeypatch):
 
     monkeypatch.setattr("app.gateway.deps.get_current_user_from_request", authenticate)
     monkeypatch.setattr("app.gateway.auth_middleware.resolve_route_permissions", permissions)
+
+    # Auth is enabled here, so _authenticate resolves the platform identity;
+    # model the users_ext result for the stub callers instead of a live DB.
+    async def platform_identity(request, user):
+        return {"user_id": user.id, "department_id": None, "role": "admin"}
+
+    monkeypatch.setattr("app.gateway.authz.resolve_platform_identity", platform_identity)
     router = APIRouter()
 
     @router.get("/api/evidence-test")
