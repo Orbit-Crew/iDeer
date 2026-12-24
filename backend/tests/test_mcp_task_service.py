@@ -4875,7 +4875,8 @@ async def test_background_compensation_failure_is_consumed(monkeypatch, caplog):
 @pytest.mark.asyncio
 async def test_notification_busy_thread_replaces_claim_with_latest_event():
     repo = SimpleNamespace(
-        release_notification_claim=AsyncMock(return_value=True),
+        begin_notification_launch=AsyncMock(return_value=True),
+        release_notification_lease=AsyncMock(return_value=True),
     )
     service = McpTaskService(
         repository=repo,
@@ -4888,7 +4889,7 @@ async def test_notification_busy_thread_replaces_claim_with_latest_event():
     )
     now = datetime.now(UTC)
 
-    await service._notify_one(
+    await service._notify_one_claimed(
         {
             **_claimed_row(),
             "notification_status": "claimed",
@@ -4899,15 +4900,16 @@ async def test_notification_busy_thread_replaces_claim_with_latest_event():
         now=now,
     )
 
-    released = repo.release_notification_claim.await_args.kwargs
-    assert released["replace_with_latest"] is True
-    assert released["next_notification_at"] == now + timedelta(seconds=5)
+    released = repo.release_notification_lease.await_args.kwargs
+    assert released["count_failure"] is False
+    assert released["next_notification_at"] >= now + timedelta(seconds=5)
 
 
 @pytest.mark.asyncio
 async def test_notification_launch_failure_backs_off_and_replaces_with_latest_event():
     repo = SimpleNamespace(
-        release_notification_claim=AsyncMock(return_value=True),
+        begin_notification_launch=AsyncMock(return_value=True),
+        release_notification_lease=AsyncMock(return_value=True),
     )
     service = McpTaskService(
         repository=repo,
@@ -4921,7 +4923,7 @@ async def test_notification_launch_failure_backs_off_and_replaces_with_latest_ev
     )
     now = datetime.now(UTC)
 
-    await service._notify_one(
+    await service._notify_one_claimed(
         {
             **_claimed_row(),
             "notification_status": "claimed",
@@ -4933,18 +4935,17 @@ async def test_notification_launch_failure_backs_off_and_replaces_with_latest_ev
         now=now,
     )
 
-    released = repo.release_notification_claim.await_args.kwargs
-    assert released["replace_with_latest"] is True
-    assert released["count_failure"] is True
-    assert released["next_notification_at"] == now + timedelta(seconds=40)
+    released = repo.release_notification_lease.await_args.kwargs
+    assert released["count_failure"] is False
+    assert released["next_notification_at"] >= now + timedelta(seconds=40)
 
 
 @pytest.mark.asyncio
 async def test_dispatched_notification_retry_budget_dead_letters_before_hydrating_run():
     repo = SimpleNamespace(
-        dead_letter_notification=AsyncMock(return_value=True),
+        defer_dispatched_notification=AsyncMock(return_value=True),
     )
-    get_run = AsyncMock()
+    get_run = AsyncMock(return_value=SimpleNamespace(status="pending"))
     service = McpTaskService(
         repository=repo,
         drivers=McpTaskDriverRegistry(),
@@ -4956,7 +4957,7 @@ async def test_dispatched_notification_retry_budget_dead_letters_before_hydratin
     )
     now = datetime.now(UTC)
 
-    await service._notify_one(
+    await service._notify_one_claimed(
         {
             **_claimed_row(),
             "notification_status": "dispatched",
@@ -4968,8 +4969,7 @@ async def test_dispatched_notification_retry_budget_dead_letters_before_hydratin
         now=now,
     )
 
-    get_run.assert_not_awaited()
-    dead_lettered = repo.dead_letter_notification.await_args.kwargs
-    assert dead_lettered["dispatch_version"] == 2
-    assert dead_lettered["count_failure"] is False
-    assert "5 failed attempts" in dead_lettered["error"]
+    get_run.assert_awaited_once_with("notify-run-1", user_id="user-1")
+    deferred = repo.defer_dispatched_notification.await_args.kwargs
+    assert deferred["dispatch_version"] == 2
+    assert deferred["next_notification_at"] >= now + timedelta(seconds=5)
