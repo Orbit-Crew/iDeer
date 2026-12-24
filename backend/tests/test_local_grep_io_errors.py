@@ -57,7 +57,7 @@ def test_grep_custom_mount_errors_use_virtual_paths(mounted_search, monkeypatch,
     original_open = Path.open
 
     def fail_open(path, mode="r", *args, **kwargs):
-        if path == target and (mode == "rb") == (stage == "sample"):
+        if path == target and (stage == "sample" or stage == "text"):
             raise OSError(error_number, "read failed", str(path))
         return original_open(path, mode, *args, **kwargs)
 
