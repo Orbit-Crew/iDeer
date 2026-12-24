@@ -360,7 +360,7 @@ class TestGlob:
         mock_result = SimpleNamespace(data=SimpleNamespace(files=["/test/a.py", "/test/b.py", "/test/__pycache__"]))
         sandbox._client.file.find_files = MagicMock(return_value=mock_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", side_effect=lambda p: "__pycache__" in p):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", side_effect=lambda p, _root=None: "__pycache__" in p):
             matches, truncated = sandbox.glob("/test", "**/*.py")
 
         assert "/test/a.py" in matches
@@ -391,7 +391,7 @@ class TestGlob:
         mock_result = SimpleNamespace(data=SimpleNamespace(files=entries))
         sandbox._client.file.list_path = MagicMock(return_value=mock_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False), patch("deerflow.community.aio_sandbox.aio_sandbox.path_matches", side_effect=lambda pat, rel: rel.endswith(".py")):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False), patch("deerflow.community.aio_sandbox.aio_sandbox.path_matches", side_effect=lambda pat, rel: rel.endswith(".py")):
             matches, truncated = sandbox.glob("/test", "**/*.py", include_dirs=True)
 
         # Should match file.py and subdir/other.py
@@ -405,7 +405,7 @@ class TestGlob:
         mock_result = SimpleNamespace(data=SimpleNamespace(files=entries))
         sandbox._client.file.list_path = MagicMock(return_value=mock_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False), patch("deerflow.community.aio_sandbox.aio_sandbox.path_matches", return_value=True):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False), patch("deerflow.community.aio_sandbox.aio_sandbox.path_matches", return_value=True):
             matches, truncated = sandbox.glob("/test", "**/*.py", include_dirs=True, max_results=3)
 
         assert len(matches) == 3
@@ -419,7 +419,7 @@ class TestGlob:
         mock_result = SimpleNamespace(data=SimpleNamespace(files=entries))
         sandbox._client.file.list_path = MagicMock(return_value=mock_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False), patch("deerflow.community.aio_sandbox.aio_sandbox.path_matches", return_value=True):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False), patch("deerflow.community.aio_sandbox.aio_sandbox.path_matches", return_value=True):
             matches, truncated = sandbox.glob("/", "**/*.py", include_dirs=True)
 
         assert "/file.py" in matches
@@ -433,7 +433,7 @@ class TestGlob:
         mock_result = SimpleNamespace(data=SimpleNamespace(files=entries))
         sandbox._client.file.list_path = MagicMock(return_value=mock_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False), patch("deerflow.community.aio_sandbox.aio_sandbox.path_matches", return_value=True):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False), patch("deerflow.community.aio_sandbox.aio_sandbox.path_matches", return_value=True):
             matches, truncated = sandbox.glob("/test", "**/*.py", include_dirs=True)
 
         assert "/other/file.py" not in matches
@@ -480,7 +480,7 @@ class TestGrep:
         )
         sandbox._client.file.grep_files = MagicMock(return_value=grep_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False):
             with patch("deerflow.community.aio_sandbox.aio_sandbox.truncate_line", side_effect=lambda x: x):
                 matches, truncated = sandbox.grep("/test", "hello", glob="**/*.py")
 
@@ -502,7 +502,7 @@ class TestGrep:
         )
         sandbox._client.file.grep_files = MagicMock(return_value=grep_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False):
             with patch("deerflow.community.aio_sandbox.aio_sandbox.truncate_line", side_effect=lambda x: x):
                 matches, truncated = sandbox.grep("/test", "found")
 
@@ -533,7 +533,7 @@ class TestGrep:
         )
         sandbox._client.file.grep_files = MagicMock(return_value=grep_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", side_effect=lambda p: "__pycache__" in p):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", side_effect=lambda p, _root=None: "__pycache__" in p):
             matches, truncated = sandbox.grep("/test", "hello")
 
         assert [m.path for m in matches] == ["/test/a.py"]
@@ -549,7 +549,7 @@ class TestGrep:
         )
         sandbox._client.file.grep_files = MagicMock(return_value=grep_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False):
             with patch("deerflow.community.aio_sandbox.aio_sandbox.truncate_line", side_effect=lambda x: x):
                 matches, truncated = sandbox.grep("/test", "match", max_results=3)
 
@@ -561,7 +561,7 @@ class TestGrep:
         grep_result = SimpleNamespace(data=SimpleNamespace(matches=[self._provider_match("/test/a.py", 1, "found (literal)")], truncated=False))
         sandbox._client.file.grep_files = MagicMock(return_value=grep_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False):
             with patch("deerflow.community.aio_sandbox.aio_sandbox.truncate_line", side_effect=lambda x: x):
                 matches, truncated = sandbox.grep("/test", "(literal)", literal=True)
 
@@ -572,7 +572,7 @@ class TestGrep:
         grep_result = SimpleNamespace(data=SimpleNamespace(matches=[self._provider_match("/test/a.py", 1, "Hello")], truncated=False))
         sandbox._client.file.grep_files = MagicMock(return_value=grep_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False):
             with patch("deerflow.community.aio_sandbox.aio_sandbox.truncate_line", side_effect=lambda x: x):
                 matches, truncated = sandbox.grep("/test", "Hello", case_sensitive=True)
 
@@ -615,7 +615,7 @@ class TestGrep:
         )
         sandbox._client.file.grep_files = MagicMock(return_value=grep_result)
 
-        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path", return_value=False):
+        with patch("deerflow.community.aio_sandbox.aio_sandbox.should_ignore_path_under_root", return_value=False):
             with patch("deerflow.community.aio_sandbox.aio_sandbox.truncate_line", side_effect=lambda x: x):
                 matches, truncated = sandbox.grep("/test", "hello")
 
