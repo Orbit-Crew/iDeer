@@ -225,10 +225,10 @@ async def test_gateway_batch_item_fails_closed_while_canonical_run_binding_is_ac
         await service.stop()
 
     assert observed["binding"] is not None
-    assert _names(observed["direct"]) == ["read_file", "write_file"]
-    assert _names(captured_execution.tools) == ["read_file", "write_file"]
+    assert _names(observed["direct"]) == ["read_file", "write_file", "inspect_run_status"]
+    assert _names(captured_execution.tools) == ["read_file", "write_file", "inspect_run_status"]
     assert all(tool is not stock_tools.knowledge for tool in captured_execution.tools)
-    assert {tool.name for tool in captured_execution.tools} == {"read_file", "write_file"}
+    assert {tool.name for tool in captured_execution.tools} == {"read_file", "write_file", "inspect_run_status"}
 
 
 @pytest.mark.asyncio
@@ -251,7 +251,7 @@ async def test_harness_batch_service_direct_run_once_fails_closed(
     await asyncio.wait_for(asyncio.gather(*list(service._executions.values())), timeout=_TIMEOUT)
 
     assert repository.finalized
-    assert _names(captured_execution.tools) == ["read_file", "write_file"]
+    assert _names(captured_execution.tools) == ["read_file", "write_file", "inspect_run_status"]
     # Only ``knowledge_search`` is dropped; every other tool object is the
     # untouched stock tool (client-visible behavior change stays narrow).
     assert any(tool is stock_tools.read for tool in captured_execution.tools)
@@ -280,4 +280,4 @@ async def test_subagent_runtime_owned_batch_item_fails_closed(
                 raise AssertionError("runtime-owned batch item did not finalize")
             await asyncio.sleep(0.01)
 
-    assert _names(captured_execution.tools) == ["read_file", "write_file"]
+    assert _names(captured_execution.tools) == ["read_file", "write_file", "inspect_run_status"]
