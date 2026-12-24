@@ -47,6 +47,10 @@ async def test_run_agent_success_with_mock_factory():
     record.abort_event = MagicMock()
     record.abort_event.is_set.return_value = False
     record.status = RunStatus.success
+    record.ownership_lost = False
+    record.terminal_status_persisted = True
+    record.finalizing = False
+    record.rollback_finalization_pending = False
 
     ctx = RunContext(checkpointer=None, store=None)
 
