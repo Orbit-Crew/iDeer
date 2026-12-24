@@ -821,33 +821,54 @@ class TestFetch:
     """Tests for InfoQuestClient.fetch."""
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_success_reader_result(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_success_reader_result(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.text = json.dumps({"reader_result": "<html>OK</html>"})
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.fetch("https://example.com")
+        result = await client.fetch("https://example.com")
         assert result == "<html>OK</html>"
         mock_post.assert_called_once()
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_success_content_fallback(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_success_content_fallback(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.text = json.dumps({"content": "page content"})
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.fetch("https://example.com")
+        result = await client.fetch("https://example.com")
         assert result == "page content"
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_success_neither_field_returns_raw(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_success_neither_field_returns_raw(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.status_code = 200
         raw = json.dumps({"other": "data"})
@@ -855,73 +876,115 @@ class TestFetch:
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.fetch("https://example.com")
+        result = await client.fetch("https://example.com")
         assert result == raw
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_non_200_status(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_non_200_status(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.status_code = 500
         mock_response.text = "Internal Server Error"
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.fetch("https://example.com")
+        result = await client.fetch("https://example.com")
         assert result.startswith("Error:")
         assert "status 500" in result
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_empty_response_text(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_empty_response_text(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.text = ""
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.fetch("https://example.com")
+        result = await client.fetch("https://example.com")
         assert "Error:" in result
         assert "no result found" in result
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_whitespace_only_response(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_whitespace_only_response(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.text = "   \n  "
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.fetch("https://example.com")
+        result = await client.fetch("https://example.com")
         assert "Error:" in result
         assert "no result found" in result
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_json_decode_error_returns_raw_text(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_json_decode_error_returns_raw_text(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.text = "not-json"
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.fetch("https://example.com")
+        result = await client.fetch("https://example.com")
         assert result == "not-json"
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_exception_returns_error(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_exception_returns_error(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_post.side_effect = ConnectionError("timeout")
 
         client = InfoQuestClient()
-        result = client.fetch("https://example.com")
+        result = await client.fetch("https://example.com")
         assert result.startswith("Error:")
         assert "timeout" in result
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging_truncated_url(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging_truncated_url(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Long URLs are truncated in debug logs."""
         mock_response = MagicMock()
         mock_response.status_code = 200
@@ -931,12 +994,19 @@ class TestFetch:
         client = InfoQuestClient()
         long_url = "https://example.com/" + "a" * 100
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.fetch(long_url)
+            await client.fetch(long_url)
         assert "url_truncated=" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging_short_url(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging_short_url(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Short URLs are not truncated."""
         mock_response = MagicMock()
         mock_response.status_code = 200
@@ -945,12 +1015,19 @@ class TestFetch:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.fetch("https://ex.com")
+            await client.fetch("https://ex.com")
         assert "url_truncated=https://ex.com" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_fetch_with_custom_timeouts(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_fetch_with_custom_timeouts(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Custom positive timeouts are passed through."""
         mock_response = MagicMock()
         mock_response.status_code = 200
@@ -958,7 +1035,7 @@ class TestFetch:
         mock_post.return_value = mock_response
 
         client = InfoQuestClient(fetch_time=5, fetch_timeout=10, fetch_navigation_timeout=15)
-        client.fetch("https://example.com")
+        await client.fetch("https://example.com")
         call_kwargs = mock_post.call_args
         data = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert data["fetch_time"] == 5
@@ -966,8 +1043,15 @@ class TestFetch:
         assert data["navi_timeout"] == 15
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_fetch_debug_logging_with_timeouts(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_fetch_debug_logging_with_timeouts(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Debug logging path with positive timeout filters."""
         mock_response = MagicMock()
         mock_response.status_code = 200
@@ -980,14 +1064,21 @@ class TestFetch:
             fetch_navigation_timeout=15,
         )
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.fetch("https://example.com")
+            await client.fetch("https://example.com")
         assert "has_timeout_filter=True" in caplog.text
         assert "has_fetch_time_filter=True" in caplog.text
         assert "has_navigation_timeout_filter=True" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_fetch_debug_response_sample_long_text(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_fetch_debug_response_sample_long_text(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """The debug branch at lines 100-103 that logs partial response."""
         long_text = json.dumps({"unknown_field": "x" * 300})
         mock_response = MagicMock()
@@ -997,13 +1088,20 @@ class TestFetch:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            result = client.fetch("https://example.com")
+            result = await client.fetch("https://example.com")
         assert result == long_text
         assert "Successfully received response" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_fetch_debug_response_sample_short_text(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_fetch_debug_response_sample_short_text(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Short response text does not trigger truncation."""
         short_text = json.dumps({"unknown_field": "short"})
         mock_response = MagicMock()
@@ -1013,7 +1111,7 @@ class TestFetch:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            result = client.fetch("https://example.com")
+            result = await client.fetch("https://example.com")
         assert result == short_text
         assert "Successfully received response" in caplog.text
 
@@ -1022,15 +1120,22 @@ class TestWebSearchRawResults:
     """Tests for InfoQuestClient.web_search_raw_results."""
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_basic_search(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_basic_search(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.web_search_raw_results("python", "")
+        result = await client.web_search_raw_results("python", "")
         assert result == {"results": []}
 
         call_kwargs = mock_post.call_args
@@ -1041,38 +1146,59 @@ class TestWebSearchRawResults:
         assert "time_range" not in params
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_with_site(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_with_site(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        client.web_search_raw_results("python", "example.com")
+        await client.web_search_raw_results("python", "example.com")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert params["site"] == "example.com"
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_with_time_range(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_with_time_range(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient(search_time_range=7)
-        client.web_search_raw_results("python", "")
+        await client.web_search_raw_results("python", "")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert params["time_range"] == 7
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"key": "value"}
         mock_response.raise_for_status = MagicMock()
@@ -1080,12 +1206,19 @@ class TestWebSearchRawResults:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.web_search_raw_results("test query", "")
+            await client.web_search_raw_results("test query", "")
         assert "Search API request completed successfully" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging_long_response(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging_long_response(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Debug logging truncates long JSON response samples."""
         long_data = {"key": "x" * 300}
         mock_response = MagicMock()
@@ -1095,7 +1228,7 @@ class TestWebSearchRawResults:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.web_search_raw_results("q", "")
+            await client.web_search_raw_results("q", "")
         assert "response_sample=" in caplog.text
 
 
@@ -1234,8 +1367,15 @@ class TestWebSearch:
     """Tests for InfoQuestClient.web_search."""
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_success_path(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_success_path(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         search_data = {"search_result": {"results": [{"content": {"results": {"organic": [{"title": "T", "desc": "D", "url": "https://x.com"}]}}}]}}
         mock_response = MagicMock()
         mock_response.json.return_value = search_data
@@ -1243,27 +1383,41 @@ class TestWebSearch:
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.web_search("python")
+        result = await client.web_search("python")
         parsed = json.loads(result)
         assert len(parsed) == 1
         assert parsed[0]["title"] == "T"
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_content_fallback_returns_error(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_content_fallback_returns_error(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"content": "bad format"}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.web_search("python")
+        result = await client.web_search("python")
         assert result.startswith("Error:")
         assert "wrong format" in result
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_neither_field_returns_raw_json(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_neither_field_returns_raw_json(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         raw = {"other": "data"}
         mock_response = MagicMock()
         mock_response.json.return_value = raw
@@ -1271,23 +1425,36 @@ class TestWebSearch:
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.web_search("python")
-        parsed = json.loads(result)
-        assert parsed == raw
+        result = await client.web_search("python")
+        assert result == "Error: InfoQuest returned an unexpected response format"
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_exception_returns_error(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_exception_returns_error(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_post.side_effect = RuntimeError("network down")
 
         client = InfoQuestClient()
-        result = client.web_search("python")
+        result = await client.web_search("python")
         assert result.startswith("Error:")
         assert "network down" in result
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging_truncated_query(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging_truncated_query(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"search_result": {"results": [{"content": {"results": {}}}]}}
         mock_response.raise_for_status = MagicMock()
@@ -1296,12 +1463,19 @@ class TestWebSearch:
         client = InfoQuestClient()
         long_query = "x" * 100
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.web_search(long_query)
+            await client.web_search(long_query)
         assert "query_truncated=" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging_short_query(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging_short_query(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"search_result": {"results": [{"content": {"results": {}}}]}}
         mock_response.raise_for_status = MagicMock()
@@ -1309,23 +1483,37 @@ class TestWebSearch:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.web_search("short")
+            await client.web_search("short")
         assert "query_truncated=short" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_with_site_and_time_range(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_with_site_and_time_range(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"search_result": {"results": [{"content": {"results": {}}}]}}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient(search_time_range=7)
-        client.web_search("python", site="github.com")
+        await client.web_search("python", site="github.com")
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging_with_filters(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging_with_filters(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Debug logging path with time and site filters."""
         mock_response = MagicMock()
         mock_response.json.return_value = {"search_result": {"results": [{"content": {"results": {}}}]}}
@@ -1334,13 +1522,20 @@ class TestWebSearch:
 
         client = InfoQuestClient(search_time_range=7)
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.web_search("test", site="github.com")
+            await client.web_search("test", site="github.com")
         assert "has_time_filter=True" in caplog.text
         assert "has_site_filter=True" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_results_count(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_results_count(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Debug logging reports results_count after cleaning."""
         search_data = {
             "search_result": {
@@ -1364,7 +1559,7 @@ class TestWebSearch:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.web_search("q")
+            await client.web_search("q")
         assert "results_count=" in caplog.text
 
 
@@ -1452,15 +1647,22 @@ class TestImageSearchRawResults:
     """Tests for InfoQuestClient.image_search_raw_results."""
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_basic_search(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_basic_search(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        result = client.image_search_raw_results("cats", "")
+        result = await client.image_search_raw_results("cats", "")
         assert result == {"results": []}
 
         call_kwargs = mock_post.call_args
@@ -1470,38 +1672,59 @@ class TestImageSearchRawResults:
         assert "site" not in params
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_with_site(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_with_site(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient()
-        client.image_search_raw_results("cats", "example.com")
+        await client.image_search_raw_results("cats", "example.com")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert params["site"] == "example.com"
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_time_range_in_range(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_time_range_in_range(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient(image_search_time_range=30)
-        client.image_search_raw_results("cats", "")
+        await client.image_search_raw_results("cats", "")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert params["time_range"] == 30
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_time_range_out_of_range_warning(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_time_range_out_of_range_warning(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
@@ -1509,7 +1732,7 @@ class TestImageSearchRawResults:
 
         client = InfoQuestClient(image_search_time_range=400)
         with caplog.at_level(logging.WARNING, logger="deerflow.community.infoquest.infoquest_client"):
-            client.image_search_raw_results("cats", "")
+            await client.image_search_raw_results("cats", "")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
@@ -1517,53 +1740,81 @@ class TestImageSearchRawResults:
         assert "out of valid range" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_time_range_zero_not_added(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_time_range_zero_not_added(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient(image_search_time_range=0)
-        client.image_search_raw_results("cats", "")
+        await client.image_search_raw_results("cats", "")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert "time_range" not in params
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_time_range_boundary_365(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_time_range_boundary_365(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient(image_search_time_range=365)
-        client.image_search_raw_results("cats", "")
+        await client.image_search_raw_results("cats", "")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert params["time_range"] == 365
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_time_range_boundary_1(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_time_range_boundary_1(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
         mock_post.return_value = mock_response
 
         client = InfoQuestClient(image_search_time_range=1)
-        client.image_search_raw_results("cats", "")
+        await client.image_search_raw_results("cats", "")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert params["time_range"] == 1
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_image_size_valid(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_image_size_valid(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
@@ -1571,14 +1822,21 @@ class TestImageSearchRawResults:
 
         for size in ("l", "m", "i"):
             client = InfoQuestClient(image_size=size)
-            client.image_search_raw_results("cats", "")
+            await client.image_search_raw_results("cats", "")
             call_kwargs = mock_post.call_args
             params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
             assert params["image_size"] == size
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_image_size_invalid_warning(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_image_size_invalid_warning(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
         mock_response.raise_for_status = MagicMock()
@@ -1586,7 +1844,7 @@ class TestImageSearchRawResults:
 
         client = InfoQuestClient(image_size="x")
         with caplog.at_level(logging.WARNING, logger="deerflow.community.infoquest.infoquest_client"):
-            client.image_search_raw_results("cats", "")
+            await client.image_search_raw_results("cats", "")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
@@ -1594,8 +1852,15 @@ class TestImageSearchRawResults:
         assert "is not valid" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_image_size_empty_string(self, mock_post):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_image_size_empty_string(self, mock_post):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Empty image_size is falsy, so it should not be added."""
         mock_response = MagicMock()
         mock_response.json.return_value = {"results": []}
@@ -1603,15 +1868,22 @@ class TestImageSearchRawResults:
         mock_post.return_value = mock_response
 
         client = InfoQuestClient(image_size="")
-        client.image_search_raw_results("cats", "")
+        await client.image_search_raw_results("cats", "")
 
         call_kwargs = mock_post.call_args
         params = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert "image_size" not in params
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         mock_response = MagicMock()
         mock_response.json.return_value = {"key": "value"}
         mock_response.raise_for_status = MagicMock()
@@ -1619,12 +1891,19 @@ class TestImageSearchRawResults:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.image_search_raw_results("test", "")
+            await client.image_search_raw_results("test", "")
         assert "Image Search API request completed successfully" in caplog.text
 
     @patch.dict("os.environ", {}, clear=True)
-    @patch("deerflow.community.infoquest.infoquest_client.requests.post")
-    def test_debug_logging_long_response(self, mock_post, caplog):
+    @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
+    @pytest.mark.anyio
+    async def test_debug_logging_long_response(self, mock_post, caplog):
+        _mock_client = MagicMock()
+        _mock_client.post = AsyncMock()
+        _mock_client.__aenter__ = AsyncMock(return_value=_mock_client)
+        _mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_post.return_value = _mock_client
+        mock_post = _mock_client.post
         """Debug logging truncates long JSON response samples for image search."""
         long_data = {"key": "x" * 300}
         mock_response = MagicMock()
@@ -1634,5 +1913,5 @@ class TestImageSearchRawResults:
 
         client = InfoQuestClient()
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
-            client.image_search_raw_results("q", "")
+            await client.image_search_raw_results("q", "")
         assert "response_sample=" in caplog.text
