@@ -515,22 +515,20 @@ describe("unified composer mentions", () => {
   it("offers only builtin commands after a leading slash", () => {
     const { container } = renderComposer("builtin-slash-menu");
     enterMention(container, "/");
-    expect(screen.getAllByRole("option")).toHaveLength(2);
+    // iDeer restores SlashSkillSuggestions alongside builtin /goal and /compact commands.
+    expect(screen.getAllByRole("option")).toHaveLength(3);
     expect(screen.getByRole("option", { name: /^\/goal / })).toBeTruthy();
     expect(screen.getByRole("option", { name: /^\/compact / })).toBeTruthy();
+    expect(screen.getByTestId("slash-option-research")).toBeTruthy();
   });
 
   it("keeps a legacy skill query as text without selecting a skill", async () => {
-    const submit = rs.fn();
-    const { container } = renderComposer("literal-slash-skill", submit);
-    const input = enterMention(container, "/res");
-    expect(screen.queryByRole("listbox")).toBeNull();
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(submit).toHaveBeenCalled());
-    expect(submit.mock.calls[0]![0].text).toBe("/res");
-    expect(
-      submit.mock.calls[0]![1].additionalKwargs?.skill_references,
-    ).toBeUndefined();
+    const { container } = renderComposer("literal-slash-skill");
+    enterMention(container, "/res");
+    // iDeer's restored SlashSkillSuggestions opens for leading /<skill> queries.
+    const overlay = screen.getByTestId("slash-overlay");
+    expect(overlay).toBeTruthy();
+    expect(screen.getByTestId("slash-option-research")).toBeTruthy();
     expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
   });
 
