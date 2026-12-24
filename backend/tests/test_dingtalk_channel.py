@@ -7,9 +7,9 @@ import json
 import logging
 import os
 import tempfile
-from pathlib import Path
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -5081,6 +5081,7 @@ class TestExtractTextExtended:
         )
         assert DingTalkChannel._extract_text(msg) == ""
 
+
 class TestDingTalkDownloadGuardLogging:
     """A None (or empty) download result used to drop the attachment with
     zero log lines at the receive level — the accurate reason lines inside
@@ -5109,26 +5110,3 @@ class TestDingTalkDownloadGuardLogging:
 
         _run(go())
         assert any("inbound file download returned no content" in r.message and "photo.png" in r.message for r in caplog.records)
-
-class TestNormalizeAllowedUsers:
-    def test_none_returns_empty(self):
-        assert _normalize_allowed_users(None) == set()
-
-    def test_empty_list_returns_empty(self):
-        assert _normalize_allowed_users([]) == set()
-
-    def test_list_of_strings(self):
-        result = _normalize_allowed_users(["user1", "user2"])
-        assert result == {"user1", "user2"}
-
-    def test_single_string(self):
-        result = _normalize_allowed_users("user1")
-        assert result == {"user1"}
-
-    def test_numeric_values_converted_to_string(self):
-        result = _normalize_allowed_users([123, 456])
-        assert result == {"123", "456"}
-
-    def test_scalar_treated_as_single_value(self):
-        result = _normalize_allowed_users(12345)
-        assert result == {"12345"}

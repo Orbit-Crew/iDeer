@@ -19,6 +19,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from deerflow.mcp_scope import mcp_session_scope_key
+
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 _GRAPH_SOURCE = """
 from langchain_core.messages import AIMessage

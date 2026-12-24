@@ -1,26 +1,32 @@
 """Tests for TokenUsageMiddleware attribution annotations."""
 
 import logging
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from langchain.agents import create_agent
+from langchain.agents.middleware.types import ExtendedModelResponse, ModelRequest, ModelResponse
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph.message import add_messages
 
+from deerflow.agents.middlewares import token_usage_middleware
 from deerflow.agents.middlewares.todo_middleware import TodoMiddleware
 from deerflow.agents.middlewares.token_usage_middleware import (
+    LLM_RESPONSE_TIMING_KEY,
     TOKEN_USAGE_ATTRIBUTION_KEY,
     TokenUsageMiddleware,
+    _build_attribution,
     _build_todo_actions,
+    _describe_tool_call,
+    _has_tool_call,
+    _infer_step_kind,
     _normalize_todos,
+    _string_arg,
+    _todo_action_kind,
 )
 from deerflow.subagents.status_contract import SUBAGENT_TOKEN_USAGE_KEY
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
-from langchain.agents.middleware.types import ExtendedModelResponse, ModelRequest, ModelResponse
-from deerflow.agents.middlewares import token_usage_middleware
 
 
 def _make_runtime():
@@ -431,6 +437,7 @@ async def test_todo_validation_remains_recoverable_with_token_attribution(status
 
 # --- Local iDeer regressions merged from backend/tests/unit/gateway/test_token_usage_middleware.py (Decision 3 Wave 4-d) ---
 
+
 class TestStringArg:
     def test_returns_stripped_string(self):
         assert _string_arg("  hello  ") == "hello"
@@ -452,6 +459,7 @@ class TestStringArg:
 
     def test_returns_clean_string(self):
         assert _string_arg("test") == "test"
+
 
 class TestNormalizeTodos:
     def test_returns_empty_for_non_list_none(self):
@@ -493,6 +501,7 @@ class TestNormalizeTodos:
         assert len(result) == 1
         assert result[0] == {}
 
+
 class TestTodoActionKind:
     def test_no_previous_completed(self):
         assert _todo_action_kind(None, {"status": "completed"}) == "todo_complete"
@@ -525,6 +534,7 @@ class TestTodoActionKind:
         prev = {"content": "task"}
         curr = {"content": "task", "status": "pending"}
         assert _todo_action_kind(prev, curr) == "todo_update"
+
 
 class TestDescribeToolCall:
     def test_write_todos_with_actions(self):
@@ -616,6 +626,7 @@ class TestDescribeToolCall:
         assert result[0]["kind"] == "search"
         assert result[0]["query"] is None
 
+
 class TestInferStepKind:
     def test_single_todo_action(self):
         msg = AIMessage(content="")
@@ -655,6 +666,7 @@ class TestInferStepKind:
         actions = [{"kind": "todo_remove"}]
         assert _infer_step_kind(msg, actions) == "todo_update"
 
+
 class TestHasToolCall:
     def test_finds_tool_call_by_id(self):
         msg = AIMessage(content="", tool_calls=[{"id": "tc1", "name": "foo", "args": {}}])
@@ -680,6 +692,7 @@ class TestHasToolCall:
     def test_empty_tool_calls(self):
         msg = AIMessage(content="", tool_calls=[])
         assert _has_tool_call(msg, "tc1") is False
+
 
 class TestBuildAttribution:
     def test_no_tool_calls_final_answer(self):
@@ -766,6 +779,7 @@ class TestBuildAttribution:
         result = _build_attribution(msg, [])
         assert result["kind"] == "subagent_dispatch"
 
+
 def _make_model_request():
     return ModelRequest(
         model=MagicMock(),
@@ -775,9 +789,11 @@ def _make_model_request():
         runtime=MagicMock(),
     )
 
+
 def _set_clock(monkeypatch, *ticks):
     clock = iter(ticks)
     monkeypatch.setattr(token_usage_middleware, "monotonic", lambda: next(clock))
+
 
 class TestTokenUsageMiddlewareResponseTiming:
     def test_wrap_model_call_stamps_response_timing_and_output_tokens(self, monkeypatch):
