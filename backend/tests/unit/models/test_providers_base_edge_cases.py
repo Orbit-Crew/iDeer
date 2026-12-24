@@ -72,6 +72,18 @@ class TestUserRepositoryAbstractMethods:
             async def get_user_by_oauth(self, provider, oauth_id):
                 return await super().get_user_by_oauth(provider, oauth_id)
 
+            async def create_first_admin(self, user):
+                return await super().create_first_admin(user)
+
+            async def set_disabled(self, user_id, disabled):
+                return await super().set_disabled(user_id, disabled)
+
+            async def list_user_ids(self):
+                return await super().list_user_ids()
+
+            async def list_users(self):
+                return await super().list_users()
+
         return Impl()
 
     def test_create_user_raises(self):
