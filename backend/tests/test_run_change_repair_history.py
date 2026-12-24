@@ -39,11 +39,13 @@ def _historical_config(engine, tmp_path):
     cfg = _get_alembic_config(engine)
     cfg.set_main_option("script_location", str(target))
     # ``_get_alembic_config`` pins the unified two-directory
-    # ``version_locations``; repoint the harness half at the trimmed
-    # historical copy (the control-plane half stays resolvable from the
-    # original tree so merge revisions referenced by the walk still load).
-    _locs = version_locations(_MIGRATIONS_DIR).split()
-    cfg.set_main_option("version_locations", f"{target / 'versions'} {_locs[1]}")
+    # ``version_locations``. Repoint both halves at trimmed copies: the walk
+    # to PREVIOUS is harness-only, so an untrimmed control-plane directory
+    # leaks descendants (e.g. 20260909_device_control_plane) whose parents
+    # were trimmed out of the harness half.
+    empty_control_plane = target / "control_plane_versions"
+    empty_control_plane.mkdir(exist_ok=True)
+    cfg.set_main_option("version_locations", f"{target / 'versions'} {empty_control_plane}")
     return cfg
 
 
