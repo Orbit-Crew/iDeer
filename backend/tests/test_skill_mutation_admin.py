@@ -48,7 +48,7 @@ async def test_admin_recovery_auth_and_off_loop(role, source, status):
 
     @app.middleware("http")
     async def identity(request: Request, call_next):
-        request.state.user = SimpleNamespace(id="admin", system_role=role)
+        request.state.user = SimpleNamespace(system_role=role)
         request.state.auth_source = source
         return await call_next(request)
 
@@ -83,7 +83,7 @@ async def test_admin_errors_do_not_return_database_or_candidate_content():
 
     @app.middleware("http")
     async def identity(request: Request, call_next):
-        request.state.user = SimpleNamespace(id="admin", system_role="admin")
+        request.state.user = SimpleNamespace(system_role="admin")
         return await call_next(request)
 
     app.include_router(router)
@@ -117,7 +117,7 @@ async def test_operation_pagination_terminates_with_null_cursor(count, limit):
 
     @app.middleware("http")
     async def identity(request: Request, call_next):
-        request.state.user = SimpleNamespace(id="admin", system_role="admin")
+        request.state.user = SimpleNamespace(system_role="admin")
         return await call_next(request)
 
     app.include_router(router)
