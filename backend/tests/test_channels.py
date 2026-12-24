@@ -25,7 +25,7 @@ from app.channels.message_bus import (
     OutboundMessage,
     ResolvedAttachment,
 )
-from app.channels.store import ChannelStore, JsonChannelStore
+from app.channels.store import JsonChannelStore
 from deerflow.skills.types import Skill, SkillCategory
 
 
@@ -14481,33 +14481,35 @@ class TestHumanInputResponseTranslation:
 class TestChannelStore:
     @pytest.fixture
     def store(self, tmp_path):
-        return ChannelStore(path=tmp_path / "store.json")
+        from app.channels.store import JsonChannelStore
+
+        return JsonChannelStore(path=tmp_path / "store.json")
 
     def test_set_and_get_thread_id(self, store):
-        store.set_thread_id("slack", "ch1", "thread-abc", user_id="u1")
-        assert store.get_thread_id("slack", "ch1") == "thread-abc"
+        asyncio.run(store.set_thread_id("slack", "ch1", "thread-abc", user_id="u1"))
+        assert asyncio.run(store.get_thread_id("slack", "ch1")) == "thread-abc"
 
     def test_get_nonexistent_returns_none(self, store):
-        assert store.get_thread_id("slack", "nonexistent") is None
+        assert asyncio.run(store.get_thread_id("slack", "nonexistent")) is None
 
     def test_remove(self, store):
-        store.set_thread_id("slack", "ch1", "t1")
-        assert store.remove("slack", "ch1") is True
-        assert store.get_thread_id("slack", "ch1") is None
+        asyncio.run(store.set_thread_id("slack", "ch1", "t1"))
+        assert asyncio.run(store.remove("slack", "ch1")) is True
+        assert asyncio.run(store.get_thread_id("slack", "ch1")) is None
 
     def test_remove_nonexistent_returns_false(self, store):
-        assert store.remove("slack", "nope") is False
+        assert asyncio.run(store.remove("slack", "nope")) is False
 
     def test_list_entries_all(self, store):
-        store.set_thread_id("slack", "ch1", "t1")
-        store.set_thread_id("feishu", "ch2", "t2")
-        entries = store.list_entries()
+        asyncio.run(store.set_thread_id("slack", "ch1", "t1"))
+        asyncio.run(store.set_thread_id("feishu", "ch2", "t2"))
+        entries = asyncio.run(store.list_entries())
         assert len(entries) == 2
 
     def test_list_entries_filtered(self, store):
-        store.set_thread_id("slack", "ch1", "t1")
-        store.set_thread_id("feishu", "ch2", "t2")
-        entries = store.list_entries(channel_name="slack")
+        asyncio.run(store.set_thread_id("slack", "ch1", "t1"))
+        asyncio.run(store.set_thread_id("feishu", "ch2", "t2"))
+        entries = asyncio.run(store.list_entries(channel_name="slack"))
         assert len(entries) == 1
         assert entries[0]["channel_name"] == "slack"
 
@@ -14541,11 +14543,11 @@ class TestChannelStore:
         def mutate():
             assert iteration_started.wait(timeout=5), "list_entries never started iterating"
             mutation_requested.set()
-            store.set_thread_id("test", "new", "t3")
+            asyncio.run(store.set_thread_id("test", "new", "t3"))
             mutation_finished.set()
 
         with ThreadPoolExecutor(max_workers=2) as executor:
-            list_future = executor.submit(store.list_entries)
+            list_future = executor.submit(lambda: asyncio.run(store.list_entries()))
             mutation_future = executor.submit(mutate)
             mutation_future.result(timeout=5)
             entries = list_future.result(timeout=5)
@@ -14553,26 +14555,30 @@ class TestChannelStore:
         assert {(entry["channel_name"], entry["chat_id"]) for entry in entries} == {("slack", "ch1"), ("feishu", "ch2")}
 
     def test_persistence(self, tmp_path):
-        path = tmp_path / "store.json"
-        store1 = ChannelStore(path=path)
-        store1.set_thread_id("slack", "ch1", "t1")
+        from app.channels.store import JsonChannelStore
 
-        store2 = ChannelStore(path=path)
-        assert store2.get_thread_id("slack", "ch1") == "t1"
+        path = tmp_path / "store.json"
+        store1 = JsonChannelStore(path=path)
+        asyncio.run(store1.set_thread_id("slack", "ch1", "t1"))
+
+        store2 = JsonChannelStore(path=path)
+        assert asyncio.run(store2.get_thread_id("slack", "ch1")) == "t1"
 
     def test_update_preserves_created_at(self, store):
-        store.set_thread_id("slack", "ch1", "t1")
-        entries = store.list_entries()
+        asyncio.run(store.set_thread_id("slack", "ch1", "t1"))
+        entries = asyncio.run(store.list_entries())
         created_at = entries[0]["created_at"]
 
-        store.set_thread_id("slack", "ch1", "t2")
-        entries = store.list_entries()
+        asyncio.run(store.set_thread_id("slack", "ch1", "t2"))
+        entries = asyncio.run(store.list_entries())
         assert entries[0]["created_at"] == created_at
         assert entries[0]["thread_id"] == "t2"
         assert entries[0]["updated_at"] >= created_at
 
     def test_corrupt_file_handled(self, tmp_path):
+        from app.channels.store import JsonChannelStore
+
         path = tmp_path / "store.json"
         path.write_text("not json", encoding="utf-8")
-        store = ChannelStore(path=path)
-        assert store.get_thread_id("x", "y") is None
+        store = JsonChannelStore(path=path)
+        assert asyncio.run(store.get_thread_id("x", "y")) is None
