@@ -812,10 +812,10 @@ class TestLoopDetectionCoverageGaps:
         assert key == "fallback_replace"
 
     def test_stable_tool_key_salient_fields(self):
-        """Lines 131-134: salient fields extracted."""
+        """Full args are keyed: salient-only keying collapsed distinct calls."""
         key = _stable_tool_key("grep", {"path": "/tmp", "pattern": "foo", "extra": "bar"}, None)
         assert "foo" in key
-        assert "bar" not in key
+        assert "bar" in key
 
     def test_stable_tool_key_no_salient_fields_with_fallback(self):
         """Lines 136-137: no salient fields, uses fallback."""
