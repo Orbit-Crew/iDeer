@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.gateway import authz as gateway_authz
-from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL, AUTH_SOURCE_SESSION
+from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE
 from app.gateway.routers.plugins import router
 from deerflow.authz.provider import AuthzDecision, AuthzReason
@@ -97,7 +97,12 @@ def plugin_app():
         assert registry.plugin(plugin) is True
     app = FastAPI()
     app.state.extensions = registry.build()
-    identity = {"role": "user", "auth_source": AUTH_SOURCE_SESSION}
+    # iDeer resolves platform_role authoritatively from users_ext via
+    # resolve_platform_identity() for session/PAT callers and never falls
+    # back to the legacy ``system_role``. The trusted auth-disabled source
+    # returns None there, so the principal falls back to the configured
+    # ``default_role`` (``user`` unless a test overrides it) without a DB.
+    identity = {"role": "user", "auth_source": AUTH_SOURCE_AUTH_DISABLED}
 
     @app.middleware("http")
     async def stamp_identity(request, call_next):
