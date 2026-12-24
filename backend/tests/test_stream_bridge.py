@@ -2785,8 +2785,9 @@ async def test_redis_integration_stream_ttl_reclaims_key():
 # --- merged from test_stream_bridge.py (subdir-only tests; root copy is the dedup base) ---
 @pytest.mark.anyio
 async def test_slow_subscriber_does_not_skip_after_buffer_trim():
-    """A subscriber resuming from a trimmed cursor gets an explicit StreamGap;
-    a subscriber resuming from a retained cursor continues without skipping."""
+    """A subscriber resuming from the last evicted cursor replays every
+    retained successor; a subscriber resuming from a retained cursor
+    continues without skipping."""
     bridge = MemoryStreamBridge(queue_maxsize=2)
     run_id = "run-slow-subscriber"
     await bridge.publish(run_id, "e1", {"step": 1})
@@ -2800,9 +2801,12 @@ async def test_slow_subscriber_does_not_skip_after_buffer_trim():
     assert stream.start_offset == 1
     assert [entry.event for entry in stream.events] == ["e2", "e3"]
 
-    # Resuming from the trimmed e1 cursor cannot be a complete replay: the
-    # bridge reports an explicit gap bounded by the retained events and stops
-    # so the caller can reload durable state instead of silently skipping.
+    # e1 is the exact last evicted event, so every successor is still
+    # retained: resuming from it replays e2 and e3 instead of reporting a
+    # gap (see test_reconnect_replays_all_successors_of_last_evicted_event).
+    # End the run first so the replay terminates at END_SENTINEL.
+    await bridge.publish_end(run_id)
+
     resumed_after_e1 = []
     async for entry in bridge.subscribe(
         run_id,
@@ -2810,18 +2814,14 @@ async def test_slow_subscriber_does_not_skip_after_buffer_trim():
         heartbeat_interval=1.0,
     ):
         resumed_after_e1.append(entry)
+        if entry is END_SENTINEL:
+            break
 
-    assert len(resumed_after_e1) == 1
-    gap = resumed_after_e1[0]
-    assert isinstance(gap, StreamGap)
-    assert gap.requested_event_id == e1_id
-    assert gap.earliest_available_event_id == stream.events[0].id  # e2
-    assert gap.latest_available_event_id == stream.events[1].id  # e3
+    assert [entry.event for entry in resumed_after_e1[:-1]] == ["e2", "e3"]
+    assert resumed_after_e1[-1] is END_SENTINEL
 
     # Resuming from a retained cursor (e2) continues without skipping.
     e2_id = stream.events[0].id
-
-    await bridge.publish_end(run_id)
 
     received = []
     async for entry in bridge.subscribe(
