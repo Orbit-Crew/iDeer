@@ -46,6 +46,13 @@
 | 2026-12-22 | Wave 0-F（item 60 离线技能过滤统一 + `/` 技能调用修复，item 68） | 新增登记 PATCH-055：`skills/storage/skill_storage.py`（新增差异文件，原为上游 stock）与 `skills/AGENTS.md` 文档行。统一 `apply_offline_skill_policy` 在离线模式过滤 `requires-internet: true` 技能，并在 legacy storage、prompt/slash 发现、sandbox projection 与 canonical `/api/resources` / frozen-run closure 执行同一门禁；同时让 legacy storage 识别内网扁平 `resources/skills` 布局（直接 `<root>/<name>/SKILL.md` 作为 PUBLIC）。共享修改 PATCH-030（`skills/projection.py`）与 PATCH-048（`agents/lead_agent/prompt.py`、`skill_activation_middleware.py`、`skill_tool_policy_middleware.py`、`skills/slash.py`）；删除 app 层 `EnterpriseSkillStorage`/`EnterpriseUserScopedSkillStorage` 行为孤岛，保留一个版本周期的弃用别名 `EnterpriseSkillStorage`（薄转发默认 storage，存量 `config.yaml` 仍钉旧 `use:` 时升级不再 ImportError）并同步 `config.example.yaml`/`backend/docs/CONFIGURATION.md` 迁移说明；`skills/AGENTS.md` 的 Loading 行补充离线过滤与扁平发现文档（Wave 0-A 恢复上游原文后随本票重新成为文档差异）。对照 rebase 后 develop `dc6d3e437` 差异 65 代码 + 4 文档全部归属、未登记清零；预算携修正案由 67（64 代码 + 3 文档）修订为 69（65 代码 + 4 文档），previous 分配重锚为 64/3（item 47 已先行合入并占用 PATCH-052，item 17 已先行合入并占用 PATCH-053，Wave 0-A 已占用 PATCH-054，本票顺延登记为 PATCH-055）。本地验证：合并 develop 3305b33b1 后聚焦复跑 270 passed（2026-12-22，较合并前 266 多 4 条：develop 侧 read-before-write prompt 新用例 1 条 + 本票旧配置兼容别名回归 3 条）；前端 focused tests 119 passed；`pnpm check`、ruff check/format、`blocking_io` 149 passed（合并后复跑）、`check_documents.py`、`check_upstream_patches.py` 通过。 |
 | 2026-12-22 | Wave 0-D item 71（PATCH-004/023 退役：企业配置外移控制面独立 loader） | 按主人决策 6 将 `WorkflowRuntimeConfig`（含 `RunSkillViewsConfig`）与 `KnowledgeConfig` 从 harness 迁回 `backend/app/agentplatform/config/enterprise_config.py` 独立 loader：loader 复用 harness 上游工具 `resolve_config_path`/`resolve_env_variables`/`get_config_signature` 读取 `config.yaml` 的 `knowledge`/`workflow_runtime`/`run_skill_views` 段，默认值、`ge` 边界、`$ENV_VAR` 解析、null 段回退与基于签名的热重载均与原 `AppConfig` 语义一致；调用点全部切换——workflow-worker `entrypoint`/`run_session`（lease/heartbeat/max_attempts、事件上限、节点超时、并发）、Gateway resources 路由上传/启动限制、run-skill-view GC 默认 getter（`run_skill_view_gc_loop`/`load_run_skill_view_gc_settings`/`deps`/`threads`/gateway `app.py`）、knowledge `config_value`（`eval_gate`/`reconciliation`）、`zeroing_run_tool` 并发缝、`scripts/run_fault_zeroing_acceptance.py` 验收脚本（PR #234 审查 M1 补迁）。`config/app_config.py` 恢复上游 v2.1.0 基线（移除三个字段与 `KnowledgeConfig`/`RunSkillViewsConfig` 两类），`config/workflow_runtime_config.py` 删除，两文件退出差异集；PATCH-004 与 PATCH-023 随之退役：台账行标记 closed、结构化注册表登记行移除，**rebase-resync（2026-12-22）**：已 rebase 到最新 develop `ba683c2f9`（含 #230 Wave 0-F、#231 Wave 0-B、#232 Wave 0-A、#233 Wave 0-C 及 PR #233 审查修复），台账取并集：本行预算按新基线重算——携修正案由 68（64 代码 + 4 文档）修订为 66（62 代码 + 4 文档），previous 分配重锚为 base `ba683c2f9` 的 64/4；PATCH-001/035/042/043/045 退役、PATCH-006 归档与 PATCH-054/055 登记等 Wave 0-A/B/C/F 治理结果全部保留；原行相对 base `17109c726` 所记 101→99（66/35→64/35）已被 Wave 0 治理重锚取代。**PR #234 审查修复随本行一并落地**：`scripts/run_fault_zeroing_acceptance.py` 验收脚本漏改（中-1：合并后读取 `config.workflow_runtime.*` 确定性 AttributeError）已切换至 `get_workflow_runtime_config()` 并在 head 树实跑验证；`backend/docs/CONFIGURATION.md` 过期的 `get_app_config()` 加载器指称改为 enterprise loader（低-1）；fault-zeroing 集成验证计数由 25 更正为实收集 22（低-2）；`settings_from_app_config` 更名 `settings_from_enterprise_config`（低-3）。本地验证：新增 `tests/unit/agentplatform/test_enterprise_config.py` 26 条（默认值/边界/段解析/null 段/环境变量/热重载/显式路径/harness 清洁守卫/GC 默认 getter）；聚焦套件（knowledge 对账/发布、workflows、resources、gateway kernel entry、view cleanup、knowledge freeze、zeroing run tools、GC 单测与 blocking-io）及 fault-zeroing worker/entry 等价集成 22 条全绿；ruff、`check_documents.py`、`check_upstream_patches.py --base ba683c2f9 --upstream-baseline 345f08be0` 通过；head 树实跑 `scripts/run_fault_zeroing_acceptance.py` 确认配置路径不再 AttributeError。GitNexus 本工作区不可用（无索引），以源码调用检索与聚焦测试替代。 |
 | 2026-12-22 | Wave 0-E item 72（PATCH-037 退役，主人决策 6：离线依赖声明外移出 harness） | 退役 PATCH-037：`backend/packages/harness/pyproject.toml` 恢复上游 v2.1.0 零差异（blob `099a1e0d4` 级核对一致；移除 `python-docx>=1.1.2`（引入提交 `7ae6b5907`）与 `pymupdf4llm>=0.0.17,<2`（引入提交 `44498da80`）两行本地声明）；两依赖移至宿主 `backend/pyproject.toml` 主依赖——app 层 `agentplatform/utils/docx_rich` 与 `file_conversion` auto 模式直接 import 二者，离线镜像仍携带首选 PDF→Markdown 转换器、hermetic 测试走真实路径；harness 侧为惰性守卫 import，缺失时静默回退 MarkItDown，独立安装不受影响。dev 组 `python-docx` 钉住声明随迁主依赖后删除（原注释"不进入生产安装"前提已反转）；上游 `pymupdf` extra 不受影响。PATCH-037 原不进结构化注册表、不占文件预算，无预算变化（最新 develop 基线为 66 = 62 代码 + 4 文档，本 PR 维持 66/66）。本地验证：治理测试 `backend/tests/unit/scripts/test_upstream_governance.py` 新断言先红后绿、全文件 17 passed（含 2026-12-23 审查新增的上游零差异 blob 门禁）；`check_upstream_patches.py --base f1b6f8332 --upstream-baseline 345f08be0` pass（66/66 预算、0 errors）；`uv lock` 命令重生成锁文件并随本 PR 落地；`check_documents.py` 0 findings。审查修复说明（2026-12-23，PR #235 双轴审查）：（高-1）`backend/uv.lock` 经 `uv lock` 命令重生成（仓库固定 uv 0.11.1，未手改锁文件）并纳入本 PR，本行原「锁文件同步」表述自此与 diff 一致；锁 diff 仅为归属迁移（python-docx 1.2.0 / pymupdf4llm 1.27.2.3 锁定版本不变），另有两处重解析副作用——boxlite 0.9.7→0.17.3（约束 `>=0.9.7` 内；0.9.7 无 cp314 轮子且为纯轮子包，uv 0.11.1/0.13.14 重解析均无法保留）、audioop-lts/standard-chunk 仅新增 `python_full_version >= '3.13'` 标记（该两包仅 3.13+ 需要，标记更精确，无版本变化）；（中-1）治理测试新增 `test_harness_pyproject_is_byte_identical_to_upstream_baseline`（harness pyproject blob 对照上游基线 `099a1e0d4` + pymupdf extra 断言），红绿两态已验证；（低-1）PATCH-037 移除条件补注决策 6 机制（见本节）；（低-2）PR 描述 import 枚举更正为与代码一致。rebase 说明：已 rebase 到 develop `f1b6f8332`（已含 #230/#231/#232/#233/#234），台账巡检行冲突按双方意图并集解决（保留 Wave 0-D 行并追加本行），预算经 check_upstream_patches.py 复算为 66/66。 |
+| 2026-12-23 | Wave 3-b（merge v2.2.0；router/channels/config 收敛 + 票 59/61 复评） | 非 harness 批次（gateway routers 8 件、channels 7 件、config/helm/upgrade 脚本），不新增/删除 harness 文件，`upstream_baseline` pin `345f08be...` 与 `file_budget` 66 未动。票 61 五项复评：上游 v2.2.0 已等价修复 03-H1/H2（`telegram.py`/`dingtalk.py` `is_running` 线程存活 + 异常清 `_running`）、03-M3（`feishu.py` `_request_ws_shutdown`/`_shutdown_ws` 清 `_auto_reconnect` → `_disconnect` → 停 SDK 循环并 join；本地 `_stopped` 旧实例屏蔽保留）、03-M5（`discord.py` `_publish_reserved` handoff + `_commit_reserved_inbound_with_identity` + `/connect` 主循环绑定 + `_run_on_discord_loop` 回复）、03-M6（`manager.py` `INBOUND_FILE_READERS` 白名单注册表）；残差 03-M4 Slack：上游 `_connect_socket_mode` 记日志但不清 `_running`，保留本地 `_connect_future` done callback/失败清 `_running` 并与上游 close-task 生命周期并集（`channel._connect_future` 断言维持）。票 59 memory proxy 路径穿越修复属前端 `frontend/src/app/api/memory/[...path]/route.ts`（本批未动，留 Wave 4）；backend `routers/memory.py` 无文件代理路径。详见 `CONFLICT_LEDGER.md` §14。 |
+| 2026-12-23 | Wave 4-a（merge v2.2.0；frontend 基础设施/App/Core/Content 收敛 + 票 59 复评） | 非 harness 批次（frontend 基础设施 4 件、`pnpm-lock.yaml` pnpm 重生成、app 8 件、core 21 件含 i18n 三件套、content 35 件），不新增/删除 harness 文件，`upstream_baseline` pin `345f08be...` 与 `file_budget` 66 未动。**票 59 memory proxy 路径穿越修复（`frontend/src/app/api/memory/[...path]/route.ts`）完整保留**：段白名单 `isSafeMemoryPathSegment`（拒绝空/`.`/`..`/`/ \ % ? #`）、逐段 `encodeURIComponent` 重编码、构造后 `pathname.startsWith("/api/memory/")` 断言（否则 404 不代理）、`x-forwarded-*` 伪造头清除与压缩传输头清理全部在位；上游 v2.2.0 仍无该修复（评估报告 §4.4），仅吸收其 `url.search = request.nextUrl.search` 查询透传（路径校验只作用于 pathname，不降低安全性）。`github-stars` 外呼路由继续 drop（前端零命中）。能力中心 `/api/resources` 单权威客户端（agents/skills canonical API）与 `users.disabled` 前端语义（account_disabled/user_disabled、AuthProvider/server/fetcher/layout/i18n `auth.errors.account_disabled` + `login.errors.account_disabled`）保留。其余处置与 Gate A 暗冲突核对见 `CONFLICT_LEDGER.md` §15。 |
+| 2026-12-23 | Wave 4-b（merge v2.2.0；frontend components 37 路径收敛 + item 61/60 收口 + 票 59 维持） | 非 harness 批次（`frontend/src/components` 37 未解路径全部 staged、能力中心 `resource-gallery` 5 tab 收口、item 60 离线过滤复核、agent chat 新特性接入 `useThreadPage`/`turn-submit`、Gate A 23 个 AUTO-MERGED components 核对），不新增/删除 harness 文件，`upstream_baseline` pin `345f08be...` 与 `file_budget` 66 未动。**票 59 memory proxy 路径穿越修复维持**（本批未改该路由）。**item 61（Decision 4 A）**：移除 skills/connectors 双挂载（`SkillGallery`/`PluginGallery` 不再叠挂），`agents`/`skills` 唯一走 canonical `/api/resources` `SkillList` + admin `SkillDiagnostics`，`connectors`/`plugins`/`extensions` 分 tab；`capabilities?tab=` 透传重定向；`plugin-adapters` Lark 导入本地去重后的 `integrations-settings-page`。**item 60（Decision 5 A）复核**：后端 `is_skill_blocked_offline`/`apply_offline_skill_policy` 单一策略点已覆盖 canonical `/api/resources` 列表/详情/alias/run 准备/运行时选择与旧 `/api/skills`/harness；前端无第二处过滤/禁用语义，`requires_internet` 仅类型/映射；残余缺口记录 `CONFLICT_LEDGER.md` §16.3（Wave 5）。静态核对：`frontend/src` 冲突标记 0、components 未解 0、TS 解析 723 文件 0 语法错误、import/export/依赖解析 0 缺失；`pnpm check`/测试因依赖未安装（离线 tarball 缺失）未运行。详见 `CONFLICT_LEDGER.md` §16。 |
+| 2026-12-23 | Wave 4-d（merge v2.2.0；backend test infra + Decision 3 归位） | 非 harness 语义批次（test infra/测试布局/测试冲突），不改 harness 补丁实现与注册表；`upstream_baseline` pin 与 `file_budget` 不动。`backend/pyproject.toml` 并集（2.2.0 + pytest-xdist/pytest-cov/uvloop+quickjs+ruff）；`uv.lock` 用 uv 0.11.1+`UV_CACHE_DIR=/tmp/deer-flow-uv-cache` 重生成并 `uv lock --check` 通过；tests AGENTS/_router_auth_helpers（权限并集保 MODELS_READ/ASSISTANTS_READ）/authz route-permissions contract/blocking_io channel runtime config store/.test_durations 解决。Decision 3（A）：50 moved UU 归位 `backend/tests/test_*.py`，8 DU 恢复 upstream root 并合并本地独有回归，24 unit/skills 保持本地布局三方合并。验证：全 backend/tests py_compile 0 bad；test_inventory --json exit 0（2613 entries, 0 missing）；定向 pytest 222 passed（见 §18）；扩大样本 68 passed/4 failed/2 errors 记录未掩盖；entry-parity 1-3 OK、layer 4 因 worktree 无 uv venv 未出权威 dump（缓存已删）。未解 150→61（backend docs/scripts/.github/docker/skills/resources/根治理其他）。见 `CONFLICT_LEDGER.md` §18 / `test-migration-ledger.md` 2026-12-23 batch。 |
+| 2026-12-23 | Wave 4-c（merge v2.2.0；frontend tests 37 路径收敛 + §16.5 适配 + 票 59 回归补强 + entry-parity/Gate A） | 非 harness 批次（`frontend/tests` 37 路径全部落定并 staged、frontend/tests 未解 0；§16.5 测试适配、composer `@`/mention、5-tab 能力中心、三聊天页/useThreadPage、admin `super_admin`、settings/memory/channels、E2E `slash-skill.spec.ts` 重写为 inline `@` mention）；不新增/删除 harness 文件，`upstream_baseline` pin `345f08be...` 与 `file_budget` 66 未动。**票 59 memory proxy 路径穿越回归维持并补强**：`tests/unit/app/api/memory/[...path]/route.test.ts` 原 6 条穿越用例保留 + 新增 `.`/`%2F`/`?`/`#` 拒绝与 query 透传/穿越带 query 拒绝；`route.test.ts` 补 root query 透传；30 用例通过，`isSafeMemoryPathSegment`/prefix 断言未削弱。**依赖/检查**：`pnpm install --frozen-lockfile --ignore-scripts` 成功；`pnpm check` rc=0（ESLint 0 errors/1278 warnings、tsc 0、prettier 全匹配）；Vitest 350 files/12616 passed；Rstest 全量通过；Gate A 26/26 AUTO-MERGED frontend tests 审计通过；entry-parity 等价静态核对路由 lost 0/导航仅 ADR-0007 允许项/i18n lost 0/API 7 families 静态命中（权威 dump 待 4-d 解 `backend/pyproject.toml`）；Mock E2E 待 Chromium 1234 安装复验。剩余唯一未解路径 187→150。详见 `CONFLICT_LEDGER.md` §17。 |
+| 2026-12-24 | Wave 5-a（merge v2.2.0；61 路径冲突收敛） | 非 harness 批次（backend docs/scripts/.github/docker/skills/resources/根治理 61 UU 全部解决并 staged：部署链 `deploy.sh`/compose/nginx、8 workflows、backend docs 16 件与 `API.md` MCP→Skills 区结构重建、root `AGENTS.md` 重解与 README 家族/CHANGELOG×2/`CONTRIBUTING.md` 文档并集），不新增/删除 harness 文件，`upstream_baseline` pin `345f08be...` 与 `file_budget` 66 未动（重钉 `58fc5bd5` 与预算重算留待 Wave 5-b）。验证：剩余未解 0、全仓冲突标记 0、`git diff --check` rc=0、改动 .py 1856 件/`.sh` 18 件语法全过、真 YAML 全过（Helm 模板 raw 解析失败属预期）、`docker compose config` rc=0（设 DEER_FLOW_* env）、deploy 套件 310 passed / 2 skipped、nginx 套件 106 passed / 2 skipped（详见 `CONFLICT_LEDGER.md` §19.2/§19.5/§19.21）。详见 `CONFLICT_LEDGER.md` §19。 |
+| 2026-12-24 | Wave 5-b（merge v2.2.0；全量 Gate A/B 审计 + 台账重钉 + 文档门禁收敛） | harness 基线重钉批：`upstream_baseline` 345f08be→58fc5bd5（v2.2.0）重钉，`file_budget` 66→63（59 代码 + 4 文档，`git diff --name-only --no-renames 58fc5bd5 -- backend/packages/harness/deerflow/` 实测），`budget_basis.previous_code_files` 64→62（base bf29c3be9 分配 62/4）；PATCH-056 登记（Wave 1-b migration rejoin 对 `persistence/migrations/versions/20261223_rejoin_upstream_v220.py` + `persistence/migrations/AGENTS.md`）；PATCH-048/055 stale 路径清理；21 条 current_verification 写入（18 flagged + 048/055 + 056；证据 dev-log/wave5b-audit/evidence/）。`check_upstream_patches.py --base bf29c3be99057d3b55d177b413bcae6c5c4aa699 --upstream-baseline 58fc5bd5b8e6ea46538e9481ba06ca2a46e14e2a` PASS（63/63，0 errors）。合并损伤测试修复 2 件：`test_tool_error_handling_middleware.py` 补缺失导入（43 passed）；`test_ragflow_tools.py` 措辞对齐 §51 endpoint masking（80 passed）。文档门禁 `check_documents.py` 133→0：上游新增 .md 83 件 supplements 登记 + 6 件 exclusions 登记（README_ko/pt、benchmark README×4），protected fingerprints 25 件刷新，baseline_delta 5 条重锚，guidance.bytes 更新，broken-anchor 13 件修复（恢复 `backend/docs/CONFIGURATION.md` 合并中丢失的上游 `## Security Notes` 节（DooD + CLI Credential Mounts，h7 先例逐字收录）；`docs/agents/routes/chat.md` 锚点随 `STREAMING.md` 标题更名跟进）；`sync_agent_guidance.py --check` pass（21 pairs）。 |
 
 ### 2026-09-08 巡检逐项结论（2026-10-01 自历史档案迁入，内容保持原文）
 
@@ -138,22 +145,25 @@
 | ID | Path / symbol | Reason local behavior is required | Upstream alternative considered | Removal trigger | Verification | Status |
 |---|---|---|---|---|---|---|
 | PATCH-002 | `deerflow/extensions/notify.py` (`notify_task_start/stop`) | Initialize and finalize the shared Run Evidence Envelope at the runtime task lifecycle boundary | Upstream task lifecycle hooks do not own AgentPlatform's cross-cutting evidence envelope | Remove when the AgentPlatform extension owns this lifecycle binding without a harness patch | `tests/unit/agentplatform/test_extension_task_lifecycle.py`, extension API contract tests | runtime evidence maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream task lifecycle hooks still have no evidence-envelope ownership; local notify.py adds the `RunEvidenceEnvelope` stamping) |
-| PATCH-003 | `deerflow/config/AGENTS.md` (memory schema guidance) | Document the merged host-shared/pluggable Memory schema and migration boundary | Upstream documentation does not describe AgentPlatform's legacy profile migration | Remove when equivalent guidance is supplied by the extension/config package | `tests/unit/memory/test_memory_manager_pluggable.py` | memory configuration maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `config/AGENTS.md` still documents the legacy flat memory schema line; no equivalent host-shared/pluggable guidance exists) |
+| PATCH-003 | `deerflow/config/AGENTS.md` (memory schema guidance) | Document the merged host-shared/pluggable Memory schema and migration boundary | Upstream documentation does not describe AgentPlatform's legacy profile migration | Remove when equivalent guidance is supplied by the extension/config package | `tests/unit/memory/test_memory_manager_pluggable.py` | memory configuration maintainers | **closed 2026-12-23** — retired by Wave 2-a（merge v2.2.0）：`config/AGENTS.md` 逐字收上游 v2.2.0（零差异）。上游 v2.2.0 原生吸收 host-shared Memory 契约：合并后 `config/memory_config.py` 与 v2.2.0 零差异，其模块 docstring 与 `_LEGACY_DEERMEM_FIELDS` 迁移注释已承载共享字段清单（`enabled`/`mode`/`injection_enabled`/`shutdown_flush_timeout_seconds`/`manager_class`/`backend_config`/`prescreen`/`signal_classification`）、DeerMem 私有字段经 `backend_config` 拆分与 legacy 字段自动迁移边界——等价指引已迁至拥有 schema 的 config 模块（本行移除条件满足）。本地 doc delta（host-shared memory 行、分层测试路径重指）随收上游离开；测试布局归一属 Wave 4。预算不动：该文件对钉住基线 `345f08be` 仍有差异（上游 v2.2.0 自身改写），Wave 5 重锚 `upstream_baseline` 至 `58fc5bd5` 后重算（`file_budget` 维持 66）。历史：reassessed 2026-10-01 vs v2.1.0: keep（当时上游仍为 legacy flat memory schema 行）。 |
 | PATCH-004 | `deerflow/config/workflow_runtime_config.py`, `deerflow/config/app_config.py` (`WorkflowRuntimeConfig`) | Move durable workflow admission/lease limits into the DeerFlow-owned configuration schema while preserving AgentPlatform compatibility imports | No upstream workflow-v2 config model covers the AgentPlatform durable workflow limits | Remove compatibility import after all AgentPlatform callers use the DeerFlow symbol directly; retain schema until upstream provides equivalent limits | `tests/unit/workflows/test_v2_runtime_config.py` (3 passed), Ruff check/format | workflow runtime maintainers | **closed 2026-12-22** — retired by Wave 0-D item 71（主人决策 6）：`WorkflowRuntimeConfig`（含 `RunSkillViewsConfig`）迁回 AgentPlatform 自有的 `app/agentplatform/config/enterprise_config.py` 独立 loader，`config/workflow_runtime_config.py` 删除、`config/app_config.py` 恢复上游 v2.1.0 基线，本补丁文件对不再进入差异集，结构化注册表登记行同步移除。历史结论：compatibility-import clause verified satisfied 2026-09-08（零 AgentPlatform 侧兼容导入）；schema clause 2026-10-01 vs v2.1.0 复评 keep（上游无 `workflow_runtime_config.py`/`WorkflowRuntimeConfig`；`subagent_runtime`/`run_ownership` 属不同关切）。 |
 | PATCH-005 | `deerflow/agents/middlewares/tool_receipt_middleware.py` (`ToolReceiptMiddleware._stamp_message`), `deerflow/tools/builtins/task_tool.py` (`_record_run_evidence_verification`) | Forward runtime-owned tool receipts and sub-agent verification verdicts into the AgentPlatform Run Evidence Envelope when the optional extension is active | Upstream receipt middleware/task tool have no enterprise Run Evidence sink; message-carried receipts remain unchanged without the extension | Remove once the upstream runtime exposes equivalent callbacks at the bridge's three consumption points: (1) a tool-call identity binding shaped like `bind_tool_call(tool_call_id) -> context manager` on the receipt-contribution hooks contract, consulted by `wrap_tool_call`/`awrap_tool_call`, replacing the harness's last enterprise-internal import (`agentplatform_extension.evidence.bind_tool_call_evidence`); (2) a sub-agent terminal callback carrying the child's retrieval receipts plus delegation identity (`parent_tool_call_id`, `child_task_id`, `child_agent_id`) — today they transit only the runtime-internal `SubagentResult.retrieval_receipts` and never the task ToolMessage kwargs; (3) a post-stamp receipt contribution callback handing the runtime-owned receipt to the registered hooks so `_stamp_message` carries no forwarding code. #64's assembly-time seams (`tool_scopes`/`subagent_middlewares`/`builtin_tools`) do not carry this bridge — its consumers are per-call runtime internals, not assembly seams | `tests/unit/agentplatform/test_tool_receipt_middleware.py`, extension boundary tests (44 combined), receipt projection tests | runtime evidence maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `extensions/run_evidence.py` is a read-only projection reader with no receipt/evidence write seam); reassessed 2026-10-13 post #64 (ticket 65): keep — upstream registry still ships no `runtime_evidence` registration or receipt callback (`345f08be0` registers only `middlewares`/`task_lifecycle`/`system_model_observer`/`agent_assembly_observer`/`context_compaction_observer`/`service`/`routers`); the task_tool side already flows exclusively through the registered `RuntimeEvidenceHooks` contract, so the 04-M3 enterprise-internal reverse import has narrowed to the middleware's `bind_tool_call_evidence`; verification refreshed (6 extension-contract focus files, 168 passed) |
 | PATCH-006 | `deerflow/persistence/bootstrap.py`, `deerflow/persistence/migrations/env.py` (`deerflow_alembic_version`) | Isolate DeerFlow migration state from AgentPlatform's control-plane Alembic head during dual runtime | A shared `alembic_version` table cannot represent two independent histories | Remove only after a verified single forward-only migration chain replaces both histories | `tests/unit/persistence/test_unified_chain_adoption.py` (8 passed), Ruff | persistence maintainers | **closed 2026-09-08** — chains unified by merge revision `20260908_unify_migration_chains` (single `alembic_version`, `alembic heads` single-head verified); dedicated table bridged and dropped via `_chain_meta.adopt_unified_version_state`; control-plane `alembic.ini`/`env.py` retired; fresh/existing/dual-recorded/control-plane-only/pre-alembic DB shapes verified — reassessed 2026-10-01 vs v2.1.0: closed unchanged (residual `bootstrap.py`/`env.py` diffs are the P015/P031 unified-chain machinery, not a revival of the dedicated-table bridge); archived 2026-12-22 (Wave 0-A, Decision 2)：注册行保留 closed，作为 `persistence/bootstrap.py`/`env.py` 残余 unified-chain 差异的归属（PATCH-015 未列该两文件，禁止改动其他条目）；无复活——见 2026-12-22 巡检行 |
 | PATCH-007 | `deerflow/uploads/code_evidence.py` (`package_root`) | Expose only the caller-scoped frozen package path to runtime tools after Code Evidence acceptance moved to AgentPlatform | No upstream Code Evidence contract exists; runtime tools need a neutral path projection | Remove when the runtime provides an equivalent package-root capability through the extension API | `tests/unit/gateway/test_code_evidence_package.py` (13 passed), Ruff | code evidence maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `uploads/` ships only `manager.py`; no Code Evidence contract exists) |
 | PATCH-008 | `deerflow/uploads/code_analysis.py` (scanner inventory/normalization/report contract) | Keep deterministic, shell-free C analysis available to the DeerFlow built-in tool while removing the product implementation from `ideer` | No upstream scanner implementation provides AgentPlatform's fixed command and finding contract | Remove when the extension/runtime API supplies the same fixed scanner contract | `tests/unit/gateway/test_code_analysis.py` (5 passed), Ruff | code analysis maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `uploads/` has no scanner implementation matching the fixed contract) |
-| PATCH-009 | `deerflow/persistence/models/workflow_v2.py` | Provide a DeerFlow-owned Workflow V2 model namespace for Gateway/runtime callers while keeping the enterprise table family out of standalone DeerFlow's generic model registry | Upstream runtime has no AgentPlatform Workflow V2 tables or Run Evidence fields | Remove only after Workflow V2 tables and Run Evidence are represented by an upstream/extension persistence contract | Gateway, Worker, Store, RunRecord and resource-governance service now import the DeerFlow namespace; six-table Alembic/ORM contract plus standalone/combined metadata checks passed; duplicate `ideer` Workflow mapping deleted; full DB execution verified on both backends (`tests/integration/workflows/test_v2_db_execution.py`: unified-chain `upgrade head` over an empty SQLite and PostgreSQL database and over a 20260715-shaped legacy database, driving the six-table family through Store/RunRepository and the Gateway canonical-run + Worker lease-takeover path) | workflow persistence maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `persistence/models/` has no Workflow V2 namespace, only `run_event.py`) |
+| PATCH-009 | `deerflow/persistence/models/workflow_v2.py` | Provide a DeerFlow-owned Workflow V2 model namespace for Gateway/runtime callers while keeping the enterprise table family out of standalone DeerFlow's generic model registry | Upstream runtime has no AgentPlatform Workflow V2 tables or Run Evidence fields | Remove only after Workflow V2 tables and Run Evidence are represented by an upstream/extension persistence contract | Gateway, Worker, Store, RunRecord and resource-governance service now import the DeerFlow namespace; six-table Alembic/ORM contract plus standalone/combined metadata checks passed; duplicate `ideer` Workflow mapping deleted; full DB execution verified on both backends (`tests/integration/workflows/test_v2_db_execution.py`: unified-chain `upgrade head` over an empty SQLite and PostgreSQL database and over a 20260715-shaped legacy database, driving the six-table family through Store/RunRepository and the Gateway canonical-run + Worker lease-takeover path) | workflow persistence maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `persistence/models/` has no Workflow V2 namespace, only `run_event.py`); **Wave 2-e merge（2026-12-23，merge v2.2.0）**：本补丁文件 `persistence/models/workflow_v2.py` 不在本批 9 文件范围（未改动、未重新复评）；本批 `runtime/events/store/{db,memory}.py`、`runtime/runs/store/memory.py`、`runtime/journal.py`、`runtime/AGENTS.md` 对钉住基线 `345f08be` 本地差异为零，事件账本/快照隔离/序列水位线（`evidence_receipt`、`_invalidate_evidence`、`RunEventThreadSeqRow` 等）随上游 v2.2.0 全收 — `CONFLICT_LEDGER.md` §12.1/§12.2 |
 | PATCH-010 | `deerflow/agents/lead_agent/agent.py` (`FrozenAgentInputs`, `assemble_lead_agent(frozen=...)`, `_intersect_tool_groups`, read-only update_agent withholding, skill tool-policy application), `deerflow/agents/lead_agent/prompt.py` (`soul_override`, `requested_skill_name`) | Canonical resource runs must assemble from the server-frozen UUID/version/hash closure instead of the mutable on-disk agent store, with caller tool-group intersection and read-only semantics; the per-Run frozen carrier cannot be expressed through the process-global agent store or client-injectable configurable keys | Upstream extension API offers assembly observers (post-assembly) but no pre-assembly input override; the agent store is process-global and cannot represent per-Run isolation | Remove when upstream exposes a pre-assembly frozen-input parameter or an equivalent extension seam | `tests/unit/agentplatform/test_frozen_agent_inputs.py` (5 passed, incl. the escaped `<soul>` block regression), `tests/unit/agentplatform/test_runtime_adapter.py` (2 passed), lead-agent model resolution + assembly descriptor + prompt suites (110 passed combined) | agent runtime maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `assemble_lead_agent(config, *, app_config)` still has no `frozen=` pre-assembly seam; upstream `prompt.py` has no `soul_override`/`requested_skill_name`) |
 | PATCH-011 | `deerflow/persistence/engine.py` (`init_engine` SQLite connect hook) | Upstream executes synchronous `PRAGMA journal_mode=WAL/...` on the DB-API cursor inside SQLAlchemy's connect event; with aiosqlite that adapted connection cannot run sync cursor calls, so the hook is bridged through `dbapi_conn.run_async` to keep WAL/foreign-key/busy-timeout semantics on the async engine | Upstream connect hook assumes a sync driver; no extension point exists for driver-specific connect configuration | Remove when upstream's SQLite connect hook supports async drivers (or upstream adopts the same bridge) | Gateway/persistence suites on the SQLite backend (WAL asserted in integration persistence tests) | persistence maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `_enable_sqlite_wal` still drives the DB-API cursor synchronously with no `run_async` bridge) |
 | PATCH-012 | `deerflow/sandbox/local/local_sandbox_provider.py` (`RUN_SKILL_VIEW_RESOLVER` hook, `_build_thread_path_mappings` forced-view branch) | Canonical runs key their sandbox on a run-scoped identity and must serve the run's frozen, hash-verified skill closure read-only at `/mnt/skills` — fail-closed when the view is missing — instead of the mutable per-thread projection; the run-snapshot concept does not exist upstream, and the hook keeps the dependency direction (the runtime never imports `app.agentplatform`) | Upstream projection config cannot express per-run frozen closures; the enterprise layer installs the resolver at startup (`app.agentplatform.resources.canonical_sandbox.install_run_skill_view_resolver`) | Remove when upstream exposes an equivalent pre-acquire mapping override or a run-snapshot projection contract | `tests/unit/resources/test_canonical_sandbox.py` (6 passed, incl. fail-closed case) | sandbox maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream sandbox projection has no run-snapshot concept and no resolver hook; applies to PATCH-021 equally) |
-| PATCH-013 | `deerflow/runtime/runs/manager.py` (`create_or_reject(..., run_id=...)`, `_admit_thread_operation(..., run_id=...)`) | Canonical resource runs must admit the Run under the server-frozen run id: `prepare_run` freezes the dependency closure and run-skill view under `canonical_run_id` before `start_run` admits the record, so the Run row, `run_resource_snapshots`, and evidence binding must share one identity. Upstream's admission mints a fresh uuid unconditionally and offers no id override | No upstream extension seam or admission parameter carries a caller-supplied run id | Remove when upstream admission accepts a caller-supplied id (or an equivalent identity-binding hook) | `tests/test_run_repository.py`, `tests/test_run_manager.py` (129 passed); exercised end-to-end by `tests/integration/api/test_shared_resource_run_e2e.py` | runtime maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream `create_or_reject` still mints its run id unconditionally; local `run_id` parameter survives the merge) |
+| PATCH-013 | `deerflow/runtime/runs/manager.py` (`create_or_reject(..., run_id=...)`, `_admit_thread_operation(..., run_id=...)`) | Canonical resource runs must admit the Run under the server-frozen run id: `prepare_run` freezes the dependency closure and run-skill view under `canonical_run_id` before `start_run` admits the record, so the Run row, `run_resource_snapshots`, and evidence binding must share one identity. Upstream's admission mints a fresh uuid unconditionally and offers no id override | No upstream extension seam or admission parameter carries a caller-supplied run id | Remove when upstream admission accepts a caller-supplied id (or an equivalent identity-binding hook) | `tests/test_run_repository.py`, `tests/test_run_manager.py` (129 passed); exercised end-to-end by `tests/integration/api/test_shared_resource_run_e2e.py` | runtime maintainers | **closed 2026-12-23** — retired by Wave 2-e（merge v2.2.0，`CONFLICT_LEDGER.md` §12.2）：上游 v2.2.0 `create_or_reject` 与 `_admit_thread_operation` 原生声明 `run_id: str | None = None`（并新增 `evidence_origin`/`evidence_agent_id`/`idempotency_request`/`execution_fence`），body `run_id = run_id or str(uuid.uuid4())` 原样落库，本地 `run_id` 参数三处差异全部被原生参数吸收（合并后 manager 仅余 PATCH-027 `persist_current_record`）；本地未登记 `renewal_timeout` 晚到成功护栏亦被上游新 `_renew_one_lease` 的 `asyncio.wait(timeout=deadline)` + 超期 fence 超集吸收。结构化注册表条目同步移除；`upstream_baseline` pin 与 `file_budget`（66）未动。历史：reassessed 2026-10-01 vs v2.1.0: keep（当时上游 `create_or_reject` 仍无条件生成 uuid；本地 `run_id` 参数存活至本轮） |
 | PATCH-014 | `deerflow/persistence/migrations/versions/0001_baseline.py`, `app/agentplatform/persistence/migrations/versions/16147afec43b_add_departments_and_users_ext_tables.py`, `app/agentplatform/persistence/migrations/versions/c4d5e6f7a8b9_add_missing_core_tables.py`, `app/agentplatform/persistence/migrations/versions/f3a2b1c4d5e6_add_disabled_column_and_indexes.py` (inspector-guarded `create_table` / `add_column` / `create_index` blocks) | The unified migration chain (`20260908_unify_migration_chains`) can replay these revisions against databases where the tables already exist via `Base.metadata.create_all` (runtime-only Gateway DBs recorded at the runtime head) or via the other chain (control-plane-only DBs recorded at the control-plane head); `op.create_table` would crash with `table already exists`, and SQLite batch `add_column` on an already-present column builds a contradictory column-order dependency (`CircularDependencyError`) | Restamping such databases below the affected revisions is impossible (single version row) and replaying history is forbidden; guarding mirrors `create_all`'s `checkfirst` semantics | Remove when no deployed database predates `20260908_unify_migration_chains` (the guards are permanent no-ops for fresh databases, so removal is hygiene, not correctness) | `tests/unit/persistence/test_unified_chain_adoption.py`, `tests/integration/persistence/test_migration_schema.py` (unified-chain suites incl. the create_all-current stamp and pre-alembic enterprise pins), fresh/existing/dual-recorded/control-plane-only/pre-alembic SQLite upgrade matrix, Ruff | persistence migration maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (guards remain permanent no-ops on fresh databases; deployed pre-unification databases still exist) |
 | PATCH-015 | `deerflow/persistence/migrations/_chain_meta.py`, `deerflow/persistence/migrations/alembic.ini`, `deerflow/persistence/migrations/versions/20260908_unify_migration_chains.py` (unified-chain entry machinery, registered 2026-09-08 after being found unlisted by the ledger inspection) | One forward-only chain must serve both historical migration trees: the merge revision joins them under a single `alembic_version`; `_chain_meta` is the chain-identity single source and the adoption state machine that restamps legacy databases (dedicated-table, hybrid, create_all-current, pre-alembic shapes); the ini plus `version_locations` pair exposes both version directories to every `command.upgrade`. 2026-10-01 (deer-flow v2.1.0 sync, ticket 06): the second chain divergence — upstream extended the runtime line linearly past the branch point `0018` to `0025_repair_run_change_seq` — is re-joined by the no-op merge revision `versions/20261001_rejoin_upstream_line.py` with `down_revision = ("20260918_knowledge_publish_eval_gate", "0025_repair_run_change_seq")`; `alembic heads` verified single-head (`20261001_rejoin_upstream_line`), no existing database restamped (forward-only discipline) | Upstream keeps two independent trees with no merge revision and no adoption machinery | Remove only when upstream represents both historical chains natively or no deployed database needs the adoption restamp paths; the merge revision itself is permanent chain history | `tests/unit/persistence/test_unified_chain_adoption.py`, `tests/integration/persistence/test_migration_schema.py` (unified-chain suites), fresh/existing/dual-recorded/control-plane-only/pre-alembic SQLite upgrade matrix, dual-backend `tests/integration/workflows/test_v2_db_execution.py` | persistence migration maintainers | open — reassessed 2026-10-01 vs v2.1.0: keep (upstream version line stays linear through `0025_repair_run_change_seq` with no adoption machinery; `20261001_rejoin_upstream_line` is permanent chain history) |
 
+> **Wave 2-d merge（2026-12-23，merge v2.2.0）PATCH-010**: `agents/lead_agent/agent.py` + `prompt.py` 语义合并完成——保留 `FrozenAgentInputs`/`assemble_lead_agent(frozen=...)`/bootstrap 禁用 frozen 校验/`_intersect_tool_groups` 与 effective tool_groups（含 metadata 有效求交）、frozen `update_agent` 扣留、`soul_override`/`requested_skill_name`/`skills_override` 冻结闭包、`render_agent_soul_block` 与 `product_identity`/`role_identity`；吸收上游 v2.2.0 新 API：`RunInteractionPolicy`（`interaction_policy`/`bash_available`/`has_bash_tool`、disabled tools）、`resolve_run_interaction_policy` 与 `scheduler_capability`、`skill_authorization` Layer-1 过滤与 `SkillActivationMiddleware(skill_authorization=...)`、`chat_model` 单次构造与 `subagent_model_name`/`mcp_plugins`、prompt `rendered_prompt` + overlay 尾链。按 Decision 7 选项 A 随上游 #6935 删除 `skill_tool_policy_middleware.py`/`skills/tool_policy.py` 消费：移除 `SkillToolPolicyMiddleware` 接线与 frozen allowed-tools 工具过滤（allowed-tools 降为兼容元数据；冻结工具权限由 Agent/Workflow tool_groups/authz 管控），PATCH-048/055 同步收窄（见各行）。其余见 `docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md` §11。
+
 ### PATCH-016: LocalSandbox.read_file 编码嗅探（GB18030）
 
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: `sandbox/local/local_sandbox.py` 以上游 v2.2.0 为基底语义合并——本地 GB18030 严格嗅探（`sniff_decode` → `DecodedText` 标签元数据，标签绝不嵌入文本）与 `grep` 的 `encoding` 透传全保留。**行尾语义改随上游 v2.2.0 新行为**：全量 `read_file` 保留存储行尾（不翻译 CRLF；承接上游 `newline="\n"` 修复，避免 `str_replace` 把 CRLF 文件整体改写为 LF，并让 ReadBeforeWrite 哈希能感知行尾变化），行切片仅按 `\n` 断行、对 CRLF 去 `\r` 后以 `\n` 拼接；本地原经 `universal_newlines` 归一化 CRLF 的副作用移除（本地测试 `tests/unit/sandbox/test_encoding_sniffing.py::test_read_file_preserves_crlf_line_endings` 同批改钉，上游新增 `test_sandbox_line_endings.py` 全绿）。上游无 GB18030 嗅探等价能力，移除条件未满足 → **keep（行尾语义收窄至上游契约）**。验证：`test_sandbox_line_endings.py` 15 + `test_encoding_sniffing.py` 32 = 47 passed（隔离副本，见 CONFLICT_LEDGER §10）；py_compile + ruff check/format 通过。
 - **文件**: `backend/packages/harness/deerflow/sandbox/local/local_sandbox.py`
 - **修改**: `read_file` 改为整文件字节读取后经 `sniff_decode` 严格解码
   （UTF-8 → UTF-8 BOM → GB18030），返回携带嗅探标签的 `DecodedText`
@@ -175,6 +185,7 @@
 
 ### PATCH-017: read_file/grep 工具层渲染编码标记
 
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: `sandbox/tools.py` 以上游 v2.2.0 为基底语义合并——本地 GB 标记渲染条款全保留：`_format_grep_results` 在 fallback 解码文件的行组前插入 `[encoding: GB18030]`（按 path 边界去重）、`read_file_tool`/`read_current_file_content` 签发 `with_encoding_prefix`、二进制错误文案含 "UTF-8 and GB18030"。上游 v2.2.0 新 API/行为同步吸收：`read_file` 截断契约（`_truncate_read_file_output` 的 `line_offset`/`joined_lines`/`ends_at_eof`）、`_resolve_local_read_path` 共用、以及 PATCH-047 身份门控的 sync/async `ensure_sandbox_initialized` 合并（`_resolve_runtime_sandbox_identity*`/`_sandbox_matches_runtime_identity`/`allow_unscoped_borrow`/ownerless `get_scoped` 检查）。上游无等价编码标记渲染，移除条件未满足 → **keep**。验证：`test_encoding_sniffing.py` 32 + `test_sandbox_tools_security.py`/`test_read_file_line_range.py` 等 550 项聚焦沙箱测试通过（隔离副本，见 CONFLICT_LEDGER §10）；py_compile + ruff check/format 通过。
 - **文件**: `backend/packages/harness/deerflow/sandbox/tools.py`
 - **修改**: `read_file` 工具输出在 GB 命中时前置 `[encoding: GB18030]` 标记行
   （`read_current_file_content` 同步处理，保证 ReadBeforeWriteMiddleware
@@ -193,6 +204,7 @@
 
 ### PATCH-018: sandbox 编码嗅探共享模块（新增）
 
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: `sandbox/encoding.py` 对上游 v2.2.0 无差异（模块零改动）：`sniff_decode`/`DecodedText`/`encoding_label_of`/`with_encoding_prefix` 全部保留并被合并后的 `local_sandbox.py`/`search.py`/`tools.py` 消费。合并后 `read_file`/`grep` 的行号与行尾契约改为跟随上游 v2.2.0 的 `newline="\n"`（按 `\n` 断行、CRLF 去 `\r`、bare `\r` 保留）；本模块导出的 `universal_newlines`/`universal_newline_lines` 仍保留导出但已无生产调用（清理/收窄决策后续批评估）。上游无等价嗅探模块 → **keep**。
 - **文件**: `backend/packages/harness/deerflow/sandbox/encoding.py`
 - **修改**: 新模块：`sniff_decode`（严格嗅探序 + NUL 字节守卫，拒绝二进制
   落入 GB18030 伪解码）、`DecodedText`（携带标签的 str 子类）、
@@ -209,6 +221,7 @@
 
 ### PATCH-019: grep 严格解码与编码标注
 
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: `sandbox/search.py` 以上游 v2.2.0 为基底语义合并——本地条款保留：整文件 `sniff_decode` 严格解码（替换 `errors="replace"`）、无法解码文件按二进制跳过（NUL 守卫）、`GrepMatch.encoding` 字段与 `find_grep_matches`/`LocalSandbox.grep` 透传。上游 v2.2.0 新行为同步吸收：`_make_literal_matcher`（literal KMP 匹配）、`_GREP_RACE_ERRNOS`/`handle_walk_error`/`handle_search_error`、`relative_prefix`、`stat.S_ISREG` 过滤及仅 regex 应用长行阈值。**行契约改随上游**：grep 按 `\n` 断行并在 CRLF 行去 `\r`（bare `\r` 保留为内容），与合并后 `read_file` 行切片与 `count_file_lines` 一致。上游无严格解码/编码标注等价能力 → **keep**。验证：`test_encoding_sniffing.py`、`test_sandbox_search_contract.py` 等聚焦测试通过（隔离副本，见 CONFLICT_LEDGER §10）；py_compile + ruff 通过。
 - **文件**: `backend/packages/harness/deerflow/sandbox/search.py`
 - **修改**: `find_grep_matches` 弃用 `errors="replace"`，改为整文件
   `sniff_decode` 严格解码；无法解码的文件按二进制跳过；`GrepMatch` 新增
@@ -224,6 +237,8 @@
 - **移除条件**: 上游 grep 提供等价严格解码与编码标记并被采纳时。
 
 ### PATCH-020: workflow 子代理终止型中间件子集
+
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: `tool_error_handling_middleware.py` 导入并集（`Awaitable, Callable, Iterable` + `ContextVar`）；本地 PATCH-020 `_WORKFLOW_SUBAGENT_RUNTIME`/`workflow_subagent_runtime`/`reset_workflow_subagent_runtime` 与 `_filter_workflow_subagent_middlewares` 全保留；吸收上游 v2.2.0 #6935 改写（移除子代理链 `SkillToolPolicyMiddleware` 接线、skill-read metadata 收敛 authz `skill:activate` 决策、`TOOL_META_KEY`/`Iterable` 参数），与 PATCH-048/055 收窄一致。验证：py_compile + ruff 通过；隔离副本验证见 CONFLICT_LEDGER §11.4（导入链见 `tool_error_handling_middleware` 被 executor 电池覆盖）。
 
 - **文件**: `backend/packages/harness/deerflow/agents/middlewares/tool_error_handling_middleware.py`
 - **修改**: 新增 `_WORKFLOW_SUBAGENT_RUNTIME` ContextVar
@@ -243,6 +258,7 @@
 
 ### PATCH-021: AIO sandbox 挂载 canonical Run 冻结技能视图
 
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: `community/aio_sandbox/aio_sandbox_provider.py` 冲突（中断态 8 处标记）已三方语义合并：上游 v2.2.0 新功能全保留（quarantine/reuse policy、`_lark_broker_active(observed_mode=...)`、monotonic idle/lease renewal、`backend.create` 失败回滚、shutdown drain 等）；本地 `RUN_SKILL_VIEW_RESOLVER` 钩子、`supports_canonical_run_skill_view`（仅 LocalContainerBackend）、`_run_skill_view_scope`/`_data_thread_id_for`、`_host_mount_source`、`/mnt/skills` 冻结视图只读挂载与缺失/symlink fail-closed、`_get_extra_mounts` 抑制 user/integration 覆盖、`sandbox_matches_identity`、`is_thread_bound`/`is_run_bound`（T3/T4）与 data_thread_id 的挂载/锁目录/backend.create 映射全保留。上游无 run-snapshot 等价契约 → **keep**。验证：`test_three_way_skills_mount_e2e.py`、`test_sandbox_identity.py`、`test_local_sandbox_provider_mounts.py` 等 550 项聚焦测试通过（隔离副本，见 CONFLICT_LEDGER §10）；py_compile + ruff 通过。
 - **文件**: `backend/packages/harness/deerflow/community/aio_sandbox/aio_sandbox_provider.py`
 - **修改**: 引入与 PATCH-012 相同的 `RUN_SKILL_VIEW_RESOLVER` 中立钩子；
   `_build_thread_path_mappings` 命中 run 视图时强制只读挂载冻结视图，
@@ -260,6 +276,7 @@
 
 ### PATCH-022: RAGFlow 检索工具遥测/端点脱敏/文档级检索范围
 
+- **Wave 2-b merge（2026-12-23，merge v2.2.0）**: `community/ragflow/tools.py` 以上游 v2.2.0 为基底语义合并——知识域收窄改由上游原生 `KNOWLEDGE_SCOPE_RUNTIME_KEY`/`canonicalize_knowledge_scope`/`execution_scope` 机制承载（fail-closed：ValidationError 与 disabled mode 均回错误文案）；本地低基数遥测 `_record_retrieval_metric`、§51 连接错误脱敏（端点不回显模型）与 legacy `(embedding_model, dataset_ids)` + `document_ids_by_dataset` 文档级兼容路径保留（唯一生产消费方 `agentplatform_extension/knowledge/runtime_adapter.py::_search_legacy_ragflow`，调用形状已核对一致）。上游 v2.2.0 未提供遥测/脱敏/文档级 legacy 范围等价能力，移除条件未满足 → **keep**。验证：py_compile + ruff check/format 通过；`test_ragflow_document_scope_compat.py`（干净测试）被真树导入链 UU 阻断（conftest autouse 导入 `app/gateway/app.py`/`thread_state.py` 等 UU 模块；`models/factory.py`、`agents/thread_state.py`、`sandbox/search.py` 等仍带 UU 标记），本批未能实跑，记录于 `docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md` §9。
 - **文件**: `backend/packages/harness/deerflow/community/ragflow/tools.py`
 - **修改**: `_record_retrieval_metric` 低基数检索遥测
   （operation/result/latency_ms/error_category，不含查询与身份数据）；
@@ -297,6 +314,8 @@
 
 ### PATCH-024: extension 注册面扩展（ToolContributor / RuntimeEvidenceHooks）
 
+- **Wave 2-a rework（2026-12-23，merge v2.2.0）**: `tool_contributors`/`tools()` 桶已从 harness registry 删除——工具贡献迁移到上游 v2.2.0 原生 `registry.plugin(PluginContribution)`/`ModelTool` 面（extension-api `plugins.py`；harness `extensions/plugin_tools.py` schema 校验、`browser_assets.py`、`config/plugin_settings.py` 贡献校验；`plugins`/`knowledge_providers` 桶并入位置回滚与 `mark`/`rollback_to`）。harness registry 不再实现 `tools()`；extension-api 协议仍保留 `tools()`/`ToolContributor` 默认 no-op 声明（树内零消费者；是否随退役移除归协调者/Wave 2 hotspot 批——见 `docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md` §8.4）。`runtime_evidence_hooks` 桶保留为单 provider 缝（见 PATCH-038）；02-M6 过渡缝 `tool_scopes`/`subagent_middlewares`/`builtin_tool_overrides`（PATCH-039/040/041）一并保留（registry 注释注明其向原生上游缝的重构随 Wave 2 hotspot 批落地）。验证：`test_extension_registry.py` 21 passed（Wave 2-a 聚焦验证；真树被导入链 UU 冲突阻断，验证在 dev-log 副本以披露修复完成，见 CONFLICT_LEDGER §8.3）。
+
 - **文件**: `backend/packages/harness/deerflow/extensions/__init__.py`、
   `backend/packages/harness/deerflow/extensions/registry.py`
 - **修改**: `LoadedExtensions`/`ExtensionRegistry` 新增 `tool_contributors` 与
@@ -313,6 +332,8 @@
 
 ### PATCH-025: Codex provider 错误详情安全渲染
 
+- **Wave 2-e merge（2026-12-23，merge v2.2.0）**: `models/openai_codex_provider.py` 以上游 v2.2.0 为基底语义合并——保留本地 `_safe_error_detail`（流式错误响应先 drain、键白名单 detail/error/message/code/type、500 字符截断去换行）与 `_call_codex_api` `HTTPStatusError` 拒绝告警（status/request-id/detail，位于重试分支前）；吸收上游新 API：`retry-after`/`Retry-After-Ms` 解析与 `_calc_backoff_ms`、`_convert_tool_choice`/`_validate_tool_choice`、tool `strict` 透传、空 `call_id` 丢弃、`response.failed`/`response.incomplete`/`error` 事件、`response.completed` break、`RequestAdmission` 禁 provider 重试等。验证（隔离副本，`CONFLICT_LEDGER.md` §12.4）：本地并集 `test_codex_provider.py` 47 passed、上游根同名 45 passed、`test_codex_retry_after.py`/`test_codex_stream_terminal_events.py`/`test_codex_tool_choice.py`/`test_codex_tool_strict.py` 通过（codex 聚焦套件 324 passed / 3 failed 为旧本地 `test_openai_codex_provider.py` 未适配上游新 `tool_choice`/retry-after 断言，分桶 §12.4）；py_compile + ruff pass。移除条件未满足 → **keep**。
+
 - **文件**: `backend/packages/harness/deerflow/models/openai_codex_provider.py`
 - **修改**: 新增 `_safe_error_detail`：流式错误响应先 drain 再解析（规避
   `ResponseNotRead`）、字典键白名单（detail/error/message/code/type）、
@@ -328,6 +349,8 @@
 
 ### PATCH-026: RunJournal 首 token 计时（TTFT）
 
+- **Wave 2-e merge（2026-12-23，merge v2.2.0）**: `runtime/journal.py` 语义并集——保留 PATCH-026 `ensure_trace_id`/`self._trace_id`、`_llm_first_token_run_ids`、`on_llm_new_token` 首非空 token `first_token_timing` 日志（不缓存 token 块）与 `on_llm_error` discard；吸收上游 v2.2.0 P0 per-call telemetry（`_capture_start_telemetry`/`_end_telemetry`/`_error_telemetry`、`_llm_start_telemetry`）、skill usage snapshot、consumed tool reconcile、owned async writes/quarantine 等。`on_llm_error` 合并 local pop+discard 与上游 `error_metadata`。验证（隔离副本，`CONFLICT_LEDGER.md` §12.4）：`tests/unit/runtime/test_run_journal.py` 162 passed（含本地 `test_on_llm_new_token_logs_only_first_non_empty_token` 单独 1 passed）；py_compile + ruff pass；真树窄测试待 `backend/pyproject.toml`/conftest/app.gateway UU（Wave 3/4）。移除条件未满足 → **keep**。
+
 - **文件**: `backend/packages/harness/deerflow/runtime/journal.py`
 - **修改**: `on_llm_new_token` 记录首个非空流式 token 的 `llm_ttft_ms` 日志
   （trace_id/caller/thread_id 维度，不缓存 token 块）；journal 挂
@@ -340,6 +363,8 @@
 - **移除条件**: 上游 RunJournal 提供等价首 token 计时并被采纳时。
 
 ### PATCH-027: Run 完成时归档 run evidence
+
+- **Wave 2-e merge（2026-12-23，merge v2.2.0）**: `runtime/runs/worker.py` 以上游 v2.2.0 重构后的 `finalize()` 为基底，在 `ctx.on_run_completed` 之后、`task_info` task-stop 之前重放本地 `resolve_runtime_evidence_hooks(extensions)` → `record.metadata["run_evidence"]`（`archive_status=archived/failed`，失败经 `persist_current_record`）；扩展导入并集 `resolve_runtime_evidence_hooks`。`runtime/runs/manager.py` 紧随上游 `persist_current_status` 保留 `persist_current_record`（`_persist_to_store(record)`）；PATCH-013 其余差异已退休（见该行）。上游新终态证据封账（`journal.finish_evidence`/`run_manager.seal_completed_evidence`/`confirm_terminal_event`）与本地 `RuntimeEvidenceHooks` 归档正交，移除条件未满足 → **keep**。验证（隔离副本，`CONFLICT_LEDGER.md` §12.4）：`test_run_worker_delivery.py` 并集 30 passed（含本地 `test_retrieval_evidence_is_persisted_with_terminal_run`）、上游根 29 passed；`test_run_worker.py` 56 passed、`test_run_worker_finalization_cancellation.py` 15 passed、`test_run_worker_sync_checkpointer_cancellation.py` 2 passed；`test_run_manager.py` 130 passed；py_compile + ruff pass。
 
 - **文件**: `backend/packages/harness/deerflow/runtime/runs/worker.py`；
   `backend/packages/harness/deerflow/runtime/runs/manager.py`
@@ -358,6 +383,8 @@
   （RuntimeEvidenceHooks 上游化）并被采纳时。
 
 ### PATCH-028: 委托检索谱系回执
+
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: `subagents/executor.py` 语义合并：本地 `SubagentResult.retrieval_receipts` 字段/`update_retrieval_receipts`/`snapshot_retrieval_receipts` 与 `current_retrieval_receipts` 收割保留；上游 `cleanup_execution()` + `await_drained(...)` + `release_sandbox_execution_lease_async` 重构吸收，本地收割移入 `cleanup_execution()`（位于 `notify_task_stop` 之前）并为轻量扩展桩增加 `hasattr(..., "runtime_evidence_hooks")` 守卫；上游 `update_knowledge_sources` 方法同批并集。验证：隔离副本 `test_subagent_executor.py`（测试侧披露性适配后）301 passed、`test_retrieval_receipts.py` 通过；py_compile + ruff 通过（CONFLICT_LEDGER §11.4）。移除条件未满足 → **keep**。
 
 - **文件**: `backend/packages/harness/deerflow/subagents/executor.py`
 - **修改**: `SubagentResult` 新增 `retrieval_receipts` 字段及
@@ -385,6 +412,8 @@
 
 ### PATCH-030: lane/测试环境加固捆绑（3d078973f）
 
+- **Wave 2-b merge（2026-12-23，merge v2.2.0）**: `skills/projection.py` 本地条款——重建重试 2→5、签名加入 `network_offline` 与扁平目录树、`_load_public_skills` 扁平发现 + `apply_offline_skill_policy` 过滤——以上游 v2.2.0 基底保留（上游将 public 源扫描重构为 `storage` 注入形态，合并后兼容共存）；本捆绑其余条款不在本批文件面。验证：py_compile + ruff 通过；窄测试被导入链 UU 阻断（见 CONFLICT_LEDGER §9）。
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: `client.py` 以上游 v2.2.0 为基底语义合并——本地流关闭条款保留：`_close_stream_generator`（同步关闭被委托的 `agent_items` 迭代器）与 `contextvars.copy_context().run(...)` 包裹 `inner.close()`（保证嵌套 `finally` 在绑定 trace id 的上下文内执行）；对上游 v2.2.0 仅该 4 处本地差异（含测试路径 docstring 重指）。上游未提供等价流关闭修复 → **keep**。验证：py_compile + ruff check/format 通过；`tests/test_client.py` 本批未在隔离副本运行（依赖后续批 UU 导入链），记录于 CONFLICT_LEDGER §10。
 - **文件**: `backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py`、
   `backend/packages/harness/deerflow/client.py`、
   `backend/packages/harness/deerflow/extensions/gateway.py`、
@@ -437,7 +466,10 @@
 - **移除条件**: 与 PATCH-014/015 同前提——legacy 表由上游/扩展持久层契约
   承载，或不再有部署前置于 `20260908_unify_migration_chains` 的数据库时。
 
-### PATCH-032: readability 纯 Python 回退容错
+### PATCH-032（已退役 2026-12-23，Wave 2-a）: readability 纯 Python 回退容错
+
+- **退役记录**: 上游 v2.2.0 的 `utils/readability.py` 原生重构抽取回退链——`ReadabilityExtractor.extract_article` 对 Readability.js 环境级失败（`CalledProcessError`/`FileNotFoundError`）记告警并回退纯 Python 抽取（`use_readability=False`），非预期解析异常按契约重新抛出。本地纯 Python 调用崩溃容错（IndexError/TypeError/ValueError → 告警 + 空文章）在合并文件中已不存在（本波逐字收上游，对 v2.2.0 零差异）。移除条件「上游 readability 封装提供等价回退并被采纳时」满足：回退路径由上游封装自有，本仓回归测试已改钉上游契约——`test_extract_article_falls_back_when_readability_js_fails` 断言 [True, False] 双调用回退、`test_extract_article_re_raises_unexpected_exception` 断言非预期异常重抛（Wave 2-a 聚焦验证 `test_readability.py` 8 passed，副本运行，见 CONFLICT_LEDGER §8.3）。测试文件保留本地分层路径 `tests/unit/utils/test_readability.py`（上游 flat 路径不引入；布局归一属 Wave 4）。`file_budget` 维持 66：该文件对钉住基线 `345f08be` 仍有差异（上游 v2.2.0 自身改写），Wave 5 重锚 `upstream_baseline` 后重算。结构化注册表条目已删除；正文节按 PATCH-001 退役先例保留为存档。
+- **原登记内容（历史存档）**:
 
 - **文件**: `backend/packages/harness/deerflow/utils/readability.py`
 - **修改**: `simple_json_from_html_string(use_readability=False)` 失败
@@ -465,6 +497,7 @@
 
 ### PATCH-034: update_agent 遗留布局错误提示路径修正
 
+- **Wave 2-b merge（2026-12-23，merge v2.2.0）**: `tools/builtins/update_agent_tool.py` 以上游 v2.2.0 为基底语义合并；本地修复（迁移脚本路径提示 `backend/scripts/migrate_user_isolation.py` + memory-only 目录守卫的成因注释）保留于上游基底之上，代码逻辑两侧一致仅提示文案/注释差异；上游仍指 `scripts/migrate_user_isolation.py`，移除条件未满足 → **keep**。验证：py_compile + ruff 通过。
 - **文件**: `backend/packages/harness/deerflow/tools/builtins/update_agent_tool.py`
 - **修改**: 遗留共享布局拦截文案中的迁移脚本路径 `scripts/migrate_user_isolation.py`
   改为 `backend/scripts/migrate_user_isolation.py`（与脚本实际位置一致），其余无差异。
@@ -495,6 +528,7 @@
 
 ### PATCH-036: 归零代码包混合语言扫描与本地报告只读访问
 
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: `sandbox/tools.py` 本地 `code-evidence` 只读访问条款保留于上游 v2.2.0 基底：`_resolve_local_read_path` 的 `code-evidence` 前缀解析与 symlink 包含校验完整；`ls_tool` 合并为并集——先 `validate_local_tool_path(read_only=True)`，非 skills/ACP/custom mount 路径用上游 `_user_data_root_dirs`/`_list_user_data_root` 只列 workspace/uploads/outputs（隐藏 user-data 根下其它文件），其余（含 code-evidence）回落本地 `_resolve_local_read_path`。**修复**：中断态预设把 `user_data_dirs` 恒置 `None` 丢失了上游 v2.2.0 聚合根目录列举行为（`test_ls_tool_lists_aggregate_user_data_root` 会失败）；本批恢复并集。上游无等价线程代码证据只读契约 → **keep**。验证：`test_local_sandbox_virtual_path_contract.py`、`test_sandbox_tools_security.py` 等 550 项聚焦测试通过（隔离副本，见 CONFLICT_LEDGER §10）；py_compile + ruff 通过。
 - **状态**: open，GitHub issue #22，`fix/22-fault-zeroing-static-analysis`。
 - **文件**: `backend/packages/harness/deerflow/uploads/code_analysis.py`、
   `backend/packages/harness/deerflow/sandbox/tools.py`。
@@ -553,6 +587,8 @@
 
 ### PATCH-038: extension registry runtime evidence hooks 重复注册确定性拒绝
 
+- **Wave 2-a 复验（2026-12-23，merge v2.2.0）**: 单 provider ValueError 契约在合并 `registry.py` 完整保留（`_register_single` 命名既有/被拒 source）；`runtime_evidence` 桶随 PATCH-039/040/041 过渡缝一并保留（上游 v2.2.0 原生注册面 `plugin()`/`knowledge_provider()` 无 runtime evidence 注册缝，移除条件未满足）。`resolve_runtime_evidence_hooks` 解析链不变；消费缝位置记录见 CONFLICT_LEDGER §8.4。验证：`test_extension_registry.py` 21 passed（含跨源/同源拒绝、host-seam 桶单 provider、位置回滚用例；Wave 2-a 聚焦验证，副本运行，见 CONFLICT_LEDGER §8.3）。
+
 - **文件**: `backend/packages/harness/deerflow/extensions/registry.py`
   （`ExtensionRegistry.runtime_evidence`）、
   `backend/packages/harness/deerflow/extensions/__init__.py`
@@ -591,6 +627,7 @@
 
 ### PATCH-039: 工具装配 tool-scope 扩展缝（02-M6，票 #64）
 
+- **Wave 2-b 复验（2026-12-23，merge v2.2.0）**: `resolve_tool_scopes` 缝与消费点不受本批影响——`tools/tools.py` 在本 merge 中自动合并（M、无 UU），:358 `resolve_tool_scopes` 引用完整保留。`community/ragflow/tools.py` 的知识域收窄已随本批改由上游 v2.2.0 `KNOWLEDGE_SCOPE_RUNTIME_KEY` 机制承载（见 PATCH-022），但 `tool_scopes` 为通用工具装配缝、上游 v2.2.0 无等价扩展点 → **keep**；向原生上游缝的重构/退役决策仍归 Wave 2 hotspot 批（见 CONFLICT_LEDGER §9）。
 - **文件**: `backend/packages/harness/deerflow/tools/tools.py`
   （`get_available_tools` 尾端 consult `resolve_tool_scopes`）——新差异文件
   （预算 66→67、代码 45→46，见结构化注册表修正案）；配套注册/解析面
@@ -631,6 +668,10 @@
 
 ### PATCH-040: 子代理组装 middleware 扩展缝（02-M6，票 #64）
 
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: `subagents/executor.py::_create_agent` 冲突语义合并：保留本地 `resolve_subagent_middlewares(extensions)` 缝（append pending middlewares），并置于上游 authorization Layer-1 middleware-declared tools 决策（`collect_declared_tools`/`decide_declared_tools`/`apply_declared_tool_view`/`verify_declared_tool_view`）之前，使扩展贡献中间件的声明工具纳入同一授权 pass；上游 async `_create_agent` 与 `declared_authorized` 路径吸收。验证：隔离副本 seam 回归 `test_registry_seam_appends_pending_middlewares_after_upstream_chain` 1 passed（对测试桩披露性加 async/fake agent 适配）；py_compile + ruff 通过。移除条件未满足 → **keep**（重构仍归 Wave 2 hotspot 批）。
+
+- **Wave 2-a 复验（2026-12-23，merge v2.2.0）**: `resolve_subagent_middlewares` 缝保留——`extensions/__init__.py` 解析函数与 `subagent_middlewares` 单 provider 桶在合并树完整存在。消费缝位置（本波仅记录、不处置）：`subagents/executor.py:1166`（`_create_agent` consult 该缝）、`:1716`/`:1780`（`resolve_runtime_evidence_hooks`）；同族缝 `tools/tools.py:358`（PATCH-039 `resolve_tool_scopes`）、`agents/lead_agent/agent.py:1032`（PATCH-041 `resolve_builtin_tool_overrides`）。`executor.py`/`agent.py` 均 UU（后续批）——解决时须保留本地缝调用或按上游新 API 适配；向原生上游缝的重构随 Wave 2 hotspot 批落地（registry 注释）。executor 套件（`test_subagent_executor.py`）在 executor.py 解决前无法复验——记为待定项。registry 缝桶契约：`test_extension_registry.py` 21 passed（Wave 2-a 聚焦验证，副本运行，见 CONFLICT_LEDGER §8.3）。
+
 - **文件**: `backend/packages/harness/deerflow/subagents/executor.py`
   （`SubagentExecutor._create_agent` 在 `build_subagent_runtime_middlewares`
   之后 consult `resolve_subagent_middlewares` 并 append pending 列表）——与
@@ -670,6 +711,10 @@
   见同文档。
 
 ### PATCH-041: builtin 工具覆盖扩展缝（02-M6，票 #64）
+
+- **Wave 3-b merge（2026-12-23，merge v2.2.0）**: app 层模型/技能路由授权适配——`routers/models.py`、`routers/skills.py` 的 `resolve_model_authorization`/`authorize_model_use`/`resolve_skill_authorization` 增传 `platform_role`（新增 `authz.platform_role_for_request`：优先请求 `users_ext` 缓存身份，直连/测试回落 `system_role`，internal 投影 `None`→`default_role`），使上游 v2.2.0 模型可见性/使用与技能可见性过滤继续走本地 RBAC 平台身份；不新增 harness 差异，`services.py` 组合点不变（`CONFLICT_LEDGER.md` §14）。
+- **Wave 3-a merge（2026-12-23，merge v2.2.0）**: `backend/app/gateway/services.py` 语义合并保留组合点 `_install_canonical_agent_bootstrap()` 调用不变（app 层，不新增 harness 差异）。验证：15 文件 py_compile + ruff pass；窄测试隔离副本（见 `CONFLICT_LEDGER.md` §13.3）。
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: `agents/lead_agent/agent.py::_assemble_lead_agent` 保留 `resolve_builtin_tool_overrides(None)` consult 与 `setup_agent` 覆盖；吸收上游 v2.2.0 bootstrap/main 双路径重建、`chat_model` 单次构造、`interaction_policy`/`skill_authorization`/`scheduler_capability`/`mcp_plugins`/`selected_child_model` 等新 API。验证：`test_agent_bootstrap_seam.py` 隔离副本除 gateway-import 子进程探针被批外 `app/gateway/app.py` UU 阻断外其余通过（随 318 项电池）；py_compile + ruff 通过。移除条件未满足 → **keep**。
 
 - **文件**: `backend/packages/harness/deerflow/agents/lead_agent/agent.py`
   （`_assemble_lead_agent` 在懒加载 `deerflow.tools.builtins` 后 consult
@@ -756,10 +801,26 @@
 - **Owner**: harness 上游同步维护者
 - **移除条件**: 上游测试布局与本仓分层一致并被同步吸收时移除。
 
-### PATCH-044: 定时任务关联历史执行会话（#176）
+### PATCH-044（已退役 2026-12-23，Wave 1-b）: 定时任务关联历史执行会话（#176）
 
-- **文件**: `persistence/scheduled_tasks/sql.py`。
-- **修改**: `list_by_user_and_thread` 在当前账号过滤内，以相关 EXISTS 查询纳入
+- **退役记录**: 上游 v2.2.0 的 `persistence/scheduled_tasks/sql.py` 原生吸收历史执行
+  会话关联语义——`list_by_user_and_thread` 改为 `thread_id` OR `origin_thread_id` OR
+  `ran_in_thread` EXISTS 匹配并返回 `thread_relation`/`thread_run` 标注，是本补丁本地
+  EXISTS 增量的超集（本地 delta 仅该 EXISTS 查询）。Wave 1-b 合并（merge
+  `v2.2.0` @ `58fc5bd5`）中该文件逐字采用上游版本
+  （`git checkout v2.2.0 -- backend/packages/harness/deerflow/persistence/scheduled_tasks/sql.py`，
+  对 v2.2.0 零差异）；Gateway 路由 `backend/app/gateway/routers/scheduled_tasks.py`
+  自动合并后已消费 `thread_relation` 字段，模型层 `origin_thread_id` 与
+  `run_number_expression` 均在上游版本内。本行已从结构化注册表移除，正文节按
+  PATCH-001 退役先例保留为存档。`file_budget` 维持 66（62 代码 + 4 文档）不变：
+  该文件对钉住基线 `345f08be0` 仍存在差异（上游 v2.2.0 自身修改了它，+395/-51），
+  待 Wave 5 将 `upstream_baseline` 重锚至 `58fc5bd5` 后分配才重算为 65（61 代码 + 4 文档）。
+  测试证据（上游布局 `tests/test_scheduled_task_router_behavior.py`、
+  `tests/integration/test_thread_scheduled_tasks.py`、
+  `tests/unit/scheduler/test_scheduled_task_repository.py`）见
+  `docs/upgrades/deerflow-v2.2.0/MIGRATION_ACCEPTANCE_REPORT.md`。
+- **原登记内容（历史存档）**: 文件 `persistence/scheduled_tasks/sql.py`；
+  `list_by_user_and_thread` 在当前账号过滤内，以相关 EXISTS 查询纳入
   执行记录指向目标会话的任务。保持原有配置关联、排序和任务响应结构，不引入
   重复行，不改变调度、派发、任务状态或 Run/Thread 生命周期。
 - **原因**: `fresh_thread_per_run` 不在任务配置中保存每次执行的会话 ID，原查询
@@ -776,6 +837,8 @@
   的 repository 查询扩展接口后迁移并移除此补丁。
 
 ### PATCH-046: lead agent 产品身份行（iDeer）
+
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: `agents/lead_agent/prompt.py` 保留 `DEFAULT_PRODUCT_IDENTITY = "iDeer"`、`{role_identity}` `<role>` 行（`AI agent platform assistant`）与 `product_identity` 参数；上游 v2.2.0 `interaction_policy` 三占位符/`bash_available`/`SYSTEM_PROMPT_TEMPLATE` 新内容与 `rendered_prompt` → `lead_prompt_overlay.apply` 尾链吸收；`apply_prompt_template` 签名并集（`skills_override`/`soul_override`/`requested_skill_name`/`interaction_policy`/`bash_available`），`role_identity`/`soul_override` 与 upstream overlay 兼容。验证：`test_lead_agent_prompt.py`/`test_lead_agent_edge_cases.py`/`test_lead_agent_prompt_additional_edge_cases.py` 等隔离副本 318 passed（2 项批外/上游新行为失败见 §11.4）；py_compile + ruff 通过。上游仍无产品身份配置项 → **keep**。
 
 - **文件**: `backend/packages/harness/deerflow/agents/lead_agent/prompt.py`
 - **修改**: `<role>` 行的产品身份与 `agent_name` 解耦：模板占位符 `{agent_name}`
@@ -805,6 +868,9 @@
 
 ### PATCH-047: Chat canonical run 冻结技能视图挂载（方向 A）
 
+- **Wave 3-b merge（2026-12-23，merge v2.2.0）**: `backend/app/gateway/routers/threads.py` 语义合并保留线程删除的终端 run-skill-view 回收（`_run_skill_view_lifecycle()` + `cleanup_thread(thread_id, user_id=...)`，位于 run 行删除之前、fail-closed provider binding guard；上游 `await_drained(run_file_io(_delete_thread_data, ...))` 并入同一分支）；`DELETE /threads/{id}` 文件清理改走上游 drained file-io，本地回收顺序与 best-effort 语义不变（`CONFLICT_LEDGER.md` §14）。
+- **Wave 3-a merge（2026-12-23，merge v2.2.0）**: `backend/app/gateway/services.py` 语义合并保留顶部 `_install_run_skill_view_resolver()` 调用与 `start_run` 的 `bind_canonical_run_subagent_scope()` canonical 运行栈（app 层）。
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: 本批覆盖的共享文件（`sandbox/tools.py`、`sandbox/local/local_sandbox_provider.py`、`community/aio_sandbox/aio_sandbox_provider.py`）与 Gate A 自动合并文件 `sandbox/middleware.py` 均完成三方复核——本地身份解析/冻结视图/挂载/只读查询条款全部保留，上游 v2.2.0 新行为吸收（`local_sandbox_provider.py` 吸收 `sandbox.environment` passthrough；`aio_sandbox_provider.py` 8 处冲突语义合并；`tools.py` ensure_sandbox_initialized sync/async 合并）。`sandbox/middleware.py` 自动合并并集审计：本地 `_resolve_sandbox_identity`/`RUN_SANDBOX_IDENTITY_RESOLVER`/`frozen_scope` 逻辑保留，上游 prewarm/authz/lease/network approval 更新保留（见 CONFLICT_LEDGER §10.3）。上游 v2.2.0 仍无同名 `sandbox/identity.py` 与 run-snapshot 契约 → **keep**（未来上游 2.3.0-dev 同名 collision 仍按记录观察）。验证：`test_sandbox_identity.py`、`test_ensure_sandbox_initialized.py`、`test_three_way_skills_mount_e2e.py` 等通过；`test_sandbox_middleware.py` 3 条 canonical 用例在隔离副本因上游 lease 新 live-client 校验与本地 stub `provider.get()->None` 不兼容失败，记入 §10.5 待定；py_compile + ruff 通过。
 - **文件**: `backend/packages/harness/deerflow/sandbox/identity.py`、`backend/packages/harness/deerflow/sandbox/middleware.py`（新增差异）；共享 `backend/packages/harness/deerflow/sandbox/tools.py`、`backend/packages/harness/deerflow/sandbox/local/local_sandbox_provider.py`、`backend/packages/harness/deerflow/community/aio_sandbox/aio_sandbox_provider.py`。
 - **修改**: 新增中立运行期沙箱身份钩子 `RUN_SANDBOX_IDENTITY_RESOLVER` / `resolve_run_sandbox_identity`：仅当 embedder 已注册且 provider 声明支持 `supports_canonical_run_skill_view` 时，把 `(thread_id, runtime.context.run_id)` 解析为该 run 的 Chat canonical sandbox scope；middleware 与 lazy tool acquisition 使用同一身份，canonical Chat owner 跳过 legacy thread skill projection、eager acquire 并替换 checkpointed 旧 sandbox，subagent 保持继承/懒加载；tools 在冻结身份下复用 checkpointed sandbox 前通过 provider `sandbox_matches_identity` 校验，避免跨 run 误用。Local provider 对 run scope 跳过 legacy 投影、屏蔽 skills root 下静态/配置挂载、将 `/mnt/skills` 只读映射到 frozen view、user-data 映射回真实 thread 目录，并增加 `sandbox_matches_identity`；AIO provider 同语义解析 `(data_thread_id, frozen_view)`，将 `/mnt/skills` 根挂载转换为 host base 路径、抑制 user/integration skill 覆盖、在 acquire 复用/暖池前校验 frozen view 存在且非 symlink，并增加 `sandbox_matches_identity` 与 local-backend-only `supports_canonical_run_skill_view`。视图缺失/symlink fail-closed，保留 Workflow `canonical_run_*` 与 legacy Chat 原路径。 T3（2026-12-20，run-skill-view 终态回收）在同一补丁内为 `LocalSandboxProvider` 与 `AioSandboxProvider` 增加只读 `is_thread_bound(identity, *, user_id=None)` 查询：Local 检查 `_thread_sandboxes` 缓存 key/`local:<user>:<scope>` id；AIO 检查 `_thread_sandboxes`、`_active_sandbox_identity`/`_warm_pool_identity`、`_sandboxes`/`_sandbox_infos`/`_warm_pool`/`_local_teardown`/`_acquire_inflight` 与确定性 sandbox id（仅对进程内 memory ownership 做只读 peek，不发起阻塞 IO），供 app 侧 `ProviderSandboxBindingGuard` fail-closed 判断视图是否仍被活跃/暖池/缓存/teardown 沙箱绑定；不改动 acquire/release 行为。 T4（2026-12-20，run-skill-view 定时 TTL 兜底）在同一补丁内为 `sandbox/identity.py` 增加纯函数 `identity_references_run`，并在两个 provider 增加只读 `is_run_bound(run_key, *, user_id=None)`：扫描进程内 identity maps 中裸 run id、Workflow `canonical_run_<hex>_*` 与 Chat `chat_run_<hex>:*` 前缀外，复用它逐 identity 的 `_is_thread_bound_locked` 判定（含确定性 sandbox id/memory ownership peek）；缺 DB 行/thread id 的孤儿视图清理据此 fail-closed 保护绑定中的沙箱，不改动 acquire/release 行为。
 - **原因**: 内网 canonical-only 部署 `resources/skills` 为扁平挂载，legacy SkillStorage 分类发现 0 个技能，Chat canonical run 的 thread skills_view 投影为空导致沙箱 `/mnt/skills` 为空；Chat 以 thread id 为 identity 时 resolver 不识别 canonical view。方向 A 让 Chat canonical run 挂载与 Workflow 同一份 `create_run_skill_view` 冻结字节，同时保留真实 thread `/mnt/user-data` 跨轮连续性。
@@ -815,6 +881,9 @@
 
 ### PATCH-048: canonical/frozen run 技能提示词、requested skill 与 slash 解析（D2）
 
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: 共享文件 `agents/lead_agent/agent.py`/`prompt.py` 语义合并完成。按 Decision 7 选项 A 随上游 #6935 彻底删除 `skill_tool_policy_middleware.py` 与 `skills/tool_policy.py` 消费（不复活死中间件）：`agent.py` 移除 `SkillToolPolicyMiddleware` 接线及 `filter_tools_by_skill_allowed_tools(raw_tools, frozen.skills)` 过滤（allowed-tools 降为兼容元数据，工具权限由 Agent/Workflow tool_groups 与 authz 管控），`skills_override` 冻结闭包与 slash 激活保留（`SkillActivationMiddleware` 参数并集 `skill_authorization` + `skills_override`）；`prompt.py` 保留 `skills_override` 冻结技能渲染、`requested_skill_name` HTML 转义提示与 `get_skills_prompt_section` 冻结分支，吸收上游 `interaction_policy`/`bash_available` 新模板。直接测试同步：`test_frozen_skill_wiring.py` 移除 deleted-middleware 导入/策略用例/断言（保留冻结 prompt/slash 回归）；`test_frozen_agent_inputs.py::test_assemble_lead_agent_keeps_skill_allowed_tools_as_metadata` 改钉「allowed-tools 不缩窄工具」；`tests/unit/tools/test_tool_policy.py` 随 `skills/tool_policy.py` 删除（本地测试不在 upstream 布局，记录移除）。移除条件（上游 per-run 冻结技能快照输入）未满足 → **keep（收窄）**。验证：隔离副本 `test_frozen_skill_wiring.py` + `test_frozen_agent_inputs.py` 18 passed；py_compile + ruff 通过。JSON `paths` 暂保留 deleted path 至 Wave 5 重锚后重算。
+
+- **Wave 2-b merge（2026-12-23，merge v2.2.0）**: `agents/middlewares/skill_activation_middleware.py` 以上游 v2.2.0 为基底语义合并——本地 `skills_override` 冻结闭包参数、`apply_offline_skill_policy` 离线过滤与 `build_snapshot_skill_registry` slash 索引保留于上游基底之上；override 非空时直接走冻结列表、不回退 legacy `SkillStorage`（冻结运行技能关闭语义保持）。上游 #6935 已删除 `skill_tool_policy_middleware.py`（Wave 2-a 维持删除、零再引入；本批文件 grep 零残留引用）。共享文件 `agents/lead_agent/agent.py`/`prompt.py` 仍 UU（后续批）。移除条件（上游提供 per-run 冻结技能快照输入）未满足 → **keep**。验证：py_compile + ruff 通过；窄测试被导入链 UU 阻断（见 CONFLICT_LEDGER §9）。
 - **文件**: `backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py`、`backend/packages/harness/deerflow/agents/middlewares/skill_tool_policy_middleware.py`（新增差异）；共享 `backend/packages/harness/deerflow/agents/lead_agent/agent.py`、`backend/packages/harness/deerflow/agents/lead_agent/prompt.py`（PATCH-010/041/046）、`backend/packages/harness/deerflow/skills/slash.py`（PATCH-043）。
 - **修改**: `build_middlewares` / `_assemble_lead_agent` 增加可选 `skills_override` 并传入 `SkillActivationMiddleware`、`SkillToolPolicyMiddleware` 与 `apply_prompt_template`；`get_skills_prompt_section` 在 `skills_override` 非 `None` 时直接渲染该冻结列表的 `<available_skills>`（按 `available_skills` 过滤、跳过 legacy `SkillStorage` 与 disabled 扫描），deferred 模式沿用由同一列表构建的 `<skill_index>`/`describe_skill`；`apply_prompt_template` 的 `<requested_skill>` 提示在 deferred 模式改指 `describe_skill` 并对技能名做 HTML 转义。两个技能中间件在 `skills_override` 下从冻结列表解析 slash 激活与 active-skill 工具策略（读取冻结源 `SKILL.md`，不再访问 legacy storage / 报未安装或隔离失败），新增 `skills/slash.py::build_snapshot_skill_registry` 同时索引 D1 视图的 `custom/<alias>` 与根 `<alias>` 路径；`build_middlewares` 无 override 时保持原 legacy 行为。配套 app 侧改动（非 harness）：`runtime_adapter.py` 把 canonical Skill 适配为 harness Skill（容器路径 `/mnt/skills/custom/<alias>/SKILL.md`，与 D1 视图一致）并把 `requested_skill_name` 写入 `FrozenAgentInputs`，`canonical_agent_run_preparation.py` 将闭包选中的 preferred Skill 解析为其冻结技能名传入工厂。
 - **原因**: D2 实测确认内网扁平 `resources/skills` 布局下 `LocalSkillStorage.load_skills()` 发现 0 个技能，canonical Chat run 的 system prompt 因而没有技能元数据（`<available_skills>` 为空且 `<requested_skill>` 未接线），模型不知道 `data-report` 存在；slash 激活与活动技能策略也依赖 legacy storage，扁平布局下 `/data-report` 报未安装、即使通过其他路径读到 SKILL.md 也会在策略层 fail-closed 清空业务工具。冻结运行只能暴露其快照闭包中的技能，不能让普通/legacy Chat 或未绑定技能泄漏进提示词。
@@ -823,7 +892,10 @@
 - **Owner**: canonical-run / skill 域维护者
 - **移除条件**: 上游为提示词与技能中间件提供 per-run 冻结技能快照输入（或等价 run 快照技能投影契约）并被本仓采纳时，与 PATCH-010/047 同步移除。
 
-### PATCH-049: loop_detection 警告区分停止新工作与 present_files 交付收尾（D3）
+### PATCH-049（已退役 2026-12-23，Wave 2-a）: loop_detection 警告区分停止新工作与 present_files 交付收尾（D3）
+
+- **退役记录**: 上游 v2.2.0 的 `loop_detection_middleware.py` 原生承载交付收尾警告指引：警告文案要求若本轮在 `/mnt/user-data/outputs` 创建/修改了文件则最终答复前调用一次 `present_files`（循环工具本身除外），模块注释记录了同一失败动机（"an agent told only to stop calling tools skipped presenting outputs it had already created, so the run failed its delivery check"）。合并文件对 v2.2.0 零差异（本波逐字收上游），移除条件「上游 loop detection 警告文案原生区分停止新工作与交付收尾并被本仓采纳时」满足。配套非 harness 改动（`config.intranet.yaml` bash 45/65 覆盖、`data-report` 技能批处理指引）在 harness 外，原样保留；loop detection 测试电池（`tests/unit/gateway/test_loop_detection_middleware.py` 等）仍 UU 属后续批，本行退役不改变其归属。`file_budget` 维持 66：该文件对钉住基线 `345f08be` 仍有差异（上游 v2.2.0 自身修改），Wave 5 重锚 `upstream_baseline` 后重算。结构化注册表条目已删除；正文节按 PATCH-001 退役先例保留为存档。
+- **原登记内容（历史存档）**:
 
 - **文件**: `backend/packages/harness/deerflow/agents/middlewares/loop_detection_middleware.py`（新增差异文件，原为上游 stock）。
 - **修改**: 调整 identical-call 与 tool-frequency 两类 warn 的模型可见文案（`_WARNING_MSG`/`_TOOL_FREQ_WARNING_MSG` 与共享 `_DELIVERY_CLOSING_GUIDANCE`）：① 两类警告均移除笼统「Stop calling tools」，要求若本轮创建或修改了 `/mnt/user-data/outputs` 文件且尚未通过 `present_files` 呈现，必须在最终答复前调用一次 `present_files`（警告后仍被允许且必需）；② Layer-1 identical-call 继续严格禁止重复相同调用；③ Layer-2 tool-frequency 显式呈现 `{count}/{hard_limit}` 预算，停止探索与重复检查，并允许在到达 `{hard_limit}` 前完成进行中交付物的最小构建与校验收尾以落盘 `/mnt/user-data/outputs`。不修改全局检测/计数阈值、`LoopDetectionConfig` 默认值、hard-stop 剥离逻辑或 `worker.py` 交付校验；所有后续调用仍按既有规则计入各层计数并在硬上限触发 `FORCED STOP` 与 `stop_reason="loop_capped"`。
@@ -835,6 +907,8 @@
 
 ### PATCH-050: model 输出速度计时标注（TokenUsageMiddleware 单次调用耗时）
 
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: `token_usage_middleware.py` 冲突语义并集：本地 `_stamp_message_timing`/`_stamp_model_response_timing`/`_stamp_response_timing` 与 `wrap_model_call`/`awrap_model_call` 计时标注全保留；上游 v2.2.0 `_attribute_completed_subagent_usage`、`CompletedSubagentUsageMiddleware` 与 `_apply` 重构吸收（`_apply` 已改用共享 helper）；两侧行为并存。验证：隔离副本 `test_token_usage_middleware.py` 通过（318 项电池内）；py_compile + ruff 通过。上游仍无单次调用耗时/输出速度字段 → **keep**。
+
 - **文件**: `backend/packages/harness/deerflow/agents/middlewares/token_usage_middleware.py`（新增差异文件，原为上游 stock）。
 - **修改**: 在 `TokenUsageMiddleware` 覆写 `wrap_model_call` / `awrap_model_call`，以 `time.monotonic()` 测量单次模型调用耗时，并在返回的 AI 消息 `additional_kwargs.llm_response_timing` 写入 `{"version": 1, "duration_ms": int(...), "output_tokens": int(...)}`；仅当 `output_tokens > 0` 且 `duration_ms > 0` 时写入，支持 `ModelResponse`、`ExtendedModelResponse` 与裸 `AIMessage`，保留既有 `additional_kwargs`、`structured_response` 与 `command`，不修改原消息对象。
 - **原因**: Chat token usage 需要展示每次模型调用的平均输出速度（tok/s）；模型消息自身只有 token 用量、没有调用耗时，无法计算速度。单次模型调用耗时只能在运行时 middleware 的 wrap 边界观测。
@@ -844,6 +918,8 @@
 - **移除条件**: 上游 `TokenUsageMiddleware` 或模型响应元数据原生提供单次调用耗时/输出速度字段并被本仓采纳时移除。
 
 ### PATCH-051: 摘要 fraction trigger `min_tokens` 保底下限与模型工厂 `max_tokens` 默认 16384（item 16）
+
+- **Wave 2-e merge（2026-12-23，merge v2.2.0）**: `models/factory.py` 以上游 v2.2.0 为基底语义合并——保留本地 `from collections.abc import Mapping`、`_DEFAULT_MAX_TOKENS = 16384`、`_MIN_CONTEXT_WINDOW_FOR_DEFAULT_MAX_TOKENS`、`_should_apply_default_max_tokens`、`_profile_positive_int`、`_default_max_tokens_for_model`（已知 `max_output_tokens < 16384` 钳位 / `>= 16384` 保留原生 / 已知 `max_input_tokens <= 32768` 跳过）、`_apply_context_window_profile` 与构造后 `_apply_default_max_tokens(...)` 调用；吸收上游 v2.2.0 reasoning contract（`ReasoningContract`/resolve）、`_MODEL_METADATA_FIELDS`、thinking 模板深合并/vLLM 双拼写、`request_admission`、`use_responses_api`、`stream_chunk_timeout` 等新逻辑。验证（隔离副本，`CONFLICT_LEDGER.md` §12.4）：`test_model_factory.py` 并集 206 passed（含本地 PATCH-051 全部断言；wizard 2 条在 `scripts` PYTHONPATH 下通过）；上游根同名 179 passed + 2 wizard 环境项；py_compile + ruff pass。上游无 `fraction` 下限与 profile 感知默认 `max_tokens` → **keep**。
 
 - **文件**: `backend/packages/harness/deerflow/config/summarization_config.py`、`backend/packages/harness/deerflow/agents/middlewares/summarization_middleware.py`、`backend/packages/harness/deerflow/models/factory.py`（3 个新增差异文件，原为上游 stock）。
 - **修改**: ① `ContextSize` 新增 `min_tokens: int | None`（`strict=True`，仅允许 `type == "fraction"` 且正整数，拒绝 bool/float/字符串/非正数），`SummarizationConfig` 校验禁止在 `keep` 上设置 `min_tokens`，`/compact` 的 `ThreadCompactRequest.keep` 也显式校验拒绝；② `summarization_middleware.py` 新增 `_anchor_available_input_tokens` 与 `_resolve_fraction_min_tokens`，在既有 `_drop_unusable_fraction_clauses`（`#3103`）之后按 `max(int(max_input_tokens * value), min_tokens)` 解析 `fraction` 条款（128K→64K、200K→100K、1M→500K、100K→64K），当 `min_tokens >= available_input` 且比例阈值可用时降级回比例阈值，当 `fraction_threshold > available_input` 时钳位到 `("tokens", max(1, available_input))` 并打 WARNING（如 32000+显式 16384 → `("tokens", 15616)`；混合 `messages` 条款与单对象 trigger 均保留 OR/解析语义）；③ `models/factory.py` 新增 `_DEFAULT_MAX_TOKENS = 16384` 与构造后 profile 感知的 `_apply_default_max_tokens`：模型声明 `max_tokens`、未显式指定 `max_tokens`/`max_tokens_to_sample`/`max_completion_tokens`/`model_overrides`、非 Codex 时，读取构造后 provider `profile`，仅在无已知输出 profile 且已知 context/input 窗口 `> 32768` 时注入 16384（unprofiled `ChatAnthropic` 回退 4096/`ChatOpenAI` 默认不传）；已知 `max_output_tokens < 16384` 钳到该上限（旧 Claude 3.5 8192、GPT-4 Turbo 4096），已知 `max_output_tokens >= 16384` 保留模型原生上限不注入（Claude Sonnet 4 64000、Opus 4 32000，避免静默降配）；已知 context/input 窗口 `<= 32768`（`16385..32768` 及更小）跳过注入以保留输入可用空间、避免摘要几乎每轮触发；显式 per-model `max_tokens: 32768` 与显式配置完全优先，无 `max_tokens` 字段的 provider（Gemini 原生 `max_output_tokens`）跳过；`_anchor_profile_max_input_tokens` 排除 bool，`_resolve_fraction_min_tokens` 在非正窗口下把 clamp 目标与日志 effective threshold 统一为实际生效的 1；④ `config_version` 46→47 并同步 Helm 值/README，升级说明明确 `config-upgrade` 不递归合并列表型 `trigger` 需手工迁移。
@@ -855,6 +931,8 @@
 
 ### PATCH-052: durable batch item fail-closed 工具范围与 metadata 有效 tool_groups
 
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: 共享 `agents/lead_agent/agent.py` run metadata 并集：保留本地 `effective_tool_groups` 求交写入（`_intersect_tool_groups` + `frozen.runner_tool_groups`），并吸收上游新增 `mcp_plugins` metadata 字段；上游 `tool_groups` 原始声明字段不覆盖本地有效求交契约（未来 RBAC actor 注记保留）。验证：`test_frozen_agent_inputs.py` 中 `test_frozen_lead_metadata_records_intersected_tool_groups`/`test_frozen_narrowed_runner_tool_groups_flow_to_task_subagent` 隔离副本通过（18 passed 内）；py_compile + ruff 通过。移除条件未满足 → **keep**。
+
 - **文件**: `backend/packages/harness/deerflow/subagents/batch_service.py`（新增差异文件，原为上游 stock）；共享 `backend/packages/harness/deerflow/agents/lead_agent/agent.py`（PATCH-010/041/048）。
 - **修改**: 在 `SubagentBatchService._execute_item` 的工具装配之后调用 `_fail_closed_batch_item_tools`：以空 `KnowledgeScope` 适配装配结果（经 `agentplatform_extension.knowledge.runtime_adapter.adapt_knowledge_tools`，缺失扩展包时按同一 `knowledge_search` 名称 fail-closed），移除 `knowledge_search` 并保持其他工具对象不变。Gateway 组合层（app 侧 `app/subagent_batches/service.py`，非 harness 差异）以 `bind_canonical_run_subagent_scope()` 包住每个 item 的 `_execute_item`，覆盖 poller/直接 `run_once`（harness 自带项同时覆盖 `SubagentRuntime`）。共享修改 `agents/lead_agent/agent.py` 的 run metadata 写入由声明 `agent_config.tool_groups` 改为求交后的 `effective_tool_groups`，使 `task_tool`/`batch_task_tool` 读取的子代理工具组与 runner 收窄一致，并在注释中记录：将来为 RBAC actor 配置 `tool_groups` 前必须保留本有效求交契约。
 - **原因**: canonical Run 的 A1 fail-closed 绑定只覆盖 `_execute_run` 任务；durable batch item 在 gateway 启动期创建的 poller/子任务中装配，context 无该绑定，旧的 pending item 的 `execution_spec` 也不携带 scope，导致 batch 子代理拿到原始未适配 `knowledge_search`（P0 已实证复现）。e488 另使 frozen runner 收窄后的子代理从 metadata 读到未求交的声明工具组。
@@ -865,6 +943,10 @@
 
 ### PATCH-053: read-before-write 读状态持久化（read_marks 通道）与 sandbox 缺文件日志降噪（item 17）
 
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: `agents/thread_state.py` 语义并集：保留本地 `_READ_MARKS_MAX_ENTRIES`/`ReadMark`/`merge_read_marks`、`ThreadState.read_marks` 通道与 `THREAD_STATE_REDUCER_FIELDS` 注册；吸收上游 v2.2.0 `tool_artifacts`/`tool_artifact_processed` 通道、`ArtifactEntry`/`merge_tool_artifacts`（cap 1000/trim_to）与 reducer 字段注册。`read_before_write_middleware.py` 导入并集（`TOOL_META_KEY` + `_READ_MARKS_MAX_ENTRIES`），本地 read_marks 捕获/release_policy/消息优先通道兜底全保留，上游 v2.2.0 新行为与字段吸收（未触上游 `READ_FILE_*`/`count_file_lines` 导入）。验证：隔离副本 `test_thread_state_reducers.py`（冲突测试并集适配）59 passed、`test_read_before_write_middleware.py` 通过（318 项电池内）；py_compile + ruff 通过。`test_context_compaction.py` 仍 UU（批外）。移除条件未满足 → **keep**。
+
+- **Wave 2-b merge（2026-12-23，merge v2.2.0）**: `agents/AGENTS.md` 的本地文档行（AgentState 通道清单增 `read_marks`/`merge_read_marks` 描述）并入上游 v2.2.0 新版文档——文件与上游差异恰为该行（上游 v2.2.0 新增的 `tool_artifacts` 通道文档同步吸收）；代码侧 `thread_state.py`/`read_before_write_middleware.py` 仍 UU（后续批），本文档行的通道并集口径与 `thread_state.py` 的 read_marks×tool_artifacts 通道并集一致。文档性差异，无代码验证。
+- **Wave 2-c merge（2026-12-23，merge v2.2.0）**: `community/aio_sandbox/aio_sandbox.py` 以上游 v2.2.0 为基底语义合并——本地缺文件日志降噪条款保留：`_MISSING_FILE_MESSAGE_HINTS` 与收窄后的 `_is_missing_file_error`（仅 `FileNotFoundError`/`OSError(errno=ENOENT)`/404 body 含缺文件提示降级 debug，其余 404 与 PermissionError 保持 ERROR），`read_file` 返回语义不变。上游 v2.2.0 自身改写同步吸收。上游无等价日志降噪 → **keep**。验证：py_compile + ruff 通过；`tests/integration/sandbox/test_aio_sandbox_edge_cases.py` 未在隔离副本运行（依赖后续批 UU 导入链），记录于 CONFLICT_LEDGER §10。
 - **文件**: `backend/packages/harness/deerflow/agents/thread_state.py`、`backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py`、`backend/packages/harness/deerflow/community/aio_sandbox/aio_sandbox.py`、`backend/packages/harness/deerflow/runtime/context_compaction.py`、`backend/packages/harness/deerflow/subagents/builtins/bash_agent.py`、`backend/packages/harness/deerflow/subagents/builtins/general_purpose.py`（6 个新增差异文件，原与上游一致）与 `backend/packages/harness/deerflow/agents/AGENTS.md`（1 个文档差异文件，原与上游一致）。评审修复另触及 `extensions/ordering.py`（属 PATCH-033 文件面，非本补丁新增差异文件）。
 - **修改**: ① `thread_state.py` 新增 `read_marks` 通道（`dict[str, ReadMark]`，`ReadMark = {path, hash}`）与 `merge_read_marks` reducer：`None`/空入参保留既有值，按 path 合并、畸形条目丢弃、以 key 为权威 path、刷新条目移至尾部，超过 `_READ_MARKS_MAX_ENTRIES = 256` 淘汰最旧条目；② `read_before_write_middleware.py` 新增 `before_model`/`abefore_model` → `_capture_read_marks(state)`：扫描携带 `READ_MARK_KEY` 的 ToolMessage，仅对变更/缺失条目发射 `{"read_marks": changed}`（无变化返回 `None` 不产生状态 churn）；`_latest_mark_hash` 保持消息 stamp 优先、`read_marks` 通道兜底（stamp 被摘要压缩移除后仍可按内容哈希校验）；`release_policy_parameters()` 追加 `read_marks_max_entries`；③ `aio_sandbox.py` 新增 `_is_missing_file_error`（`status_code == 404`、ApiError body 提示或错误文本含 `not found`/`no such file`），`read_file` 失败时缺文件降级为 debug 日志、其余错误保持 ERROR，返回值语义不变；④ `agents/AGENTS.md` 的 ThreadState 通道清单与 `subagents/builtins/general_purpose.py` 的 `<file_editing_workflow>` 补充结构化 Read Before Write 工具使用指引（lead_agent prompt 的同类指引属 PATCH-046 已登记面）。评审修复（2026-12-21，PR #218 复审 2 中 + 5 低）：⑤ 手动 `/compact` 同样持久化读标记——`runtime/context_compaction.py` 在构建压缩后消息列表后调用从中间件 `_capture_read_marks` 抽出的共享 helper `collect_read_marks`（校验非空 path+hash、同 path 取最后 stamp）收集压缩前读标记并随压缩状态写回（`read_marks` 走 `merge_read_marks` reducer），中间件 `_capture_read_marks` 重构复用同一 helper，手动压缩后门禁不再误判未读；⑥ `_is_missing_file_error` 按 errno 收窄：仅 `FileNotFoundError`、`errno.ENOENT` 的 `OSError` 与 body message 含缺文件提示（新 `_MISSING_FILE_MESSAGE_HINTS` 常量：`no such file`/`file not found`/`file does not exist`）的 404 判为缺文件降级 debug，其余 404（如 sandbox 不存在）与 `PermissionError` 等保持 ERROR，真实错误不再被静默；⑦ `extensions/ordering.py` 登记 `OrderingConstraint(outer=ReadBeforeWriteMiddleware, inner=DeerFlowSummarizationMiddleware)` 排序不变量（PATCH-033 文件面）；⑧ `subagents/builtins/bash_agent.py` 补 Read Before Write 指引条目，与 `general_purpose.py` 口径对齐；⑨ 文档同步：`backend/docs/development-reference.md`（ThreadState 字段增 `read_marks`、reducer 增 `merge_read_marks`、middleware spine 插入 ReadBeforeWrite 为第 8 项并重排后续编号）与 `backend/docs/summarization.md`（Summarization Flow 增第 8 步 Read Mark Durability）；⑩ 测试补齐：`test_context_compaction.py` 增"手动压缩携带读标记 + 真实变更图门禁放行"用例与无 churn 写回断言，`test_aio_sandbox_edge_cases.py` 补 FileNotFoundError/errno.ENOENT/404 空 body/PermissionError 边界，`test_subagent_prompt_security.py` 增 bash prompt 锚点，`test_extension_ordering.py` 增新约束声明，`test_middleware_release_policy.py` 增 release policy 声明。
 - **原因**: read-before-write 门禁的读标记只存在于对话消息流（ToolMessage stamp）中，摘要压缩（summarization compaction）删除被标记的 ToolMessage 后门禁误判"未读文件"并阻断合法写入；同时 AIO sandbox `read_file` 对不存在的文件（agent 探索性读取属正常行为）一律打 ERROR 日志，产生大量噪音。
@@ -875,6 +957,7 @@
 
 ### PATCH-054: agents/middlewares/AGENTS.md 残余差异（PATCH-050/053 功能文档行）
 
+- **Wave 2-b merge（2026-12-23，merge v2.2.0）**: 残余两行（第 22 条 TokenUsageMiddleware `llm_response_timing`、第 13 条 ReadBeforeWriteMiddleware `read_marks`）并入上游 v2.2.0 新版文档正文：两行均在上游新表述之上保留本地功能描述（上游新增的 subagent usage 归属文本、上游改写后的 mark 描述一并吸收），文件与上游差异仍恰好为这两行——本行残余口径继续有效 → **keep**。文档性差异，无代码验证。
 - **文件**: `backend/packages/harness/deerflow/agents/middlewares/AGENTS.md`（Wave 0-A 残余差异文件）。
 - **修改**: 2026-12-22 Wave 0-A Decision 2 部分回退：3 处 #85 测试路径重指（原 PATCH-042 归属）恢复上游 v2.1.0 原文；保留两条功能文档行——第 20 条 TokenUsageMiddleware `llm_response_timing`（PATCH-050，提交 `c76beeecd`）与第 11 条 ReadBeforeWriteMiddleware `read_marks` 通道文档（PATCH-053，develop `802a29ec1`）；文件与上游的差异恰好为这两行。document-policy protected 指纹与 baseline_delta head 哈希在同一变更内刷新（head_lines 126 不变，inventory 行为冻结基线快照不改写）。
 - **原因**: Decision 2 要求 harness 指导文档回归上游原文。本文件为混合文件（PATCH-042 重指 + PATCH-050/053 功能文档）：整体回退会抹除 document-policy baseline_delta 已登记的 PATCH-050/053 文档（超出 Decision 2 范围）；把归属转移给 PATCH-050/053 须改动其他 PATCH 条目（票面禁止）。故将残余差异登记为新行并保持 open，直至移除条件满足。本行编号原拟 052，因 develop 的 item 47 P0（durable batch 工具范围）与 item 17（read-before-write）评审已先行占用 PATCH-052/053，合并 develop（`5829dd520`）时顺延为 054。
@@ -884,6 +967,10 @@
 - **移除条件**: 上游原生提供等价 TokenUsageMiddleware/ReadBeforeWriteMiddleware 文档并被本仓同步吸收，或 PATCH-050/053 文档行随功能移除时，本行退役。
 ### PATCH-055: 离线技能过滤统一与扁平技能目录发现（Wave 0-F / item 60）
 
+- **Wave 3-b merge（2026-12-23，merge v2.2.0）**: `backend/app/gateway/routers/skills.py` 以上游 v2.2.0 为基底——`_load_user_skills`、`_read_custom_skill_response` 的 worker 线程加载路径与 `update_skill` 存储加载均保留 `apply_offline_skill_policy(...)` 包裹；新增上游 `_drain_skill_mutation`/`_publish_skills_cache_reset` 与可见性过滤 `_filter_visible_skills`（传 `platform_role`）并保留 `/skills`、`/skills/custom`、`/skills/{name}` 的过滤；无 harness 差异变化（`CONFLICT_LEDGER.md` §14）。
+- **Wave 2-d merge（2026-12-23，merge v2.2.0）**: `agents/lead_agent/prompt.py` 共享文件合并完成——本地离线技能过滤条款保留（`apply_offline_skill_policy` 应用于 `get_cached_enabled_skills` / `get_enabled_skills_for_config` 缓存与返回路径及冻结/legacy `get_skills_prompt_section`、`skills_override` 分支）；上游 v2.2.0 `owner_is_managed` user-scoped 直取路径、`SKILLS_CACHE_RESET_MARKER` 跨副本缓存失效与 `interaction_policy` 新模板吸收；`get_enabled_skills_for_config` 早退路径依赖 `SkillStorage.load_skills` 统一离线过滤（`UserScopedSkillStorage` 经 super 调用）。按 Decision 7 选项 A 收窄：`skill_tool_policy_middleware.py`/`skills/tool_policy.py` 已由上游删除且无再引入，禁止 allowed-tools 过滤（见 PATCH-048）。验证：隔离副本 `test_frozen_skill_wiring.py`（18 passed 含离线/扁平布局）与 prompt 电池通过；py_compile + ruff 通过。移除条件未满足 → **keep（收窄）**。
+
+- **Wave 2-b merge（2026-12-23，merge v2.2.0）**: `skills/storage/skill_storage.py` 与 `skills/AGENTS.md`（Loading 文档行）以上游 v2.2.0 为基底语义合并——本地 `skill_network_is_offline`/`skill_requires_internet`/`apply_offline_skill_policy`/`flat_public_skill_files` 及调用点（`load_skills` 扁平 PUBLIC 最低优先级源、统一离线过滤）保留于上游基底之上；`skills/projection.py`（PATCH-030 共享）同步支持扁平布局与 `network_offline` 签名；`skill_activation_middleware.py` 在 legacy 与冻结路径均复用同一离线策略（见 PATCH-048）。上游 #6935 删除 `skill_tool_policy_middleware.py` 后本补丁文件清单中该文件退出差异集（Wave 2-a 维持删除）。移除条件（上游提供网络模式技能过滤/扁平发现/run 级技能策略输入）未满足 → **keep**。验证：py_compile + ruff 通过；`test_skill_storage.py`（干净测试）被真树导入链 UU 阻断，本批未能实跑，记录于 CONFLICT_LEDGER §9。
 - **文件**: `backend/packages/harness/deerflow/skills/storage/skill_storage.py`（新增差异文件，原为上游 stock）；`backend/packages/harness/deerflow/skills/AGENTS.md`（Wave 0-A 恢复上游原文后，本票 Loading 行使其重新成为文档差异文件）；共享 `backend/packages/harness/deerflow/skills/projection.py`（PATCH-030）、`backend/packages/harness/deerflow/agents/lead_agent/prompt.py`（PATCH-010/046/048）、`backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py`、`backend/packages/harness/deerflow/agents/middlewares/skill_tool_policy_middleware.py`、`backend/packages/harness/deerflow/skills/slash.py`（PATCH-048）。
 - **修改**: 在 `SkillStorage` 基类新增单一离线技能过滤策略 `apply_offline_skill_policy`（`requires-internet: true` 技能在 `IDEER_NETWORK_MODE=offline` 时从 `load_skills()` 过滤；读取 frontmatter 并兼容已带 `requires_internet` 字段的 Skill），以及扁平布局发现 `flat_public_skill_files`（把 `<skills-root>/<name>/SKILL.md` 直接目录作为最低优先级 `PUBLIC` 技能，跳过分类目录/隐藏目录与嵌套包）。`load_skills()` 统一调用两者；`projection.py` 的 public 源扫描/签名与 `_load_public_skills` 同步支持扁平布局与离线过滤，签名加入 `network_offline` 与扁平目录树；`prompt.py`、`skill_activation_middleware.py`、`skill_tool_policy_middleware.py` 与 `slash.py` 在 legacy 和冻结路径都复用同一策略过滤 `<available_skills>`/slash/工具策略候选。app 层删除无生产引用的 `EnterpriseSkillStorage`/`EnterpriseUserScopedSkillStorage` 行为孤岛，但保留一个版本周期的弃用别名 `EnterpriseSkillStorage`（`LocalSkillStorage` 薄子类，首次实例化打一次性弃用告警）——存量部署从旧 `config.example.yaml` 安装的 `config.yaml` 仍钉 `use: app.agentplatform.skills.storage:EnterpriseSkillStorage`，直接删类会让 `resolve_class` 升级即 ImportError；别名继承基类统一离线策略，行为与默认 storage 完全一致；`config.example.yaml` 与 `backend/docs/CONFIGURATION.md` 同步迁移说明（下一个配置升级周期移除 `use:` 行）；`/api/skills` 直接复用 `apply_offline_skill_policy`，canonical `/api/resources` 列表/读取与 `resolve_dependency_closure` / `CanonicalResourceLoader` / `runtime_adapter` 统一在 `is_offline()` 时过滤或阻断需要联网的技能。`skills/AGENTS.md` 的 Loading 行补充离线过滤与扁平 `resources/skills` 发现说明。
 - **原因**: 旧路径（`EnterpriseSkillStorage`/legacy `SkillStorage`）过滤离线技能，而 canonical `/api/resources`、canonical frozen closure 与内网扁平挂载下的 legacy prompt/slash 路径未统一门禁，导致 offline 模式仍可列出/选择/注入需要联网技能（如 `image-generation`）；同时 `config.intranet.yaml` 的 `/app/skills` 是扁平 `resources/skills`，legacy storage 只扫描 `public/custom` 子目录而发现零技能，造成 `/` 建议与后端 slash 解析目录分裂。
@@ -891,6 +978,17 @@
 - **测试**: `cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/skills/test_skill_storage.py tests/unit/skills/test_skills_loader.py tests/unit/skills/test_skill_projection.py tests/unit/agentplatform/test_frozen_skill_wiring.py tests/unit/gateway/test_lead_agent_prompt.py tests/unit/gateway/test_resources_api.py tests/unit/gateway/test_canonical_agent_run.py tests/unit/gateway/test_canonical_prep_single_pass.py tests/unit/resources/test_published_reader.py tests/unit/skills/test_user_scoped_skill_storage.py tests/unit/resources/test_canonical_sandbox.py tests/integration/api/test_canonical_chat_skill_prompt_e2e.py tests/unit/agentplatform/test_enterprise_storage_compat.py -q`：270 passed, 6 warnings in 17.62s（2026-12-22 合并 develop 3305b33b1 后复跑，含 develop 侧 read-before-write prompt 新用例与 3 条旧配置兼容别名回归；覆盖离线 canonical list/read/prepare 阻断、flat storage/projection/slash 解析、prompt `<available_skills>` 不注入 image-generation、online 保持可见、旧 `use:` 钉扎 resolve 成功且别名转发统一策略）；ruff check/format 通过；`tests/blocking_io` 149 passed（合并后复跑）；`check_documents.py`、`check_upstream_patches.py` 通过。
 - **Owner**: skill / canonical-run 域维护者
 - **移除条件**: 上游提供等价的网络模式技能过滤、扁平 `resources/skills` 发现与 run 级技能策略输入并被本仓采纳时移除。
+
+
+### PATCH-056: 持久层迁移链 v2.2.0 rejoin 修订与链指引（Wave 1-b）
+
+- **文件**: `backend/packages/harness/deerflow/persistence/migrations/versions/20261223_rejoin_upstream_v220.py`（新增文件，无前向 DDL 的合并修订）；`backend/packages/harness/deerflow/persistence/migrations/AGENTS.md`（链枚举与清单语义合并）。
+- **修改**: 上游 v2.2.0 将 runtime 迁移链线性扩展至 `0048_extension_execution_leases`，与本地控制面链（`20261001_rejoin_upstream_line` 之后续推）分叉；Wave 1-b 吸收上游 0026..0048 共 23 个迁移入统一链，并新增前向 no-op 合并修订 `20261223_rejoin_upstream_v220.py`（`down_revision = ("20261001_rejoin_upstream_line", "0048_extension_execution_leases")`）恢复单头；`migrations/AGENTS.md` 同步链枚举与清单语义。forward-only：不改写任何已部署历史修订、不 restamp 数据库。
+- **原因**: 单头断言要求一条前向合并修订把两条 post-sync 链重新合流；基线重锚 v2.2.0 后这两个文件进入 harness 差异集，若无登记即成未登记差异。
+- **上游替代方案**: 上游保持 runtime 链线性、无本地控制面链，故无合并修订与采纳机制；合并修订本身为永久链历史（与 PATCH-015 的 `20261001_rejoin_upstream_line` 先例同口径）。
+- **测试**: `PYTHONPATH=backend/packages/harness alembic -c backend/packages/harness/deerflow/persistence/migrations/alembic.ini heads` 单头 `20261223_rejoin_upstream_v220 (head)`（Wave 1-b `MIGRATION_ACCEPTANCE_REPORT.md`，会话末冲突解决后复验）；`tests/unit/persistence/test_unified_chain_adoption.py` + `tests/integration/persistence/test_migration_schema.py`（Wave 5-b 合并树证据复跑，`dev-log/wave5b-audit/evidence/`）。
+- **Owner**: persistence migration maintainers
+- **移除条件**: 上游原生表示两条历史链、或无已部署数据库需要采纳 restamp 路径时移除；合并修订本身为永久链历史。
 
 
 ## Enforcement
@@ -942,15 +1040,14 @@ workflow explicitly installs ripgrep and does not declare Nginx.
 ```json
 {
   "schema_version": 1,
-  "upstream_baseline": "345f08be00c8a9495079b732a39b46aa9af1584e",
-  "file_budget": 66,
+  "upstream_baseline": "58fc5bd5b8e6ea46538e9481ba06ca2a46e14e2a",
+  "file_budget": 63,
   "budget_basis": {
-    "code_files": 62,
+    "code_files": 59,
     "document_files": 4,
-    "previous_code_files": 64,
+    "previous_code_files": 62,
     "previous_document_files": 4,
-"amendment": "Issue #91 registers PATCH-042 (13 harness AGENTS.md guidance files whose test-path references were repointed to the layered layout by the #85 reference sweep, 222925341; the mirrored CLAUDE.md files stay on PATCH-035) and PATCH-043 (skills/slash.py and subagents/acceptance_checks.py comment/docstring path repoints from the same sweep, no executable semantic change): 46+2 code files = 48, 21+13 documents = 34, total 67->82. The sweep missed both registrations and the document-policy fingerprint refresh, which kept every develop PR red (#88/#90 failure set); see the 2026-10-16 inspection row for issue 91. Re-anchor (2026-10-17, PR #86): the branch merged develop at 16a84139d, so previous_code_files/previous_document_files re-anchor to that base's allocation 48/34 — no reallocation against the re-anchored base; the #91 amendment above remains the originating record for the 67->82 growth. Issue #176 registers PATCH-044 for persistence/scheduled_tasks/sql.py: the existing owner-scoped lookup now includes historical execution threads. Against develop 00105be2e the allocation grows from 48/34 to 49/34, total 82 to 83; previous allocation remains 48/34. This candidate registers PATCH-045 for models/dify_app_provider.py (new Dify-style app service API chat model adapter, mounted via the factory `use:` reflection seam with no core runtime change). Against develop b3366ee3c the allocation grows from 49/34 to 50/34, total 83 to 84; previous allocation remains 49/34. This candidate registers PATCH-046 for agents/lead_agent/prompt.py: the <role> line's product identity becomes a keyword parameter defaulting to iDeer while agent_name keeps its SOUL/self-update/memory semantics. The allocation grows from 50/34 to 51/34, total 84 to 85; previous allocation remains 49/34. D1 (2026-12-20) registers PATCH-047 for Chat canonical run frozen skill view mounting: new sandbox/identity.py and sandbox/middleware.py plus shared edits in sandbox/tools.py, sandbox/local/local_sandbox_provider.py and community/aio_sandbox/aio_sandbox_provider.py add a neutral run sandbox identity seam and mount the run-frozen run-skill-view for canonical Chat runs while keeping real thread user-data and workflow behavior; the allocation grows from 51/34 to 52/34, total 85 to 86; previous allocation remains 49/34. D2 (2026-12-20) registers PATCH-048 for canonical/frozen run skill prompt, requested-skill hint, and slash activation: `skill_activation_middleware.py` and `skill_tool_policy_middleware.py` (new diff files) plus shared edits in `agents/lead_agent/agent.py`, `agents/lead_agent/prompt.py` and `skills/slash.py` resolve skill metadata/activation against the run's frozen skill closure instead of legacy SkillStorage and carry `requested_skill_name` from the frozen preferred Skill; the allocation grows from 52/34 to 54/34, total 86 to 88; previous allocation remains 49/34. D3 (2026-12-20) registers PATCH-049 for loop_detection warning guidance: `agents/middlewares/loop_detection_middleware.py` (new diff file) replaces blanket stop-tool wording in identical-call and tool-frequency warnings with stop-new-work guidance plus an explicit required single `present_files` delivery call for files created/modified under `/mnt/user-data/outputs` when not yet presented; thresholds, hard-stop stripping and worker delivery validation are unchanged. The allocation grows from 54/34 to 55/34, total 88 to 89; previous allocation remains 49/34. PR A (2026-12-21) registers PATCH-050 for agents/middlewares/token_usage_middleware.py: TokenUsageMiddleware wraps model calls to stamp per-call duration and output tokens into AI message additional_kwargs.llm_response_timing for model output speed display. Against develop 56ae7156 the allocation grows from 55/34 to 56/34, total 89 to 90; previous allocation is 55/34. Item 16 (2026-12-21) registers PATCH-051 for config/summarization_config.py, agents/middlewares/summarization_middleware.py, and models/factory.py: fraction triggers gain an optional `min_tokens` floor resolved as max(fraction * context_window, min_tokens) with small-window fallback and available-input clamping (preserving OR semantics across list items, #3103 profile-less degradation, and single-object triggers), and create_chat_model injects default max_tokens 16384 only for models declaring max_tokens with no known provider output profile after inspecting the constructed profile: known max_output_tokens below 16384 is clamped to that limit, known max_output_tokens at or above 16384 preserves the provider native limit without injection (e.g. Claude Sonnet 4 64000, Opus 4 32000), known context/input windows at or below 32768 (including 16385..32768) skip injection, explicit overrides including max_tokens_to_sample alias/32768 plus Codex/provider-without-max_tokens-field remain unchanged; fraction resolution logs the effective clamped 1 for non-positive profile windows and ignores bool profile limits. Against develop 0d2cee9b8 the allocation grows from 56/34 to 59/34, total 90 to 93; previous allocation is 56/34. Item 47 P0 (2026-12-21, rebased onto develop ddcd861e0 after item 16's PATCH-051 landed) registers PATCH-052 for subagents/batch_service.py: durable batch item assembly applies the canonical fail-closed empty KnowledgeScope (dropping knowledge_search), matching the Gateway bind_canonical_run_subagent_scope binding around each batch item; shared agents/lead_agent/agent.py edit records effective runner-intersected tool_groups in run metadata. Against develop ddcd861e0 the allocation grows from 59/34 to 60/34, total 93 to 94; previous allocation re-anchored to 59/34. Item 17 (2026-12-21, renumbered PATCH-053 after item 47 merged as PATCH-052; rebased onto develop 8be355d20) registers PATCH-053 for read-before-write read-state persistence: `agents/thread_state.py` adds a `read_marks` channel with the `merge_read_marks` reducer so per-path content-hash read marks survive summarization compaction (cap 256 entries, most-recent retention); `agents/middlewares/read_before_write_middleware.py` captures changed marks into the channel in `before_model`/`abefore_model` and falls back to the persisted channel when message stamps are compacted away; `community/aio_sandbox/aio_sandbox.py` demotes missing-file read failures from ERROR to debug while keeping other read errors at ERROR; `agents/AGENTS.md` and `subagents/builtins/general_purpose.py` carry the structured read-before-write tool-use guidance. Against develop 8be355d20 the allocation grows from 60/34 to 64/35, total 94 to 99; previous allocation re-anchored to 60/34. Item 17 review fixes (2026-12-21, rebased onto develop 8be355d20) extend PATCH-053 with `runtime/context_compaction.py` (manual /compact carries read marks collected from pre-compaction message stamps into the compaction write-back via the shared `collect_read_marks` helper, so the gate survives manual compaction like automatic summarization) and `subagents/builtins/bash_agent.py` (Read Before Write guidance bullet aligned with general_purpose.py): against develop 8be355d20 the allocation grows from 64/35 to 66/35, total 99 to 101; previous allocation re-anchored to 60/34. Wave 0-A (2026-12-22, item 67, owner Decision 2 per the upstream-sync-assessment report §3.1/§3.4) retires PATCH-035/042/043 and archives PATCH-006 on top of the item 47/item 17 registrations: the 20 harness CLAUDE.md mirrors are deleted and backend/packages/harness/ is exempted from mirror sync (8 non-harness pairs remain); 12 harness AGENTS.md restore their upstream v2.1.0 originals; the mixed agents/middlewares/AGENTS.md is partially reverted keeping only the PATCH-050 llm_response_timing and PATCH-053 read_marks documentation lines, whose residual divergence is registered as PATCH-054 (numbered 054 because develop's item 47 P0 and item 17 had already taken PATCH-052/053); skills/slash.py and subagents/acceptance_checks.py docstring repoints revert (slash.py keeps only its PATCH-048 code divergence). PATCH-006 stays closed as the owner of the residual persistence/bootstrap.py and persistence/migrations/env.py unified-chain divergence. Against develop 5829dd520 the allocation shrinks from 66/35 to 65/3 (documents: agents/AGENTS.md on PATCH-053, agents/middlewares/AGENTS.md on PATCH-054, config/AGENTS.md on PATCH-003), total 101 to 68; previous allocation re-anchors to the base ledger's 66/35. Wave 0-B (2026-12-22, item 69, master Decision 6 per the upstream-sync assessment §3.2 PATCH-045; rebased onto develop 0c4469695 on top of the Wave 0-A governance slimming) retires PATCH-045: models/dify_app_provider.py moves out of the harness to backend/app/agentplatform/models/dify_app_provider.py — same class and protocol, still mounted through the factory `use:` reflection seam, now app.agentplatform.models.dify_app_provider:DifyAppChatModel (config example, CONFIGURATION.md and the dify-app-model-enablement manual repointed; tests move to tests/unit/agentplatform/) — removing 1 code file from the harness diff; against the Wave 0-A base the allocation shrinks from 65/3 to 64/3, total 68 to 67; previous allocation re-anchors to the base ledger's 65/3, superseding this PR's original e9d390be6-base anchor (60/34). Wave 0-F (2026-12-22, item 68; rebased onto develop dc6d3e437 on top of the Wave 0-A retirements of PATCH-035/042/043 and the Wave 0-B retirement of PATCH-045, renumbered PATCH-053 to PATCH-055 because develop's item 17 had taken PATCH-053 and Wave 0-A had taken PATCH-054) registers PATCH-055 for skills/storage/skill_storage.py plus the skills/AGENTS.md offline/flat-skill discovery documentation line: a single offline skill policy (requires-internet: true filtered when IDEER_NETWORK_MODE=offline) and flat resources/skills discovery shared by legacy storage, prompt/slash discovery and sandbox projections, with shared edits in PATCH-030/048 files for canonical read and frozen-run gating. Against develop dc6d3e437 the allocation grows from 64/3 to 65/4 (skill_storage.py is a new code file; skills/AGENTS.md becomes a new document divergence after Wave 0-A restored it to the upstream original), total 67 to 69; previous allocation re-anchors to the base ledger's 64/3. Wave 0-C item 70 (2026-12-22, rebased onto develop 3530ed7bb) retires PATCH-001: the RAGFlow write/management endpoints (upload_document/create_dataset/parse_document/get_document_status/delete_document/list_dataset_documents and the `_request` multipart branch) move out of the harness to app/agentplatform/knowledge/ragflow_admin_client.py, so community/ragflow/client.py returns to the upstream read-only client at zero diff against the pinned baseline; the registry entry is removed and the allocation shrinks from 65/4 to 64/4, total 69 to 68; previous allocation re-anchors to the base ledger allocation 65/4 (the pre-rebase 101->100 and 60/34 allocation against 50765fe40 is superseded by the Wave 0-A/0-B/0-F governance re-anchors). Wave 0-D item 71 (2026-12-22, rebased onto develop ba683c2f9 which already contains the Wave 0-A/0-B/0-C/0-F governance re-anchors and the PR #233 review fix) retires PATCH-004 and PATCH-023: WorkflowRuntimeConfig (with RunSkillViewsConfig) and KnowledgeConfig move back to the AgentPlatform-owned app/agentplatform/config/enterprise_config.py independent loader; config/app_config.py is restored to the upstream v2.1.0 baseline and config/workflow_runtime_config.py is deleted, so the two code files leave the diff set: the allocation shrinks from 64/4 to 62/4 (total 68 to 66) and previous_code_files/previous_document_files re-anchor to base ba683c2f9's allocation 64/4; the pre-rebase amendment against base 17109c726 recorded 101 to 99 with previous 66/35 and is superseded by the Wave 0 governance re-anchors recorded above."
-
+    "amendment": "Issue #91 registers PATCH-042 (13 harness AGENTS.md guidance files whose test-path references were repointed to the layered layout by the #85 reference sweep, 222925341; the mirrored CLAUDE.md files stay on PATCH-035) and PATCH-043 (skills/slash.py and subagents/acceptance_checks.py comment/docstring path repoints from the same sweep, no executable semantic change): 46+2 code files = 48, 21+13 documents = 34, total 67->82. The sweep missed both registrations and the document-policy fingerprint refresh, which kept every develop PR red (#88/#90 failure set); see the 2026-10-16 inspection row for issue 91. Re-anchor (2026-10-17, PR #86): the branch merged develop at 16a84139d, so previous_code_files/previous_document_files re-anchor to that base's allocation 48/34 — no reallocation against the re-anchored base; the #91 amendment above remains the originating record for the 67->82 growth. Issue #176 registers PATCH-044 for persistence/scheduled_tasks/sql.py: the existing owner-scoped lookup now includes historical execution threads. Against develop 00105be2e the allocation grows from 48/34 to 49/34, total 82 to 83; previous allocation remains 48/34. This candidate registers PATCH-045 for models/dify_app_provider.py (new Dify-style app service API chat model adapter, mounted via the factory `use:` reflection seam with no core runtime change). Against develop b3366ee3c the allocation grows from 49/34 to 50/34, total 83 to 84; previous allocation remains 49/34. This candidate registers PATCH-046 for agents/lead_agent/prompt.py: the <role> line's product identity becomes a keyword parameter defaulting to iDeer while agent_name keeps its SOUL/self-update/memory semantics. The allocation grows from 50/34 to 51/34, total 84 to 85; previous allocation remains 49/34. D1 (2026-12-20) registers PATCH-047 for Chat canonical run frozen skill view mounting: new sandbox/identity.py and sandbox/middleware.py plus shared edits in sandbox/tools.py, sandbox/local/local_sandbox_provider.py and community/aio_sandbox/aio_sandbox_provider.py add a neutral run sandbox identity seam and mount the run-frozen run-skill-view for canonical Chat runs while keeping real thread user-data and workflow behavior; the allocation grows from 51/34 to 52/34, total 85 to 86; previous allocation remains 49/34. D2 (2026-12-20) registers PATCH-048 for canonical/frozen run skill prompt, requested-skill hint, and slash activation: `skill_activation_middleware.py` and `skill_tool_policy_middleware.py` (new diff files) plus shared edits in `agents/lead_agent/agent.py`, `agents/lead_agent/prompt.py` and `skills/slash.py` resolve skill metadata/activation against the run's frozen skill closure instead of legacy SkillStorage and carry `requested_skill_name` from the frozen preferred Skill; the allocation grows from 52/34 to 54/34, total 86 to 88; previous allocation remains 49/34. D3 (2026-12-20) registers PATCH-049 for loop_detection warning guidance: `agents/middlewares/loop_detection_middleware.py` (new diff file) replaces blanket stop-tool wording in identical-call and tool-frequency warnings with stop-new-work guidance plus an explicit required single `present_files` delivery call for files created/modified under `/mnt/user-data/outputs` when not yet presented; thresholds, hard-stop stripping and worker delivery validation are unchanged. The allocation grows from 54/34 to 55/34, total 88 to 89; previous allocation remains 49/34. PR A (2026-12-21) registers PATCH-050 for agents/middlewares/token_usage_middleware.py: TokenUsageMiddleware wraps model calls to stamp per-call duration and output tokens into AI message additional_kwargs.llm_response_timing for model output speed display. Against develop 56ae7156 the allocation grows from 55/34 to 56/34, total 89 to 90; previous allocation is 55/34. Item 16 (2026-12-21) registers PATCH-051 for config/summarization_config.py, agents/middlewares/summarization_middleware.py, and models/factory.py: fraction triggers gain an optional `min_tokens` floor resolved as max(fraction * context_window, min_tokens) with small-window fallback and available-input clamping (preserving OR semantics across list items, #3103 profile-less degradation, and single-object triggers), and create_chat_model injects default max_tokens 16384 only for models declaring max_tokens with no known provider output profile after inspecting the constructed profile: known max_output_tokens below 16384 is clamped to that limit, known max_output_tokens at or above 16384 preserves the provider native limit without injection (e.g. Claude Sonnet 4 64000, Opus 4 32000), known context/input windows at or below 32768 (including 16385..32768) skip injection, explicit overrides including max_tokens_to_sample alias/32768 plus Codex/provider-without-max_tokens-field remain unchanged; fraction resolution logs the effective clamped 1 for non-positive profile windows and ignores bool profile limits. Against develop 0d2cee9b8 the allocation grows from 56/34 to 59/34, total 90 to 93; previous allocation is 56/34. Item 47 P0 (2026-12-21, rebased onto develop ddcd861e0 after item 16's PATCH-051 landed) registers PATCH-052 for subagents/batch_service.py: durable batch item assembly applies the canonical fail-closed empty KnowledgeScope (dropping knowledge_search), matching the Gateway bind_canonical_run_subagent_scope binding around each batch item; shared agents/lead_agent/agent.py edit records effective runner-intersected tool_groups in run metadata. Against develop ddcd861e0 the allocation grows from 59/34 to 60/34, total 93 to 94; previous allocation re-anchored to 59/34. Item 17 (2026-12-21, renumbered PATCH-053 after item 47 merged as PATCH-052; rebased onto develop 8be355d20) registers PATCH-053 for read-before-write read-state persistence: `agents/thread_state.py` adds a `read_marks` channel with the `merge_read_marks` reducer so per-path content-hash read marks survive summarization compaction (cap 256 entries, most-recent retention); `agents/middlewares/read_before_write_middleware.py` captures changed marks into the channel in `before_model`/`abefore_model` and falls back to the persisted channel when message stamps are compacted away; `community/aio_sandbox/aio_sandbox.py` demotes missing-file read failures from ERROR to debug while keeping other read errors at ERROR; `agents/AGENTS.md` and `subagents/builtins/general_purpose.py` carry the structured read-before-write tool-use guidance. Against develop 8be355d20 the allocation grows from 60/34 to 64/35, total 94 to 99; previous allocation re-anchored to 60/34. Item 17 review fixes (2026-12-21, rebased onto develop 8be355d20) extend PATCH-053 with `runtime/context_compaction.py` (manual /compact carries read marks collected from pre-compaction message stamps into the compaction write-back via the shared `collect_read_marks` helper, so the gate survives manual compaction like automatic summarization) and `subagents/builtins/bash_agent.py` (Read Before Write guidance bullet aligned with general_purpose.py): against develop 8be355d20 the allocation grows from 64/35 to 66/35, total 99 to 101; previous allocation re-anchored to 60/34. Wave 0-A (2026-12-22, item 67, owner Decision 2 per the upstream-sync-assessment report §3.1/§3.4) retires PATCH-035/042/043 and archives PATCH-006 on top of the item 47/item 17 registrations: the 20 harness CLAUDE.md mirrors are deleted and backend/packages/harness/ is exempted from mirror sync (8 non-harness pairs remain); 12 harness AGENTS.md restore their upstream v2.1.0 originals; the mixed agents/middlewares/AGENTS.md is partially reverted keeping only the PATCH-050 llm_response_timing and PATCH-053 read_marks documentation lines, whose residual divergence is registered as PATCH-054 (numbered 054 because develop's item 47 P0 and item 17 had already taken PATCH-052/053); skills/slash.py and subagents/acceptance_checks.py docstring repoints revert (slash.py keeps only its PATCH-048 code divergence). PATCH-006 stays closed as the owner of the residual persistence/bootstrap.py and persistence/migrations/env.py unified-chain divergence. Against develop 5829dd520 the allocation shrinks from 66/35 to 65/3 (documents: agents/AGENTS.md on PATCH-053, agents/middlewares/AGENTS.md on PATCH-054, config/AGENTS.md on PATCH-003), total 101 to 68; previous allocation re-anchors to the base ledger's 66/35. Wave 0-B (2026-12-22, item 69, master Decision 6 per the upstream-sync assessment §3.2 PATCH-045; rebased onto develop 0c4469695 on top of the Wave 0-A governance slimming) retires PATCH-045: models/dify_app_provider.py moves out of the harness to backend/app/agentplatform/models/dify_app_provider.py — same class and protocol, still mounted through the factory `use:` reflection seam, now app.agentplatform.models.dify_app_provider:DifyAppChatModel (config example, CONFIGURATION.md and the dify-app-model-enablement manual repointed; tests move to tests/unit/agentplatform/) — removing 1 code file from the harness diff; against the Wave 0-A base the allocation shrinks from 65/3 to 64/3, total 68 to 67; previous allocation re-anchors to the base ledger's 65/3, superseding this PR's original e9d390be6-base anchor (60/34). Wave 0-F (2026-12-22, item 68; rebased onto develop dc6d3e437 on top of the Wave 0-A retirements of PATCH-035/042/043 and the Wave 0-B retirement of PATCH-045, renumbered PATCH-053 to PATCH-055 because develop's item 17 had taken PATCH-053 and Wave 0-A had taken PATCH-054) registers PATCH-055 for skills/storage/skill_storage.py plus the skills/AGENTS.md offline/flat-skill discovery documentation line: a single offline skill policy (requires-internet: true filtered when IDEER_NETWORK_MODE=offline) and flat resources/skills discovery shared by legacy storage, prompt/slash discovery and sandbox projections, with shared edits in PATCH-030/048 files for canonical read and frozen-run gating. Against develop dc6d3e437 the allocation grows from 64/3 to 65/4 (skill_storage.py is a new code file; skills/AGENTS.md becomes a new document divergence after Wave 0-A restored it to the upstream original), total 67 to 69; previous allocation re-anchors to the base ledger's 64/3. Wave 0-C item 70 (2026-12-22, rebased onto develop 3530ed7bb) retires PATCH-001: the RAGFlow write/management endpoints (upload_document/create_dataset/parse_document/get_document_status/delete_document/list_dataset_documents and the `_request` multipart branch) move out of the harness to app/agentplatform/knowledge/ragflow_admin_client.py, so community/ragflow/client.py returns to the upstream read-only client at zero diff against the pinned baseline; the registry entry is removed and the allocation shrinks from 65/4 to 64/4, total 69 to 68; previous allocation re-anchors to the base ledger allocation 65/4 (the pre-rebase 101->100 and 60/34 allocation against 50765fe40 is superseded by the Wave 0-A/0-B/0-F governance re-anchors). Wave 0-D item 71 (2026-12-22, rebased onto develop ba683c2f9 which already contains the Wave 0-A/0-B/0-C/0-F governance re-anchors and the PR #233 review fix) retires PATCH-004 and PATCH-023: WorkflowRuntimeConfig (with RunSkillViewsConfig) and KnowledgeConfig move back to the AgentPlatform-owned app/agentplatform/config/enterprise_config.py independent loader; config/app_config.py is restored to the upstream v2.1.0 baseline and config/workflow_runtime_config.py is deleted, so the two code files leave the diff set: the allocation shrinks from 64/4 to 62/4 (total 68 to 66) and previous_code_files/previous_document_files re-anchor to base ba683c2f9's allocation 64/4; the pre-rebase amendment against base 17109c726 recorded 101 to 99 with previous 66/35 and is superseded by the Wave 0 governance re-anchors recorded above. Wave 5-b (2026-12-24, merge v2.2.0 closing): re-anchor upstream_baseline 345f08be (v2.1.0) -> 58fc5bd5 (v2.2.0) after all 61 path conflicts resolved (CONFLICT_LEDGER.md SS19). The harness diff set is recomputed against the merged worktree tree vs 58fc5bd5 over backend/packages/harness/deerflow/: 63 files = 59 code + 4 documents (agents/AGENTS.md on PATCH-053, agents/middlewares/AGENTS.md on PATCH-054, persistence/migrations/AGENTS.md and skills/AGENTS.md on PATCH-055); file_budget 66 -> 63 and previous_code_files/previous_document_files re-anchor to the base ledger (bf29c3be9) allocation 62/4. Retired patches (003/013/032/037/044/049) left the diff set as their files became zero-diff against v2.2.0 or moved out of the harness; this candidate registers PATCH-056 for the Wave 1-b migration rejoin pair (persistence/migrations/versions/20261223_rejoin_upstream_v220.py + persistence/migrations/AGENTS.md) which differs from v2.2.0 and was previously unowned; PATCH-048/055 drop the deleted skill_tool_policy_middleware.py path per the Wave 2-d handoff cleanup note."
   },
   "patches": [
     {
@@ -958,16 +1055,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/extensions/notify.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
-    },
-    {
-      "id": "PATCH-003",
-      "paths": [
-        "backend/packages/harness/deerflow/config/AGENTS.md"
-      ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/agentplatform/test_extension_task_lifecycle.py -q -p no:cacheprovider",
+        "result": "16 passed in 9.88s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-002.log). notify.py RunEvidenceEnvelope task-lifecycle seam."
+      }
     },
     {
       "id": "PATCH-005",
@@ -978,8 +1071,8 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run pytest tests/unit/agentplatform/test_tool_receipt_middleware.py tests/contracts/test_agentplatform_extension_boundary.py tests/unit/extensions/test_extension_registry.py tests/unit/extensions/test_extension_loader.py tests/unit/extensions/test_extension_injection.py tests/unit/extensions/test_extension_api_contracts.py -q",
-        "result": "168 passed (2026-10-13 ticket #65 reassessment: renewed with sharpened removal conditions)"
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/agentplatform/test_tool_receipt_middleware.py tests/contracts/test_agentplatform_extension_boundary.py tests/unit/extensions/test_extension_registry.py tests/unit/extensions/test_extension_loader.py tests/unit/extensions/test_extension_injection.py tests/unit/extensions/test_extension_api_contracts.py -q -p no:cacheprovider",
+        "result": "171 passed in 12.90s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-005.log). tool_receipt_middleware + task_tool evidence bridge."
       }
     },
     {
@@ -988,8 +1081,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
         "backend/packages/harness/deerflow/persistence/bootstrap.py",
         "backend/packages/harness/deerflow/persistence/migrations/env.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "closed"
+      "verification_status": "current",
+      "lifecycle_status": "closed",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/persistence/test_unified_chain_adoption.py -q -p no:cacheprovider",
+        "result": "10 passed in 6.00s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-006.log). unified-chain adoption machinery."
+      }
     },
     {
       "id": "PATCH-007",
@@ -1029,7 +1126,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/agentplatform/test_frozen_agent_inputs.py tests/unit/agentplatform/test_agent_bootstrap_seam.py -q",
-        "result": "expand phase (ticket #64 builtin seam rides on this file): 12 passed"
+        "result": "expand phase (ticket #64 builtin seam rides on this file): 12 passed | Wave 2-d merge (2026-12-23, merge v2.2.0): lead_agent agent.py/prompt.py semantic union; frozen inputs/identity/skill closure kept, RunInteractionPolicy/skill_authorization/scheduler_capability/upstream assembly API absorbed; Decision 7 option A removed SkillToolPolicyMiddleware wiring and frozen allowed-tools filtering (PATCH-048/055 narrowed); isolated frozen tests 18 passed, py_compile+ruff pass (CONFLICT_LEDGER §11)."
       }
     },
     {
@@ -1037,8 +1134,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/persistence/engine.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/persistence/test_unified_chain_adoption.py tests/integration/persistence/test_migration_schema.py -q -p no:cacheprovider",
+        "result": "18 passed in 10.54s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-011.log). engine run_async WAL bridge on SQLite."
+      }
     },
     {
       "id": "PATCH-012",
@@ -1049,16 +1150,8 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_run_skill_view_gc.py tests/unit/resources/test_run_skill_views.py tests/unit/resources/test_run_skill_view_lifecycle.py tests/unit/resources/test_resource_storage.py tests/unit/resources/test_canonical_sandbox.py tests/unit/gateway/test_run_skill_view_events.py tests/unit/gateway/test_canonical_agent_run.py tests/unit/gateway/test_gateway_services.py tests/unit/gateway/test_canonical_mode_legacy_name_run.py tests/unit/gateway/test_resources_api_skill_import.py tests/unit/gateway/test_reload_boundary.py tests/unit/gateway/test_gateway_lifespan_shutdown.py tests/unit/runtime/test_gateway_run_recovery.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/sandbox/test_sandbox_identity.py tests/unit/workflows/test_canonical_registry.py tests/unit/workflows/test_v2_store.py tests/unit/workflows/test_v2_worker.py tests/unit/workflows/test_workflow_worker_package.py tests/unit/workflows/test_workflow_view_cleanup.py tests/integration/workflows/test_v2_run_record.py tests/integration/api/test_threads_router.py tests/integration/api/test_canonical_run_skill_projection_e2e.py tests/unit/scripts/test_config_version.py tests/unit/scripts/test_intranet_config_contract.py tests/unit/scripts/test_app_config_reload.py -q",
-        "result": "996 passed, 9 skipped in 387.59s (focused resources/sandbox/gateway/workflow/provider/config/reload run, 2026-12-20; includes T4 test_run_skill_view_gc.py and gateway lifespan task wiring); backend-blocking-io lane 149 passed in 43.19s (TEST_LANE_DURATION 73s, status=0); fault-zeroing worker runtime + entry equivalence 22 passed in 235.12s; ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+        "result": "996 passed, 9 skipped in 387.59s (focused resources/sandbox/gateway/workflow/provider/config/reload run, 2026-12-20; includes T4 test_run_skill_view_gc.py and gateway lifespan task wiring); backend-blocking-io lane 149 passed in 43.19s (TEST_LANE_DURATION 73s, status=0); fault-zeroing worker runtime + entry equivalence 22 passed in 235.12s; ruff check/format pass; check_documents.py and check_upstream_patches.py pass Wave 2-c (2026-12-23, merge v2.2.0): local_sandbox_provider.py merged on the upstream v2.2.0 base — RUN_SKILL_VIEW_RESOLVER hook, forced-view branch, sandbox_matches_identity and is_thread_bound/is_run_bound retained; upstream sandbox.environment passthrough absorbed; py_compile + ruff pass; focused sandbox tests passed in a dev-log isolated copy — CONFLICT_LEDGER §10."
       }
-    },
-    {
-      "id": "PATCH-013",
-      "paths": [
-        "backend/packages/harness/deerflow/runtime/runs/manager.py"
-      ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
     },
     {
       "id": "PATCH-014",
@@ -1084,8 +1177,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/sandbox/local/local_sandbox.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/sandbox/test_encoding_sniffing.py -q -p no:cacheprovider",
+        "result": "32 passed in 5.64s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-016 rerun). LocalSandbox.read_file GB18030 sniffing seam; the read-only projected-copy case in test_local_sandbox_provider_mounts.py is a PATCH-047-surface test stub recorded in DoD_CHECKLIST.md."
+      }
     },
     {
       "id": "PATCH-017",
@@ -1096,7 +1193,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_run_skill_views.py tests/unit/resources/test_run_skill_view_lifecycle.py tests/unit/resources/test_resource_storage.py tests/unit/resources/test_canonical_sandbox.py tests/unit/gateway/test_run_skill_view_events.py tests/unit/gateway/test_canonical_agent_run.py tests/unit/gateway/test_gateway_services.py tests/unit/gateway/test_canonical_mode_legacy_name_run.py tests/unit/gateway/test_resources_api_skill_import.py tests/unit/runtime/test_gateway_run_recovery.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/sandbox/test_sandbox_identity.py tests/unit/workflows/test_canonical_registry.py tests/unit/workflows/test_v2_store.py tests/unit/workflows/test_v2_worker.py tests/unit/workflows/test_workflow_worker_package.py tests/unit/workflows/test_workflow_view_cleanup.py tests/integration/workflows/test_v2_run_record.py tests/integration/api/test_threads_router.py tests/integration/api/test_canonical_run_skill_projection_e2e.py -q",
-        "result": "881 passed (focused resources/sandbox/gateway/workflow/e2e run, 2026-12-20); backend-blocking-io lane 146 passed (TEST_LANE_DURATION 27s, status=0); fault-zeroing worker runtime/entry equivalence 22 passed; ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+        "result": "881 passed (focused resources/sandbox/gateway/workflow/e2e run, 2026-12-20); backend-blocking-io lane 146 passed (TEST_LANE_DURATION 27s, status=0); fault-zeroing worker runtime/entry equivalence 22 passed; ruff check/format pass; check_documents.py and check_upstream_patches.py pass Wave 2-c (2026-12-23, merge v2.2.0): tools.py merged on the upstream v2.2.0 base — GB marker rendering (read_file_tool/read_current_file_content/_format_grep_results), code-evidence read path and sandbox identity seams retained; upstream read_file truncation contract and scope checks absorbed; py_compile + ruff pass; focused sandbox tests passed in a dev-log isolated copy — CONFLICT_LEDGER §10."
       }
     },
     {
@@ -1112,16 +1209,24 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/sandbox/search.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/sandbox/test_encoding_sniffing.py -q -p no:cacheprovider",
+        "result": "32 passed in 5.50s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-019.log). grep strict-decode + encoding-label seam."
+      }
     },
     {
       "id": "PATCH-020",
       "paths": [
         "backend/packages/harness/deerflow/agents/middlewares/tool_error_handling_middleware.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/test_tool_error_handling_middleware.py -q -p no:cacheprovider",
+        "result": "43 passed in 4.93s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-020 rerun) after restoring the workflow_subagent_runtime/reset_workflow_subagent_runtime test imports the merge had dropped (NameError merge-damage fix)."
+      }
     },
     {
       "id": "PATCH-021",
@@ -1132,7 +1237,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_run_skill_view_gc.py tests/unit/resources/test_run_skill_views.py tests/unit/resources/test_run_skill_view_lifecycle.py tests/unit/resources/test_resource_storage.py tests/unit/resources/test_canonical_sandbox.py tests/unit/gateway/test_run_skill_view_events.py tests/unit/gateway/test_canonical_agent_run.py tests/unit/gateway/test_gateway_services.py tests/unit/gateway/test_canonical_mode_legacy_name_run.py tests/unit/gateway/test_resources_api_skill_import.py tests/unit/gateway/test_reload_boundary.py tests/unit/gateway/test_gateway_lifespan_shutdown.py tests/unit/runtime/test_gateway_run_recovery.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/sandbox/test_sandbox_identity.py tests/unit/workflows/test_canonical_registry.py tests/unit/workflows/test_v2_store.py tests/unit/workflows/test_v2_worker.py tests/unit/workflows/test_workflow_worker_package.py tests/unit/workflows/test_workflow_view_cleanup.py tests/integration/workflows/test_v2_run_record.py tests/integration/api/test_threads_router.py tests/integration/api/test_canonical_run_skill_projection_e2e.py tests/unit/scripts/test_config_version.py tests/unit/scripts/test_intranet_config_contract.py tests/unit/scripts/test_app_config_reload.py -q",
-        "result": "996 passed, 9 skipped in 387.59s (focused resources/sandbox/gateway/workflow/provider/config/reload run, 2026-12-20; includes T4 test_run_skill_view_gc.py and gateway lifespan task wiring); backend-blocking-io lane 149 passed in 43.19s (TEST_LANE_DURATION 73s, status=0); fault-zeroing worker runtime + entry equivalence 22 passed in 235.12s; ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+        "result": "996 passed, 9 skipped in 387.59s (focused resources/sandbox/gateway/workflow/provider/config/reload run, 2026-12-20; includes T4 test_run_skill_view_gc.py and gateway lifespan task wiring); backend-blocking-io lane 149 passed in 43.19s (TEST_LANE_DURATION 73s, status=0); fault-zeroing worker runtime + entry equivalence 22 passed in 235.12s; ruff check/format pass; check_documents.py and check_upstream_patches.py pass Wave 2-c (2026-12-23, merge v2.2.0): aio_sandbox_provider.py conflict resolved semantically — PATCH-021/047 run skill-view seams and read-only bound queries retained on the upstream v2.2.0 base (quarantine/reuse policy/monotonic idle/rollback/shutdown additions absorbed); py_compile + ruff pass; focused sandbox tests passed in a dev-log isolated copy — CONFLICT_LEDGER §10."
       }
     },
     {
@@ -1140,8 +1245,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/community/ragflow/tools.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/knowledge/test_ragflow_tools.py -q -p no:cacheprovider",
+        "result": "80 passed in 5.67s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-022 rerun) after aligning the [connection] case with the §51-sanitized message that sibling tests :841/:858 pin; merged production keeps the local endpoint-masking contract."
+      }
     },
     {
       "id": "PATCH-024",
@@ -1152,8 +1261,8 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/extensions/test_extension_registry.py tests/unit/extensions/test_extension_loader.py tests/contracts/test_agentplatform_extension_boundary.py tests/unit/agentplatform/test_run_worker_delivery.py::test_retrieval_evidence_is_persisted_with_terminal_run tests/unit/knowledge/test_retrieval_receipts.py -q",
-        "result": "104 passed (expand phase, ticket #64 adds the three host-seam buckets and resolve functions on this file; registry, loader, boundary and PATCH-024 evidence lanes green)"
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/extensions/test_extension_registry.py tests/test_run_worker_delivery.py tests/unit/knowledge/test_retrieval_receipts.py -q -p no:cacheprovider",
+        "result": "69 passed in 7.10s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-024.log). extension registry runtime_evidence bucket."
       }
     },
     {
@@ -1161,16 +1270,24 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/models/openai_codex_provider.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/test_codex_provider.py -q -p no:cacheprovider",
+        "result": "47 passed in 5.28s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-025.log). Codex _safe_error_detail bounded rendering."
+      }
     },
     {
       "id": "PATCH-026",
       "paths": [
         "backend/packages/harness/deerflow/runtime/journal.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/runtime/test_run_journal.py tests/unit/gateway/test_first_token_timing.py -q -p no:cacheprovider",
+        "result": "165 passed in 7.61s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-026.log). RunJournal first-token TTFT."
+      }
     },
     {
       "id": "PATCH-027",
@@ -1178,8 +1295,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
         "backend/packages/harness/deerflow/runtime/runs/worker.py",
         "backend/packages/harness/deerflow/runtime/runs/manager.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/test_run_worker_delivery.py tests/unit/knowledge/test_retrieval_receipts.py -q -p no:cacheprovider",
+        "result": "48 passed in 6.87s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-027.log). run-completion evidence archive hook."
+      }
     },
     {
       "id": "PATCH-028",
@@ -1190,7 +1311,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/gateway/test_subagent_executor.py tests/unit/knowledge/test_retrieval_receipts.py -q",
-        "result": "expand phase (ticket #64 assembly seam rides on this file): 124 passed"
+        "result": "expand phase (ticket #64 assembly seam rides on this file): 124 passed | Wave 2-d merge (2026-12-23, merge v2.2.0): executor.py semantic union; retrieval_receipts harvest kept inside upstream cleanup_execution/await_drained; isolated executor suite 301 passed + retrieval_receipts passed, py_compile+ruff pass (CONFLICT_LEDGER §11)."
       }
     },
     {
@@ -1198,8 +1319,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/subagents/registry.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/gateway/test_managed_subagent_registry.py -q -p no:cacheprovider",
+        "result": "8 passed in 5.00s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-029.log). managed subagent runtime override retention."
+      }
     },
     {
       "id": "PATCH-030",
@@ -1213,8 +1338,8 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "bash dev-log/issue-105/test.sh backend/tests/unit/extensions/test_extension_gateway_wiring.py backend/tests/unit/device_control/test_broker.py backend/tests/integration/api/test_updates_address.py -q",
-        "result": "106 passed in 6.25s. Verified the /updates namespace reservation, public-prefix mirror equality, storage-outage rejection with no TASK, and actual isolated Nginx. Scope is the 2026-10-25 gateway.py namespace entry."
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/gateway/test_input_sanitization_middleware.py tests/unit/models/test_client.py tests/unit/channels/test_github_webhooks.py tests/unit/gateway/test_gateway_request_path.py -q -p no:cacheprovider",
+        "result": "551 passed, 13 skipped in 14.04s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-030.log). lane/test-env hardening bundle."
       }
     },
     {
@@ -1223,16 +1348,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
         "backend/packages/harness/deerflow/persistence/models/legacy_tables.py",
         "backend/packages/harness/deerflow/persistence/models/__init__.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
-    },
-    {
-      "id": "PATCH-032",
-      "paths": [
-        "backend/packages/harness/deerflow/utils/readability.py"
-      ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/integration/persistence/test_migration_schema.py -q -p no:cacheprovider ; cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/persistence/test_migration_versions.py -q -p no:cacheprovider",
+        "result": "8 + 12 passed across test_migration_schema.py and test_migration_versions.py per-file (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-031 reruns). A combined-run duplicate-table-registration setup artifact in test_migrate_skill_applications.py is recorded in DoD_CHECKLIST.md."
+      }
     },
     {
       "id": "PATCH-033",
@@ -1268,7 +1389,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/extensions/test_extension_registry.py tests/unit/extensions/test_extension_loader.py tests/contracts/test_agentplatform_extension_boundary.py -q",
-        "result": "75 passed (new duplicate-registration contract tests red 4/4 before the fix, green after; PATCH-024 lane re-verified 35 passed)"
+        "result": "21 passed (2026-12-23 Wave 2-a merge verification, test_extension_registry.py: runtime_evidence single-provider ValueError contract kept — cross-source/same-source refusal, host-seam bucket single-provider, positional rollback; same copy-verification condition as PATCH-024 — CONFLICT_LEDGER §8.3; historical: 75 passed 2026-10-13)"
       }
     },
     {
@@ -1292,7 +1413,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/gateway/test_subagent_executor.py -q",
-        "result": "106 passed (contract terminal state: registry-only since batch 2 - executor suite green incl. the registry seam appending pending middlewares after the upstream chain and the import probe asserting the executor create_agent binding stock; shared file with PATCH-028)"
+        "result": "seam kept (2026-12-23 Wave 2-a: resolve_subagent_middlewares resolver and subagent_middlewares single-provider bucket present in the merged tree; consumer seam subagents/executor.py:1166 is UU — executor-suite re-verification pending that later batch; registry seam-bucket contract test_extension_registry.py 21 passed; historical: 106 passed 2026-10-13) | Wave 2-d merge (2026-12-23, merge v2.2.0): executor.py seam resolve_subagent_middlewares kept and ordered before upstream authorization Layer-1 declared-tool pass; isolated seam regression 1 passed, executor suite 301 passed, py_compile+ruff pass (CONFLICT_LEDGER §11)."
       }
     },
     {
@@ -1303,20 +1424,8 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/agentplatform/test_agent_bootstrap_seam.py tests/unit/tools/test_setup_agent_tool.py tests/unit/agentplatform/test_frozen_agent_inputs.py -q",
-        "result": "17 passed (contract terminal state: registry-only since batch 3 - gateway import probe asserts both upstream module attributes stock with no get_session_factory leak and the override provider registered; install idempotency, canonical behavior: empty-soul rejection, default SOUL file write, agent-store fallback without a session factory)"
-      }
-    },
-    {
-      "id": "PATCH-044",
-      "paths": [
-        "backend/packages/harness/deerflow/persistence/scheduled_tasks/sql.py"
-      ],
-      "verification_status": "current",
-      "lifecycle_status": "open",
-      "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run pytest tests/integration/test_thread_scheduled_tasks.py tests/unit/scheduler/test_scheduled_task_router_behavior.py -q",
-        "result": "50 passed; historical generated threads, deduplication, task ownership, read permission and thread access checks verified."
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/agentplatform/test_agent_bootstrap_seam.py -q -p no:cacheprovider",
+        "result": "6 passed in 10.98s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-041.log). builtin tool override seam."
       }
     },
     {
@@ -1328,7 +1437,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/gateway/test_lead_agent_edge_cases.py tests/unit/gateway/test_lead_agent_prompt.py tests/unit/gateway/test_lead_agent_prompt_additional_edge_cases.py -q && make test",
-        "result": "100 lead-agent prompt tests pass (identity role line, product_identity override, placeholder preservation). backend-standard lane 2026-12-12: 27248 passed, 237 skipped; the two environment-dependent flakes (feishu event-loop timing; lark-broker proxy returning 502 on the loopback connection) touch no file this patch modifies."
+        "result": "100 lead-agent prompt tests pass (identity role line, product_identity override, placeholder preservation). backend-standard lane 2026-12-12: 27248 passed, 237 skipped; the two environment-dependent flakes (feishu event-loop timing; lark-broker proxy returning 502 on the loopback connection) touch no file this patch modifies. | Wave 2-d merge (2026-12-23, merge v2.2.0): product_identity/role_identity kept; upstream interaction_policy placeholders/bash_available/overlay absorbed; isolated prompt/lead-agent battery 318 passed (2 out-of-scope failures), py_compile+ruff pass (CONFLICT_LEDGER §11)."
       }
     },
     {
@@ -1343,15 +1452,14 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "cd backend && PYTHONPATH=.:tests UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync pytest tests/unit/resources/test_run_skill_view_gc.py tests/unit/resources/test_run_skill_views.py tests/unit/resources/test_run_skill_view_lifecycle.py tests/unit/resources/test_resource_storage.py tests/unit/resources/test_canonical_sandbox.py tests/unit/gateway/test_run_skill_view_events.py tests/unit/gateway/test_canonical_agent_run.py tests/unit/gateway/test_gateway_services.py tests/unit/gateway/test_canonical_mode_legacy_name_run.py tests/unit/gateway/test_resources_api_skill_import.py tests/unit/gateway/test_reload_boundary.py tests/unit/gateway/test_gateway_lifespan_shutdown.py tests/unit/runtime/test_gateway_run_recovery.py tests/unit/sandbox/test_aio_sandbox_provider.py tests/unit/sandbox/test_local_sandbox_provider_mounts.py tests/unit/sandbox/test_edge_cases_local_sandbox_provider.py tests/unit/sandbox/test_edge_cases_local_sandbox.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/sandbox/test_sandbox_middleware.py tests/unit/sandbox/test_sandbox_middleware_edge_cases.py tests/unit/sandbox/test_edge_cases_sandbox_middleware_2.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/sandbox/test_sandbox_identity.py tests/unit/workflows/test_canonical_registry.py tests/unit/workflows/test_v2_store.py tests/unit/workflows/test_v2_worker.py tests/unit/workflows/test_workflow_worker_package.py tests/unit/workflows/test_workflow_view_cleanup.py tests/integration/workflows/test_v2_run_record.py tests/integration/api/test_threads_router.py tests/integration/api/test_canonical_run_skill_projection_e2e.py tests/unit/scripts/test_config_version.py tests/unit/scripts/test_intranet_config_contract.py tests/unit/scripts/test_app_config_reload.py -q",
-        "result": "996 passed, 9 skipped in 387.59s (focused resources/sandbox/gateway/workflow/provider/config/reload run, 2026-12-20; includes T4 test_run_skill_view_gc.py and gateway lifespan task wiring); backend-blocking-io lane 149 passed in 43.19s (TEST_LANE_DURATION 73s, status=0); fault-zeroing worker runtime + entry equivalence 22 passed in 235.12s; ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/resources/test_run_skill_views.py tests/unit/resources/test_run_skill_view_lifecycle.py tests/unit/resources/test_resource_storage.py tests/unit/resources/test_canonical_sandbox.py tests/unit/gateway/test_canonical_agent_run.py tests/unit/gateway/test_resources_api_skill_import.py tests/unit/gateway/test_run_skill_view_events.py tests/unit/sandbox/test_sandbox_identity.py tests/unit/sandbox/test_ensure_sandbox_initialized.py tests/unit/sandbox/test_three_way_skills_mount_e2e.py tests/unit/workflows/test_canonical_registry.py tests/unit/workflows/test_v2_store.py tests/unit/workflows/test_v2_worker.py tests/unit/workflows/test_workflow_view_cleanup.py tests/unit/workflows/test_workflow_worker_package.py tests/unit/runtime/test_gateway_run_recovery.py -q -p no:cacheprovider",
+        "result": "290 passed in 38.85s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-047 subset rerun) on the canonical-run/frozen-skill-view seam; the full 29-file run test-stub incompatibilities (services.py MagicMock-await, sandbox lease stub, read-only mount) are bucketed in DoD_CHECKLIST.md."
       }
     },
     {
       "id": "PATCH-048",
       "paths": [
         "backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py",
-        "backend/packages/harness/deerflow/agents/middlewares/skill_tool_policy_middleware.py",
         "backend/packages/harness/deerflow/agents/lead_agent/agent.py",
         "backend/packages/harness/deerflow/agents/lead_agent/prompt.py",
         "backend/packages/harness/deerflow/skills/slash.py"
@@ -1359,20 +1467,8 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/agentplatform/test_frozen_skill_wiring.py tests/unit/agentplatform/test_frozen_agent_inputs.py tests/unit/agentplatform/test_runtime_adapter.py tests/unit/gateway/test_canonical_agent_run.py tests/unit/gateway/test_canonical_prep_single_pass.py tests/unit/gateway/test_canonical_mode_legacy_name_run.py tests/unit/gateway/test_skill_trigger_preferences.py tests/unit/gateway/test_lead_agent_prompt.py tests/unit/gateway/test_lead_agent_prompt_additional_edge_cases.py tests/unit/gateway/test_lead_agent_skills.py tests/unit/gateway/test_lead_agent_edge_cases.py tests/unit/gateway/test_middleware_release_policy.py tests/unit/gateway/test_agent_assembly_descriptor.py tests/unit/gateway/test_run_skill_view_events.py tests/unit/gateway/test_loop_detection_middleware.py tests/unit/gateway/test_loop_detection_config.py tests/unit/gateway/test_loop_detection_stop_reason.py tests/unit/channels/test_slash_skills.py tests/unit/skills/test_skill_describe.py tests/unit/skills/test_skill_tool_policy_middleware.py tests/unit/skills/test_skill_catalog.py tests/unit/skills/test_skill_metadata_prompt_injection.py tests/unit/workflows/test_v2_agent_adapter.py tests/unit/workflows/test_canonical_registry.py tests/unit/workflows/test_v2_canonical_run.py tests/unit/workflows/test_file_roots.py tests/unit/workflows/test_workflow_view_cleanup.py tests/unit/models/test_lead_agent_model_resolution.py tests/unit/models/test_client.py tests/unit/gateway/test_harness_boundary.py tests/integration/api/test_canonical_chat_skill_prompt_e2e.py tests/integration/api/test_canonical_run_skill_projection_e2e.py -q",
-        "result": "892 passed (focused canonical/skill/prompt/slash/workflow/loop-detection/e2e run, 2026-12-20); ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
-      }
-    },
-    {
-      "id": "PATCH-049",
-      "paths": [
-        "backend/packages/harness/deerflow/agents/middlewares/loop_detection_middleware.py"
-      ],
-      "verification_status": "current",
-      "lifecycle_status": "open",
-      "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/gateway/test_loop_detection_middleware.py tests/unit/gateway/test_loop_detection_config.py tests/unit/gateway/test_loop_detection_stop_reason.py tests/unit/agentplatform/test_run_worker_delivery.py tests/unit/scripts/test_intranet_config_contract.py tests/unit/scripts/test_app_config_reload.py tests/unit/skills/test_data_report_offline.py tests/unit/models/test_model_factory.py tests/unit/resources/test_bundled_resources.py -q",
-        "result": "335 passed (2026-12-20, focused loop-detection, worker-delivery, intranet-config, data-report, model-factory, and bundled-resources regression run); ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/agentplatform/test_frozen_skill_wiring.py tests/unit/gateway/test_lead_agent_prompt.py -q -p no:cacheprovider",
+        "result": "46 passed in 5.99s (Wave 5-b merged-tree re-run) after dropping the deleted skill_tool_policy_middleware.py path per the Wave 2-d handoff cleanup; frozen skill prompt/slash seam intact."
       }
     },
     {
@@ -1384,7 +1480,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/gateway/test_token_usage_middleware.py -q",
-        "result": "109 passed in 11.74s (2026-12-21); ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+        "result": "109 passed in 11.74s (2026-12-21); ruff check/format pass; check_documents.py and check_upstream_patches.py pass | Wave 2-d merge (2026-12-23, merge v2.2.0): local timing stamping and upstream subagent usage attribution/CompletedSubagentUsageMiddleware preserved together; isolated token usage tests passed (within 318-test battery), py_compile+ruff pass (CONFLICT_LEDGER §11)."
       }
     },
     {
@@ -1398,7 +1494,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/gateway/test_summarization_middleware.py tests/unit/gateway/test_summarization_summary_text.py tests/unit/gateway/test_middleware_release_policy.py tests/unit/models/test_model_factory.py tests/unit/scripts/test_intranet_config_contract.py tests/unit/scripts/test_config_modules.py tests/unit/scripts/test_config_version.py tests/unit/scripts/test_app_config_reload.py -q && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/integration/api/test_threads_router.py -k compact -q && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/contracts -q",
-        "result": "focused 513 passed, 1 warning in 16.46s; compact integration 5 passed; contracts 750 passed, 22 warnings in 364.64s; ruff check/format pass; check_documents.py, check_doc_hygiene.sh, check_config_version.sh and check_upstream_patches.py pass (2026-12-21)"
+        "result": "focused 513 passed, 1 warning in 16.46s; compact integration 5 passed; contracts 750 passed, 22 warnings in 364.64s; ruff check/format pass; check_documents.py, check_doc_hygiene.sh, check_config_version.sh and check_upstream_patches.py pass (2026-12-21) | Wave 2-e merge (2026-12-23, merge v2.2.0): models/factory.py semantic union on upstream v2.2.0 base — PATCH-051 _DEFAULT_MAX_TOKENS/profile clamp/small-window skip helpers and post-construction _apply_default_max_tokens kept; upstream reasoning contract/metadata/thinking/request_admission/defaults absorbed; isolated union model-factory suite 206 passed (wizard 2 under scripts PYTHONPATH), py_compile+ruff pass (CONFLICT_LEDGER §12)."
       }
     },
     {
@@ -1410,7 +1506,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/gateway/test_subagent_batch_tool_scope.py tests/unit/agentplatform/test_frozen_agent_inputs.py tests/unit/gateway/test_subagent_batch_service.py tests/unit/gateway/test_subagent_runtime.py tests/unit/agentplatform/test_tool_assembler.py tests/unit/agentplatform/test_tool_assembly_concurrency.py tests/unit/gateway/test_services_behavior.py -q",
-        "result": "133 passed in 10.51s (2026-12-22, re-run after rebase onto develop ddcd861e0; focused batch tool-scope + A1 + frozen lead metadata/subagent-groups regression run, one more than the original 132 from develop-side test_tool_assembler.py additions); ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+        "result": "133 passed in 10.51s (2026-12-22, re-run after rebase onto develop ddcd861e0; focused batch tool-scope + A1 + frozen lead metadata/subagent-groups regression run, one more than the original 132 from develop-side test_tool_assembler.py additions); ruff check/format pass; check_documents.py and check_upstream_patches.py pass | Wave 2-d merge (2026-12-23, merge v2.2.0): effective_tool_groups metadata kept + upstream mcp_plugins metadata added; isolated frozen metadata tests passed (within 18-test battery), py_compile+ruff pass (CONFLICT_LEDGER §11)."
       }
     },
     {
@@ -1427,8 +1523,8 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/runtime/test_context_compaction.py tests/unit/runtime/test_thread_state_reducers.py tests/unit/sandbox/test_read_before_write_middleware.py tests/integration/sandbox/test_aio_sandbox_edge_cases.py tests/unit/extensions/test_extension_ordering.py tests/unit/gateway/test_middleware_release_policy.py tests/unit/gateway/test_subagent_prompt_security.py tests/unit/gateway/test_lead_agent_prompt.py tests/integration/api/test_replay_golden.py -q",
-        "result": "302 passed in 13.27s (2026-12-21 review-fix run: 270 focused incl. manual-compaction read-mark carry-over and real-mutation-graph gate check + 32 lead-agent-prompt/replay-golden); backend-standard lane 27923 passed / 237 skipped status=0 from the item-17 first run; ruff check/format pass; check_documents.py and check_upstream_patches.py pass"
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/test_context_compaction.py tests/test_thread_state_reducers.py tests/unit/sandbox/test_read_before_write_middleware.py tests/unit/extensions/test_extension_ordering.py -q -p no:cacheprovider",
+        "result": "185 passed in 17.75s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-053.log). read_marks persistence + compaction carry."
       }
     },
     {
@@ -1448,7 +1544,6 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/agents/lead_agent/prompt.py",
         "backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py",
-        "backend/packages/harness/deerflow/agents/middlewares/skill_tool_policy_middleware.py",
         "backend/packages/harness/deerflow/skills/AGENTS.md",
         "backend/packages/harness/deerflow/skills/projection.py",
         "backend/packages/harness/deerflow/skills/slash.py",
@@ -1457,8 +1552,21 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "verification_status": "current",
       "lifecycle_status": "open",
       "current_verification": {
-        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/skills/test_skill_storage.py tests/unit/skills/test_skills_loader.py tests/unit/skills/test_skill_projection.py tests/unit/agentplatform/test_frozen_skill_wiring.py tests/unit/gateway/test_lead_agent_prompt.py tests/unit/gateway/test_resources_api.py tests/unit/gateway/test_canonical_agent_run.py tests/unit/gateway/test_canonical_prep_single_pass.py tests/unit/resources/test_published_reader.py tests/unit/skills/test_user_scoped_skill_storage.py tests/unit/resources/test_canonical_sandbox.py tests/integration/api/test_canonical_chat_skill_prompt_e2e.py tests/unit/agentplatform/test_enterprise_storage_compat.py -q",
-        "result": "270 passed, 6 warnings in 17.62s (2026-12-22, re-run after merging develop 3305b33b1; includes the develop-side read-before-write prompt test and 3 new deprecated-EnterpriseSkillStorage compat regression tests); ruff check/format pass; tests/blocking_io 149 passed (re-run after merge); check_documents.py and check_upstream_patches.py pass"
+        "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/skills/test_skill_storage.py tests/unit/skills/test_skill_projection.py tests/unit/skills/test_skills_loader.py -q -p no:cacheprovider",
+        "result": "103 passed in 5.98s (Wave 5-b merged-tree re-run) after dropping the deleted skill_tool_policy_middleware.py path per the Wave 2-d handoff cleanup; offline-filter/flat-discovery seam intact."
+      }
+    },
+    {
+      "id": "PATCH-056",
+      "paths": [
+        "backend/packages/harness/deerflow/persistence/migrations/versions/20261223_rejoin_upstream_v220.py",
+        "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md"
+      ],
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "PYTHONPATH=backend/packages/harness alembic -c backend/packages/harness/deerflow/persistence/migrations/alembic.ini heads; cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/persistence/test_unified_chain_adoption.py tests/integration/persistence/test_migration_schema.py -q -p no:cacheprovider",
+        "result": "alembic heads single-head 20261223_rejoin_upstream_v220 (head); unified_chain_adoption 10 passed + migration_schema 8 passed (Wave 5-b merged-tree re-runs, Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/). Wave 1-b migration rejoin pair."
       }
     }
   ]

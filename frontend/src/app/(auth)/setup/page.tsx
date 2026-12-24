@@ -9,12 +9,18 @@ import { FlickeringGrid } from "@/components/ui/flickering-grid";
 import { Input } from "@/components/ui/input";
 import { getCsrfHeaders } from "@/core/api/fetcher";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { isValidEmail } from "@/core/auth/email";
+import { isSystemAlreadyInitializedError } from "@/core/auth/setup";
 import { parseAuthError } from "@/core/auth/types";
 
 type SetupMode = "loading" | "init_admin" | "change_password";
 
 export default function SetupPage() {
   const router = useRouter();
+  const navigate = (path: string) => {
+    if (typeof router.replace === "function") router.replace(path);
+    else router.push(path);
+  };
   const { user, isAuthenticated } = useAuth();
   const { theme, resolvedTheme } = useTheme();
   const [mode, setMode] = useState<SetupMode>("loading");
@@ -44,15 +50,15 @@ export default function SetupPage() {
             setMode("init_admin");
           } else {
             // System already set up and user is not logged in — go to login
-            router.push("/login");
+            navigate("/login");
           }
         })
         .catch(() => {
-          if (!cancelled) router.push("/login");
+          if (!cancelled) navigate("/login");
         });
     } else {
       // Authenticated but needs_setup is false — already set up
-      router.push("/workspace");
+      navigate("/workspace");
     }
 
     return () => {
@@ -65,6 +71,11 @@ export default function SetupPage() {
     e.preventDefault();
     setError("");
 
+    const address = email.trim();
+    if (!isValidEmail(address)) {
+      setError("Please enter a valid email address");
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setError("Passwords do not match");
       return;
@@ -81,13 +92,17 @@ export default function SetupPage() {
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          email,
+          email: address,
           password: newPassword,
         }),
       });
 
       if (!res.ok) {
         const data = await res.json();
+        if (isSystemAlreadyInitializedError(data)) {
+          navigate("/login");
+          return;
+        }
         const authError = parseAuthError(data);
         setError(authError.message);
         return;
@@ -106,12 +121,21 @@ export default function SetupPage() {
     e.preventDefault();
     setError("");
 
+    const address = email.trim();
+    if (address && !isValidEmail(address)) {
+      setError("Please enter a valid email address");
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setError("Passwords do not match");
       return;
     }
     if (newPassword.length < 8) {
       setError("Password must be at least 8 characters");
+      return;
+    }
+    if (!currentPassword) {
+      setError("Please enter your current password");
       return;
     }
 
@@ -127,7 +151,7 @@ export default function SetupPage() {
         body: JSON.stringify({
           current_password: currentPassword,
           new_password: newPassword,
-          new_email: email || undefined,
+          new_email: address || undefined,
         }),
       });
 
@@ -176,7 +200,7 @@ export default function SetupPage() {
               Set up the administrator account to get started.
             </p>
           </div>
-          <form onSubmit={handleInitAdmin} className="space-y-2">
+          <form onSubmit={handleInitAdmin} noValidate className="space-y-2">
             <div className="flex flex-col space-y-1">
               <label htmlFor="email" className="type-body font-medium">
                 Email
@@ -252,7 +276,7 @@ export default function SetupPage() {
             Set your real email and a new password.
           </p>
         </div>
-        <form onSubmit={handleChangePassword} className="space-y-4">
+        <form onSubmit={handleChangePassword} noValidate className="space-y-4">
           <Input
             type="email"
             placeholder="Your email"

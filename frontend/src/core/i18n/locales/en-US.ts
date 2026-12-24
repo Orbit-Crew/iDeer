@@ -1,12 +1,18 @@
-// en-US is the source of truth for the translation shape: `Translations` in
-// ./types is derived from this literal, so adding a key here defines the type
-// for every locale.
+import {
+  CompassIcon,
+  GraduationCapIcon,
+  ImageIcon,
+  MicroscopeIcon,
+  PenLineIcon,
+  ShapesIcon,
+  SparklesIcon,
+  VideoIcon,
+} from "lucide-react";
+
 export const enUS = {
-  // Locale meta
   locale: {
     localName: "English",
   },
-  // Common
   common: {
     home: "Home",
     settings: "Settings",
@@ -50,11 +56,10 @@ export const enUS = {
     showArtifacts: "Show artifacts of this conversation",
     browser: "Browser",
     showBrowser: "Open Agent browser panel",
-    showingOf: (loaded: number, total: number) =>
-      `Showing ${loaded} of ${total}`,
+    showingOf: (loaded, total) => `Showing ${loaded} of ${total}`,
     error: "Error:",
     deleteTitle: "Delete conversation",
-    deleteThreadConfirm: (title: string) =>
+    deleteThreadConfirm: (title) =>
       `Are you sure you want to delete "${title}"? The conversation and all its messages will be permanently lost.`,
     deleteFailed: "Failed to delete conversation",
     showAll: "Show all",
@@ -63,28 +68,32 @@ export const enUS = {
   runDuration: {
     reasoning: "Reasoning",
     working: "Working…",
-    completedIn: (duration: string) => `Completed in ${duration}`,
+    completedIn: (duration) => `Completed in ${duration}`,
     description:
       "Total task time, including model reasoning, tool calls, and waiting.",
     lessThanSecond: "<1s",
-    hours: (value: number) => `${value}h`,
-    minutes: (value: number) => `${value}m`,
-    seconds: (value: number) => `${value}s`,
+    hours: (value) => `${value}h`,
+    minutes: (value) => `${value}m`,
+    seconds: (value) => `${value}s`,
     separator: " ",
   },
-  // Home
   home: {
     docs: "Docs",
     blog: "Blog",
+    searchDocs: "Search docs…",
+    searchDocsLabel: "Search documentation",
+    searchNoResults: "No results. Try fewer or different words.",
+    searchLoadFailed: "Search is unavailable right now.",
+    searchLoading: "Loading…",
   },
-  // Welcome
   welcome: {
     greeting: "iDeer, realize your idea",
     createYourOwnSkill: "Create Your Own Skill",
     createYourOwnSkillDescription:
       "Create your own skill to release the power of iDeer. With customized skills,\niDeer can help you search on the web, analyze data, and generate\n artifacts like slides, web pages and do almost anything.",
+    description:
+      "Welcome to 🦌 iDeer, an open source super agent. With built-in and custom skills, iDeer helps you search on the web, analyze data, and generate artifacts like slides, web pages and do almost anything.",
   },
-  // Clipboard
   clipboard: {
     copyToClipboard: "Copy to clipboard",
     copiedToClipboard: "Copied to clipboard",
@@ -105,7 +114,7 @@ export const enUS = {
     saveFailed: "Failed to save artifact",
   },
   artifactPreview: {
-    limited: (previewSize: string, totalSize?: string) =>
+    limited: (previewSize, totalSize) =>
       totalSize
         ? `Showing the first ${previewSize} of ${totalSize}.`
         : `Showing the first ${previewSize}.`,
@@ -115,44 +124,54 @@ export const enUS = {
       "This file could not be previewed. You can still download it.",
     viewSource: "View source",
     missingTarget: "This link does not say which artifact to display.",
+    loadingPreview: "Preparing preview...",
+    resourcesUnavailable:
+      "Some preview resources could not be loaded. View the source or download the files for the complete content.",
   },
   artifactArchive: {
     currentVersionNotice:
       "The file list comes from this response. Contents are the current versions and may have changed.",
     downloadFailed: "Failed to download artifact archive.",
-    downloadSelected: (count: number) =>
+    downloadSelected: (count) =>
       `Download selected files (${count} ${count === 1 ? "file" : "files"})`,
-    selectFile: (fileName: string) => `Include ${fileName} in archive`,
+    selectFile: (fileName) => `Include ${fileName} in archive`,
     selectionNotice: "Choose which files to include in the archive.",
-    selectionLimit: (count: number) => `Select no more than ${count} files.`,
+    selectionLimit: (count) => `Select no more than ${count} files.`,
+    downloadCurrent: (count) =>
+      `Download current versions (${count} ${count === 1 ? "file" : "files"})`,
   },
-  // Citations
   citations: {
-    sourcesSummary: (count: number) =>
+    sourcesSummary: (count) =>
       `Used ${count} ${count === 1 ? "source" : "sources"}`,
-    citeCount: (count: number) => `${count} ${count === 1 ? "cite" : "cites"}`,
-    copyReference: (title: string) => `Copy ${title} reference`,
-    copiedReference: (title: string) => `Copied ${title} reference`,
+    citeCount: (count) => `${count} ${count === 1 ? "cite" : "cites"}`,
+    copyReference: (title) => `Copy ${title} reference`,
+    copiedReference: (title) => `Copied ${title} reference`,
     visitSource: "Visit source",
     evidence: {
       defaultLabel: "Knowledge evidence",
-      open: (label: string) => `Open ${label}`,
-      unavailableLabel: (label: string) => `${label} unavailable`,
+      open: (label) => `Open ${label}`,
+      unavailableLabel: (label) => `${label} unavailable`,
       restricted: "This knowledge evidence is restricted.",
       unavailable: "This knowledge evidence is unavailable.",
       locationUnavailable: "Location unavailable",
-      page: (page: string | number) => `Page ${page}`,
+      page: (page) => `Page ${page}`,
       snippetUnavailable: "Snippet unavailable",
-      retrievalScore: (score: number) => `Retrieval score: ${score}`,
+      retrievalScore: (score) => `Retrieval score: ${score}`,
       loading: "Loading evidence…",
     },
+    viewKnowledgeSource: (title) => `View source: ${title}`,
+    sourcePages: (pages) => `Pages ${pages}`,
+    retrievedExcerpt:
+      "Evidence captured when this answer was researched. The source document may have changed since retrieval.",
+    excerptTruncated: "This excerpt was shortened to fit the retrieval limit.",
+    sourceUnavailable:
+      "Source evidence is unavailable in the loaded conversation.",
+    knowledgeSourcesSummary: (count) => `${count} knowledge sources`,
   },
-  // Workspace Changes
   workspaceChanges: {
     title: "Workspace changes",
-    editedTitle: (count: number) =>
-      `Edited ${count} ${count === 1 ? "file" : "files"}`,
-    badge: (count: number, additions: number, deletions: number) =>
+    editedTitle: (count) => `Edited ${count} ${count === 1 ? "file" : "files"}`,
+    badge: (count, additions, deletions) =>
       `${count} ${count === 1 ? "file" : "files"} changed +${additions} -${deletions}`,
     viewChanges: "View changes",
     created: "Created",
@@ -169,7 +188,6 @@ export const enUS = {
     symlinkUnavailable: "Symlink change. Diff unavailable.",
     truncatedSummary: "Some changes were truncated.",
   },
-  // Input Box
   inputBox: {
     placeholder: "How can I assist you today? /invoke skill",
     disclaimer: "iDeer is AI and can make mistakes",
@@ -254,10 +272,9 @@ export const enUS = {
     referenceConversations: "Reference a conversation",
     referenceConversationsSearch: "Search conversations",
     referenceConversationsEmpty: "No conversations found",
-    referenceConversationsLimit: (max: number) =>
+    referenceConversationsLimit: (max) =>
       `Up to ${max} conversations per message`,
-    referenceConversationsRemove: (title: string) =>
-      `Remove reference to ${title}`,
+    referenceConversationsRemove: (title) => `Remove reference to ${title}`,
     referencedConversations: "Referenced conversations",
     removeProjectAttachment: "Remove attached document",
     stopStreamingUnavailable:
@@ -267,8 +284,135 @@ export const enUS = {
     skill: "Skill",
     skillDialogDescription:
       "Choose a skill to insert /skill-name into the input.",
+    mentionPicker: "Add a reference",
+    mentionSearch: "Search skills, project files, conversations and plugins",
+    mentionSkills: "Skills",
+    mentionFiles: "Project files",
+    mentionExtensions: "Plugins",
+    mentionExtensionsLimit: "Select up to 16 plugin references.",
+    mentionConversations: "Conversations",
+    mentionUpload: "Upload a file",
+    mentionEmpty: "No matching references in loaded results",
+    mentionLoadMore: "Load more",
+    mentionLoading: "Loading references…",
+    mentionFailed: "Could not load references. Try again.",
+    mentionRetry: "Retry",
+    mentionAttaching: "Adding file…",
+    mentionAttachFailed: "Could not add this file. Try again.",
+    mentionMultipleSkills:
+      "Select up to 16 skills per message; select a checked skill again to remove it.",
+    mentionNoProject: "Open a project chat to reference its documents.",
+    mentionUnavailable: "File unavailable",
+    mentionClose: "Close references",
+    reasoningEffortXhigh: "Extra High",
+    reasoningEffortXhighDescription:
+      "Extended deduction beyond High; slowest, most thorough",
+    reasoningEffortMax: "Max",
+    reasoningEffortMaxDescription: "The provider's deepest reasoning budget",
+    surpriseMe: "Surprise",
+    surpriseMePrompt: "Surprise me",
+    goalBar: {
+      regionLabel: "Goal status",
+      inProgress: "In progress",
+      stopped: "Stopped",
+      waitingForYou: "Waiting for you",
+      waiting: "Waiting",
+      paused: "Paused",
+      autoContinuedOnce: "Auto-continued once",
+      autoContinuedMany: "Auto-continued {count} times",
+      details: "Details",
+      hideDetails: "Hide details",
+      noteLabel: "Goal check note (from the checker)",
+      codeLabel: "Stop code",
+      assumptionTooltip:
+        "The agent filled in something the goal didn't specify and said so in its reply. Check the reply above.",
+      announce: "{status}: {detail}",
+      editLocked:
+        "Editing is off while a goal is set. Run /goal clear to edit.",
+      busy: "A run is still going in this chat. Try again when it finishes.",
+      next: {
+        limit:
+          "Continuation limit reached · {count}/{max}. It won't auto-continue again. Reply to keep going, or set the goal again with /goal <condition> to start a fresh count (this also starts a new run).",
+        autoOff:
+          "Goal check: not met yet. Auto-continue is off for this goal. Reply to keep going.",
+        noProgress:
+          "No progress between turns. Reply with what's missing, or rephrase the goal with /goal.",
+        tokenCapped:
+          "Token budget reached. Send a message to continue; a new run starts with a fresh budget.",
+        loopCapped:
+          "Repeated tool calls triggered a safety stop. Adjust the approach and send a new message to retry; your goal stays active.",
+        recursionCapped:
+          "The run reached its step limit before finishing. Send a new message to continue; your goal stays active.",
+        missingEvidence:
+          "Goal check: evidence missing. Ask it to show the result or explain what's missing; if the goal no longer applies, run /goal clear.",
+        runFailed:
+          "Goal check: the run did not finish the work. Check the reply for errors, then send a message to retry.",
+        needsInputCard: "Answer the question above to continue.",
+        needsInputReply: "Reply with the missing details to continue.",
+        external:
+          "Goal check: waiting on something external. Send a message when it's ready.",
+        unchecked: "{reason}. It's checked again after your next message.",
+        unknown: "Send a message to keep going.",
+        paused:
+          "Auto-continued {count}/{max}. The run ended before the goal was confirmed. Send a message to check again.",
+      },
+      uncheckedReasons: {
+        evaluatorFailed: "The run itself may be fine",
+        noDurableEndOfTurn: "No final reply was saved",
+        threadChanged: "The chat changed during the check",
+      },
+    },
+    suggestions: [
+      {
+        suggestion: "Write",
+        prompt: "Write a blog post about the latest trends on [topic]",
+        icon: PenLineIcon,
+      },
+      {
+        suggestion: "Research",
+        prompt:
+          "Conduct a deep dive research on [topic], and summarize the findings.",
+        icon: MicroscopeIcon,
+      },
+      {
+        suggestion: "Collect",
+        prompt: "Collect data from [source] and create a report.",
+        icon: ShapesIcon,
+      },
+      {
+        suggestion: "Learn",
+        prompt: "Learn about [topic] and create a tutorial.",
+        icon: GraduationCapIcon,
+      },
+    ],
+    suggestionsCreate: [
+      {
+        suggestion: "Webpage",
+        prompt: "Create a webpage about [topic]",
+        icon: CompassIcon,
+      },
+      {
+        suggestion: "Image",
+        prompt: "Create an image about [topic]",
+        icon: ImageIcon,
+      },
+      {
+        suggestion: "Video",
+        prompt: "Create a video about [topic]",
+        icon: VideoIcon,
+      },
+      {
+        type: "separator",
+      },
+      {
+        suggestion: "Skill",
+        prompt:
+          "We're going to build a new skill step by step with `skill-creator`. To start, what do you want this skill to do?",
+        icon: SparklesIcon,
+      },
+    ],
+    startTurnUnavailable: "Starting a new turn is not permitted for your role.",
   },
-  // Sidebar
   sidebar: {
     newChat: "New chat",
     chats: "Chats",
@@ -281,6 +425,8 @@ export const enUS = {
     automations: "Automations",
     library: "Library",
     workflows: "Workflows",
+    agents: "Agents",
+    agentsDisabledTooltip: "Feature not enabled",
   },
   backgroundTasks: {
     label: "Background tasks",
@@ -295,9 +441,9 @@ export const enUS = {
     cancel: "Cancel task",
     cancelling: "Cancelling…",
     cancelFailed: "Failed to cancel task",
-    cancellationRetrying: (attempt: number) =>
+    cancellationRetrying: (attempt) =>
       `Cancellation attempt ${attempt} failed; iDeer will keep retrying.`,
-    notificationRetrying: (attempt: number) =>
+    notificationRetrying: (attempt) =>
       `Chat notification attempt ${attempt} failed; iDeer will retry with backoff.`,
     notificationStopped:
       "Chat notification delivery stopped after repeated or permanent failures.",
@@ -311,8 +457,8 @@ export const enUS = {
     inputUnavailable:
       "This integration cannot send your response back to the remote task yet.",
     lastPollError: "Latest status error",
-    created: (time: string) => `Started ${time}`,
-    updated: (time: string) => `Updated ${time}`,
+    created: (time) => `Started ${time}`,
+    updated: (time) => `Updated ${time}`,
     status: {
       submitted: "Submitted",
       working: "Working",
@@ -341,10 +487,8 @@ export const enUS = {
     viewItems: "View items",
     hideItems: "Hide items",
     itemsFailed: "Couldn't load batch items",
-    progress: (completed: number, total: number) =>
-      `${completed} of ${total} terminal`,
-    limits: (live: number, running: number) =>
-      `Live ${live} · running ${running}`,
+    progress: (completed, total) => `${completed} of ${total} terminal`,
+    limits: (live, running) => `Live ${live} · running ${running}`,
     status: {
       queued: "Queued",
       running: "Running",
@@ -353,8 +497,19 @@ export const enUS = {
       failed: "Failed",
       cancelled: "Cancelled",
     },
+    viewResult: "Review result",
+    resultTitle: "Batch result",
+    resultDescription: "Stored report and captured evidence for this item.",
+    report: "Report",
+    evidence: "Captured evidence",
+    noEvidence: "No captured evidence",
+    acceptance: "Acceptance",
+    noReport: "No report has been stored yet.",
+    loadResultFailed: "Couldn't load batch result",
+    truncated: "Report truncated",
+    omittedEvidence: (count) => `${count} evidence entries omitted`,
+    pagesLabel: "Pages",
   },
-  // Scheduled tasks
   scheduledTasks: {
     threadSummary: {
       title: "Associated scheduled tasks",
@@ -392,6 +547,9 @@ export const enUS = {
       intervalUnitMinutes: "minutes",
       intervalUnitHours: "hours",
       intervalMinHint: "Minimum 60 seconds (the default server floor).",
+      invalidRunAt:
+        "This local time does not exist in the selected timezone. Choose another time.",
+      intervalUnit: "Interval unit",
     },
     weekdays: {
       mon: "Mon",
@@ -411,7 +569,7 @@ export const enUS = {
       submit: "Create",
       fillRequired: "Fill all required fields",
       agent: "Agent",
-      leadAgent: "Default agent (lead_agent)",
+      leadAgent: "Default agent",
     },
     context: {
       fresh: "Fresh thread",
@@ -448,6 +606,27 @@ export const enUS = {
       filteredByThread: "Filtered by thread: {id}",
       loadFailed: "Failed to load scheduled tasks",
       agent: "Agent",
+      runs: "Runs",
+      stopsWhen: "Stops when",
+      does: "Does",
+      goal: "Each run's goal",
+      notes: "Notes from chat",
+      history: "History",
+      next: "Next: {time}",
+      firstRun: "First run: {time}",
+      notWhilePaused: "Not running while paused",
+      ifResumed: "If resumed, next run: {time}",
+      noMoreRuns: "Finished — no more runs",
+      showAll: "Show all",
+      showLess: "Show less",
+      createdInChat: "Created in a chat",
+      openChat: "Open chat",
+      contextFresh: "Each run starts a new chat",
+      contextReuse: "Runs in an existing chat",
+      copyTaskId: "Copy task ID",
+      copied: "Copied",
+      moreActions: "More actions",
+      agentLine: "Agent: {name}",
     },
     actions: {
       edit: "Edit",
@@ -458,6 +637,16 @@ export const enUS = {
       duplicate: "Duplicate",
       duplicateTitleSuffix: " (Copy)",
       delete: "Delete",
+      runNow: "Run once now",
+      openTask: "Open task",
+      openChat: "Open chat",
+      busyRunning: "Running now — try again when it finishes",
+      busyQueued: "A run is waiting to start; pause to cancel it",
+      busyQueuedPaused: "A run is waiting to start; try again when it finishes",
+      alreadyQueued: "A run is already waiting to start",
+      deleteTitle: "Delete “{title}”?",
+      deleteBody:
+        "Chats from past runs stay in your chat list. This can't be undone.",
     },
     deleteConfirm:
       "Are you sure you want to delete this scheduled task? This action cannot be undone.",
@@ -468,6 +657,7 @@ export const enUS = {
       resume: "Failed to resume scheduled task",
       trigger: "Failed to trigger scheduled task",
       delete: "Failed to delete scheduled task",
+      withReason: "{action}: {reason}",
     },
     edit: {
       titlePlaceholder: "Edit title",
@@ -481,6 +671,9 @@ export const enUS = {
       completed: "Completed",
       failed: "Failed",
       cancelled: "Cancelled",
+      pausedByAgent: "Paused by agent",
+      autoPaused: "Auto-paused",
+      deleted: "Deleted",
     },
     runTrigger: {
       scheduled: "scheduled",
@@ -494,24 +687,33 @@ export const enUS = {
       failed: "Failed",
       skipped: "Skipped",
       interrupted: "Interrupted",
+      unmet: "Goal not met",
     },
     recipes: {
       label: "Quick create",
       trending: {
         title: "GitHub Trending daily",
         desc: "Summarize today's top 10 trending repos",
+        prompt:
+          "Use web_search to open today's GitHub Trending page, then summarize the top 10 repositories. For each: name, primary language, today's star delta, and a one-line description of what it is and why it's trending. Output as a markdown list.",
       },
       news: {
         title: "Daily tech news digest",
         desc: "Collect and summarize the day's top tech news",
+        prompt:
+          "Use web_search to collect today's top tech news across AI, developer tools, infrastructure, and security. Summarize the 5 most important items: headline, source, and a one-line takeaway each. Output as a markdown list.",
       },
       issues: {
         title: "GitHub Issue triage",
         desc: "Triage a repo's open issues (fill in {{repo}})",
+        prompt:
+          "Triage the open issues in {{repo}}: list the 10 most recent, label each as bug / feature / question, flag any that look stale or high-priority, and suggest 2 that are good first issues. Replace {{repo}} with the target repository (owner/name). Output as a markdown table.",
       },
       weekly: {
         title: "Weekly report",
         desc: "Compile a weekly summary, every Monday",
+        prompt:
+          "Compile a weekly report: what was accomplished this week, what is currently blocked, and the top 3 priorities for next week. Keep it concise and skimmable.",
       },
     },
     history: {
@@ -525,9 +727,336 @@ export const enUS = {
       loading: "Loading runs…",
       loadFailed: "Could not load run history.",
       retry: "Retry history",
+      runNumber: "Run {n}",
+      tokens: "{count} tokens",
+      continuations: "Kept working {n} more times to reach the goal",
+      details: "Details",
+      listLabel: "Runs of this task",
+      waitingForSlot: "Waiting for a free slot",
+    },
+    search: {
+      clear: "Clear search",
+      noResults: "No tasks match your search and filters.",
+    },
+    page: {
+      description:
+        "Tasks iDeer runs for you on a schedule. You can also just ask in any chat.",
+      descriptionNoChat: "Tasks iDeer runs for you on a schedule.",
+      newTask: "New task",
+      tabs: {
+        all: "All",
+        active: "Active",
+        paused: "Paused",
+        finished: "Finished",
+      },
+      tabsLabel: "Filter by status",
+      search: "Search tasks",
+      emptyTitle: "No scheduled tasks yet",
+      emptyBody:
+        "Ask in any chat, for example “Every weekday at 9:00, summarize my GitHub notifications”, or create one here.",
+      emptyBodyNoChat: "Create a task and iDeer will run it on schedule.",
+      threadFilter: "Showing tasks from this chat",
+      showAll: "Show all",
+      schedulerOffTitle: "Automatic runs are off on this server",
+      schedulerOffBody:
+        "Tasks won't run on schedule until an administrator turns the scheduler on. You can still view tasks and their history, and run a task once now.",
+      createBlocked: "New tasks can't be created while automatic runs are off.",
+      unavailableTitle: "Scheduled tasks aren't available on this server",
+      unavailableBody: "Ask your administrator to turn them on.",
+      selectHint: "Select a task to see its details.",
+      tabCount: "{tab}, {count}",
+      loading: "Loading tasks…",
+      taskNotInChat: "This task isn't one of this chat's tasks.",
+    },
+    time: {
+      today: "Today {time}",
+      tomorrow: "Tomorrow {time}",
+      yesterday: "Yesterday {time}",
+      yourTime: "{time} your time",
+    },
+    timeInline: {
+      today: "today {time}",
+      tomorrow: "tomorrow {time}",
+      yesterday: "yesterday {time}",
+      yourTime: "{time} your time",
+    },
+    list: {
+      next: "Next: {time}",
+      pausedByAgentOn: "Paused by agent · {time}",
+      autoPausedLine: "Paused: missed its goal 3 runs in a row",
+      finishedLimit: "Finished · all {max} runs used",
+      finishedEnd: "Finished · end time passed",
+      runningNow: "Running now",
+    },
+    stop: {
+      pausesItself: "{condition}, pauses itself",
+      reached: "Reached {time}",
+      noRule: "Runs until you pause it",
+      afterRuns: "After {max} automatic runs",
+      atTime: "At {time}",
+      capRuns: "Safety cap: {max} runs",
+      capRunsUsed: "Safety cap: {used} of {max} runs used",
+      capEnd: "Safety cap: ends {time}",
+      capBoth: "Safety cap: {max} runs or {time}, whichever comes first",
+      trialsDontCount: "Trial runs don't count.",
+      autoPauseRule: "Pauses after 3 runs in a row miss the goal",
+      goalTooltip:
+        "After each run iDeer checks the result against this goal. If it isn't met, the agent keeps working in that run. Meeting it doesn't end the schedule.",
+    },
+    notice: {
+      pausedByAgentTitle: "Paused by agent",
+      pausedByAgentBody:
+        "In the run from {time}, the agent found your stop condition met and paused the task. Resume it only if you want it to keep going.",
+      seeThatRun: "See that run",
+      autoPausedTitle: "Paused: missed its goal 3 runs in a row",
+      autoPausedBody:
+        "Latest reason: {reason}. Resuming keeps the count, so one more miss pauses it again. Editing the goal or instructions starts a new count.",
+      editGoal: "Edit goal",
+      openLatestRun: "Open latest run",
+      resumeAnyway: "Resume anyway",
+      limitTitle: "Finished: all {max} runs used",
+      limitBodyRuns:
+        "To keep it running, raise the run limit or remove it, then resume.",
+      limitBodyEnd:
+        "To keep it running, set a later end time or remove it, then resume.",
+      endTitle: "Finished: the end time {time} has passed",
+      extendLimit: "Extend limit",
+      onceFinished: "Finished: this one-time task has run.",
+      onceFailed:
+        "This one-time task didn't finish. Edit the time to run it again.",
+    },
+    renew: {
+      title: "Extend the safety cap",
+      bodyRuns:
+        "{used} of {max} automatic runs are used. Raise the limit or remove it to resume.",
+      bodyEnd: "The end time {time} has passed. Set a later one to resume.",
+      removeCap: "Remove this limit",
+      removeCapBlocked:
+        "Tasks created in chat that run more often than hourly need a safety cap.",
+      submit: "Resume",
+    },
+    notificationGroup: {
+      savedUnavailable:
+        "This task has a saved group destination, but group notifications are unavailable on this server.",
+      clearSaved: "Clear group notification",
+      bind: "Bind a Feishu group",
+      bindWecom: "Bind a WeCom group",
+      bindQq: "Bind a QQ group",
+      name: "Group name",
+      nameHint:
+        "Name this group so you can recognize it when choosing a notification destination. Rebind a group to change its name.",
+      refresh: "Refresh group list",
+      bindInstructions:
+        "Add the bot to the group, then mention the bot and send this command in that group. Refresh the group list after binding.",
+      generating: "Generating a binding code…",
+      bindFailed: "Could not create a binding code. Try again.",
+      command: "Group binding command",
+      expiresAt: "Expires at {time}.",
+      copy: "Copy command",
+      copied: "Copied",
+      copyFailed: "Could not copy. Select and copy the command above.",
+      newCode: "Generate a new code",
+      close: "Close binding instructions",
+      label: "Also notify a group (optional)",
+      detailLabel: "Additional group",
+      none: "No additional group",
+      personalHint:
+        "Your personal notifications stay unchanged. The selected group also receives task updates.",
+      emptyHint: "Bind a group below, then refresh the list.",
+      loading: "Loading groups…",
+      unavailable: "Selected group unavailable",
+      unavailableHint:
+        "The selected group is no longer available. Keep it, remove it, or choose another group.",
+      unnamed: "Group name unavailable",
+      unnamedHint:
+        "Bind the group again with a recognizable name before selecting it.",
+      loadFailed:
+        "Could not load groups. Your selection is kept; you can save other changes or remove it.",
+    },
+    form: {
+      createTitle: "New scheduled task",
+      editTitle: "Edit task",
+      title: "Title",
+      instructions: "Instructions",
+      instructionsHint: "What each run should do.",
+      stopCondition: "Stops when (optional)",
+      stopConditionHint:
+        "Each run checks this and pauses the task when it's true, e.g. “every item on the checklist is checked”.",
+      goal: "Each run's goal (optional)",
+      goalHint: "What one run must achieve. Checked after every run.",
+      goalNeedsFresh: "A goal needs each run to start a new chat.",
+      maxRuns: "Safety cap: number of runs",
+      maxRunsHint:
+        "Automatic runs over the task's lifetime; trial runs excluded. {used} used so far.",
+      endAt: "Safety cap: end by",
+      invalidEndAt:
+        "This end time does not exist in the selected timezone. Choose another time.",
+      labelWithZone: "{label} ({tz})",
+      contextLabel: "Where runs happen",
+      clear: "Clear",
+      frequentNeedsCap:
+        "Tasks created in chat that run more often than hourly need a safety cap.",
+      schedule: "Runs",
+      agent: "Agent",
+      advanced: "Advanced",
+      contextFresh: "Start a new chat for each run",
+      contextReuse: "Run in an existing chat",
+      chatId: "Chat ID",
+      reuseNoticeTitle: "Uses this chat's history",
+      reuseNoticeDescription:
+        "If the chat is busy at the scheduled time, the run waits in a queue and starts when the chat is free. It fails if it waits longer than the configured limit.",
+      create: "Create",
+      save: "Save changes",
+      required: "Fill in the title, instructions and schedule.",
+      endAtPassed: "The original end time has passed; set a new one.",
+      copySuffix: "(copy)",
+    },
+    feedback: {
+      created: "Task created",
+      saved: "Changes saved",
+      paused: "Paused",
+      resumed: "Resumed · next run {time}",
+      resumedNoTime: "Resumed",
+      deleted: "Task deleted",
+      trialStarted: "Trial run started",
+      trialQueued: "Trial run queued; it starts when a slot is free",
+      alreadyQueued:
+        "A run is already waiting to start, so no extra trial was added",
+    },
+    goal: {
+      met: "Goal met",
+      stopRequested: "This run paused the task",
+      assumptionBadge: "Assumption made",
+      assumptionTooltip:
+        "The agent filled in something your instructions didn't specify and said so in its reply. Open the run to check it.",
+      unchecked: "Couldn't check the goal",
+      reasons: {
+        missingEvidence: "Goal check: evidence missing",
+        needsUserInput: "Needs your input",
+        externalWait: "Goal check: waiting on something external",
+        runFailed: "Goal check: the run did not finish the work",
+        goalNotMetYet: "Goal check: not met yet",
+        maxContinuations: "Continuation limit reached",
+        noProgress: "No progress between turns",
+        tokenCapped: "Token budget reached",
+        loopCapped: "Repeated tool calls reached the safety limit",
+        recursionCapped: "The run reached its step limit",
+        evaluatorFailed: "Couldn't check the goal; the run itself may be fine",
+        noDurableEndOfTurn: "Couldn't check the goal: no final reply was saved",
+        threadChanged:
+          "Couldn't check the goal: the chat changed during the check",
+        noVerdict: "No goal verdict",
+      },
+    },
+    runErrors: {
+      restarted: "Interrupted: iDeer restarted during this run",
+      leaseLost: "Interrupted: the server running it stopped responding",
+      queueTimeout: "Skipped: it waited too long for a free slot",
+      pausedWhileQueued: "Cancelled because the task was paused",
+      deletedWhileQueued: "Cancelled because the task was deleted",
+      endReached: "Skipped: the safety cap was reached",
+      interrupted: "Stopped before it finished",
+      launchFailed: "This run couldn't start",
+      failed: "Failed while running. Open the chat to see where it stopped.",
+    },
+    apiErrors: {
+      generic: "Something went wrong.",
+      invalidRequest: "Some fields are invalid.",
+      invalidSchedule: "This schedule isn't valid.",
+      invalidScheduleType: "This kind of schedule isn't supported.",
+      invalidTimezone: "Unknown timezone.",
+      intervalTooShort: "Choose an interval of at least {min_seconds} seconds.",
+      intervalTooLong: "Choose an interval of 30 days or less.",
+      onceInPast: "Pick a time in the future.",
+      onceTooSoon: "Pick a time at least {min_seconds} seconds from now.",
+      onceTimePassed:
+        "This one-time task's time has passed. Edit the time to resume it.",
+      invalidContextMode: "This chat option isn't supported.",
+      reuseThreadRequiresThread: "Choose the chat to run in.",
+      threadNotFound: "That chat wasn't found.",
+      invalidAssistant: "That agent name isn't valid.",
+      unknownAssistant: "That agent wasn't found.",
+      invalidGoal: "The goal is empty or longer than {max_chars} characters.",
+      goalRequiresFreshThread: "A goal needs each run to start a new chat.",
+      invalidStopCondition:
+        "The stop condition must be at most {max_chars} characters.",
+      invalidNotificationGroup:
+        "This Feishu group is no longer available. Select another group or remove the additional notification.",
+      invalidMaxRuns: "The run limit must be a whole number of at least 1.",
+      endAtInPast: "Pick an end time in the future.",
+      endAtBeforeFirstRun: "The end time must leave room for at least one run.",
+      frequentRequiresLimit:
+        "Tasks that run more often than hourly need a safety cap: a run limit or an end time.",
+      maxRunsNotAboveUsed:
+        "The run limit must be more than the {used} runs already used.",
+      limitsExhaustedRuns:
+        "All {max_runs} automatic runs are used. Raise the limit to resume.",
+      limitsExhaustedEnd:
+        "The end time {end_at} has passed. Set a later end time to resume.",
+      taskNotFound: "This task no longer exists.",
+      taskRunning:
+        "This task is running right now. Try again when the run finishes.",
+      runQueued:
+        "A run is waiting to start. Pause the task to cancel it, then try again.",
+      taskChanged: "This task just changed. Refresh and try again.",
+      taskFinished: "This task has finished, so it can't be paused.",
+      taskQuotaExceeded:
+        "You already have {limit} active tasks created in chats, paused ones included. Delete some to create more.",
+      schedulerNotRunning:
+        "Automatic runs are off on this server, so new tasks can't be created.",
+      schedulerUnavailable:
+        "Scheduled tasks aren't available on this server right now.",
+      triggerFailed: "The run couldn't be started.",
+      permissionDenied: "You don't have permission to do this.",
+    },
+    events: {
+      stoppedWithCondition:
+        "{title} was paused by the agent. Stop condition met: {condition}",
+      stopped: "{title} was paused by the agent: its stop condition was met.",
+      autoPaused:
+        "{title} was paused automatically: 3 runs in a row missed the goal.",
+      finishedRuns: "{title} finished: all {max} runs are done.",
+      finishedOneRun: "{title} finished: its one run is done.",
+      finishedEnd: "{title} finished: its end time has passed.",
+      finished: "{title} finished.",
+      onceDone: "{title} has run.",
+      onceFailed: "{title} didn't finish.",
+      label: "Scheduled task update",
+      suffixLastFailed: "The last run failed.",
+      suffixLastUnmet: "The last run didn't meet the goal.",
+      suffixLastInterrupted: "The last run was interrupted.",
+      untitledTask: "Untitled task",
+    },
+    card: {
+      runs: "Runs",
+      stopsWhen: "Stops when",
+      results: "Results",
+      resultsFresh: "Each run opens a new chat",
+      resultsReuse: "Posted in this chat",
+      footer:
+        "Trial runs don't count toward the cap. To change the time or the stop condition, just say so here.",
+      deleted: "This task was deleted.",
+      trialStarted: "Trial run started",
+      schedulerOff:
+        "Automatic runs are off on this server, so this task won't run on schedule.",
+      refreshFailed: "Couldn't refresh this task.",
+      label: "Scheduled task {title}",
+    },
+    runThread: {
+      scheduledRun: "Scheduled run",
+      trialRun: "Trial run",
+      runNumber: "run {n}",
+      instructions: "Task instructions (sent automatically)",
+      stopsWhen: "Stops when: {condition}",
+      notes: "Notes from chat",
+      openTask: "Open task",
+    },
+    header: {
+      countLabel: "{count} scheduled tasks in this chat",
+      countLabelOne: "1 scheduled task in this chat",
+      runTask: "Scheduled task",
     },
   },
-  // Agents
   agents: {
     title: "Agents",
     description:
@@ -659,14 +1188,14 @@ export const enUS = {
       telemetry: "Telemetry",
       "fault-zeroing": "Fault analysis",
       enterprise: "Enterprise",
-    } as Record<string, string>,
+    },
     skills: "Skills",
     usage: "How to use",
     command: "Entry point",
     source: "Source definition",
     notSpecified: "Not specified",
     exportFailed: "Failed to export Agent. Please try again.",
-    skilledAt: (skills: string[]) => `Skilled in: ${skills.join(", ")}`,
+    skilledAt: (skills) => `Skilled in: ${skills.join(", ")}`,
     missingSkillReferencesTitle: "Unavailable skill references",
     missingSkillReferencesHint:
       "These references are currently unavailable (they may have been deleted, archived, or you may not have permission to view them). They are preserved on save and can be removed here.",
@@ -681,8 +1210,40 @@ export const enUS = {
     clearMissingSkillReferencesConfirmAction: "Remove all",
     skillsCatalogLoadError:
       "Skill catalog failed to load. Unable to list unavailable skill references.",
+    importAgent: "Import Agent",
+    importTitle: "Import custom agent",
+    importDescription:
+      "Choose the local name for this agent. Existing agents are never overwritten.",
+    importName: "Agent name",
+    importInvalidFile: "This file is not valid JSON",
+    exportAgent: "Export Agent",
+    featureDisabledTitle: "Agents feature is not enabled",
+    featureDisabledDescription:
+      "This feature is not enabled on this server. Please contact your administrator.",
+    nameStepApiDisabledError:
+      "Custom agent management is not enabled on this server. Please contact your administrator.",
+    agentSaveFailed:
+      "iDeer could not save this agent. Review the tool error and try again.",
+    settingsToolGroups: "Tool access",
+    settingsToolGroupsHint:
+      "Restrict which configured tool groups this agent and its delegated tasks may use.",
+    settingsToolGroupsAll: "Use every configured tool group",
+    settingsToolGroupsLoadFailed: "Tool groups could not be loaded.",
+    settingsToolGroupUnavailable: "unavailable",
+    settingsKnowledge: "Default knowledge",
+    settingsKnowledgeHint:
+      "New conversations use this knowledge scope. Individual messages can override it. Selecting all knowledge bases removes the binding.",
+    settingsKnowledgeReset: "Use all knowledge bases",
+    settingsKnowledgeSaveToolAccess:
+      "Save tool access before choosing default knowledge bases.",
+    settingsModelSwitchNeedsCatalog:
+      "Load the selected model before saving this model change. Retry loading, or restore the original model to save other changes.",
+    settingsReasoningUnsupported: "not supported",
+    settingsThinkingRequiredHint:
+      "This model requires thinking. The saved Off setting can prevent runs from starting. Choose Inherit or On to replace it.",
+    settingsReasoningUnsupportedHint:
+      "This saved value is not supported by the selected model. Choose Inherit or a supported value to replace it.",
   },
-  // Breadcrumb
   breadcrumb: {
     workspace: "Workspace",
     chats: "Chats",
@@ -690,7 +1251,6 @@ export const enUS = {
     edit: "Edit",
     runs: "Runs",
   },
-  // Workspace
   workspace: {
     officialWebsite: "iDeer's official website",
     githubTooltip: "iDeer on Github",
@@ -714,7 +1274,6 @@ export const enUS = {
     applicationManagement: "Application Review",
     auditLogManagement: "Audit Logs",
   },
-  // Conversation
   conversation: {
     noMessages: "No messages yet",
     startConversation: "Start a conversation to see messages here",
@@ -725,11 +1284,9 @@ export const enUS = {
     outlineLabel: "Conversation outline",
     outlineAttachmentFallback: "Image or file message",
   },
-  // Chats
   chats: {
     searchChats: "Search chats",
-    branchLabel: (title: string, parentTitle: string) =>
-      `${title}, branch of ${parentTitle}`,
+    branchLabel: (title, parentTitle) => `${title}, branch of ${parentTitle}`,
     loadMoreToSearch: "Load more to search older conversations",
     loadingMore: "Loading more...",
     loadOlderChats: "Load older chats",
@@ -737,7 +1294,7 @@ export const enUS = {
     unpinChat: "Unpin chat",
     pinChatFailed: "Failed to update pinned chat",
     deleteChat: "Delete chat",
-    deleteConfirm: (title: string) =>
+    deleteConfirm: (title) =>
       `Delete “${title}”? This will delete the conversation and its files. This action cannot be undone.`,
     deleteFailed: "Failed to delete chat. Please try again.",
     noActiveChats: "No recent chats",
@@ -756,7 +1313,6 @@ export const enUS = {
     loadChatsFailed: "Failed to load conversations",
     retryLoadChats: "Retry",
   },
-  // Task workbench (chat page welcome module)
   workbench: {
     recentTasks: "Recent tasks",
     reviewQuestion: "Reviewing past work?",
@@ -768,7 +1324,6 @@ export const enUS = {
     focusQuestion: "Clear goal?",
     focusAnswer: "iDeer helps you land it",
   },
-  // Sidecar
   sidecar: {
     title: "Side chat",
     open: "Open side chat",
@@ -794,7 +1349,6 @@ export const enUS = {
     selectionCrossesMessages:
       "Selection spans multiple messages. Select text within a single reply to quote it.",
   },
-  // Channels
   channels: {
     title: "Channels",
     connect: "Connect",
@@ -809,8 +1363,8 @@ export const enUS = {
     unconfigured: "Not configured",
     unavailable: "Channel connections are unavailable right now.",
     unavailableShort: "Unavailable",
-    setupTitle: (name: string) => `Connect ${name}`,
-    setupEditTitle: (name: string) => `Modify ${name}`,
+    setupTitle: (name) => `Connect ${name}`,
+    setupEditTitle: (name) => `Modify ${name}`,
     setupDescription:
       "Enter the values needed by this server process. They are not written to config.yaml.",
     saveAndConnect: "Save and connect",
@@ -824,30 +1378,118 @@ export const enUS = {
       dingtalk: "DingTalk Stream Push messages through your iDeer bot.",
       wechat: "WeChat iLink messages through your iDeer bot.",
       wecom: "WeCom messages through your iDeer AI bot.",
+      qq: "QQ direct messages and group @mentions over WebSocket.",
     },
-    connectedAs: (name: string) => `Connected as ${name}.`,
+    connectedAs: (name) => `Connected as ${name}.`,
+    wechatQr: {
+      restart: "Scan again",
+      restartHint:
+        "Left the bot screen in WeChat? Start again with a new QR code.",
+      restartKeepCommand:
+        "The command you already copied stays valid until it expires.",
+      autoSave: "Your token will be saved automatically after confirmation.",
+      verifyTitle: "Enter the code shown in WeChat",
+      verifyDescription: "Enter the digits on your phone to finish connecting.",
+      verifyLabel: "Pairing code",
+      verifySubmit: "Continue connecting",
+      verifying: "Verifying…",
+      network: "WeChat is temporarily unreachable. Retrying automatically…",
+      invalid_response:
+        "WeChat returned an unexpected response. Refresh the QR code and try again.",
+      verification_rejected:
+        "The code did not match. Check the digits on your phone and try again.",
+      verification_blocked:
+        "Too many incorrect attempts. Wait a moment, then refresh the QR code.",
+      already_bound:
+        "WeChat says this bot is already linked. Close this dialog and check its connection, or choose a different bot on your phone.",
+      saved: "Token saved securely",
+      savedDescription:
+        "iDeer has saved your token on the server and started the WeChat channel.",
+      bindTitle: "One more step: link your account",
+      bindDescription:
+        "Send this command to the bot in WeChat to link it to your iDeer account.",
+      bindWaiting: "Waiting for your message in WeChat…",
+      bindLoading: "Preparing your account connection…",
+      bindFailed:
+        "Your token is saved, but account binding could not start. Try again.",
+      bindExpired:
+        "This binding code has expired. Generate a new one; no need to scan again.",
+      bindRetry: "Generate binding code",
+      copyCommand: "Copy command",
+      copied: "Copied",
+      copyFailed: "Could not copy. Select and copy the command above.",
+      connectedTitle: "WeChat is connected",
+      connectedDescription: "You can now send a message to your bot in WeChat.",
+      done: "Done",
+      login: "Scan QR code",
+      manual: "Use token",
+      description: "Connect WeChat to your iDeer workspace.",
+      loading: "Generating QR code…",
+      imageTitle: "WeChat login QR code",
+      scan: "Scan this code with WeChat, then confirm on your phone.",
+      scanned: "Code scanned. Confirm the login on your phone.",
+      expired: "This QR code has expired. Generate a new one.",
+      failed: "WeChat login failed or was cancelled. Try again.",
+      confirmed: "WeChat login confirmed.",
+      retry: "Refresh QR code",
+      methodLabel: "Connection method",
+      tokenTitle: "Connect with a bot token",
+      tokenDescription:
+        "Paste your existing WeChat iLink bot token to connect.",
+      tokenPlaceholder: "Paste your bot token",
+      tokenHint:
+        "Don’t have a token? Choose Scan QR code to connect with your phone.",
+      privacy: "Credentials are saved only on your server.",
+      waiting: "Waiting for scan",
+      scannedTitle: "Scan complete",
+      expiredTitle: "QR code expired",
+      failedTitle: "Unable to connect",
+    },
+    bindingCode: {
+      description: (provider) =>
+        `Send this command to the ${provider} bot to link it to your iDeer account.`,
+      loading: "Generating a binding code…",
+      copy: "Copy command",
+      copied: "Copied",
+      copyFailed: "Could not copy. Select and copy the command above.",
+      expiresAt: (time) => `Expires at ${time}`,
+      waiting: (provider) => `Waiting for your message in ${provider}…`,
+      connected: (provider) => `${provider} is connected`,
+      done: "Done",
+      expired: "This binding code has expired.",
+      newCode: "Generate a new code",
+      failed: "Could not create a binding code.",
+      tooManyCodes:
+        "Too many unused codes. Use a code you already have or wait about 10 minutes for them to expire.",
+      retry: "Try again",
+    },
+    scheduledUpdates: {
+      supported:
+        "Scheduled task updates: supported; manage in Notification settings",
+      supportedAfterConnect:
+        "Scheduled task updates: supported; connect to manage notifications",
+      unsupported: "Scheduled task updates: not available for this app yet",
+    },
   },
-  // Page titles (document title)
   pages: {
     appName: "iDeer",
     chats: "Chats",
     newChat: "New chat",
     untitled: "Untitled",
   },
-  // Tool calls
   toolCalls: {
-    moreSteps: (count: number) => `${count} more step${count === 1 ? "" : "s"}`,
+    moreSteps: (count) => `${count} more step${count === 1 ? "" : "s"}`,
     lessSteps: "Less steps",
     executeCommand: "Execute command",
     presentFiles: "Present files",
     needYourHelp: "Need your help",
-    useTool: (toolName: string) => `Use "${toolName}" tool`,
-    searchFor: (query: string) => `Search for "${query}"`,
+    useTool: (toolName) => `Use "${toolName}" tool`,
+    searchFor: (query) => `Search for "${query}"`,
     searchForRelatedInfo: "Search for related information",
     searchForRelatedImages: "Search for related images",
-    searchForRelatedImagesFor: (query: string) =>
+    searchForRelatedImagesFor: (query) =>
       `Search for related images for "${query}"`,
-    searchOnWebFor: (query: string) => `Search on the web for "${query}"`,
+    searchOnWebFor: (query) => `Search on the web for "${query}"`,
     viewWebPage: "View web page",
     listFolder: "List folder",
     readFile: "Read file",
@@ -855,7 +1497,7 @@ export const enUS = {
     clickToViewContent: "Click to view file content",
     writeTodos: "Update to-do list",
     skillInstallTooltip: "Install skill and make it available to iDeer",
-    browserNavigate: (url: string) => `Open ${url} in browser`,
+    browserNavigate: (url) => `Open ${url} in browser`,
     browserNavigateGeneric: "Open page in browser",
     browserClick: "Click element in browser",
     browserType: "Type into browser field",
@@ -874,6 +1516,21 @@ export const enUS = {
     emptyResult: "Empty result",
     truncated:
       "Preview truncated; copying includes only the displayed preview.",
+    failed: "Failed",
+    scheduleTaskPending: "Scheduled task operation",
+    stopScheduledTaskPending: "Pause this scheduled task",
+    scheduleTaskCreate: "Scheduled a task",
+    scheduleTaskUpdate: "Updated a scheduled task",
+    scheduleTaskList: "Checked scheduled tasks",
+    scheduleTaskPause: "Paused a scheduled task",
+    scheduleTaskResume: "Resumed a scheduled task",
+    scheduleTaskDelete: "Deleted a scheduled task",
+    scheduleTaskNote: "Saved a note for a scheduled task",
+    scheduleTaskTrial: "Started a trial run",
+    scheduleTaskGeneric: "Managed scheduled tasks",
+    scheduleTaskFailed: "The scheduled task change didn't go through",
+    stopScheduledTask:
+      "Paused this scheduled task (takes effect when this run ends)",
   },
   humanInput: {
     answered: "Answered",
@@ -886,30 +1543,28 @@ export const enUS = {
     requiredError: "Fill in all required fields before submitting.",
     requiredA11yLabel: "required",
     selectPlaceholder: "Select...",
-    answeredValue: (value: string) => `Answered: ${value}`,
+    answeredValue: (value) => `Answered: ${value}`,
   },
-  // Subtasks
   uploads: {
     uploading: "Uploading...",
     uploadingFiles: "Uploading files, please wait...",
-    limitsHint: (maxFiles: number, maxFileSize: string, maxTotalSize: string) =>
+    limitsHint: (maxFiles, maxFileSize, maxTotalSize) =>
       `Add attachments (up to ${maxFiles} files, ${maxFileSize} each, ${maxTotalSize} total). Most regular file types are supported; compress macOS .app bundles first.`,
-    filesTooLarge: (files: string, maxFileSize: string) =>
+    filesTooLarge: (files, maxFileSize) =>
       `Files exceeding the ${maxFileSize} per-file limit were not added: ${files}.`,
-    tooManyFiles: (count: number, maxFiles: number) =>
+    tooManyFiles: (count, maxFiles) =>
       `${count} file${count === 1 ? " was" : "s were"} not added. You can attach up to ${maxFiles} files at once.`,
-    totalSizeTooLarge: (count: number, maxTotalSize: string) =>
+    totalSizeTooLarge: (count, maxTotalSize) =>
       `${count} file${count === 1 ? " was" : "s were"} not added. Attachments can total up to ${maxTotalSize}.`,
   },
   subtasks: {
     subtask: "Subtask",
-    executing: (count: number) =>
+    executing: (count) =>
       `Executing ${count === 1 ? "" : count + " "}subtask${count === 1 ? "" : "s in parallel"}`,
     in_progress: "Running subtask",
     completed: "Subtask completed",
     failed: "Subtask failed",
   },
-  // Token Usage
   tokenUsage: {
     title: "Token Usage",
     label: "Tokens",
@@ -941,19 +1596,17 @@ export const enUS = {
     finalAnswer: "Final answer",
     stepTotal: "Step total",
     sharedAttribution: "Shared across multiple actions in this step",
-    subagent: (description: string) => `Subagent: ${description}`,
-    startTodo: (content: string) => `Start To-do: ${content}`,
-    completeTodo: (content: string) => `Complete To-do: ${content}`,
-    updateTodo: (content: string) => `Update To-do: ${content}`,
-    removeTodo: (content: string) => `Remove To-do: ${content}`,
+    subagent: (description) => `Subagent: ${description}`,
+    startTodo: (content) => `Start To-do: ${content}`,
+    completeTodo: (content) => `Complete To-do: ${content}`,
+    updateTodo: (content) => `Update To-do: ${content}`,
+    removeTodo: (content) => `Remove To-do: ${content}`,
   },
   contextUsage: {
     label: "Context",
     title: "Context window",
-    badgeAriaLabel: (percentage: string) =>
-      `Context window ${percentage}% full`,
+    badgeAriaLabel: (percentage) => `Context window ${percentage}% full`,
   },
-  // Shortcuts
   shortcuts: {
     searchActions: "Search actions...",
     noResults: "No results found.",
@@ -964,7 +1617,6 @@ export const enUS = {
     openCommandPalette: "Open Command Palette",
     toggleSidebar: "Toggle Sidebar",
   },
-  // Settings
   settings: {
     title: "Settings",
     description: "Adjust how iDeer looks and behaves for you.",
@@ -979,6 +1631,8 @@ export const enUS = {
       skills: "Skills",
       notification: "Notification",
       about: "About",
+      models: "Models",
+      users: "Users",
     },
     memory: {
       title: "Memory",
@@ -1056,7 +1710,9 @@ export const enUS = {
           source: "Source",
           createdAt: "CreatedAt",
           view: "View",
+          unknown: "Unknown",
         },
+        cognitiveStyle: "Thinking style",
       },
     },
     appearance: {
@@ -1080,14 +1736,8 @@ export const enUS = {
       addServer: "Add Server",
       addServerDescription:
         "Paste the JSON definition published by the MCP server. Both a bare server map and one wrapped in `mcpServers` are accepted. Existing names must be changed through Edit.",
-      addServerPlaceholder: `{
-        "mcpServers": {
-          "my-server": {
-            "command": "npx",
-            "args": ["-y", "@my-org/my-mcp-server"]
-          }
-        }
-      }`,
+      addServerPlaceholder:
+        '{\n        "mcpServers": {\n          "my-server": {\n            "command": "npx",\n            "args": ["-y", "@my-org/my-mcp-server"]\n          }\n        }\n      }',
       serverDefinitionLabel: "MCP server JSON definition",
       definitionEmpty: "Paste an MCP server definition.",
       definitionInvalidJson: "Enter valid JSON.",
@@ -1207,16 +1857,16 @@ export const enUS = {
         sandboxRuntimeNotReady:
           "Not ready — lark-cli may be missing at chat time",
         notInstalled: "Not installed",
-        skillsInstalled: (installed: number, expected: number) =>
+        skillsInstalled: (installed, expected) =>
           `${installed}/${expected} skills installed`,
-        installedVersion: (version: string) => `Installed: ${version}`,
-        updateAvailable: (version: string) =>
+        installedVersion: (version) => `Installed: ${version}`,
+        updateAvailable: (version) =>
           `Update available: ${version} — admin reinstall updates the managed Gateway CLI and skill pack`,
         runtimeVersionMismatch:
           "Skill pack version differs from the Gateway runtime lark-cli; admin reinstall attempts to update the managed Gateway CLI and realign the skill pack",
         authNotConfigured: "Not connected",
         authConfigured: "Credentials configured (not live-verified)",
-        authConfiguredFor: (user: string) =>
+        authConfiguredFor: (user) =>
           `${user} · credentials configured (not live-verified)`,
         connect: "Connect Lark",
         authStarting: "Opening connection link...",
@@ -1368,7 +2018,7 @@ export const enUS = {
         continueAuth: "I completed browser confirmation, continue",
         preparingAuthorization: "Preparing authorization...",
         completingAuth: "Checking...",
-        authExpiresIn: (seconds: number) =>
+        authExpiresIn: (seconds) =>
           `This link expires in about ${seconds} seconds.`,
         installingTitle: "Installing official skill pack",
         installingDescription:
@@ -1527,6 +2177,17 @@ export const enUS = {
         "Prepare files or a task description as requested by the skill.",
       outputDescription:
         "The skill produces a result based on the provided input.",
+      diagnosticsTitle: "Could not load",
+      diagnosticsScope:
+        "Only YAML syntax errors in your own custom skills are shown. After correcting a SKILL.md file, reload skills. Missing frontmatter, metadata validation errors, and unreadable or non-UTF-8 files are not reported. Shared and externally linked packages are excluded.",
+      diagnosticsInvalid: "Invalid YAML frontmatter.",
+      diagnosticsQuote: "Quote values containing a colon followed by a space.",
+      diagnosticsRefresh: "Reload skills",
+      diagnosticsRefreshing: "Reloading skills…",
+      diagnosticsFailed:
+        "Could not check custom skills for YAML errors. Reload to try again.",
+      diagnosticsReloadFailed: "Could not reload skills. Try again.",
+      exportNone: "None",
     },
     notification: {
       title: "Notification",
@@ -1540,6 +2201,38 @@ export const enUS = {
       testBody: "This is a test notification.",
       notSupported: "Your browser does not support notifications.",
       disableNotification: "Disable notification",
+      channels: {
+        title: "Scheduled task notifications",
+        description:
+          "Choose which connected apps receive scheduled task updates. Turning these off does not affect chatting. Pending notifications and retries are cancelled, and turning them back on does not resend old updates. Notifications already being delivered may still arrive.",
+        providers: {
+          feishu: "Feishu / Lark",
+          wecom: "WeCom",
+          wechat: "WeChat",
+          qq: "QQ",
+        },
+        toggleLabel: (provider) => `${provider} scheduled task notifications`,
+        eventsTitle: "Task & goal run notifications",
+        eventsDescription:
+          "Optional IM reminders for ordinary web or background task runs and goals on your enabled apps above (off by default).",
+        events: {
+          run_completed: "Task or goal completed",
+          run_failed: "Task or goal failed",
+          human_input_requested: "Needs your input",
+        },
+        eventToggleLabel: (event) => `${event} notifications`,
+        loading: "Loading notification preferences…",
+        saving: "Saving…",
+        loadFailed:
+          "Could not load notification preferences. Please try again.",
+        saveFailed:
+          "Could not save this change. The previous setting is still shown; please try again.",
+        unavailable:
+          "This service does not support notification preferences yet.",
+        empty:
+          "Connect an app that supports scheduled task notifications in Settings → Channels.",
+        retry: "Retry",
+      },
     },
     account: {
       profileTitle: "Profile",
@@ -1566,6 +2259,85 @@ export const enUS = {
       emptyTitle: "Acknowledgements",
       emptyDescription: "Credits and acknowledgements will show here.",
     },
+    models: {
+      title: "Models",
+      description:
+        "Manage shared models available to users. Models from the server configuration are read-only.",
+      adminOnly:
+        "Only administrators can manage shared models. This feature is unavailable in demos.",
+      add: "Add model",
+      loading: "Loading models…",
+      failed: "Could not complete the request.",
+      reload: "Reload",
+      empty: "No models configured.",
+      yaml: "Server configuration · read-only",
+      enabled: "Enabled",
+      disabled: "Disabled",
+      conflict: "This name is reserved by the server configuration.",
+      edit: "Edit model",
+      enable: "Enable",
+      disable: "Disable",
+      formDescription:
+        "Choose a provider and enter its API key and model ID. Testing sends a short streaming tool-call request and may incur provider charges.",
+      provider: "Provider",
+      name: "Unique name",
+      displayName: "Display name",
+      endpoint: "Base URL",
+      modelId: "Model ID",
+      keepKey: "Leave blank to keep the saved key",
+      optionalKey: "Optional for endpoints without authentication",
+      clearKey: "Remove the saved API key",
+      contextWindow: "Context window (optional)",
+      maxTokens: "Maximum output tokens (optional)",
+      vision: "Supports image input",
+      cancel: "Cancel",
+      test: "Test connection",
+      working: "Working…",
+      save: "Save",
+      saved: "Model saved",
+      success: "Streaming and tool-call test passed.",
+      tool_call_missing:
+        "The endpoint responded, but did not return a tool call. Check the model’s tool support.",
+      connection_failed:
+        "Connection test failed. Check the endpoint, credentials, model ID and streaming/tool support.",
+      customProvider: "Custom OpenAI-compatible",
+      apiKey: "API Key",
+      advanced: "Advanced settings",
+      providerDefault: "Provider default",
+      requiredKey: "Enter the provider API key",
+      providerChanged:
+        "Connection changed. Enter a new API key; the saved key will not be reused.",
+      missing_api_key:
+        "This provider requires an API key. Enter a key, or disable the model before clearing its key.",
+      authentication_failed:
+        "Authentication failed. Check the API key and the provider region or plan.",
+      response_limit: "The test response exceeded its safe output limit.",
+      revisionConflict:
+        "The model changed or its name is reserved. Reload the list and reopen the editor. Your draft has been kept.",
+      keyOrCapabilities:
+        "Check the API key and capability overrides. Preset models must be disabled before removing their key.",
+      invalidModel:
+        "Invalid model configuration. Check the provider, model ID and advanced settings.",
+    },
+    users: {
+      title: "User management",
+      description:
+        "Suspend or restore sign-in for accounts on this deployment. A disabled account is rejected by every authentication surface; its active sessions end immediately.",
+      adminOnly:
+        "Only administrators can manage users. This feature is unavailable in demos.",
+      loading: "Loading users…",
+      failed: "Failed to load users.",
+      reload: "Reload",
+      empty: "No users yet.",
+      email: "Email",
+      role: "Role",
+      status: "Status",
+      active: "Active",
+      disabled: "Disabled",
+      disable: "Disable",
+      enable: "Enable",
+      updateFailed: "Failed to update the account.",
+    },
   },
   login: {
     signInTitle: "Sign in to your account",
@@ -1587,7 +2359,7 @@ export const enUS = {
     orContinueWith: "Or continue with",
     ssoHint:
       "If your account uses single sign-on, sign in with the option below instead.",
-    continueWith: (provider: string) => `Continue with ${provider}`,
+    continueWith: (provider) => `Continue with ${provider}`,
     noAccountSignUp: "Don't have an account? Sign up",
     haveAccountSignIn: "Already have an account? Sign in",
     backToHome: "← Back to home",
@@ -1604,6 +2376,12 @@ export const enUS = {
         "An account with this email already exists. Please sign in with your password or contact your administrator.",
       sso_not_allowed:
         "SSO login is not allowed for your account. Contact your administrator.",
+      account_disabled:
+        "This account has been disabled. Contact your administrator.",
+      invalid_email: "Please enter a valid email address.",
+      password_too_short: "Password must be at least 6 characters.",
+      registration_password_too_short:
+        "Password must be at least 8 characters.",
     },
   },
   capabilities: {
@@ -1647,14 +2425,62 @@ export const enUS = {
       "Import a .skill file to manage and use it under My skills.",
     skillEnabled: "Enable skill",
     manage: "Manage",
+    toolsAndIntegrations: "Tools & integrations",
+    icon: {
+      title: "Plugin icon",
+      upload: "Upload plugin icon",
+      change: "Choose image",
+      reset: "Restore default",
+      hint: "PNG, JPG or WebP · up to 2 MB. Changes take effect when you save.",
+      singleServer: "Upload an icon when adding one plugin at a time.",
+      errors: {
+        type: "Choose a PNG, JPG or WebP image.",
+        size: "The image must be 2 MB or smaller.",
+        invalid:
+          "Cannot read this image. Choose a valid image up to 16 megapixels.",
+      },
+    },
+    directory: {
+      categories: {
+        office: "Office & collaboration",
+        knowledge: "Documents & knowledge",
+        research: "Search & research",
+        business: "Business & data",
+        development: "Development & operations",
+        custom: "Custom plugins",
+      },
+      hints: {
+        office: "Keep your team in sync",
+        knowledge: "Make company knowledge accessible",
+        research: "Find sources and turn them into insights",
+        business: "Bring business context to every decision",
+        development: "Connect the tools your team builds with",
+        custom: "Your configured MCP servers",
+      },
+      connected: "Connected",
+      native: "Built-in support",
+      guide: "Setup guide",
+      candidate: "Suggested",
+      view: "View",
+      allCategories: "All categories",
+      source: "Open setup documentation",
+      setup: "How to connect",
+      notice:
+        "Discover integrations for your team. Connect accounts and configure access when you need them.",
+      configured: "Configured",
+      nativeHint: "Supported by iDeer · requires deployment configuration",
+      guideHint: "Setup reference · not connected",
+      unknownStatus: "Status unavailable",
+      notConnected: "Not connected",
+    },
   },
   artifactTable: {
     title: "Table preview",
     header: "First row as header",
-    column: (index: number) => `Column ${index}`,
-    total: (count: number) => `${count} rows`,
-    sample: (count: number) => `Preview of first ${count} rows`,
-    range: (start: number, end: number, limited: boolean) =>
+    column: (index) => `Column ${index}`,
+    total: (count) => `${count} rows`,
+    sample: (count) => `Preview of first ${count} rows`,
+    range: (start, end, limited) =>
       `${start}–${end}${limited ? " of preview" : ""}`,
     columnsLimited: "Showing the first 50 columns of the preview.",
     uneven:
@@ -1667,8 +2493,7 @@ export const enUS = {
     retry: "Retry preview",
     previous: "Previous page",
     next: "Next page",
-    cell: (row: number, column: number) =>
-      `View cell: row ${row}, column ${column}`,
+    cell: (row, column) => `View cell: row ${row}, column ${column}`,
     cellValue: "Cell value",
     missing: "Missing",
     savedVersion:
@@ -1679,8 +2504,7 @@ export const enUS = {
     favorites: "Favorites",
     otherModels: "Other models",
     noModels: "No models available",
-    favoriteModel: (displayName: string, name: string) =>
-      `Favorite ${displayName} (${name})`,
+    favoriteModel: (displayName, name) => `Favorite ${displayName} (${name})`,
     sessionOnly: "Favorites are stored for this session only.",
   },
   projects: {
@@ -1721,9 +2545,8 @@ export const enUS = {
     instructions: "Instructions",
     instructionsPlaceholder:
       "Background, goals, and conventions the agent should always know for this project…",
-    instructionsByteCount: (used: number, max: number) =>
-      `${used} / ${max} bytes`,
-    instructionsTooLong: (max: number) =>
+    instructionsByteCount: (used, max) => `${used} / ${max} bytes`,
+    instructionsTooLong: (max) =>
       `Instructions are over the ${max}-byte limit. Shorten them to save.`,
     instructionsSaved: "Saved",
     instructionsSaveFailed: "Failed to save instructions",
@@ -1732,8 +2555,7 @@ export const enUS = {
     uploadDocuments: "Upload",
     uploadingDocuments: "Uploading…",
     uploadDocumentFailed: "Failed to upload document",
-    documentFromThread: (threadName: string, kind: string) =>
-      `from ${threadName} · ${kind}`,
+    documentFromThread: (threadName, kind) => `from ${threadName} · ${kind}`,
     documentKindUpload: "upload",
     documentKindOutput: "output",
     attachToThread: "Attach to chat",
@@ -1741,10 +2563,10 @@ export const enUS = {
     attachDialogHint: "Choose a chat to attach this document to.",
     attachNoThreads: "No chats available.",
     attachFailed: "Failed to attach document",
-    attachedToThread: (name: string) => `Attached "${name}"`,
+    attachedToThread: (name) => `Attached "${name}"`,
     moveDocumentToTrash: "Move to trash",
     moveDocumentToTrashTitle: "Move to trash?",
-    moveDocumentToTrashConfirm: (name: string, days: number) =>
+    moveDocumentToTrashConfirm: (name, days) =>
       `"${name}" will move to the trash and stay recoverable for ${days} days.`,
     deleteDocumentFailed: "Failed to move document to trash",
     contentMissing: "Content missing",
@@ -1754,12 +2576,12 @@ export const enUS = {
       "This project is archived. Documents are read-only — upload, save to project, and trash are unavailable.",
     conversationFiles: "Conversation files",
     conversationFilesEmpty: "No files in this project's chats yet.",
-    threadFilesTruncated: (count: number) =>
+    threadFilesTruncated: (count) =>
       `Only the first ${count} files of this chat are shown.`,
     threadFilesBrowseInThread: "Browse all files in the chat",
     saveToProject: "Save to project",
     saveToProjectFailed: "Failed to save file to project",
-    savedToProject: (name: string) => `Saved "${name}" to the shelf`,
+    savedToProject: (name) => `Saved "${name}" to the shelf`,
     shelfNameLabel: "Shelf name",
     viewTrash: "Trash",
     documentsLoadFailed: "Couldn't load project documents",
@@ -1772,9 +2594,9 @@ export const enUS = {
     empty: "Trash is empty.",
     loadFailed: "Couldn't load trash",
     retry: "Try again",
-    originProject: (projectName: string) => `from ${projectName}`,
+    originProject: (projectName) => `from ${projectName}`,
     unknownProject: "Unknown project",
-    retentionLeft: (days: number) =>
+    retentionLeft: (days) =>
       days <= 0
         ? "Less than a day left"
         : days === 1
@@ -1782,8 +2604,8 @@ export const enUS = {
           : `${days} days left`,
     restore: "Restore",
     restoreFailed: "Failed to restore document",
-    restoredToast: (name: string) => `Restored "${name}"`,
-    restoreMergedToast: (name: string) =>
+    restoredToast: (name) => `Restored "${name}"`,
+    restoreMergedToast: (name) =>
       `"${name}" matched existing shelf content — merged.`,
     restoreConflict:
       "This document's content is missing or damaged, so it stays in the trash.",
@@ -1792,12 +2614,12 @@ export const enUS = {
       "The original project is gone or archived. Pick an active project to restore into.",
     deletePermanently: "Delete permanently",
     deletePermanentlyTitle: "Delete permanently?",
-    deletePermanentlyConfirm: (name: string) =>
+    deletePermanentlyConfirm: (name) =>
       `"${name}" will be permanently deleted. This cannot be undone.`,
     purgeFailed: "Failed to delete document",
     emptyTrash: "Empty trash",
     emptyTrashTitle: "Empty trash?",
-    emptyTrashConfirm: (count: number) =>
+    emptyTrashConfirm: (count) =>
       count === 1
         ? "1 document will be permanently deleted. This cannot be undone."
         : `${count} documents will be permanently deleted. This cannot be undone.`,
@@ -1895,9 +2717,10 @@ export const enUS = {
     errorRegistrationDisabled:
       "Self-registration is disabled on this deployment. Please contact an administrator.",
     orContinueWith: "Or continue with",
-    continueWith: (provider: string) => `Continue with ${provider}`,
+    continueWith: (provider) => `Continue with ${provider}`,
     authFailed: "Authentication failed.",
     errors: {
+      account_disabled: "Account has been disabled",
       sso_failed: "SSO login failed. Please try again or use email login.",
       sso_cancelled: "SSO login was cancelled.",
       sso_account_exists:
@@ -1909,15 +2732,14 @@ export const enUS = {
   workflows: {
     knowledgeSnapshot: {
       title: "Knowledge used by this run",
-      entry: (kb: string, no: number | string, hash: string) =>
-        `KB ${kb} · v${no} · manifest ${hash}`,
+      entry: (kb, no, hash) => `KB ${kb} · v${no} · manifest ${hash}`,
       scopeMissing:
         "This historical run did not record a knowledge scope; knowledge retrieval was disabled.",
     },
     retrievalReceipt: {
       title: "Retrieval evidence",
       loading: "Loading retrieval evidence…",
-      receiptLine: (kb: string, no: number | string) => `KB ${kb} · v${no}`,
+      receiptLine: (kb, no) => `KB ${kb} · v${no}`,
       engineDevice: "device retrieval",
       engineServer: "server retrieval",
       statusUnknown: "unknown",
@@ -1927,8 +2749,8 @@ export const enUS = {
         "Retrieval paused — this task requires local knowledge that is currently unavailable.",
       truncated: "results truncated",
       unnamedDocument: "Unnamed document",
-      page: (page: string | number) => `Page ${page}`,
-      retrievalScore: (score: number) => `retrieval score ${score}`,
+      page: (page) => `Page ${page}`,
+      retrievalScore: (score) => `retrieval score ${score}`,
       snippetUnavailable: "Snippet unavailable",
       noMatches: "No matching content.",
     },
@@ -1937,22 +2759,20 @@ export const enUS = {
     newWorkflow: "New Workflow",
     emptyTitle: "No workflows yet",
     emptyDescription: "Create your first workflow to automate a routine task",
-    // Card
     view: "View",
     deleteTitle: "Delete Workflow",
-    deleteConfirm: (name: string) =>
+    deleteConfirm: (name) =>
       `Are you sure you want to delete "${name}"? This action cannot be undone.`,
     deleteSuccess: "Workflow deleted",
     deleting: "Deleting...",
     unknown: "unknown",
-    steps: (count: number) => `${count} step${count === 1 ? "" : "s"}`,
-    inputs: (count: number) => `${count} input${count === 1 ? "" : "s"}`,
-    // Detail
+    steps: (count) => `${count} step${count === 1 ? "" : "s"}`,
+    inputs: (count) => `${count} input${count === 1 ? "" : "s"}`,
     notFound: "Workflow not found",
     backToWorkflows: "Back to Workflows",
     edit: "Edit",
     run: "Run",
-    stepsTitle: (count: number) => `Steps (${count})`,
+    stepsTitle: (count) => `Steps (${count})`,
     stepsDescription: "Workflow execution steps",
     noSteps: "No steps defined",
     inputsTitle: "Inputs",
@@ -1982,13 +2802,12 @@ export const enUS = {
     actionOutput: "Action output",
     runNotFound: "Run not found",
     yamlDefinition: "YAML Definition",
-    // Run Dialog
     runDialog: "Run Workflow",
     runDialogDescription: "Provide input values for the workflow execution.",
     model: "Model",
     modelPlaceholder: "Select a model",
     defaultPrefix: "Default: ",
-    enterInput: (key: string) => `Enter ${key}...`,
+    enterInput: (key) => `Enter ${key}...`,
     noInputs: "This workflow has no input parameters.",
     modelLabel: "Model",
     followSystemModel: "Follow system default",
@@ -1997,23 +2816,21 @@ export const enUS = {
     fileSelectionHint: "You can add files in multiple selections.",
     selectedFiles: "Selected files",
     noSelectedFiles: "No files selected",
-    fileCount: (count: number) => `${count} file${count === 1 ? "" : "s"}`,
-    removeFile: (name: string) => `Remove ${name}`,
+    fileCount: (count) => `${count} file${count === 1 ? "" : "s"}`,
+    removeFile: (name) => `Remove ${name}`,
     singleSourceZip: "Only one source ZIP can be selected per run",
-    // Create/Edit
     createSubtitle: "Define a new workflow in YAML",
     yamlEditor: "YAML Editor",
     creating: "Creating...",
     saving: "Saving...",
     created: "Workflow created",
     updated: "Workflow updated",
-    requiredMissing: (key: string) => `Required input "${key}" is missing`,
+    requiredMissing: (key) => `Required input "${key}" is missing`,
     started: "Workflow started",
     saveChanges: "Save Changes",
     knowledgeBasesLoadError:
       "Knowledge bases could not be loaded. You can retry.",
     retry: "Retry",
-    // Visibility
     visibility: "Visibility",
     export: "Export",
     exportSuccess: "Export successful",
@@ -2055,9 +2872,9 @@ export const enUS = {
     skills: "Skills",
     connectors: "Connectors",
     impactTitle: "Downgrade impact",
-    impactSummary: (total: number, direct: number, transitive: number) =>
+    impactSummary: (total, direct, transitive) =>
       `This change will affect ${total} resource(s) (${direct} direct, ${transitive} transitive).`,
-    impactBlockedSummary: (count: number) =>
+    impactBlockedSummary: (count) =>
       `${count} of them are built-in resources that cannot be auto-repaired.`,
     impactCascadeLabel:
       "Also downgrade repairable affected resources to private",
@@ -2073,11 +2890,11 @@ export const enUS = {
     notificationsEmpty: "No notifications",
     notificationsMarkAllRead: "Mark all read",
     notificationsMarkAllReadDone: "All notifications marked as read",
-    notificationsVisibilityReduced: (name: string) =>
+    notificationsVisibilityReduced: (name) =>
       `Visibility of "${name}" was reduced`,
-    notificationsVisibilityReducedCascade: (name: string) =>
+    notificationsVisibilityReducedCascade: (name) =>
       `Visibility of "${name}" was reduced and dependents were cascaded`,
-    notificationsAdminVisibilityReduced: (count: number) =>
+    notificationsAdminVisibilityReduced: (count) =>
       `An admin reduced a resource's visibility, affecting ${count} resource(s)`,
     notificationsUnknownEvent: "New resource notification",
     notificationsLoadFailed: "Failed to load notifications",
@@ -2095,8 +2912,7 @@ export const enUS = {
     upload: "Upload Document",
     search: "Search documents...",
     documents: "Documents",
-    documentCount: (count: number) =>
-      `${count} document${count === 1 ? "" : "s"}`,
+    documentCount: (count) => `${count} document${count === 1 ? "" : "s"}`,
     knowledgeBases: "Knowledge Bases",
     revisions: "Revisions",
     evalCases: "Eval Cases",
@@ -2122,33 +2938,32 @@ export const enUS = {
       prepareFailed: "Unable to prepare this revision.",
       viewDetails: "View details",
       hideDetails: "Hide details",
-      documentsAndManifest: (count: number, hash: string) =>
+      documentsAndManifest: (count, hash) =>
         `${count} documents · manifest ${hash}`,
       publishingStatus: "publishing",
-      integrityFlagged: (status: string) =>
+      integrityFlagged: (status) =>
         `Reconciliation flagged this revision as ${status}`,
       publish: "Publish",
       publishingAction: "Publishing...",
-      publishAria: (no: number) => `Publish v${no}`,
+      publishAria: (no) => `Publish v${no}`,
       prepare: "Prepare index",
       preparing: "Preparing...",
-      prepareAria: (no: number) => `Prepare index for v${no}`,
+      prepareAria: (no) => `Prepare index for v${no}`,
       localPublication: {
         title: "Server publication",
         checking: "Checking publication status...",
         checkFailed: "Unable to load the publication status.",
         notPublished:
           "Not published to the server. This device-local revision stays private; publication is an explicit owner action from the Desktop.",
-        awaitingContent: (missing: number) =>
+        awaitingContent: (missing) =>
           `Publication awaiting content: ${missing} document(s) not uploaded yet.`,
         readyToComplete:
           "All content uploaded and verified; publication completion is pending.",
         publishing: "Publishing the server copy...",
-        failed: (code: string) =>
+        failed: (code) =>
           `Publication failed (${code}). You can retry from the Desktop; the failed attempt stays visible.`,
-        published: (name: string) => `Published as server copy "${name}".`,
-        copyVisibility: (visibility: string) =>
-          `copy visibility: ${visibility}`,
+        published: (name) => `Published as server copy "${name}".`,
+        copyVisibility: (visibility) => `copy visibility: ${visibility}`,
         governanceNote:
           "Team access was granted through the platform visibility application flow; the source device knowledge base stays private.",
       },
@@ -2174,8 +2989,8 @@ export const enUS = {
       viewDetails: "View details",
       hideDetails: "Hide details",
       versionsTitle: "Version history",
-      versionAndHash: (no: number, hash: string) => `v${no} · hash ${hash}`,
-      expectedDocsCount: (count: number) => `${count} expected document(s)`,
+      versionAndHash: (no, hash) => `v${no} · hash ${hash}`,
+      expectedDocsCount: (count) => `${count} expected document(s)`,
       edit: "Edit",
       cancel: "Cancel",
       save: "Save",
@@ -2187,11 +3002,11 @@ export const enUS = {
       deleteConfirm: "Delete this eval case together with its version history?",
       applicabilityTitle: "Target revision applicability",
       applicabilityPlaceholder: "Select a target revision",
-      revisionOption: (no: number, status: string) => `v${no} (${status})`,
+      revisionOption: (no, status) => `v${no} (${status})`,
       applicabilityLoading: "Checking applicability...",
       applicabilityLoadFailed: "Unable to load applicability results.",
       applicable: "Applicable",
-      notApplicable: (count: number) =>
+      notApplicable: (count) =>
         `${count} expected document(s) missing from this revision (annotations kept, never silently removed)`,
     },
     retrievalTest: {
@@ -2212,9 +3027,9 @@ export const enUS = {
       runFailed: "Unable to run the retrieval test.",
       restricted: "You no longer have access to this knowledge base.",
       emptyResult: "No hits for this question.",
-      providerFailed: (code: string) => `Retrieval failed (${code}).`,
-      hitsTitle: (count: number) => `${count} hit(s)`,
-      manifest: (hash: string) => `manifest ${hash}`,
+      providerFailed: (code) => `Retrieval failed (${code}).`,
+      hitsTitle: (count) => `${count} hit(s)`,
+      manifest: (hash) => `manifest ${hash}`,
       archivedTitle: "Archived tests",
       archivedEmpty: "No archived retrieval tests yet",
       archivedLoadFailed: "Unable to load archived tests.",
@@ -2230,8 +3045,8 @@ export const enUS = {
       selectRevision: "Select published revision",
       revisionsUnavailable: "Revisions unavailable",
       noPublishedRevisions: "No published revisions available",
-      modeAria: (slug: string) => `${slug} dependency mode`,
-      revisionAria: (slug: string) => `${slug} published revision`,
+      modeAria: (slug) => `${slug} dependency mode`,
+      revisionAria: (slug) => `${slug} published revision`,
     },
     knowledgeScopeSelector: {
       title: "Knowledge for this chat",
@@ -2241,8 +3056,8 @@ export const enUS = {
       deviceSource: "This device",
       serverSource: "Server knowledge",
       deviceOffline: "device offline",
-      revision: (no: number) => `v${no}`,
-      checkboxAria: (name: string) => `Search ${name} in this chat`,
+      revision: (no) => `v${no}`,
+      checkboxAria: (name) => `Search ${name} in this chat`,
     },
   },
   landing: {
@@ -2266,11 +3081,11 @@ export const enUS = {
       running: "Running...",
       loading: "Loading...",
       loadFailed: "Failed to load reconciliation state",
-      emptyHint: (kb: string) =>
+      emptyHint: (kb) =>
         `Run a reconciliation to see the latest drift findings for KB ${kb}.`,
       noPublished: "Reconciliation found no published revisions to check",
-      recorded: (n: number) => `Reconciliation recorded ${n} check(s)`,
-      lastChecked: (at: string) => `Last checked: ${at}`,
+      recorded: (n) => `Reconciliation recorded ${n} check(s)`,
+      lastChecked: (at) => `Last checked: ${at}`,
       checkHistory: "Check history",
       noChecks: "No reconciliation checks recorded yet",
       unknown: "unknown",
@@ -2329,8 +3144,8 @@ export const enUS = {
       noDepartment: "No department",
       currentUserBadge: "Current user",
       disabledBadge: "Disabled",
-      createdAt: (date: string) => "Created {date}",
-      lastLogin: (date: string) => "Last login {date}",
+      createdAt: (date) => "Created {date}",
+      lastLogin: (date) => "Last login {date}",
       roleUser: "Regular User",
       roleDepartmentAdmin: "Department Admin",
       roleSuperAdmin: "Super Admin",
@@ -2341,7 +3156,7 @@ export const enUS = {
       disableUser: "Disable user",
       cannotChangeOwnRole: "You cannot change your own role",
       cannotChangeOwnStatus: "You cannot change your own status",
-      roleChangeConfirm: (username, fromRole, toRole: string) =>
+      roleChangeConfirm: (username, fromRole, toRole) =>
         'Are you sure you want to change the role of user "{username}" from {fromRole} to {toRole}?',
       roleUpdated: "User role updated",
       roleChangeTitle: "Change role",
@@ -2372,7 +3187,7 @@ export const enUS = {
       editUserDesc: "Edit user information",
       saving: "Saving...",
       save: "Save",
-      deleteConfirm: (name: string) =>
+      deleteConfirm: (name) =>
         'Are you sure you want to delete user "{name}"? This action cannot be undone.',
       resourceStrategy: "Resource Handling",
       softDelete: "Soft delete",
@@ -2395,10 +3210,10 @@ export const enUS = {
       noDescription: "No description",
       edit: "Edit",
       delete: "Delete",
-      memberCount: (count: number | null) => `${count} members`,
-      agentCount: (count: number) => `${count} agents`,
-      skillCount: (count: number) => `${count} skills`,
-      createdAt: (date: string) => "Created on {date}",
+      memberCount: (count) => `${count} members`,
+      agentCount: (count) => `${count} agents`,
+      skillCount: (count) => `${count} skills`,
+      createdAt: (date) => "Created on {date}",
       createDescription: "Create a new organization department",
       nameLabel: "Department Name",
       enterDepartmentName: "Enter a department name",
@@ -2417,7 +3232,7 @@ export const enUS = {
         "Are you sure you want to delete this department? This action cannot be undone.",
       deletedSuccess: "Department deleted",
       reallocTitle: "Delete Department - Resource Reallocation",
-      reallocDescription: (name, count: number) =>
+      reallocDescription: (name, count) =>
         `Department "${name}" contains ${count} resources. Please choose how to handle them.`,
       loadingResources: "Loading resources...",
       affectedResources: "Affected Resources",
@@ -2434,7 +3249,7 @@ export const enUS = {
     },
     resources: {
       pageTitle: "Resource Management",
-      totalCount: (total: number) => `${total} resources in total`,
+      totalCount: (total) => `${total} resources in total`,
       allTypesLabel: "All Types",
       agentLabel: "Agent",
       toolLabel: "Tool",
@@ -2476,7 +3291,7 @@ export const enUS = {
       testResultLabel: "Test Result",
       closeButton: "Close",
       invalidJsonError: "Error: Invalid JSON input",
-      errorWithMessage: (message: string) => `Error: ${message}`,
+      errorWithMessage: (message) => `Error: ${message}`,
       loading: "Loading...",
       empty: "No tools",
     },
@@ -2492,7 +3307,7 @@ export const enUS = {
       startTimeLabel: "Start Time",
       endTimeLabel: "End Time",
       reset: "Reset",
-      totalCount: (total: number) => `${total} records in total`,
+      totalCount: (total) => `${total} records in total`,
       emptyState: "No audit logs found",
       system: "System",
       resourceLabel: "Resource",
@@ -2546,7 +3361,7 @@ export const enUS = {
       allTypes: "All Types",
       allVisibilities: "All Visibilities",
       allApplicants: "All Applicants",
-      totalCount: (total: number) => `${total} in total`,
+      totalCount: (total) => `${total} in total`,
       emptyPending: "No pending applications",
       emptyNotFound: "No applications found",
       applicationId: "Application ID",
@@ -2576,6 +3391,189 @@ export const enUS = {
     },
     skillApplications: {
       redirecting: "Redirecting to the approval center...",
+    },
+  },
+  extensions: {
+    title: "Extensions",
+    navigation: "Extensions",
+    search: "Search extensions by name or purpose",
+    loading: "Loading extensions…",
+    pageLoading: "Loading extension…",
+    unavailable: "Extensions unavailable.",
+    retry: "Retry",
+    reload: "Reload",
+    reloadAll: "Reload extensions (refresh page)",
+    all: "All extensions",
+    notInstalled: "This extension is not installed.",
+    enabledManaged: "Enabled · Managed by your administrator",
+    disabledManaged: "Disabled · Managed by your administrator",
+    deploymentHint:
+      "Interface and browser features update on manual reload. Installation, activation and configuration are managed through deployment configuration or the CLI.",
+    moduleUnavailable: "Page module unavailable",
+    noResults: "No matching extensions.",
+    catalogEntry: "Catalog extension",
+    catalogHint:
+      "This entry comes from the repository extension catalog. Ask your deployment administrator to confirm its installation and activation status.",
+    installationGuide: "Installation guide",
+    catalog: {
+      workflows: {
+        title: "Script workflows",
+        description:
+          "Save versioned Agent workflows, resume within the same Gateway process and review exact retained output versions. No restart replay or hard monetary budget.",
+      },
+      reportSections: {
+        title: "Sectioned long-form writing",
+        description:
+          "Write long reports section by section and assemble them into a downloadable Markdown document.",
+      },
+      agentTeams: {
+        title: "Agent teams",
+        description:
+          "Let full Custom Agents collaborate through @mentions, shared records and task handoffs.",
+      },
+      bookmarks: {
+        title: "Bookmarks",
+        description:
+          "Save useful answers and find and organize your own bookmarks on a dedicated page.",
+      },
+      context: {
+        title: "Context pruning",
+        description:
+          "Shorten older read-only tool results while preserving recent messages and native summaries.",
+      },
+      classify: {
+        title: "Text classification",
+        description:
+          "Label a list of texts with supplied categories using the deployment-configured classification service.",
+      },
+      screening: {
+        title: "Content risk warnings",
+        description:
+          "Screen fetched content and add advisory warnings to suspicious tool results without blocking tools.",
+      },
+      example: {
+        title: "Extension development example",
+        description:
+          "Explore middleware, task lifecycle, model observers, services and HTTP route contributions.",
+      },
+      retrieval: {
+        title: "Local retrieval example",
+        description:
+          "Demonstrate read-only retrieval and structured tool results using fixed sample documents, without an external knowledge service.",
+      },
+      lightrag: {
+        title: "LightRAG",
+        description:
+          "Retrieve documents and entity relations from LightRAG with shared source citations.",
+      },
+      knowledgePlatform: {
+        title: "Knowledge spaces and connections",
+        description:
+          "Manage hierarchical spaces, resource sharing and inherited policies with explicit administrator grants. Requires installation and configuration; no management page or global retrieval ACL is included.",
+      },
+      knowledgeManagement: {
+        title: "Knowledge ingestion and processing",
+        description:
+          "Ingest files, URLs and text through WeKnora and manage processing with explicit administrator grants. Requires installation and configuration; no management page is included.",
+      },
+      weknora: {
+        title: "WeKnora knowledge retrieval",
+        description:
+          "Search WeKnora knowledge bases and selected documents with source citations. Requires administrator installation and access configuration.",
+      },
+      knowledge: {
+        title: "Knowledge scope example",
+        description:
+          "Search sample documents within selected knowledge bases or files and inspect source citations.",
+      },
+    },
+    pageUnavailable: "Extension page unavailable",
+    pageUnavailableHint:
+      "This page is not registered, or its plugin is disabled or unavailable.",
+    viewAll: "View extensions",
+    viewFailed: "Plugin view unavailable. Reload to retry.",
+    actionFailed: "Extension action unavailable. Try again.",
+    view: (name) => `View ${name}`,
+    open: (name) => `Open ${name}`,
+  },
+  browserStream: {
+    connecting: "Connecting…",
+    disconnected: "Disconnected",
+    handshakeTimeout:
+      "Live browser connection timed out. Check your network or proxy, then turn Live off and on to retry.",
+    connectionFailed:
+      "Live browser connection failed or closed. Check your connection and access permissions, then turn Live off and on to retry.",
+  },
+  skillUsage: {
+    used: "Skills used",
+    title: "Skills",
+    name: "Name",
+    description: "Description",
+    builtIn: "Built-in",
+    custom: "Custom",
+    integration: "Integration",
+    legacy: "Legacy",
+    copy: "Copy skill snapshot",
+    partial:
+      "This is a partial snapshot of the skill instructions loaded during this run.",
+  },
+  knowledge: {
+    scope: {
+      title: "Knowledge scope",
+      description:
+        "Choose which allowed knowledge bases and documents this agent may search.",
+      buttonAll: "Knowledge · All",
+      buttonDisabled: "Knowledge · Off",
+      buttonDatasets: (datasets) =>
+        `Knowledge · ${datasets} ${datasets === 1 ? "base" : "bases"}`,
+      buttonDatasetsAndDocuments: (datasets, documents) =>
+        `Knowledge · ${datasets} ${datasets === 1 ? "base" : "bases"} · ${documents} ${documents === 1 ? "file" : "files"}`,
+      allDatasets: "All allowed knowledge bases",
+      selectedDatasets: "Selected knowledge bases",
+      disabled: "Off",
+      allDocuments: "All searchable files",
+      selectedDocuments: "Selected files",
+      searchDatasets: "Search knowledge bases",
+      searchDocuments: "Search files",
+      selectedCount: (count) => `${count} selected`,
+      files: "Files",
+      notSearchable: "Not searchable",
+      loadFailed:
+        "The catalog could not be loaded. Your current selection is unchanged.",
+      selectionInvalid: "This selection exceeds the supported size limits.",
+      previous: "Previous",
+      next: "Next",
+      agentUnavailable: "This agent does not allow the knowledge tool group.",
+      apply: "Apply",
+      historyAll: "Knowledge: all allowed bases",
+      historyDisabled: "Knowledge: off",
+      historySelected: (datasets, documents) =>
+        documents > 0
+          ? `Knowledge: ${datasets} ${datasets === 1 ? "base" : "bases"}, ${documents} ${documents === 1 ? "file" : "files"}`
+          : `Knowledge: ${datasets} ${datasets === 1 ? "base" : "bases"}`,
+    },
+  },
+  threads: {
+    unread: "Unread",
+    unreadLabel: "{title}, unread",
+    unreadLabelWithOrigin: "{origin}, {title}, unread",
+    origin: {
+      schedule: "Scheduled run",
+      fromProvider: (provider) => `From ${provider}`,
+      github: "From GitHub",
+      extension: "From an extension",
+      providers: {
+        buzz: "Buzz",
+        dingtalk: "DingTalk",
+        discord: "Discord",
+        feishu: "Feishu",
+        github: "GitHub",
+        qq: "QQ",
+        slack: "Slack",
+        telegram: "Telegram",
+        wechat: "WeChat",
+        wecom: "WeCom",
+      },
     },
   },
 };

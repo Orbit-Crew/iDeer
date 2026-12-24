@@ -36,49 +36,49 @@
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
         "baseline_sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
         "baseline_lines": 126,
-        "head_sha256": "bb1c96a9f25e3f5940eed7cff96e85f8251f6578d0235ca3279354d4f82afc09",
-        "head_lines": 126,
-        "reason": "residual Wave 0-A divergence: item-20 TokenUsageMiddleware llm_response_timing documentation line (PATCH-050) and item-11 ReadBeforeWriteMiddleware read_marks documentation line (PATCH-053) document local fork features; the three #85 test-path repoint lines were reverted to upstream (PATCH-042 retired); protected fingerprint re-registered in the same change"
+        "head_sha256": "4668143ba569a09e3d68ad5161d64d7911ffd73fb1c4c3c42a0ab8c86d0cd345",
+        "head_lines": 191,
+        "reason": "residual Wave 0-A divergence: item-20 TokenUsageMiddleware llm_response_timing documentation line (PATCH-050) and item-11 ReadBeforeWriteMiddleware read_marks documentation line (PATCH-053) document local fork features; the three #85 test-path repoint lines were reverted to upstream (PATCH-042 retired); protected fingerprint re-registered in the same change; Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 harness guidance absorbed"
       },
       {
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
         "baseline_sha256": "3581f608112b201e61dee784f157b4534f9617b209753f9227a142ca5b2160f3",
         "baseline_lines": 40,
-        "head_sha256": "179f9234ddd2199d2a59d64e4654fae20ad3b41e3d66c6421331b501eaa8cb23",
-        "head_lines": 40,
-        "reason": "Wave 0-F (item 60/68, PATCH-055) extends the Loading bullet with the unified offline skill policy (requires-internet filtered under IDEER_NETWORK_MODE=offline) and flat resources/skills discovery documentation; the protected fingerprint is re-registered in the same change and the inventory row stays the frozen baseline snapshot"
+        "head_sha256": "949e6b6871601148bd302111cec4c5d632bf1978887bd48f1cfdc527cbda99d3",
+        "head_lines": 83,
+        "reason": "Wave 0-F (item 60/68, PATCH-055) extends the Loading bullet with the unified offline skill policy (requires-internet filtered under IDEER_NETWORK_MODE=offline) and flat resources/skills discovery documentation; the protected fingerprint is re-registered in the same change and the inventory row stays the frozen baseline snapshot; Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 harness guidance absorbed"
       },
       {
         "path": "frontend/src/AGENTS.md",
         "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
         "baseline_lines": 177,
-        "head_sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
-        "head_lines": 175,
+        "head_sha256": "e0091ba02f1ae86a8442cda2c0cf1726e145c0745cc3df255c0af4bd3ebb3601",
+        "head_lines": 273,
         "reason": "documented the frontend tok/s display contract derived from llm_response_timing and refreshed the baseline delta"
       },
       {
         "path": "frontend/src/CLAUDE.md",
         "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
         "baseline_lines": 177,
-        "head_sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
-        "head_lines": 175,
+        "head_sha256": "e0091ba02f1ae86a8442cda2c0cf1726e145c0745cc3df255c0af4bd3ebb3601",
+        "head_lines": 273,
         "reason": "CLAUDE.md mirror of the frontend tok/s display contract update; refreshed the baseline delta"
       },
       {
         "path": "AGENTS.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "1ce3973642767d81fcb702e2354f555779caea27009658a4974a21b759ff5238",
-        "head_lines": 63,
-        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta"
+        "head_sha256": "8e948098669e073b1d12725b183aab01ccf102fa05de8d6090de8bdd1593e55f",
+        "head_lines": 305,
+        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture"
       },
       {
         "path": "CLAUDE.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "1ce3973642767d81fcb702e2354f555779caea27009658a4974a21b759ff5238",
-        "head_lines": 63,
-        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta"
+        "head_sha256": "8e948098669e073b1d12725b183aab01ccf102fa05de8d6090de8bdd1593e55f",
+        "head_lines": 305,
+        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content"
       },
       {
         "path": "docs/testing-guidelines.md",
@@ -92,22 +92,22 @@
         "path": "backend/docs/CONFIGURATION.md",
         "baseline_sha256": "e43baa5ae2a674f521d2b32c171b04179b807de8c8e804288f6300d78106a9ea",
         "baseline_lines": 949,
-        "head_sha256": "346d76e8c8e142b708189b9e9cc6345c6ef04fe2219a8e4359fe2aa1f1ecdc98",
-        "head_lines": 1103,
-        "reason": "documented the deprecated EnterpriseSkillStorage config alias upgrade note in the Skills section (Wave 0-F PATCH-055 upgrade compatibility); baseline->head also spans develop-side doc growth since the frozen baseline snapshot (949->1100 lines), which was not registered in baseline_delta before this PR; Wave 0-D item 71 (PR #234 review fix L1): the Run-scoped Skill view GC hot-reload paragraph now names the AgentPlatform enterprise config loader (get_enterprise_config()) instead of the retired harness get_app_config() (1102->1103 lines)"
+        "head_sha256": "2cde189a6f58fe8cf1ee457708860d16126a8303161bfb717f50fa09dc7b6a27",
+        "head_lines": 2235,
+        "reason": "documented the deprecated EnterpriseSkillStorage config alias upgrade note in the Skills section (Wave 0-F PATCH-055 upgrade compatibility); baseline->head also spans develop-side doc growth since the frozen baseline snapshot (949->1100 lines), which was not registered in baseline_delta before this PR; Wave 0-D item 71 (PR #234 review fix L1): the Run-scoped Skill view GC hot-reload paragraph now names the AgentPlatform enterprise config loader (get_enterprise_config()) instead of the retired harness get_app_config() (1102->1103 lines); Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 merge resolution plus restored upstream ## Security Notes section (DooD + CLI Credential Mounts)"
       }
     ],
     "delta_rule": "verify hashes at the baseline commit, or recompute at a new candidate and record the delta here before relying on the inventory; never overwrite rows silently"
   },
   "inventory": {
-    "count": 355,
+    "count": 358,
     "classification_counts": {
       "agent-guidance": 37,
       "engineering-body-review": 252,
       "fixture-or-manual-inventory-only": 39,
-      "protected-baseline": 27
+      "protected-baseline": 30
     },
-    "protected_within_inventory": 47,
+    "protected_within_inventory": 50,
     "classification_notes": {
       "engineering-body-review": "locally maintained engineering bodies covered by the group-6 audit batches",
       "agent-guidance": "AGENTS.md rule files and their generated CLAUDE.md mirrors outside backend/packages/harness/; the harness tree is exempted upstream territory whose AGENTS.md files are tracked without mirrors",
@@ -119,498 +119,498 @@
         "path": "AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
-        "lines": 63
+        "sha256": "8e948098669e073b1d12725b183aab01ccf102fa05de8d6090de8bdd1593e55f",
+        "lines": 305
       },
       {
         "path": "CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
-        "lines": 63
+        "sha256": "8e948098669e073b1d12725b183aab01ccf102fa05de8d6090de8bdd1593e55f",
+        "lines": 305
       },
       {
         "path": "CONTEXT.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "2c0366b0201b784945b91197642de3a4a33aeb29ca9632f0bacd64bc8cb26adc",
-        "lines": 451
+        "sha256": "2786e2918338ea28ceedcf6b270b122523c154a5823cdfcaa613d3c3021e2a5e",
+        "lines": 471
       },
       {
         "path": "CONTRIBUTING.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "3bf1e0d254cf11c6db2b9308aedd2707ef6b51be8b047e00c977cd938276e02c",
-        "lines": 332
+        "sha256": "e41d76d5bd471a9115740c76d4268f014db27d2ee90810fdac24988168be6765",
+        "lines": 390
       },
       {
         "path": "README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "7b2f22592080e5da490c3001999d39b4a0b6009e926bb722b9a863d79e5a0892",
-        "lines": 792
+        "sha256": "a4b087980043c688f07151b7f62bc1cf6a732b90723129bb733cb4736de14c92",
+        "lines": 4023
       },
       {
         "path": "architecture/AgentPlatform 总体架构与模块边界基线.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "03456af66e1cfc102fcbb82b2a150f8addfc468c495ace68832fe2649abe6966",
-        "lines": 2295
+        "sha256": "f1052673aa58c5670029b5d0fe7c6daab2a920d0ad5c6b6ef466c704098546a4",
+        "lines": 2305
       },
       {
         "path": "architecture/AgentPlatform_Local_Runtime_桌面执行代理建设实施方案_CodingAgent版_2026-09-04.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "484e9190da28c3dfd0f929033bc96d16e86d6a047cff3371ba99510675da7a7f",
-        "lines": 2009
+        "sha256": "1f00575642eef1be5db9e658e3ea0d35f586eaee419edd86424571001fed0c3a",
+        "lines": 2021
       },
       {
         "path": "architecture/AgentPlatform_合并_DeerFlow_main_完整实施方案_CodingAgent版_2026-09-04.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "49a18e8af548e3560acf05735a878fa5537945ef17bf259bc1f83bfbdea802cf",
-        "lines": 2692
+        "sha256": "a21ebf1506c5764189b0da7b9ad4c1d7d3b19c86fe9edd711941046d06bbacd1",
+        "lines": 2703
       },
       {
         "path": "architecture/AgentPlatform_后续工作总方案_2026-09-08.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e02766d9536ab277283d6dd7e12605283f1c445cda1a70f9b250a08228d23f74",
-        "lines": 369
+        "sha256": "cf4e079bab65c2318094c4f0067dfd1826e0952cbe1a62e3e6128ab40c4b7772",
+        "lines": 382
       },
       {
         "path": "architecture/AgentPlatform_知识库能力建设实施方案_CodingAgent版_2026-09-04.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0de83390db901ba11f42849aca5765597af9ca3600933a6fa70d5264837da9ad",
-        "lines": 4009
+        "sha256": "b68c36188285dae57ee3c858174a2f5368f9f54a6c81c7e8809950ece6b6649c",
+        "lines": 4021
       },
       {
         "path": "backend/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "f843b56a842f7a528110f4c0c5b34baa43c6b16a7c51404beecd9ee12d12f70a",
-        "lines": 23
+        "sha256": "2a89662915622fd9b702ab8fae303c83bbe5a66871d2e8d691be9d249bd4150b",
+        "lines": 29
       },
       {
         "path": "backend/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "f843b56a842f7a528110f4c0c5b34baa43c6b16a7c51404beecd9ee12d12f70a",
-        "lines": 23
+        "sha256": "2a89662915622fd9b702ab8fae303c83bbe5a66871d2e8d691be9d249bd4150b",
+        "lines": 29
       },
       {
         "path": "backend/app/channels/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "0ad4c6b9836a4dace184b33b531c2bfd10dc30b4890865227a1a881d85508639",
-        "lines": 77
+        "sha256": "cf5e63aced7fa38a79a31ceef50137918323c3c05b8a60e5060bbdb2e3f81ee1",
+        "lines": 129
       },
       {
         "path": "backend/app/channels/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "0ad4c6b9836a4dace184b33b531c2bfd10dc30b4890865227a1a881d85508639",
-        "lines": 77
+        "sha256": "cf5e63aced7fa38a79a31ceef50137918323c3c05b8a60e5060bbdb2e3f81ee1",
+        "lines": 129
       },
       {
         "path": "backend/app/gateway/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "543b145d151b774bd79ab06808d0480d06f134a20691c1ac026df2cdc52dddb4",
-        "lines": 171
+        "sha256": "e4ed9e64b4f6469c3ab6bb9ef86c490c67d231ee8fe724a82d880d090f3c9a28",
+        "lines": 474
       },
       {
         "path": "backend/app/gateway/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "543b145d151b774bd79ab06808d0480d06f134a20691c1ac026df2cdc52dddb4",
-        "lines": 171
+        "sha256": "e4ed9e64b4f6469c3ab6bb9ef86c490c67d231ee8fe724a82d880d090f3c9a28",
+        "lines": 474
       },
       {
         "path": "backend/docs/API.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d2ab5ac6add7cab2fd779968254b8703af4fe851e811dff48e95917718463a78",
-        "lines": 1067
+        "sha256": "9c65a597076d684ef9c1ac4e3180ba62a168433c072577f410e413f81d36afb4",
+        "lines": 2252
       },
       {
         "path": "backend/docs/APPLE_CONTAINER.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "3b5c66179583b7406e141a64740a9d664928554e2f54bd151c174227b2c31851",
-        "lines": 238
+        "sha256": "1efae75b4311002380937cdd295ea1da6ecaebe47e1c524ec78eea5b2ce84125",
+        "lines": 257
       },
       {
         "path": "backend/docs/ARCHITECTURE.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "5b8cb96591c7f2a154a4bb158a966f672910efb09cef0be0a0e58c3d4d3c7c62",
-        "lines": 499
+        "sha256": "0efa48391ea103f9c072a700bdad10c1ff6c43ec89942033a0578845ec1d11a9",
+        "lines": 512
       },
       {
         "path": "backend/docs/ARCHITECTURE_zh.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "f90a942f201d9e8d30020ee6001b0b31ee448e1bda9bd3970c86b253642ace78",
-        "lines": 483
+        "sha256": "6c1716fd23f06a9fa9a7ea232a2cd78cedba26e8f79d0858e830a0ac992655b1",
+        "lines": 492
       },
       {
         "path": "backend/docs/AUTH_DESIGN.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "117f4b37e70668c31dc55b514d83fba379700776c382b3afbae67d81c1605b8e",
-        "lines": 331
+        "sha256": "83d628aa0bfad75884cd25f8f00d016176eef1278c20ee22c93785f79314e670",
+        "lines": 346
       },
       {
         "path": "backend/docs/AUTH_TEST_DOCKER_GAP.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "f825266ac7e960d70a981c460c431db63f453854d886fe982cf4da65b7f64899",
-        "lines": 77
+        "sha256": "6f157088380ad7db5f23aa1bb9fbafbb40dccd421a979a8faa82d47424f62086",
+        "lines": 86
       },
       {
         "path": "backend/docs/AUTH_TEST_PLAN.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "95f34a769ce8ab0d5ebd1b695ad0b1d1c18b424242be05090979f3f9f43608f4",
-        "lines": 1824
+        "sha256": "4ffa234c39d546fc6277db2db58c92436f7f3c33459c3bfc03fb0a6f8464d797",
+        "lines": 1840
       },
       {
         "path": "backend/docs/AUTH_UPGRADE.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "46ca57de71f9b2a8f23af716a903d400be740484616b197e2df24cf9e4d5acbc",
-        "lines": 141
+        "sha256": "27456fa93cba282762edd2871695268d8749d6879101e0258722bea8c1648260",
+        "lines": 151
       },
       {
         "path": "backend/docs/AUTO_TITLE_GENERATION.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8c162233cdee3a0a90a399d54e2e71be8dd8d2abdd165956236f2e02e25d5a17",
-        "lines": 258
+        "sha256": "897c5e80bcbc55a97b8f8677251c62e78d5adf71514c71719781a117cdcd01f4",
+        "lines": 267
       },
       {
         "path": "backend/docs/BLOCKING_IO_DETECTION.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "c1ea496275f5ae73875a03957460e0756cd72abc678cc2e5e59f7f5569e90ec3",
-        "lines": 159
+        "sha256": "996309ac29d09f0c45aa2af8514607a4f8739f31ebdf28b3e80fd3bfb187f792",
+        "lines": 360
       },
       {
         "path": "backend/docs/CONFIGURATION.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e43baa5ae2a674f521d2b32c171b04179b807de8c8e804288f6300d78106a9ea",
-        "lines": 949
+        "sha256": "2cde189a6f58fe8cf1ee457708860d16126a8303161bfb717f50fa09dc7b6a27",
+        "lines": 2235
       },
       {
         "path": "backend/docs/FILE_UPLOAD.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "61a03d6262f0e3be33078fbf7e7953cafba8537c3dca2f7b1ed3ca2d8563a6c7",
-        "lines": 322
+        "sha256": "37117332238bb8e879ab04823262f01e86aa575d94516501b731ca71ec790a8f",
+        "lines": 371
       },
       {
         "path": "backend/docs/GITHUB_AGENTS.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "18387a50eec9465fb9ef27402b46ade1d7474aec1865223ed012a0f9f166f780",
-        "lines": 308
+        "sha256": "228fad45f5316d1d5cf885a65147b3e291da151b326171867646062e73cb6c88",
+        "lines": 318
       },
       {
         "path": "backend/docs/GUARDRAILS.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "061d31aa757c80d3cc2dec4b03e18acd246edce0f94a03fdafb8ab3d20e4fb7e",
-        "lines": 385
+        "sha256": "38ce437b8a05a5699111cb222f9c68eb46159065875f8ec2cf0c8f1b58d0c648",
+        "lines": 750
       },
       {
         "path": "backend/docs/IM_CHANNEL_CONNECTIONS.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1edfe0e6b443253f5a970d100fd8f091fdbba55a17a6e1f0d79640817c3f8ac8",
-        "lines": 493
+        "sha256": "53d28b4f5bf369bb5ea74cee71a9299446262b289c18eaf691860abe46b31f8d",
+        "lines": 972
       },
       {
         "path": "backend/docs/LOOP_DETECTION.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "60ebd9012e423220041f1836683b17a384e93af1c84ae32bc3b9300457b83a7f",
-        "lines": 38
+        "sha256": "ebd549bacfeddeab999a9734629eaf31c23caafe3ef041b97e3293fed003bf5c",
+        "lines": 66
       },
       {
         "path": "backend/docs/MCP_SERVER.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "f0ca6d14f3fed3c9015b712679e6da7f333fb2c314edafc04403cdb850d93a46",
-        "lines": 156
+        "sha256": "f7f6ea18126c8a1c257095842966a2b681ac64d81827dbbcf96b37979685d930",
+        "lines": 782
       },
       {
         "path": "backend/docs/MEMORY_SETTINGS_REVIEW.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d8ac8cdb1107f2b1440ddce90a5871583cdbd60057f2920574f81a5dbf11e4af",
-        "lines": 63
+        "sha256": "53689c36e86c2d445094b53fa333ef2176932f3f9bec7ccd9d3ca8903d83b428",
+        "lines": 94
       },
       {
         "path": "backend/docs/PATH_EXAMPLES.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "98121cc6bd0b7b910a05fc9f04083594796916bd3678574472e79b7576dce82f",
-        "lines": 289
+        "sha256": "d0ad4ec1345e3f997a070884c0b82c47cf65dc59ffb192b18fa63c56097d2d20",
+        "lines": 304
       },
       {
         "path": "backend/docs/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "745d052bf0b94a7153e1fdc364170644447908dcd12550dc5a2f287ba1d2e078",
-        "lines": 58
+        "sha256": "8009dc8b1b5bd383b863bd4a22a564cbe44916c20d48d745984cc2ff09d6bcad",
+        "lines": 69
       },
       {
         "path": "backend/docs/REPLAY_E2E.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "fd6820c1fd2b282068ae2c595f0826e0ade112c72afb8f0850d0d35c512e1cab",
-        "lines": 120
+        "sha256": "746ac30df425d63b900640476d8ebbe15f315880e4233cf3728fb9a798439f2b",
+        "lines": 130
       },
       {
         "path": "backend/docs/RUN_EVENT_STREAM.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "62a0af3b56f10810cbf4e151e943e5b893ab1843241bcf4f054664e1b107f587",
-        "lines": 233
+        "sha256": "148f51b0b97f8409f9381d79599dfcfdd48b932d9146163a8eced9a078264bb4",
+        "lines": 383
       },
       {
         "path": "backend/docs/SANDBOX_MEMORY_PROFILING.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "bf37d7b5a782f45c884dea46a72a0e66ef302e74eb0f69fe97ccbe8883da8168",
-        "lines": 81
+        "sha256": "9632c1aae1ee48dc9340b0f2eb99c556851af009e95df300157f5fba87702fb0",
+        "lines": 91
       },
       {
         "path": "backend/docs/SETUP.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "f9b9973780053f2491d1f8c289e401b5a490cb42661f2c4a95b7317f7c11a46e",
-        "lines": 98
+        "sha256": "b5c2cf456572b55fc7d80f99ab8c86de81e24cb03e1ce31923a55112f0d823ec",
+        "lines": 113
       },
       {
         "path": "backend/docs/SSO.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0050f129116206ac49b63c00bdcef1f1d32ef3dc42211cdff2e7cc6bc6b698b0",
-        "lines": 280
+        "sha256": "c8d2a9b0f9cf0a7351723add0be7cb9a3347d5dd63c0c7b86b82c147529e980c",
+        "lines": 312
       },
       {
         "path": "backend/docs/STREAMING.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "5149ba97bec56c4f8a47f653ab92d0ebd91843fb6cd31c86dcdfa9730560774c",
-        "lines": 351
+        "sha256": "d2356e2d25595af7d682624341420fb28cff1490304030e094f2a93f2094df95",
+        "lines": 366
       },
       {
         "path": "backend/docs/THREAD_LIFECYCLE.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "7f098cc64fd04e0c569d425ce0585bc60aeee467bf8afac2781d50d6f98ed7f4",
-        "lines": 38
+        "sha256": "86a69c7c7900fb047fdd1220833a80016a98b4dbc819cf094d1ffc6fe1b98758",
+        "lines": 89
       },
       {
         "path": "backend/docs/TUI.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "5b54960302f3933b5c728b37e658ce9112ce99cc092f84326eae5ddafe8458b5",
-        "lines": 145
+        "sha256": "135622827ecf269567fa32edd9666286f86b27cb61cf198a17c4fd7545b78ca6",
+        "lines": 199
       },
       {
         "path": "backend/docs/archive/2026/auth-test-docker-gap.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "f6361f89c7b71a4b6757be2216cbeeba7c6d6ba9aa566efabf5baf2baa408dc4",
-        "lines": 81
+        "sha256": "2ac00adbc9b9dc8afa3c90c6a24c7ad2fb92418ff9138b853a397b701efe6296",
+        "lines": 91
       },
       {
         "path": "backend/docs/archive/2026/auth-test-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "2e5cd5f1b3035f01562e228262f4939c865f9d53a060842b00c290be857d2f14",
-        "lines": 1849
+        "sha256": "ff45491a3dc6f030d16772a27c9a68a3b4fc0923e02e76f7cfb60ca96984969e",
+        "lines": 1858
       },
       {
         "path": "backend/docs/archive/2026/backend-improvements-2026-06-09.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "dd96bcdfd5ec96965f92c71d03d02547e075556b176f94d0bc2e663e4a571994",
-        "lines": 666
+        "sha256": "b4f908e86d005e4f2d3d1ee651c376ac852e034aef158ccefd2c1b113046285d",
+        "lines": 675
       },
       {
         "path": "backend/docs/archive/2026/memory-improvements-2026-03-10.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "ff40810cad4f2097103b67140d5b480875947edc8c86f6e90a69c7349e1db13b",
-        "lines": 69
+        "sha256": "8147e95330bfa8595fe003a716dfb7d3bdd8dc02f5bcfbcc594ab4b09e87e7bf",
+        "lines": 146
       },
       {
         "path": "backend/docs/archive/2026/memory-improvements-summary-2026-03-10.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "28f1ccde4204cbd07bc45285cf579d4cc46f914454685dbeb534f37836de3be8",
-        "lines": 42
+        "sha256": "905eab2a3d3a2215968a522582e4e25f68b4c74d1279d7b38926f10dc9c510e3",
+        "lines": 53
       },
       {
         "path": "backend/docs/archive/2026/task-tool-improvements.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e86af22c41f1cb4680b8eeab0239d82e93786bf003735eb255d8a14e708f3900",
-        "lines": 178
+        "sha256": "0c52720d6558fdba0daa49ac1d43d1d4f73e32a98cbda9275bc788470a9419da",
+        "lines": 187
       },
       {
         "path": "backend/docs/archive/2026/title-generation-implementation-2026-07-15.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a5f0634e011a6c5685bf7821344ee4c2dfbc7d3540a816c0b89f0466259b2c3b",
-        "lines": 226
+        "sha256": "111ac568472ed58eaac80291486afdfb2aaea3ddf15c47717baf8958a67c9311",
+        "lines": 235
       },
       {
         "path": "backend/docs/checkpoint-retention-contract.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "ee141b00fa6cc92aa92da8f90a1539e7afc6158c74986b85c28db9222c6ec217",
-        "lines": 110
+        "sha256": "e4ec3b45edc17603c9e72ed12ebaeb259a5426fed5a567e2033d9fa2045593b0",
+        "lines": 163
       },
       {
         "path": "backend/docs/development-reference.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "135e68726e37eda4386d4428740e94aff6e457fab11110fb4cefb07ec434c5d1",
-        "lines": 695
+        "sha256": "6adb14f0b954610b83a324f51e1c583f2c69291f7186bfbb7afe3397c0b46ee7",
+        "lines": 815
       },
       {
         "path": "backend/docs/engineering-backlog.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a8bbf1e6cc049c5d221724c2dab0b716c4b8feb7f5ea34aa678ac58892d4d9a8",
-        "lines": 19
+        "sha256": "6818252fba0f1e8e54f363712c027df51bbdf4c8e7ff74164a5cdaca90bf7b36",
+        "lines": 29
       },
       {
         "path": "backend/docs/middleware-execution-flow.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "97b9f08607adb9efab7dc2a675e5c48547ff60a76bbd65d1ffc1c834d6396815",
-        "lines": 305
+        "sha256": "36ec06e4d90596e8331112eca38eab66de1cac2dc8be547bd99ad34bdd1ead10",
+        "lines": 343
       },
       {
         "path": "backend/docs/plan_mode_usage.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "99cd2f9c4ab7a9137d90e19d706010efc9c83607f658929a07d66b1c65a003d0",
-        "lines": 204
+        "sha256": "3167d44df6910b3d21ae075a2cff8c0bd7d54edb868866523ccfc2e73314cd22",
+        "lines": 216
       },
       {
         "path": "backend/docs/rfc-create-deerflow-agent.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1bf805e8fec6e1a060ae6f99d0fe2d02d4494b7abd04ce6399dd3271dd4db8ad",
-        "lines": 505
+        "sha256": "70ac0406614200a3df840ecc0b44f098dd4961c5b9d3884fe5973a21470e1aa9",
+        "lines": 514
       },
       {
         "path": "backend/docs/rfc-extract-shared-modules.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "28da5fe18ebdbd79cf9906c50ef43d8faa3bef0edb0b3247d4abdcba11757800",
-        "lines": 192
+        "sha256": "328426cc1ff99963a1b0e57d41f9236c2fc459db7c39297694206269d2c3f149",
+        "lines": 201
       },
       {
         "path": "backend/docs/rfc-grep-glob-tools.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "161e4187d1b09ed8cd8b033ec54aec76863edd487234ce1ef054c9507d4f3e6a",
-        "lines": 448
+        "sha256": "a022e6c8f477a973feb3096fca60ebcc5a86ea38db3dc23bc41206838ba37044",
+        "lines": 457
       },
       {
         "path": "backend/docs/summarization.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "74f83016c6af01288ab249ad16b0d06e531f1cd1e1c838a25980553e513d5903",
-        "lines": 381
+        "sha256": "58a848322f31a5492c1e0dba079c773702a43f6f228cec8b4bb0c6ed07a877d4",
+        "lines": 507
       },
       {
         "path": "backend/packages/harness/deerflow/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "bf960bf1b1cc403d2d0d79b88f0d00045fc940a50cbd4cf16f745646ea0d5bc2",
-        "lines": 145
+        "sha256": "7162cb5f66c08f611a4fb6dd89d3433ff3243b217e1f8c3e2a0b21f43a06a6da",
+        "lines": 143
       },
       {
         "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "603e5e58bba15de0538a6dc1b52e511ca1efb264a1cd8ec66e775bfc3e110f2e",
-        "lines": 47
+        "sha256": "506f33107bafb65e51a17245669b630e8190b02ff0121d3ac89685cb1386d2e4",
+        "lines": 56
       },
       {
         "path": "backend/packages/harness/deerflow/agents/memory/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "21d092c195265824a27a0c040564abaa1b9e4c28e3ba6b8d68d8d1c4c4dc6906",
-        "lines": 302
+        "sha256": "da3f5e4600125788cd1c0e9e788d29a5b0db5ea679313b45d868ce23ff645b29",
+        "lines": 631
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
-        "lines": 126
+        "sha256": "4668143ba569a09e3d68ad5161d64d7911ffd73fb1c4c3c42a0ab8c86d0cd345",
+        "lines": 191
       },
       {
         "path": "backend/packages/harness/deerflow/community/tavily/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "7c4b136d9aa64fdb60a1aacf4a156fbdcf17228353f10a92c020b707b51b2c3c",
-        "lines": 6
+        "sha256": "98f46201021f3d3a86e66494c4a92d5e3dd3eb29300c535143a1e2e93e21cfdd",
+        "lines": 39
       },
       {
         "path": "backend/packages/harness/deerflow/config/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "57de0bd0a820972aa594d51a4c817f2dd200a755c324038c655c21097d358fbe",
-        "lines": 101
+        "sha256": "71197bfee0a70ea0278409c3bf0d4e766908cbc525d14702c14622bcbee4bcc5",
+        "lines": 228
       },
       {
         "path": "backend/packages/harness/deerflow/extensions/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "0a4f9cea989d5ce5a5dc4a25a729927915d82bcf6e43f97ea8de5ee0751cfae6",
-        "lines": 380
+        "sha256": "fb472bd20cd420a7e08e8e48fa521b539689f4baa745f9b9b53d2209abfeb6a2",
+        "lines": 503
       },
       {
         "path": "backend/packages/harness/deerflow/mcp/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "7cb7244b1d1ddc7718098d279b12162180f599f57af6f0e41dcf5609fb853ccf",
-        "lines": 54
+        "sha256": "65cf2dbcd2f8c1e56c0dda77112aab339ac2147b686efb1d5ca44f1dc76f9865",
+        "lines": 87
       },
       {
         "path": "backend/packages/harness/deerflow/models/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "c3d6ac66dbd8e43fe6b6533f4a0536eb212dec2c4bb9daefde6c3fa54f8b09e8",
-        "lines": 30
+        "sha256": "b225740c385183392f9360ddf3e5d56d78ab1ca8ebcd9f5562ce002dd75a2b25",
+        "lines": 272
       },
       {
         "path": "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "35accbe415a541dda56dea407a97b8351449b2c2e78d1bbce360274e2c58ad30",
-        "lines": 167
+        "sha256": "47aa40a6b4da2e0b646088d45392240751760ed89bb9b79effbc781e026087de",
+        "lines": 214
       },
       {
         "path": "backend/packages/harness/deerflow/persistence/user/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "8d11658ce03ad1368ac0de8ab789df99b3b67679984f8359df164dfd1c44b602",
-        "lines": 12
+        "sha256": "b8f67e78b20d661960480b530b2308a6767a165ee349f12b1d37310a9b64bc21",
+        "lines": 21
       },
       {
         "path": "backend/packages/harness/deerflow/reflection/AGENTS.md",
@@ -623,71 +623,71 @@
         "path": "backend/packages/harness/deerflow/runtime/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "29519149425a388d76a0c665e50f4dd5c451360eaec5448f2598804584ec9ddd",
-        "lines": 364
+        "sha256": "20c9bd9c2c3d3c5d4635d8c3872ab273d5da091111227cf44ed0e8d894b55efd",
+        "lines": 397
       },
       {
         "path": "backend/packages/harness/deerflow/sandbox/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "b4bff8d1c3c86ffe3c8d53e4649131784c194dac4f3636af02bdb4d4c1cdcceb",
-        "lines": 105
+        "sha256": "5073f468c53853631052cecc9d85e241974672296d7f68ebe8bdf89f32e9f80c",
+        "lines": 148
       },
       {
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "3581f608112b201e61dee784f157b4534f9617b209753f9227a142ca5b2160f3",
-        "lines": 40
+        "sha256": "949e6b6871601148bd302111cec4c5d632bf1978887bd48f1cfdc527cbda99d3",
+        "lines": 83
       },
       {
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "ec966773ed0381a715509d33809de7ea0f9d7025e317d10984124cf0bdf5b5c4",
-        "lines": 43
+        "sha256": "7c985303bcf8e5051e985ee5953514f1eba8ad6b73e5dfad9844c5397b09f799",
+        "lines": 185
       },
       {
         "path": "backend/packages/harness/deerflow/tools/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "17d8953c00d530e18ad916fff11b8bee8cb4c58990196b49ea54e7579317fb0f",
-        "lines": 56
+        "sha256": "9a7fd440831c3f32f76f03181ef4ecd010509113ccc2ceccf88bab07e0ec92cc",
+        "lines": 146
       },
       {
         "path": "backend/packages/harness/deerflow/tracing/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "85964dc56e55bf6a4a8e2ed3b151ff53f1ebb8a0d65afcc8de1d9fa5bf9dee14",
+        "sha256": "e85992a3b52dee9cb7ac1c913e3cc25d5434ade104e4490c12c8d80332e255ba",
         "lines": 24
       },
       {
         "path": "backend/packages/harness/deerflow/tui/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "2d4a33d6c3bbd0b34b714564c7e52077ad9845ebcfc09fe0565c5593495ba12a",
-        "lines": 15
+        "sha256": "0a9a7164207575b14223bf296b42ed69a1cfab877cbc1cc1db3aa79ab5033467",
+        "lines": 69
       },
       {
         "path": "backend/packages/harness/deerflow/utils/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "db4ea1813659b2a6fb9b6a325f6c34e8db3f2c9d1fb895f42005568814dd8229",
-        "lines": 3
+        "sha256": "075ba880c86b38c58b85f64e3f6d0782fab89f6fe019a47d9ac2b1e3b9c82c63",
+        "lines": 217
       },
       {
         "path": "backend/tests/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "41a780ffe1a7510797fae49a26a1cbde5b74744eaf616cf8d7f9581e7d40d53f",
-        "lines": 19
+        "sha256": "387cc23394b42183f06c35b9da48971ab31b8fb5e17d64f0eb7feb928a4618b9",
+        "lines": 519
       },
       {
         "path": "backend/tests/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "41a780ffe1a7510797fae49a26a1cbde5b74744eaf616cf8d7f9581e7d40d53f",
-        "lines": 19
+        "sha256": "387cc23394b42183f06c35b9da48971ab31b8fb5e17d64f0eb7feb928a4618b9",
+        "lines": 519
       },
       {
         "path": "backend/tests/fixtures/telemetry/README.md",
@@ -700,29 +700,29 @@
         "path": "docs/ARCHITECTURE.md",
         "classification": "protected-baseline",
         "protected": true,
-        "sha256": "10d2ff251e638598251456f67876af1f72a28d385132472963e20edcaec4de9b",
-        "lines": 195
+        "sha256": "e8a8e32c63074b4534d68835af83e39d46247ed984d9cc4978d747972871c554",
+        "lines": 199
       },
       {
         "path": "docs/AgentPlatform 多附件对话首字延迟排查与优化任务书.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "03a46a226096d14c4ac89c6421ee57655dd8482abfb76d3f0b10cff0d27e9fba",
-        "lines": 845
+        "sha256": "49e80639c34ba94fece276b41c3c837e5413eaf7b5137ba87889c2a6d719fa9f",
+        "lines": 854
       },
       {
         "path": "docs/CODE_CHANGE_SUMMARY_BY_FILE.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "690eaadfb8aae08efec25b7c017f4729311e3029454ecf7f008896a8c186f965",
-        "lines": 5
+        "sha256": "e27a61cc2b8864d2e52329a6ad333c686621b811019901170bcdc97c47a1999a",
+        "lines": 20
       },
       {
         "path": "docs/OPENVIKING.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "84097673e1cb29be7fed6b38394714e43f1664c90250547e8676710d4300c1b5",
-        "lines": 183
+        "sha256": "3834a47f12e638f0ec551e00eb75631595c29c5116944298b43fc0a4c0738d74",
+        "lines": 192
       },
       {
         "path": "docs/README.md",
@@ -735,85 +735,85 @@
         "path": "docs/SKILL_NAME_CONFLICT_FIX.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0224c3a33f1e68084f838013879a3b333753cfa155d704bbafc7b9efd11ef684",
-        "lines": 865
+        "sha256": "5b90f191a9e62a504d85a38962b9244743d1ba2e1042d5378c4aa6b5f87d3d5d",
+        "lines": 875
       },
       {
         "path": "docs/adr/0001-workbench-capability-navigation.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e23569e2f7f630cdb03a6ebabd1f999e3da86bf2ac82d373de7976dda92c3b2e",
-        "lines": 7
+        "sha256": "4177ef1446c8b4fe6854f703f54435861dc7d685bc4f71b07160825cf420835f",
+        "lines": 17
       },
       {
         "path": "docs/adr/0002-code-evidence-package-static-analysis.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1b367f68ab5d3222c18a6851e2a2fd8c84037ab54c5ab08ca14a1415ec94968f",
-        "lines": 3
+        "sha256": "231088a2a66895b857a471b77d19ba6559e562a3e1c4a7820d88b54ca24985e5",
+        "lines": 13
       },
       {
         "path": "docs/adr/0003-fault-zeroing-evidence-modes.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1a19f2bbce77a446081807b34d23fa1b2912f5fe98eb939ab3f42cf5e66a538e",
-        "lines": 7
+        "sha256": "525c4f3ee6add7406815ae5c6850d868dd1e3e06480d462839f731754bc5cedf",
+        "lines": 14
       },
       {
         "path": "docs/adr/0004-fault-zeroing-hybrid-intake-and-shared-execution.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0bb9e7f2c23460050304f2d1b4a30543734487346fdea39a417ed60f9f15ed80",
-        "lines": 25
+        "sha256": "c803469e81eca36d287844407a818dd4ba7a5fa5775cae7caee0b984738447bd",
+        "lines": 32
       },
       {
         "path": "docs/adr/0005-preserve-workbench-experience-when-adopting-deerflow-features.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "86300c255adb1364dfe3d566b44ba134c763c3c94c8b01bc409b5a9bbe45a91f",
-        "lines": 3
+        "sha256": "7272dd2cb1fb2ea9325efbab9e1236e1089e5eaddbb42fe8c46b5ce643a5c1f0",
+        "lines": 13
       },
       {
         "path": "docs/adr/0006-srs-validation-defers-result-contract.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "186dab65b789eb71f0e984cf311709eb7b4698f4cb770663fe3a74691cc0c093",
-        "lines": 32
+        "sha256": "a413eff4878f1e43b38edfa8b101f0390f831193453b371aa5979ae4fb7a108a",
+        "lines": 38
       },
       {
         "path": "docs/adr/0007-agent-terminology-unification.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1437794dbe4602b5c291c1ec3be9b60cd831a6989fbc2cc62fb3808e032aee0c",
-        "lines": 25
+        "sha256": "2635c291a0f4067f3b746b78b6ccedd3de929b9178cf358e819205859bcbb80c",
+        "lines": 35
       },
       {
         "path": "docs/agents/domain.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "996955fc7425e60edf7fdaa97cb1ec0ca1ee399513bd73c51809f8fcb1343804",
-        "lines": 55
+        "sha256": "7e4ce30745230baa8c60bad53fc183d35739cdbde5b7737a77a4813d1b7fd9f8",
+        "lines": 66
       },
       {
         "path": "docs/agents/issue-tracker.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "4756dfccaf32165a43d4015b1d0fa57ba17ab7e6fa950e7179944089b72aa368",
-        "lines": 49
+        "sha256": "c2b647bd785009e344c47a9d49e6f1a9a62dea4af1b20800f2953a031d2d5b78",
+        "lines": 82
       },
       {
         "path": "docs/agents/local-ops-notes.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e75c02762411623d05bc70765d0abc2a0351e52a0e80fd6cb136b89c3ee3ee47",
-        "lines": 17
+        "sha256": "e9c3cc4c92fbc892c479bc24a7bca4102ac6c28d39a8ee0d6ad407ec08e9fae4",
+        "lines": 27
       },
       {
         "path": "docs/agents/maintainer-orchestrator-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "ebb100e238613b6a21a4ce156a1855c6c7b2e8bef00c11ed194468bcdba398cc",
-        "lines": 69
+        "sha256": "1b6b17c4ea2109aa406a7d8abfc1a406bacd8846ce00159d69896749cf23da8f",
+        "lines": 79
       },
       {
         "path": "docs/agents/ocr-code-review.md",
@@ -826,428 +826,428 @@
         "path": "docs/agents/skill-routing.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "64d7428c90ad6dedfeb3ae7b951862e160f60af2bde85ea64d8ad09da79f0d17",
-        "lines": 55
+        "sha256": "7245550584664ade74f310ce37c965f70a5a63b1222dd99a7bef62be7923c8b9",
+        "lines": 65
       },
       {
         "path": "docs/agents/test-accounts.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "49c510f178b06f59e447d36248cc009fc0314fd09d5d2d24ab7d1e94affb29c5",
-        "lines": 19
+        "sha256": "335811dea268bdbde7e16b36878d367b1e81dbe724d0998d5cf8aa0208f72698",
+        "lines": 29
       },
       {
         "path": "docs/agents/triage-labels.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "9b2e500110fca8a711a274421695d932d6ffa94f9e6d93f69e45a105992ba48f",
-        "lines": 17
+        "sha256": "8b5a67a8a0437f20cbdbe641865f69e7edabd4199678ce4f27a845121666ef8d",
+        "lines": 27
       },
       {
         "path": "docs/architecture/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "262f3256c8ef16f39e592be372aed8194b9db78bf74ae51ef341a08d6ab387cc",
-        "lines": 14
+        "sha256": "3509aad086447b8df3bbfddcf79bc650da0a4fef71a1e534eca39e503c5003aa",
+        "lines": 24
       },
       {
         "path": "docs/architecture/overview.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d34fa11ec75a00573eca3ec403fb17eb8e0f7ec40b6773e5ff8a6a1452985a8d",
-        "lines": 639
+        "sha256": "761959073c17027e6dfbc856fb503cc74e1e6d492059a5ac85f66ec7a2f631c4",
+        "lines": 608
       },
       {
         "path": "docs/archive/2026/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "6af4cee45ca6971099c832aa041ae50c9cd870fb6484983b8fbed2a07a9b3cfb",
-        "lines": 25
+        "sha256": "a8df25115c6629646fc5d0581d31d36b499074f0f9f380c53521853f7f15ae16",
+        "lines": 52
       },
       {
         "path": "docs/archive/2026/agent-design-2026-06.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "378c5f0708a74f9a25bc13a1313507874557c55a7898a0e23bf9f24fe8d26096",
-        "lines": 82
+        "sha256": "dac5489b3a7921905cc562d11b435d69ad0760f1ab6acce8946ce7a6a1cdfd04",
+        "lines": 93
       },
       {
         "path": "docs/archive/2026/decisions/intranet-source-import-decision-2026-07-15.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "2f479345db98c5835ee9b453db090538fc69d93c4ddf2ec3b4d00fea33ceda48",
-        "lines": 133
+        "sha256": "d9bf07a1db7aef8c5d64af8c916d8d34d41d61a3612a4872e4ff749500ea52c2",
+        "lines": 144
       },
       {
         "path": "docs/archive/2026/governance/document-system-audit-2026-06-28.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "6735caa90a03de3e9d736e12bdb10d4084928a443d00912ed1eb3eb932c8026f",
-        "lines": 180
+        "sha256": "4cd123fe3d12fef08676f2e377d8ea9c3ca9fc0192fc4f1028361d439e867b84",
+        "lines": 190
       },
       {
         "path": "docs/archive/2026/governance/feature-backlog-history-2026-07-15.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "3c7309c036b5a72fe064dc615f1c0ce60727a2d873fd1ef12137486074b85902",
-        "lines": 872
+        "sha256": "26eca70f483c796079f36b0eb8d310aa57498b4918a3a879bc59f2e2fa1b9b48",
+        "lines": 892
       },
       {
         "path": "docs/archive/2026/offline-feature-fix-summary.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a4249c6916d187593a6aa1dc4c375252f9fda2b7f2ee5cc91bd30df2b2171f9c",
-        "lines": 242
+        "sha256": "ebe6532ee4dfc6609b70282425e9c07ac8f5355c6a46c98dc8e935ffd56ca11a",
+        "lines": 254
       },
       {
         "path": "docs/archive/2026/offline-feature-issue-report.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "4cca2a163a5d1aff7ed935beac56ebdc00153f5277c0f17c4027f5fa41785c44",
-        "lines": 102
+        "sha256": "b6c09c2f604a769c139c6a941e6f38f208f12234c5d4265ce19bc1d8bf273b8e",
+        "lines": 114
       },
       {
         "path": "docs/archive/2026/offline/branch-change-report.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "55397a5a8832b9d58366f06f2126caf951ddf21369b702c8b5eea415bc586677",
-        "lines": 1109
+        "sha256": "dd9208a884762d2b8c2e31093e2d4beb88de01a901e35d07a8efca4bfbc66b5c",
+        "lines": 1121
       },
       {
         "path": "docs/archive/2026/offline/code-change-summary-by-file.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "20cf641fd624fa5225dd8c76f342bd5643d02ccddbf032076586ae63beba42da",
-        "lines": 941
+        "sha256": "fdbb505431c456bed50c83e762d302f00c061e4b4e3cf4055a673c80db18e7f4",
+        "lines": 953
       },
       {
         "path": "docs/archive/2026/offline/incidents/2026-05-28-offline-docker-streaming-409.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "341381f6daab3a6b5890716aec14de8cc6dc9ec07ac8c10a1f9c53539d83c8f3",
-        "lines": 159
+        "sha256": "2c4a7e6007803e6f1f89e9a97c4d821f53183a24de59852c6a32c33bbd76277f",
+        "lines": 172
       },
       {
         "path": "docs/archive/2026/offline/incidents/2026-06-23-offline-docker-deployment-review.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "fdd71164bcfd20106aecfb2ea87098b9e6df87c0e8f4c2a2a2daae4aee6df5dc",
-        "lines": 623
+        "sha256": "f916f5d355ea858ed8220e11ed1c23497037d86a57fa17953e3faa7347d79c4d",
+        "lines": 636
       },
       {
         "path": "docs/archive/2026/offline/incidents/2026-06-23-offline-docker-image-build.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "724db4ba36ef38e141be56151619676bdcfec683b8701f425efd0b6e54fa234f",
-        "lines": 433
+        "sha256": "d0c23ca5f91e646ef3f6eb619ceabc9063e6fe04dc2664a19560b4add7ca7d05",
+        "lines": 446
       },
       {
         "path": "docs/archive/2026/offline/incidents/2026-06-23-offline-docker-remediation.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "015899a9d4678e05334807f70c56ac0b8007dd12307d7fe25336a3840182d8f5",
-        "lines": 502
+        "sha256": "075a950f2fcb7e746a570af8c5b194c6336121cea30668b606a262df23c52fe9",
+        "lines": 515
       },
       {
         "path": "docs/archive/2026/offline/incidents/2026-07-15-agent-memory-path-shadowing.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "28444a8d9adfc1c196693af4e48c0263ae10c5faf9230b2e200755636f697de8",
-        "lines": 189
+        "sha256": "aa5d055a94c0f3990f42eed34e81a63edb4863dc5417d8c6ac92b70433793413",
+        "lines": 202
       },
       {
         "path": "docs/archive/2026/offline/offline-deployment-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8649e96e1ba455e41d04d78c57f971f1fb19a1b116bcebfc2044acce86eccc1d",
-        "lines": 276
+        "sha256": "e77b4e0f41ba2af7deef662253b40b0588487e5c056c7525f9eede3d66530f74",
+        "lines": 289
       },
       {
         "path": "docs/archive/2026/optimization/01-bug-fix-and-feature-completion.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b5dec433c89165ad99964762ae86da8fcef1a27d568b704d03783f5520a8c0ac",
-        "lines": 246
+        "sha256": "8df7f45bad1173e76f05e0b7fba9715038471fe3455cd1e1ce84f6628e6bcbe5",
+        "lines": 256
       },
       {
         "path": "docs/archive/2026/optimization/02-testing-improvement.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "7758587a8fb8c3dde6969e509e7e5b71680c72f629f7ec512c2b6face9408c80",
-        "lines": 712
+        "sha256": "c8a9fdce575413113905367e841e816180b73db10ae7ead0b56e547322480537",
+        "lines": 722
       },
       {
         "path": "docs/archive/2026/optimization/03-documentation.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b39a24788264a4c30b6d49fbd5f628c9c8d8c16a8cd9780a259d4c48e76d1cbf",
-        "lines": 471
+        "sha256": "a14c74bcb7dc7626bde1849fc080adfdcaa6ac65018f529a7204d5d6dae10028",
+        "lines": 481
       },
       {
         "path": "docs/archive/2026/optimization/04-performance-optimization.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "558d5a984d5d749a363555fd90dc4028daec256d1dc5a419f0f9aa836390ae77",
-        "lines": 404
+        "sha256": "c70122ab3de595ae086ec160fb3d2edbec37ef8857230e9ed7daaca59ccc275b",
+        "lines": 414
       },
       {
         "path": "docs/archive/2026/optimization/05-security-hardening.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "44ff11ee4ec60124645a522ccea2e9cf42737b9d80c8b99e57a9d71472ab800e",
-        "lines": 676
+        "sha256": "2ef0253aa64eb3a8846e3e3c0f4df3b1a521df385919f8bd519a6b4d84c5b897",
+        "lines": 686
       },
       {
         "path": "docs/archive/2026/optimization/INDEX.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b6970c72f4672fb9e557a67e63bbc4f60d006ba740f66ac490dfe122aa163127",
-        "lines": 121
+        "sha256": "4c765a4868bf536ab3d845266ab2190aaf3cc45fe3cbf4e740a9efb5fff67c70",
+        "lines": 131
       },
       {
         "path": "docs/archive/2026/optimization/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "5e1eab5be8427dbde14ce223c7eb734b21d98183071832ca9747cd29f6ef62bb",
-        "lines": 26
+        "sha256": "fa5103ce153d59166d8308f39e44996352ffc25a0f4dce29a7e6b597ba69430d",
+        "lines": 36
       },
       {
         "path": "docs/archive/2026/optimization/implementation-roadmap.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "aea38ad4c167d1239848db25accefb747f1cd638d9fd8b1514d6a7768adb8bf4",
-        "lines": 360
+        "sha256": "752f1b2b893288edbbb287fdfacb295d344335513da1f4acac5347cc4603af41",
+        "lines": 370
       },
       {
         "path": "docs/archive/2026/optimization/legacy-optimization-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "892f9e69bdfb8a9137e42b6afe516a6d140c72feca94dd474937ec098dbe7302",
-        "lines": 11
+        "sha256": "c5996fa497336ddd9f0fdb61bae3e1b5c1f2b6c7ee9eb129d80ea5e391341116",
+        "lines": 21
       },
       {
         "path": "docs/archive/2026/permission/permission-backlog-history-2026-07-06.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "056c49eec2a3509d7907b50fd5f499a11d2d80a409bdf754cf35b1c2dd3e9c17",
-        "lines": 876
+        "sha256": "4a183f3fcec2a960b62e5834c0350ddaff8140356fc9284637addab80ce3032c",
+        "lines": 887
       },
       {
         "path": "docs/archive/2026/permission/permission-model-audit-2026-07-05.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8b368f9ecf329846f1c99eedd2f3aea7b3dc38903ea9b95a9b636c4e16e79211",
-        "lines": 163
+        "sha256": "756497e645a0295e47f4ed0211c737dc9b1a0c89a590cc3314fe003ec7a6ed05",
+        "lines": 172
       },
       {
         "path": "docs/archive/2026/testing/ai-code-validation-executive-summary.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "ac3d5126f561fdcc73a2b760581f7bfdd1bdfa875a4a7711db9f890d29f9a1ad",
-        "lines": 223
+        "sha256": "b11c4a5af37d011c876828302ced57dd31f5b8d5761a9452464c79d4a2761b17",
+        "lines": 232
       },
       {
         "path": "docs/archive/2026/testing/ai-code-validation-skill-analysis.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "470ed472295c92c70fbe04e8f92ceb8054290048c8d1439f07d2cd9dfb7267fa",
-        "lines": 1011
+        "sha256": "759f4f8d03edb14083d7573d51b3d52f97fdbf6ca4cace311cc9e79f3f95e354",
+        "lines": 1020
       },
       {
         "path": "docs/archive/2026/testing/ai-test-tools-integration.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "6564774f9325a3b47aa0374f58a6faa07df9fad06f8c72a6952f9b5e1d3254b2",
-        "lines": 154
+        "sha256": "0f44e8896fa27637b4bdd4bae6105d7a20d75bc73ba957cc2e5363fdc7a4e1c0",
+        "lines": 163
       },
       {
         "path": "docs/archive/2026/testing/frontend-test-coverage-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b36e257ea381949e859484348dea814c8ca5faccafd04d869bd047238c559ab9",
-        "lines": 485
+        "sha256": "c0ca7dd32019093d8accc86e48fa008c1aee860654f182437a7026c7b54c8898",
+        "lines": 494
       },
       {
         "path": "docs/archive/2026/testing/frontend-test-coverage-summary.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "436587d1958dd6f3f16777f2da6342b85559af306d6e56170f556399353c5f3e",
-        "lines": 136
+        "sha256": "1fb63764864b7181a9aa618d5cdbf76edd7ef330f98ec9b1fdf7007caaf23655",
+        "lines": 145
       },
       {
         "path": "docs/archive/2026/testing/multi-role-testing.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "4729279ff238982e69d955dc6646d866a29150ab88f50d629bb8c1c64c4ea98e",
-        "lines": 254
+        "sha256": "4331075de9cef9d837b6b7cde798948f975931131b749cf70c2c07f84bfab0a4",
+        "lines": 264
       },
       {
         "path": "docs/archive/2026/testing/screenshot-test-coverage-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "ee72d7f20869cafc987eac606b9b092d1bba5aa5c2605be5748d12419a08915c",
-        "lines": 283
+        "sha256": "3b5112166233fd1036ef421f06ce28fdd0676882479b077cca4ca15a7157d988",
+        "lines": 292
       },
       {
         "path": "docs/archive/2026/testing/test-coverage-improvement-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d0820832e5cf4e57017f1c19b706afd19c8d2a02f4ceffc8573dc234a5f77b5f",
-        "lines": 320
+        "sha256": "9184b81e57be7dd47ac9173fafcb9ded1449f217bfc6c1448f0d3b235e9109bd",
+        "lines": 329
       },
       {
         "path": "docs/archive/2026/testing/test-enhancement-roadmap.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "ff32912717b9aedf1c1a70b64be6895207ec97e0908afe7c124e87d411263564",
-        "lines": 695
+        "sha256": "93817d81bb3c5a6c2aa0bbd3c85d43f4c63b384508b82320cab9d5df0da06aea",
+        "lines": 704
       },
       {
         "path": "docs/archive/2026/testing/test-reorganization-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "395c435507f78a0246781698539cbacac6af7f9b77e6828dbed53f4352cff959",
-        "lines": 690
+        "sha256": "41e1cfbfc4dc34d9188f536f75ec1b30a644c31e2c558a670a14df2ce690d55f",
+        "lines": 699
       },
       {
         "path": "docs/archive/2026/testing/testing-gap-remediation-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "bcc7d8c45a9ec8dff833d5286635ea37b011d9ed0991b7cd5ca2d8d96faa0540",
-        "lines": 735
+        "sha256": "bb83e701b94cc8cdb4abd94aea979941be3a0d3aec8b2f7e9a30b625b0d0c593",
+        "lines": 744
       },
       {
         "path": "docs/archive/2026/testing/testing-tools-integration-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0d2e588cbd0f9c70fef21516b865bafeda58d811079758b371e1a89e96811158",
-        "lines": 923
+        "sha256": "cda5849515aad0881eed07040aa3a095c22f9eb0c752f6f062b85c42b434540e",
+        "lines": 932
       },
       {
         "path": "docs/archive/2026/testing/validation-best-practices.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0c9d2cef86af1a16ffc7a41016efc4e316df78fe08c96b9bfb668e98ed5db1e0",
-        "lines": 550
+        "sha256": "ecd74728ab3060301833e805bfc65d6759b7859703a94af567aa34169494623c",
+        "lines": 559
       },
       {
         "path": "docs/archive/2026/testing/validation-gap-analysis.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "210be36a7e9a0b1ef87f65dad7125a16bd4dbccc6c4bdf385491bf23d7c1f431",
-        "lines": 297
+        "sha256": "31fb286c01555f5cfac7a77989e7c7db7067d8691bc4fde196d128d396490d90",
+        "lines": 306
       },
       {
         "path": "docs/archive/2026/testing/validation-log.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a4dc9901123c828bcdeeef4a4ebdc756fa62d2cb159070aea74b8121b8271ebe",
-        "lines": 136
+        "sha256": "c233e68d40919f1928e9e0e38390f250b4cbda410728dd0cd04976897384be5c",
+        "lines": 145
       },
       {
         "path": "docs/archive/2026/testing/validation-orchestrator-implementation-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d520fef0277f4fa88e92df6653ee9d36ecc7f19d8ef167e927d3ab708cefda1c",
-        "lines": 818
+        "sha256": "176821a295d85a30fb81c1f786167700b572ed1b5a6b4ad7a3e738ed2869af3f",
+        "lines": 827
       },
       {
         "path": "docs/archive/2026/testing/validation-remaining-issues-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "ac78c28e2c62d80efe6abb2748435c4d1b7acb288070733ad3b40630b0475405",
-        "lines": 394
+        "sha256": "861d4e92303912f076360d76e66908bb3d41b569926025e196380157abb9e22c",
+        "lines": 403
       },
       {
         "path": "docs/archive/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "49bd64f5b511c307f04fc0f982c7ec8d725f3d2b891096a3790a09b9b4e7537b",
-        "lines": 17
+        "sha256": "264b3b282d9869b9c1b47c67570595a9752a96a7f0e359babf5857f37a5ebde8",
+        "lines": 27
       },
       {
         "path": "docs/archive/task-briefs/2026-05-23-start-local-and-fault-zeroing-brief.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d2707d5183117c62720f09627cee1e2a24d986880159bfd30b31ca255ae652ea",
-        "lines": 36
+        "sha256": "fe072f6fb37e7fddce87ec597be4df7362f1707aadea4821a68b766f47926eed",
+        "lines": 49
       },
       {
         "path": "docs/backend-validator-coverage-gap-analysis.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1278c546ce46f2d03d72639ac68d2ea00606365c05767c454fb258010c17e11e",
-        "lines": 207
+        "sha256": "5b30270029ceb95c6f4c17333272c3523c76705a0b24c04624e7058a5cd8053a",
+        "lines": 217
       },
       {
         "path": "docs/backend-validator-coverage-summary.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d2e84ec1e46c620fa25e43cb48e425765c0748b41746270c350f5216cd160455",
-        "lines": 201
+        "sha256": "81600e02a0963ef8bb89cbb262027e1baf16dee0b4b560faa0a6d9e0012f29a4",
+        "lines": 211
       },
       {
         "path": "docs/backlog.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "baad97772afbd43b03b67b02f378db930053608f1703e8323df3a1d0a4990c2a",
-        "lines": 20
+        "sha256": "6762957074074451cd3bc64c4a30615644bf89d71d29e6a891139032ac269676",
+        "lines": 29
       },
       {
         "path": "docs/bug-list.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "3dc7abeb55207b16b32c8da224f7155fb254f8086c47ceb61a7e1a0e57d329f8",
-        "lines": 352
+        "sha256": "6655a14c38c5d4b5e9639c0f0f609f4062c8075c3960927f1d50b38f5c435075",
+        "lines": 362
       },
       {
         "path": "docs/compose/plans/2026-07-02-admin-user-crud.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "fc4fb6f4f3d73b22eef6fcdb9c5b2249ab51a23d0af71c1f9953d061b4904b17",
-        "lines": 658
+        "sha256": "f726bdf64b9386ea57e60469f4fc383333423cad2018a27244e8e37d26c4f993",
+        "lines": 669
       },
       {
         "path": "docs/compose/plans/2026-07-03-permission-model-refactor.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "9c637e83dedb0b9f45d9a9ad3370276aa548f4c58916808a5f8b3572eca86b91",
-        "lines": 1433
+        "sha256": "0494ec8d59f3c9e1eab18ef4892f2571a7c82fe3e61bc1c9d04e3754b47e00d3",
+        "lines": 1444
       },
       {
         "path": "docs/database-forward-revision-recovery.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8f1f5a63d101af11b30f4750759ed25e48a772b36c4f1764f1e0854c52f9e114",
-        "lines": 79
+        "sha256": "5d4bdc38d689bcc556f923fa685362b3bfc4e90ac8298e190ec5f4c908934129",
+        "lines": 88
       },
       {
         "path": "docs/decisions/2026-08-14-resource-governance-v2.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "490f9066ddf1f8246f3e770368fba71450507edc374fa99f03d8e778e05d5109",
-        "lines": 164
+        "sha256": "5397e3d91a08d06c7dee61f835aee3f119fb2cfc768326df854af226511f45ba",
+        "lines": 174
       },
       {
         "path": "docs/decisions/2026-09-08-execution-target-first-class-dimension.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "c61ae5a860d2cce429722a46be032c1e2aa023399e71f608677588a7fb284e0e",
-        "lines": 30
+        "sha256": "2835017f5f21e74cf703d4603b1c19d06563dad60a3f1a3928b41f128fe45688",
+        "lines": 40
       },
       {
         "path": "docs/decisions/2026-09-08-knowledge-dual-source-of-truth.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "017bd27955a488d3c4ea396901fd003191a4baddaf92d55e7ced1f09333accb1",
-        "lines": 31
+        "sha256": "f85d8da24a7ead94657dac1703d14ebfacb4ef0c6c74439f5ae20e06ad4194ab",
+        "lines": 41
       },
       {
         "path": "docs/decisions/2026-09-08-local-authorization-veto.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "6827d1b049c937b81c0a43d3caf8f6f6506ff8c51279b1952ec2e48b59ce1853",
-        "lines": 31
+        "sha256": "6c66f9565f45b385cc99f944648de48bd62112fd0b9d11a3ae30508918b84dcb",
+        "lines": 41
       },
       {
         "path": "docs/decisions/2026-10-13-backend-test-dedup.md",
@@ -1260,99 +1260,99 @@
         "path": "docs/decisions/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e3a3b53dd65c0f2babecdc41f1360c0415728aa0c3157689445d68302cc49f9a",
-        "lines": 35
+        "sha256": "49fe48ed9aa5cfa17617fe6299d9c76b90684bb51573da3147360e7c51f1e560",
+        "lines": 119
       },
       {
         "path": "docs/deployment/MCP工具运维排故手册.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e6d752e3c1cda221928ef59ac1e27de72f0edd84bc3d816eec85e44029013035",
-        "lines": 846
+        "sha256": "691e2a994d01d73e933c241b928ff46d7b70230d673d942e4b3c112b6ffbdd23",
+        "lines": 862
       },
       {
         "path": "docs/deployment/container-non-root-evaluation.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8261ba0aa9b0cd9a5b8fcb2a787209851f06701ef2d2089d192304c9f322fd46",
-        "lines": 62
+        "sha256": "f5fb080a6256d0b43f4599bf2d5deb7a0a917b57839d4a754dc0508a634328d4",
+        "lines": 78
       },
       {
         "path": "docs/deployment/禁公网内网离线部署作业指导书.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8bf51e1a86faffe3be31bb92d799879db1b47765cefacc4832812753f2fad168",
-        "lines": 975
+        "sha256": "11aa8c7d42880b505cc34daa6894a0e118fa89e02d20f248bbbabd634aecd24e",
+        "lines": 1123
       },
       {
         "path": "docs/development/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "f3552a65a79192479c99fe4c10f16657bab2516b36560e1543558f99d1691377",
-        "lines": 18
+        "sha256": "cda7235bfcb80106f8d9a636c3b1eb8455260173b501ea0e39cbe97c0ea78a65",
+        "lines": 28
       },
       {
         "path": "docs/development/learning-roadmap.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b281e88fb692c0297d8060ad5a5010be831b2b54c48129c08ae60ab855a4f48f",
-        "lines": 226
+        "sha256": "aa8461a105685ffc030a1f66b6ef5806021abeb45485cc1d8520a99ec7a72576",
+        "lines": 239
       },
       {
         "path": "docs/document-retention-assessment.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "2e6f62cf076feeaf09868fee5915a058cb00438ff9cca4fc1619360ce9eb2586",
-        "lines": 446
+        "sha256": "a9e16224c087bdb0f177617ca3f2713f95f3b4be84f5a3b49af54a1eea6937fd",
+        "lines": 455
       },
       {
         "path": "docs/experiments/task-continuity-20260912/CASE_NOTES.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d72cfa56806abf29a3d29fcad7f2df051884a4a5ad1b40e6472c62059971379e",
-        "lines": 59
+        "sha256": "ebad7497f90a4b4d9f8b2698b1d77786dbc60bf87af6ad652e30213a5d4c3491",
+        "lines": 70
       },
       {
         "path": "docs/experiments/task-continuity-20260912/CONCLUSIONS.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d8443644e31e012d6a18d7549d6b135f59174503ce59d7bb3e4bec0c30bd925e",
-        "lines": 26
+        "sha256": "02f039b3f06ba19482f3d5a5f4a28126c3c1f97f51086577b410761766918332",
+        "lines": 37
       },
       {
         "path": "docs/experiments/task-continuity-20260912/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "58552ef21739dc58301718a83739491c0911abe5889afeb2981d9a7627c5827b",
-        "lines": 67
+        "sha256": "9de0b5564969a8eb18651a3d8c0fd73bd99a7d7aa8edc201ad4aba7edfda9afc",
+        "lines": 76
       },
       {
         "path": "docs/experiments/task-continuity-20260912/REPORT.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "7d54d411f5e75e2091f07fcbf553d2a8d0266ab0000c63e262bbfa6a64165e4e",
-        "lines": 224
+        "sha256": "3f1783e912209c8714ed9c949679bd45f792ee5bd769dc198f0f656221cdaa99",
+        "lines": 233
       },
       {
         "path": "docs/experiments/task-continuity-20260912/VALIDATION.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "375e1160c0154b96e7f5322db56625d4f2c2b76d632e669f77051fab8ac2d15f",
-        "lines": 127
+        "sha256": "89794b42ffd412a173ee0afd1c69901fa040d2945c69f1acfff118228c4af804",
+        "lines": 141
       },
       {
         "path": "docs/fault-zeroing-agent/adversarial-review-2026-07-15.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "156b77bda44dbcb2464b1d7cb4d1c77fcf864084db8a7ab58266ba15bc66c1e0",
-        "lines": 292
+        "sha256": "59ba109034625b63ac86dc5a98e735474c56df4ccb48973ee42a0e693e37ab45",
+        "lines": 303
       },
       {
         "path": "docs/fault-zeroing-agent/implementation-path.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "7322c01772eb7a7153f9d86660b50b24d13330de2036083991b3ecb4ae8d0cdd",
-        "lines": 182
+        "sha256": "d91c8fcb5a1b0b8c5a27c094c3aa1b8ca5f048a84453ab8ad67165b0c2ac5697",
+        "lines": 193
       },
       {
         "path": "docs/fault-zeroing-agent/samples/case-01/design_docs/interface_constraints.md",
@@ -1414,148 +1414,148 @@
         "path": "docs/fault-zeroing-agent/归零智能体建设进展汇报.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1b650f4be86bee93fac723eba88f04c8174d9ca9f1ed01a534a1ca06a7f11a3f",
-        "lines": 279
+        "sha256": "98bfbbde471ca59c509f12e038ca764c6af9d8d04928b2df76e82410f9bb0a39",
+        "lines": 290
       },
       {
         "path": "docs/fault-zeroing-agent/收口清单-fault-zeroing-toolchain.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8622462fbbb17c0dea64d7a0dcd68ea6b7b2fdc008f9844167c9e66e961e6135",
-        "lines": 56
+        "sha256": "d2bfb271fa981c10c9bcedb3430bf6235d33db42abb71164b87d60c017780781",
+        "lines": 66
       },
       {
         "path": "docs/fault-zeroing-agent/验证记录.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "c8f3fd009c2f462dea2127f3cb898e7e791385e35ae201f5e1fc1895da2834fd",
-        "lines": 90
+        "sha256": "36d998716fcb4c2ed3ab5f81b0c86523d957bc73a675794e8ce423dfac3e80e9",
+        "lines": 101
       },
       {
         "path": "docs/governance/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "6fca53ac85a33900f7dc1f3482a3ace6703cb7b8378b174fda2a2f97a00c5faf",
-        "lines": 16
+        "sha256": "c26227ca522678becde4cbcff19a41779021656c91a2f7c84df34ca4f1c23030",
+        "lines": 31
       },
       {
         "path": "docs/governance/resource-governance-v2-cutover.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d094a71823fbee777fe26d39b9d34c48af7bebe8343f146c2b3114ecb240b9a8",
-        "lines": 76
+        "sha256": "ad572172e9e45dd4d6d7c0c076152db68d546f22d329030ed5dde7ecf6b724bf",
+        "lines": 87
       },
       {
         "path": "docs/governance/resource-governance-v2-migration-map.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "aff48ce9bfb97f8b982c2abc44b53c07bbfc08ddff5b87c8b4b63e1dd1fedb19",
-        "lines": 76
+        "sha256": "df4569b784d92a54aa2750c0d3bd594a2202baf4116c74c387718728b51cbc6d",
+        "lines": 86
       },
       {
         "path": "docs/knowledge/IMPLEMENTATION_INVENTORY.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "fe137da8cb088915b2187775ab0c2f52bf04cfa01d6e70e1876fc0c142c29ff6",
-        "lines": 172
+        "sha256": "6b199cc84389f0c9f82ee013eabbf4390233a5ec4e6939f9755c038fad9f10bf",
+        "lines": 180
       },
       {
         "path": "docs/knowledge/KNOWLEDGE_ARCHITECTURE.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "648523c23ec5adfaf522a8bd73ce808c63506ae027c56a9cc030b0beedf53184",
-        "lines": 93
+        "sha256": "5f1159515ca6102d50bf4306946deb5ff17e663eb2e2f1969b53c7a58c11f148",
+        "lines": 100
       },
       {
         "path": "docs/knowledge/M4_GATE_ACCEPTANCE.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0cbcba3776f1765f96993bff5dbe6f9d628a619afd6a03a2933bda9b64713a28",
-        "lines": 107
+        "sha256": "c6a295606af868e4e2a1bcfe1c0546087c559ccec9979519d5860e18aa1a2b8e",
+        "lines": 118
       },
       {
         "path": "docs/knowledge/SCHEMA_PLAN.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d24f9b6240d13376fa2f426a0cff068f2798eefffd8b50c838651685df797e6a",
-        "lines": 124
+        "sha256": "97c529c980872ccca92c77e869a543d5d7210ecc173b5129e8a4757d70a69b58",
+        "lines": 132
       },
       {
         "path": "docs/knowledge/TEST_MATRIX.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a89be2862621ba6bd0f7c615c78951d0a79a3b9540d4bbf8f1001e68794eaf52",
-        "lines": 93
+        "sha256": "b3d6df11eabc40f6b4bbb5db14bb267f2e09123ee477ec1b0a8670ba910b7b3a",
+        "lines": 101
       },
       {
         "path": "docs/local-runtime/ARCHITECTURE.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "4da73c0f2f0fa0678320ed0e9d388922c5699717d94e82771f0e75afd10ebca6",
-        "lines": 78
+        "sha256": "7644944a130c70011c247a13e7506b47ee2997d7d30bb535d78ab6990b770996",
+        "lines": 147
       },
       {
         "path": "docs/local-runtime/IMPLEMENTATION_INVENTORY.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "c028b43d3892d1f582bc4cd776167a9b27c2a5d97447f75066bfbaa6c3e3724c",
-        "lines": 60
+        "sha256": "2ba90805ddc4b25cca9cd21fe2b2e24984b9fca6fc2cfa6c5d7015f7af3528b8",
+        "lines": 72
       },
       {
         "path": "docs/local-runtime/M9_DELIVERY_REPORT.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "4741e845dd281fd8a295cc1398ff4ff15a59a50db1e05474e5a957f310edc8ed",
-        "lines": 138
+        "sha256": "212aaf860da235bb59fdacdb7b6de6789856983f6c71ef1af197987b9f9f5a07",
+        "lines": 155
       },
       {
         "path": "docs/local-runtime/PATCH_LEDGER.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "54ab32a0714acce3ab08f1e5e77ab2ea4758f2cccd3b2f1450a919d96d193584",
-        "lines": 61
+        "sha256": "7d5f3faf8658a4f3ce60eb960cf7bac6b4d1eafea5f3123177bce759df5dbd1a",
+        "lines": 82
       },
       {
         "path": "docs/local-runtime/SECURITY_MODEL.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "44a90c03584f55a40c1b540fca3087aa72351da2c1302eb25698dd517ac18e3d",
-        "lines": 83
+        "sha256": "c252352c6a7f5be383f7efc71f595bc6f473e72854d2216327cff110f4778de4",
+        "lines": 156
       },
       {
         "path": "docs/local-runtime/TEST_MATRIX.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "dd19a97fdf4a56e7b80756236ab48cb38402af8e17b0a78aa095fc9b25be59ee",
-        "lines": 112
+        "sha256": "a848424522861f0bcfd0c26cab9dd791c3bfe97b5543472a1b11b19c40795f25",
+        "lines": 123
       },
       {
         "path": "docs/manual-generation-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e519588067f80266946f2a4b94b149a609760449d8809cf2a7e75a83b254c177",
-        "lines": 796
+        "sha256": "083131c63dc2d3f4d520375044c9d0bca629f984bddd79b51aa49b33a3aa4a17",
+        "lines": 806
       },
       {
         "path": "docs/manual/README.md",
         "classification": "fixture-or-manual-inventory-only",
         "protected": false,
-        "sha256": "1b7c7e4a96e46d2efd8e147b9e108c49f404fba391d034ea61484f2df9bd2cd9",
-        "lines": 141
+        "sha256": "b1938c6c9345c79bb6a3c3a58e3fbad224c73fbe6ef3739b48e62e9fd31cca9b",
+        "lines": 142
       },
       {
         "path": "docs/manual/devops-manual.md",
         "classification": "fixture-or-manual-inventory-only",
         "protected": false,
-        "sha256": "7806ada6f0ce943873e377fee2e72eba8fc04125e62bc229c1a25e7de2626d6b",
-        "lines": 1548
+        "sha256": "20f6d1bfbc0e18e051cdbd3ede773936c254510eaccc97dabeaf01e477eda141",
+        "lines": 1551
       },
       {
         "path": "docs/manual/dify-app-model-enablement.md",
         "classification": "fixture-or-manual-inventory-only",
         "protected": false,
-        "sha256": "aafbc7b860e776ee0a2041170122177e3b91da1d3a51374c1e09d1c622757b9d",
-        "lines": 189
+        "sha256": "4a420b255021277aebd043971bf7e2953687489880e9fa57721d0716380d3b54",
+        "lines": 195
       },
       {
         "path": "docs/manual/screenshot-issues.md",
@@ -1568,281 +1568,281 @@
         "path": "docs/manual/user-manual-simple.md",
         "classification": "fixture-or-manual-inventory-only",
         "protected": false,
-        "sha256": "b79c9dc0d0e0b437b72dd8209d0b8036a544356e96db15dbc1cb5c682d275bdf",
+        "sha256": "5387e86323f34188c154453c7e020317b7b47139e402ad65c72ec81a5ac4b7fb",
         "lines": 664
       },
       {
         "path": "docs/manual/user-manual.md",
         "classification": "fixture-or-manual-inventory-only",
         "protected": false,
-        "sha256": "f63d774ba089a8fcb155af3bf4dbc47737a30f4649f565895725c3ec8f2578e1",
+        "sha256": "606512865c38223ba68167d4b38f791b8e44ede47a96f2714e55a3addf74c916",
         "lines": 821
       },
       {
         "path": "docs/offline-product-line-governance-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "62be82efbb17927207f11aa84b7a16d46e848951a32b390232690648ab95f4d5",
-        "lines": 175
+        "sha256": "7a7db84a6022acb974752ccda9b5987f5de58c001d45dc5f3379c21e79d73ea5",
+        "lines": 193
       },
       {
         "path": "docs/operations/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0caf058bfcff2d2818ce466893a39f4bba3c4b3005bec522d11dec22d681fa16",
-        "lines": 17
+        "sha256": "32f4149f993518ecb478b10ba2600e290963657ee49fb927121fe760f141d53c",
+        "lines": 27
       },
       {
         "path": "docs/permission-matrix.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "630dad2923475515cbe166e331f0135d5d7d2259eb31ee8a7c7d04e0cd6daede",
-        "lines": 456
+        "sha256": "5a8d67cbdb2126f5ae879df79a28a598da54d754513b0b85dd30cd2ca1f23009",
+        "lines": 478
       },
       {
         "path": "docs/permission-model-redesign.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "c317f9efeafd7df9b0e103b5367c1ee88006a08b54d824b8a8297e3118cd90b5",
-        "lines": 1536
+        "sha256": "bb96ba01383182d3c030601946f40650295171e81c220a7a70ba053c30663346",
+        "lines": 1554
       },
       {
         "path": "docs/plans/2026-04-01-langfuse-tracing.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "2d4f16ef84c74eeba807bbe1caa5ae1cf0d91eb27225286e89b67b6899350e51",
-        "lines": 105
+        "sha256": "d666060c20fc5ea8c086b3a596e171cbb1470e9c5157125f6b6112ada2f5e7d0",
+        "lines": 116
       },
       {
         "path": "docs/plans/2026-05-21-subagent-unavailable-fix-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "c7d4d4286f4f92ab31d25bb55e0c0152e6f5fdcffedd84d624b7e45bd8c1c2db",
-        "lines": 116
+        "sha256": "381b9511190f61680e6a0d76b60dbe5a44589226e1b2e7218c213ebb765dcac0",
+        "lines": 127
       },
       {
         "path": "docs/plans/2026-07-10-pluggable-authorization-implementation-notes.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a966ed03c281fa6e0eb4945d1e06174b72d599e027d714499b8b2f51f86b7a36",
-        "lines": 461
+        "sha256": "8792a7d7b554fd6aa5659fb1a69ea8f5b3c9f393b59e77183f146ebfe7f0ef5b",
+        "lines": 1207
       },
       {
         "path": "docs/plans/2026-07-10-pluggable-authorization-rfc.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "19a47a9d6914029f3933285cd442b27dd40389d048c6d7b0e4abb36a985d70a4",
-        "lines": 531
+        "sha256": "76990337f1d7de990ec875832beeeef8521a722600aa77ca361dbd5e5fc7ade6",
+        "lines": 541
       },
       {
         "path": "docs/plans/2026-07-15-authz-phase1a-implementation-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8b276d95ca69590684715afd72ecd82cdb6667bec849bcc2d7321dee09ba4461",
-        "lines": 398
+        "sha256": "c57aecef3651e56720feb507ac58bc24b61c4359feae6ba46df301ed9d1b2bd6",
+        "lines": 409
       },
       {
         "path": "docs/plans/2026-07-15-authz-phase1a1-trusted-principal-implementation-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "86576a19ac36703f54a16d524d572a414afba3ca724d92d454f85061f0eb6727",
-        "lines": 514
+        "sha256": "5d0a65d07da7b8fab7582def9eff9eceb19b5efdd3f8498dbda856de1cea1d58",
+        "lines": 525
       },
       {
         "path": "docs/plans/2026-07-17-remember-login.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8aaa986924b48de63d652c874ee8ce09db0b6058297915e3818ff040c0c13fb5",
-        "lines": 102
+        "sha256": "cc57814e2de6b77b7e6d67915701c1062e12fccf29b1dfcded1d5da86070e865",
+        "lines": 113
       },
       {
         "path": "docs/plans/2026-08-24-subagent-batch-capacity-implementation.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "88c5caff07ec92bd745915c489ffba06c89a314b3995a436dcae8cbb48fd8d9a",
-        "lines": 260
+        "sha256": "ba71e0eaf5d3f23155c20919c797a24fdb16e8801820613389607e0df388918a",
+        "lines": 271
       },
       {
         "path": "docs/plans/2026-08-26-novice-onboarding-optimization-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "f19f2f5580d0d8769bceac90c59a609e08e26997071e7457623b03e2f0c371fc",
-        "lines": 196
+        "sha256": "3539d48b18e68f3322a7cdd954fe6db5e54b4b83597182a1a43d8bfb8c61dec3",
+        "lines": 206
       },
       {
         "path": "docs/plans/2026-08-26-term-glossary.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1920acb92cd545bab458b7b08de7fcc0e41ffc804ed92645cfd06fa5dec03976",
-        "lines": 35
+        "sha256": "db4ea229c3a4b71d3313987ce9498331474fe7911d7296b59e62f3b70afae6bb",
+        "lines": 46
       },
       {
         "path": "docs/plans/2026-08-28-scenario-binding-agent-skill-prd.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b225b33ca2af2c42cbc03b037ada27504d3a11585dd219ab86d2bef508019ce2",
-        "lines": 208
+        "sha256": "8a0c470bdbbd745fa21d9d5246131ed6a9ee2e91ca5dcb2e4ba897c5a0229c14",
+        "lines": 217
       },
       {
         "path": "docs/plans/2026-08-29-scenario-binding-deep-module-gap-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "54d286f350fa20f521c31a164effb9a20c775907d4a6d560052d30894465dc9d",
-        "lines": 68
+        "sha256": "f285508ee39c6936036a458e20da868bd595b08b211fccf905e82d3615d78383",
+        "lines": 79
       },
       {
         "path": "docs/plans/2026-08-30-ideer-workbench-visual-system-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8e224c36dd7fa61d0dfe6de0572ee611f84e44a58d2a29165ce96a7b3c28b9e8",
-        "lines": 118
+        "sha256": "549fc8db365a43d8e1e42e4eee1c920222475c051a44f67dc638843397f927f2",
+        "lines": 127
       },
       {
         "path": "docs/plans/2026-09-01-chip-software-development-package-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "9bed5fb3f7cbe6cc2f4e349208d3b922a6a2a83706c5eec0c2baaaa0b9462e16",
-        "lines": 82
+        "sha256": "1f1132de97499ac00de7872b7f6bd1be774467217a42f3a35c41ef68057e01fb",
+        "lines": 91
       },
       {
         "path": "docs/plans/2026-09-01-fault-zeroing-code-evidence-package-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "180ff1db38ea7a21872b1c8ea6ab0cd5f72add82ca95bb97ef19a17645f416ab",
-        "lines": 99
+        "sha256": "1c9700c2cdb712f92c5a42bae9291dae8158e9061288cef8d1874ebca01ff0a7",
+        "lines": 108
       },
       {
         "path": "docs/plans/2026-09-01-workbench-navigation-and-bundled-resource-seeding-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "5ae51f144e328295d5d4f5356d563df4659bdf83288557d58a728fbb4a281af8",
-        "lines": 100
+        "sha256": "9476dfbbb3d5b6e1f2fdefdc761264da59bb0d9ea9b9c47fd3d25832daac0b7d",
+        "lines": 109
       },
       {
         "path": "docs/plans/2026-09-13-m3-document-management-next-stage.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "3af453eaabe8a4e6ca94a0b5b436cd12148b598cdff56ea533acc6c15034999d",
-        "lines": 42
+        "sha256": "be8aebc5fbae9112f267c23cca0c13d4a81231b92c1b1d4a12494815b70294da",
+        "lines": 50
       },
       {
         "path": "docs/plans/2026-09-13-m3-knowledge-center-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "002220ec8398411143cb838ef89c0debab4d3186c60a8182828c054fff6cfbf5",
-        "lines": 97
+        "sha256": "f6b5789f880efaeba9444f09013cfb02bdf5fc545584181963e1a9c8eb8b16b6",
+        "lines": 106
       },
       {
         "path": "docs/plans/2026-09-13-m3-readiness-closeout-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a8bc3e751b2a09ffb1bf88597faaea5cd7feb86beb9befb2b283d38b0311aefa",
-        "lines": 126
+        "sha256": "1032ce6901ae4e375ed0febabc23351e1356827f58aa5613e15ecfb43ec68913",
+        "lines": 135
       },
       {
         "path": "docs/plans/2026-09-21-real-acceptance-excluding-win7.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "94bf962277d20fc72a95fbb0b21b2c2c79ff20260c6f0d0eb03e096c06209deb",
-        "lines": 143
+        "sha256": "8d9c455906794672340f17b0128bd07c66266ff02b379643dcdfaa5652057958",
+        "lines": 153
       },
       {
         "path": "docs/plans/2026-09-29-fault-zeroing-unified-kernel-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "637a16a5c28d7c17fd5ccfb4b58828096cf4beb9ae174dc0f45fb4bd6b0e7434",
-        "lines": 92
+        "sha256": "596d7ce1246f0424d3b626222aa5fb12af154d1592a87b12b02a0d1a4eb6525b",
+        "lines": 101
       },
       {
         "path": "docs/plans/2026-09-30-deerflow-v2.1.0-merge-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "415a23e9711d2e26626306a85241b884777f37d11908e66e92a3680940fa8cda",
-        "lines": 221
+        "sha256": "80f940074a285f85680266a93f1d2c854b354394b82a6a6c3290e47ede65d9d1",
+        "lines": 230
       },
       {
         "path": "docs/plans/2026-09-30-fault-zeroing-toolchain-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0cde7a211df6a4d2a9e5d684056ad3956afca8348dd532613f9519ef4697c731",
-        "lines": 61
+        "sha256": "3a6f56170ce4d6362f0179ddad81249579ed20f68b8655cba5c0c1bb5c51ca1c",
+        "lines": 70
       },
       {
         "path": "docs/plans/OPENVIKING_HTTP_MEMORY_INTEGRATION.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "25ea2fb51064b6c352f33b0574c52f2fd368e091424d2e5f7398c43b275fb8bf",
-        "lines": 1037
+        "sha256": "67a50a209446b2b40e15182b6a5aa697afa1208b7955b2c64432f9625b3b5504",
+        "lines": 1046
       },
       {
         "path": "docs/plans/STORAGE_REWRITE_CHANGES.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a38a0b02254e6327fb31c55485633cbb442356d870fb90d8d4be6fc07bae25d9",
-        "lines": 260
+        "sha256": "df8067557dcad2fe1f1993e7961e74ecb84bea232731bcbbdd6081f58c1b3853",
+        "lines": 271
       },
       {
         "path": "docs/plans/STORAGE_REWRITE_PLAN.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "739d5a1a25b54ee73078c32d483c5b2c15158547449fead4c3ecb05e57e2738c",
-        "lines": 224
+        "sha256": "c87d01b3c6cdeacb8a457be45913302984ed724ac4899b55d2233f010dd7a175",
+        "lines": 234
       },
       {
         "path": "docs/platform-dev-summary.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "852f3b42ba28c0460dd2124a4bc57092c4307abc920078e37643ac8006922f2c",
-        "lines": 269
+        "sha256": "47a0bc360b5fca6dde7e1d893a1edb4879eeeb0f143ad879174aac019ec8a915",
+        "lines": 279
       },
       {
         "path": "docs/releases/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d27ec8add55db187de06352be091e391e4153bf283035fb4657bbaf2712e788b",
-        "lines": 8
+        "sha256": "8c233f34ef5793778594009a9a0ccbfca07282545935e3661f64944049af4e18",
+        "lines": 15
       },
       {
         "path": "docs/skill-rbac-api.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0fb969bdf650fe39d2a0ca16e736e5157eadf86a687a20dda21805c639587c29",
-        "lines": 386
+        "sha256": "dc3dd062b9e4b90ecf1817f1365f8393088841f1c56f6bcf110d15b3bc093d06",
+        "lines": 396
       },
       {
         "path": "docs/specs/2026-09-25-deerflow-frontend-experience-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "94fc261edb8f0dddc74354e58b88c0920b03fbb3784d620e1cd10ced453c29f6",
-        "lines": 116
+        "sha256": "2d5c68b516ab70a5d1b809f2bc4f911c996cbd0c7ee740a9fa262d0c491c0f69",
+        "lines": 122
       },
       {
         "path": "docs/specs/2026-09-29-srs-writing-improvements-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "4916ee746eafafda36c65cda01ee6e717cb4e5465c0d0aa876ceb3fb9c8f327e",
-        "lines": 94
+        "sha256": "975427a0d0bd70372359d1a4dcaad8cca7c00b62f83b1f958c603f92bf557403",
+        "lines": 100
       },
       {
         "path": "docs/specs/2026-10-02-test-system-first-batch-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "86f47b13dc6fae4527cfe486df801a953e1cbc9d550e28351c7886a674ff9e86",
-        "lines": 201
+        "sha256": "30170933793d8c4b419cc90cb255f9c237769effdf6ec5907ee79929e56801cc",
+        "lines": 207
       },
       {
         "path": "docs/specs/2026-10-03-architecture-deepening-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1eaa2f05b7716e0dd3720e62e8779ff414de24de9215eb994d477320c3ce8cad",
-        "lines": 87
+        "sha256": "8947e50fcd624b0cfea007d7873130e52413a8bb1ad6cc010df3693e09abf46c",
+        "lines": 93
       },
       {
         "path": "docs/specs/2026-10-04-doc-governance-dual-track-spec.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "89bc2445290db0b6adc3845e2d843da17c197267ca93e6d24a7416e5a810b67e",
-        "lines": 83
+        "sha256": "bf70be60a0db37216271dd5427a0b9e47cd305e3e47abc6780e9acb093dc910a",
+        "lines": 174
       },
       {
         "path": "docs/srs-writing-agent/samples/taskbook_detection_management.md",
@@ -1855,316 +1855,316 @@
         "path": "docs/superpowers/plans/2026-04-10-event-store-history.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "20e7fa920b913a2eb480ea5234fa0de799d4f5a3ff808c32ed9a97fd0494b346",
-        "lines": 471
+        "sha256": "b62660817063fba64033a75e6dec4baf783971963f82674bade68631d1cf4151",
+        "lines": 480
       },
       {
         "path": "docs/superpowers/plans/2026-05-19-fault-zeroing-agent-poc.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "bfca2b5cc5784f1ef86eacd4140aac1d4856bc896dc0894e8670eeae72aec05c",
-        "lines": 735
+        "sha256": "334199333cfdd855ba5ac55e3d618abd5172cf68b2723d65a3d07274599d7d2a",
+        "lines": 744
       },
       {
         "path": "docs/superpowers/plans/2026-05-23-validate-fault-zeroing-review-fixes.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "abe03ed3d238b7dd5e1cacc24ea10f52ffbf1e6ba2a4c136d97c830a2bd27788",
-        "lines": 276
+        "sha256": "70e4f29d996686e681fb978bfd0c295d7ee9a042775140760f6901ccff86c3b9",
+        "lines": 285
       },
       {
         "path": "docs/superpowers/plans/2026-06-08-minimax-generation-providers.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "6dd3492156798f6827979cacff7c21a45e6ee3af59aaa3ca7764a72384c55023",
-        "lines": 1546
+        "sha256": "c6338515f80561f49d939435cca1d4c1a487180b19265ac5f815161da54aacad",
+        "lines": 1557
       },
       {
         "path": "docs/superpowers/plans/2026-06-12-telegram-streaming.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "090a6ace73db13fbd794ecee8af54f2534e713bcde01df9164adc7c320db4fa1",
-        "lines": 770
+        "sha256": "d1c915bcfc397af734b11e3d88ef80a5b13af9a61e2c6df7258236b3b743b715",
+        "lines": 779
       },
       {
         "path": "docs/superpowers/plans/2026-06-19-guardrail-request-attribution.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1af08e3e77ce2ebdefb5269a955f8b0780596e6831071dfb3454d9c9cf25c147",
-        "lines": 186
+        "sha256": "b1736fe23b7406e50071f7fd0967cd44efb51c99685584a62baed82013bee36a",
+        "lines": 195
       },
       {
         "path": "docs/superpowers/plans/2026-06-29-community-browserless-web-capture.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "ae9ecac7c09a3bc1eab32da39f9d2ac5b6282439af7ecdd37e75b163fb40c461",
-        "lines": 247
+        "sha256": "8a4ae24b2f3ac34ccd9b5d5073c09cea0579dca7e0d5694025c8585956c42e07",
+        "lines": 256
       },
       {
         "path": "docs/superpowers/plans/2026-07-01-scheduled-tasks-mvp.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "de34b1037bfa595f31cd3b07d99e220ef4aeafc4b25b9f36bbe9f20640c5e812",
-        "lines": 2136
+        "sha256": "a1b605317766f1d85a019f01809cb4dbba2e38f65a38c3fae2718ad2271afda4",
+        "lines": 2147
       },
       {
         "path": "docs/superpowers/plans/2026-07-02-read-before-write-gate.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "bc860e16ca643579a910c9a811e546139bbbc349d9aea15361118ee856b5131a",
-        "lines": 786
+        "sha256": "6f94fcb07ee6e19f9f4e92eb6a5efdab9fcbca238cef9653b954dfbfca93ffea",
+        "lines": 795
       },
       {
         "path": "docs/superpowers/plans/2026-07-15-test-gate-simplification.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "64cb8b6eca649bff52d3fc4a035d84bb0a46506d15550bfa8695b742194ecefe",
-        "lines": 263
+        "sha256": "6430cd37c8e2953c94df200c46bdbae25039952f2d2f4f3d465d5ff78252da39",
+        "lines": 272
       },
       {
         "path": "docs/superpowers/plans/2026-07-24-issue-4416-run-metadata-secrets.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "47058342c022cb5ac2589491768ec252ce86193bf815f8b02c8580c5b41a9fdc",
-        "lines": 805
+        "sha256": "c025b4533288153b233a4f0934bec97e097b378ccd15d7a0a8cf040ee6324ebc",
+        "lines": 814
       },
       {
         "path": "docs/superpowers/plans/2026-07-31-frontend-performance-baseline-delivery.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "0fada1f6029981a57aa7552c178e917bf63ef9d86926b3eb785c44e51f904ef6",
-        "lines": 84
+        "sha256": "c870def12620ecec234d0247d2890efe46857a7b9a55646ef69b1cec92672fa3",
+        "lines": 93
       },
       {
         "path": "docs/superpowers/plans/2026-07-31-frontend-performance-bundle-static.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "543894a3a886f929fe8261de4286ef6f125adbff77d484fb7e40153400ecbc3f",
-        "lines": 102
+        "sha256": "6e23cb9c05f22ddd03b8fc3c8e94d091676728d2f603e1f62fb0329097287000",
+        "lines": 111
       },
       {
         "path": "docs/superpowers/plans/2026-07-31-frontend-performance-chat-runtime.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "5403ecc14f2f91aa2b2a0ed53921fbea10af750f0d71aec0996505d304f81cb5",
-        "lines": 95
+        "sha256": "a9929b05d1da9172891efd5f50d6c628a52f362ea0c5ce6b770372e62ecb8014",
+        "lines": 104
       },
       {
         "path": "docs/superpowers/plans/2026-07-31-frontend-performance-live-artifacts.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d96fb7aac1975646f2e9614777ade993e7cce685a1eb99acdce439bc5cc908e5",
-        "lines": 106
+        "sha256": "7337f619ff4ec4bc3929578181c1ddc35f935f8f97b786aaa5065d524bd5f732",
+        "lines": 115
       },
       {
         "path": "docs/superpowers/plans/2026-08-03-fault-zeroing-workflow-gap-closure.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "47dc21906062f7a943fc22d2a4410b613a78b4589626e54504548924376cf989",
-        "lines": 62
+        "sha256": "0332b891e7eb6ed87360c810dfc4cd4446cf1bc013a7c6334c47a7785a928c07",
+        "lines": 71
       },
       {
         "path": "docs/superpowers/plans/2026-08-06-fault-zeroing-workflow-test-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "c2dd1a39a9108e5316621e64b434806cfb7a54ea6329b901370b6917cf4f9be9",
-        "lines": 123
+        "sha256": "f5a772f112bd419598eac7551db60e0146c770eafe12c4cdcca3339c509b25f4",
+        "lines": 132
       },
       {
         "path": "docs/superpowers/plans/2026-09-13-projects-mvp-phase2-implementation-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "6b18ba3e59651f10d788d364293def43b36629d0dda5df38ccb0cb073771bd00",
-        "lines": 112
+        "sha256": "ac4d193766dfaa917a25afecf274c9934de746a1e32c22cf6fc7fe0e9e89a11a",
+        "lines": 121
       },
       {
         "path": "docs/superpowers/specs/2026-04-11-runjournal-history-evaluation.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "40b1da164774bd623525a9554cc0a9df29d99b5768817f1a3bcf5e94541cac39",
-        "lines": 191
+        "sha256": "5c22eb9481b5014866d4f57e33823d17c2218f0141c40c25e6f49b84815ea2bc",
+        "lines": 200
       },
       {
         "path": "docs/superpowers/specs/2026-04-11-summarize-marker-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "e27ae8f4421442b6cd2b458c670f257e0d52d10a61568ac320f438486e8960e3",
-        "lines": 203
+        "sha256": "31d64b573ad0c9ada67d901d5b4a4ab4480309bf670dbe3590e7c4fc635a121c",
+        "lines": 212
       },
       {
         "path": "docs/superpowers/specs/2026-05-19-fault-zeroing-agent-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "9d7444aa96bbede3684b57bc04daaaf4b5446315ed40b16cdb60dc4efa972202",
-        "lines": 268
+        "sha256": "e88bb07fb66bb783dc40ddd933a93adaef4ef1a9d75135269fa48c807856209b",
+        "lines": 277
       },
       {
         "path": "docs/superpowers/specs/2026-06-08-minimax-generation-providers-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "adf9715a90d4e894d907ae238b2a2744578debc7fe9d66703c52014a87b8dbe4",
-        "lines": 175
+        "sha256": "44ed5bea3a1fa230924be498925f92dd6d57c736b0364659d3f9d71765b555fa",
+        "lines": 184
       },
       {
         "path": "docs/superpowers/specs/2026-06-12-telegram-streaming-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "1d2a6a8b9b826617793e7cdf884f3a1a472a94ae5bbd3cb82ee8d030bb44f883",
-        "lines": 79
+        "sha256": "508ba9775f1df4c0be85921f23bf3940416a89bc6ad2b24acf0a3e4f5d52c5c8",
+        "lines": 88
       },
       {
         "path": "docs/superpowers/specs/2026-06-13-deerflow-tui.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "33cc916233c449bc5eef0ab89685b3d69a2048915d2da929f381767adb2da52e",
-        "lines": 257
+        "sha256": "2267c40f667cbec919fbabaf001c64f081fac2314542bbe17b0e31ae4d26d700",
+        "lines": 266
       },
       {
         "path": "docs/superpowers/specs/2026-06-19-guardrail-request-attribution-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d7d3cca8cb509a3e71b9618730b921642db294d0294de9a8f5ca00c19d3c52ae",
-        "lines": 134
+        "sha256": "2bd6ae8d57b5c46386a69efd96c65447a0cef9aaee5b6b1fd3e711a72b37a586",
+        "lines": 143
       },
       {
         "path": "docs/superpowers/specs/2026-07-01-scheduled-tasks-mvp-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b22955ec3409624376c4549b253e85bb15d7fa8439dee88d3e354192d84729c5",
-        "lines": 596
+        "sha256": "8e893108cbeaf5f7a0e267d8177f073561653cb19d3c815125ee25cd0950d7c5",
+        "lines": 605
       },
       {
         "path": "docs/superpowers/specs/2026-07-02-read-before-write-gate-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "59fe4d8a2072472eda2f1a30d665952f07185df49243c9ec2873b6c7fc41d24a",
-        "lines": 51
+        "sha256": "104c22784be9e75a82ffe4d1cfed890fa2c3a1bf8addfb51792e062c2d607547",
+        "lines": 60
       },
       {
         "path": "docs/superpowers/specs/2026-07-02-scheduled-tasks-i18n-recipes-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "5b76a795ae6343f7cb0ea64de956ce249f2682b4488e05cbcdc6c82e41928d4f",
-        "lines": 78
+        "sha256": "848aea1b7cad6c47392744c0f1011fff4b791eeabd573d66478816b44eefddf6",
+        "lines": 87
       },
       {
         "path": "docs/superpowers/specs/2026-07-31-frontend-performance-remediation-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "c4e52a69d12ff07e8e690efaeb0373b40293c1fe5438f170d9fc46341fcda2be",
-        "lines": 317
+        "sha256": "21a2bf97411d1039ab0e027260bdbc207fd831e2dbb1e5628f59b7f5176e5257",
+        "lines": 326
       },
       {
         "path": "docs/superpowers/specs/2026-09-12-projects-mvp-phase2-design.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "d5465d363487e8ea4e482463a4ea8802fbd75de09bc00d770c6ca35fa02b0c62",
-        "lines": 606
+        "sha256": "7a39b9cb8ca0233398e52acfdc02c5d4763660ae2e5adbfeeb7b932e39499fc8",
+        "lines": 615
       },
       {
         "path": "docs/superpowers/specs/2026-09-12-projects-mvp-phase2-design.zh.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "5633d14b5dde000042226db00cb5ea3209715837f377b27b03ecbf2a4dad1613",
-        "lines": 630
+        "sha256": "d03af80a4ac5d9d92fd1266182e09eec2cea539200bb4dac8ac5c907fb2ebe2d",
+        "lines": 639
       },
       {
         "path": "docs/task-continuity.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "38e242b80a2134247fef0094b6663184a365705540c7ed38ae62039b371812dc",
-        "lines": 132
+        "sha256": "866c09567f2d867fec238ac192e89c74088d36c33330ab5d389e58d71245cb51",
+        "lines": 207
       },
       {
         "path": "docs/tech-debt-user-tables.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "471a41a711863dfe3f861b65c9b28e2e11605e72108905200ac49c2e531c8745",
-        "lines": 70
+        "sha256": "b5d54dfbd3b6891d72cd006403cac1a90918f0873f419b1bfd6dc052d13fccb7",
+        "lines": 86
       },
       {
         "path": "docs/testing-guidelines.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "54e1cd39547d0515f1e64ca264b2db9969fae4533884f23863178ef7c6707f78",
-        "lines": 248
+        "sha256": "c2f659218e48a53dfcf52da89f535ca1cc5bc09f5c5135fcf8ba1bebb9829be8",
+        "lines": 268
       },
       {
         "path": "docs/testing/2026-09-13-m3-readiness-closeout-report.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "eb34fcc29a0ed5c42f29ad0f8015a9be8762265532a6fc74498f3ef82a814c48",
-        "lines": 219
+        "sha256": "dd781239a2e1d51cc90fd5d74a5f3e072e9df2b6f76de92dceeb705ea7a9016e",
+        "lines": 230
       },
       {
         "path": "docs/testing/README.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "89c6b524db4ead6f413cc7de85718b8803d15d233bcd431070418453229e2d00",
-        "lines": 25
+        "sha256": "5bec1d8c5e80ae1e69588814ab5dd02dd3d598f6235ae4c41344022ab3392555",
+        "lines": 37
       },
       {
         "path": "docs/testing/coverage-matrix.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "13deab510bba10035c662cec83f7210f9761685d16c4cab6772339bdaa20237f",
-        "lines": 66
+        "sha256": "3dc0edaeb2597909c7cedf5795f7a2f8a0bad1b8c900b817052822f27852b655",
+        "lines": 76
       },
       {
         "path": "docs/testing/current-branches-closeout-report.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b2bb8c5e21c07f22e46c8af31d4d6ac9c9a67a6031f5feda473b5c860fe789e2",
-        "lines": 304
+        "sha256": "02fe7b34a527d10def8d6ba0153d1d4611324855e8002814c75e73c8b77a9502",
+        "lines": 315
       },
       {
         "path": "docs/testing/knowledge-center-gate4-runbook.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "de98ef84ce3f6377af42a4975d85dbf4b82080c5f870e7deb70ecdaf5bef592c",
-        "lines": 41
+        "sha256": "0954d0847edb41d73950ef7befe24f317207aa96cb00e6d9f6a1d5f2ec58fdf0",
+        "lines": 51
       },
       {
         "path": "docs/testing/knowledge-gate1-acceptance-report.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "b295568cf567bea87c2179b98277539a18ce62121ac7021343b5b5d2b4a5d297",
-        "lines": 215
+        "sha256": "eacea878de5f74441d728433922803d3724f1317e04bfde6abfae9e0381235ff",
+        "lines": 225
       },
       {
         "path": "docs/testing/knowledge-gate8-acceptance.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "07778d7f44e1d296c04bea9b99babb7780763b793618852f6d62e6a6f450d5b6",
-        "lines": 84
+        "sha256": "cd2aff3be7cc4d0bff97765b1eacf58e9c90bc4823ae0452813eb127ccc9bd15",
+        "lines": 95
       },
       {
         "path": "docs/testing/m5-gate7-acceptance-report.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "a4ae616295f7f495a7abdec0b38e83b1592314ff025b65f0fe99f7950cec4576",
-        "lines": 145
+        "sha256": "d03b1296ef2b092892d1886510ea6bbbc920ba2713360afce036f7e3a0204f32",
+        "lines": 158
       },
       {
         "path": "docs/testing/resource-governance-v2-acceptance-matrix.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "55da179fddaba7007a3fd94fb471b1ff792ab299fda90767b08bc706cc77f6d8",
-        "lines": 68
+        "sha256": "d64b35113d9bc8239e06a1d9e946878aef9f9866830631f1c734470efa28e126",
+        "lines": 79
       },
       {
         "path": "docs/testing/test-lane-runbook.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "72d6328e7a36153a7b504a14dcdb4d550b91b8c050fbf5b8ddb67bfe826cc3b4",
-        "lines": 147
+        "sha256": "464974f3154a44ee9cf9265d5cdc3448cb3950fa9c3ce87d392089542c6bbff6",
+        "lines": 169
       },
       {
         "path": "docs/testing/test-migration-ledger.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "71763616cfb64915ba5ef43620a97cf8e89aa653d1433a13412776c33c183be3",
-        "lines": 565
+        "sha256": "63546e5621e708955457bb6f059fe5511077dcda202ea8f3d199b10354f0fd10",
+        "lines": 1972
       },
       {
         "path": "docs/upgrades/deerflow-main-0f7d8709/AUTHORIZATION_ACCEPTANCE_REPORT.md",
@@ -2275,8 +2275,8 @@
         "path": "docs/upgrades/deerflow-v2.1.0/CONFLICT_LEDGER.md",
         "classification": "protected-baseline",
         "protected": true,
-        "sha256": "8111012e174e231f8be3d819616243837de0ab860bdb483ded4565f224d2ab52",
-        "lines": 123
+        "sha256": "57d4e9db055e3349e7f14a151c3080a710030751c7ee130a57f34d30b269586f",
+        "lines": 127
       },
       {
         "path": "docs/upgrades/deerflow-v2.1.0/DoD_CHECKLIST.md",
@@ -2310,43 +2310,64 @@
         "path": "docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md",
         "classification": "protected-baseline",
         "protected": true,
-        "sha256": "9d03e26df48fb14e0f3d2d096c0b0b144e9ccaa471d5f2109c41a5bc1d1cb443",
-        "lines": 616
+        "sha256": "0ea3adf8c10c84c7fae75a8f6f5b608bcafee4d4de6c753103aafb6d72cdf5fb",
+        "lines": 1864
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/DoD_CHECKLIST.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "f69e694fe2f8b24400caa76417e82de9edd7c1c1d9c99068f94919ab81fd965e",
+        "lines": 49
       },
       {
         "path": "docs/upgrades/deerflow-v2.2.0/HISTORY_BRIEF.md",
         "classification": "protected-baseline",
         "protected": true,
-        "sha256": "f8d0f03c1bba604b808511dca2916d86ef210789eae9d5073ded6cfe35257808",
-        "lines": 65
+        "sha256": "6bbb8313906846452bf86e24e8d3037d012246cbdabdb3d232a76a28225c1664",
+        "lines": 66
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/MIGRATION_ACCEPTANCE_REPORT.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "5e98ab56d19109414f213e03b4b7f71b12cd2b5922da2b1a35899bbea8a2bb93",
+        "lines": 83
       },
       {
         "path": "docs/upgrades/deerflow-v2.2.0/PATH_POLICY.md",
         "classification": "protected-baseline",
         "protected": true,
-        "sha256": "d36f2fd2c34545dafe0bf4c35e0a1e3f82aa5219176471f992004413fc76c738",
-        "lines": 35
+        "sha256": "0a0e7c8292bbf0921a3989aed95fe61dbd413028063b8c956b60084d01832471",
+        "lines": 36
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/PR_MATERIALS.md",
+        "classification": "protected-baseline",
+        "protected": true,
+        "sha256": "558f8910f5dcff2f4a08855b985c1f768f135b67e87e2c5edc4f92327d46f5b2",
+        "lines": 87
       },
       {
         "path": "docs/upgrades/deerflow-v2.2.0/UPSTREAM_LOCK.md",
         "classification": "protected-baseline",
         "protected": true,
-        "sha256": "351ea40098c8440e753e29792b162c1905440baddb48fcd810e8c68c11c700c9",
-        "lines": 32
+        "sha256": "dee2a8fae42d353927107d0e45c063de8da57daf0f05bbde2d96417a8332ab15",
+        "lines": 33
       },
       {
         "path": "docs/upgrades/deerflow-v2.2.0/WAVE_PLAN.md",
         "classification": "protected-baseline",
         "protected": true,
-        "sha256": "54dee0394b7075c0ed290003f89e68bb5cf89fb4645215eb7702c14325416e2a",
-        "lines": 60
+        "sha256": "211f6142900e03dddc6d248c289748c565dcb41c6907df782d596ff17e5d6061",
+        "lines": 61
       },
       {
         "path": "docs/upgrades/deerflow-v2.2.0/WORKING_POINTER.md",
         "classification": "protected-baseline",
         "protected": true,
-        "sha256": "6a5c2b1e9fbe97cb93a2ef8eb591a18845e9433e0fc7342677ed8da23ced73e1",
-        "lines": 48
+        "sha256": "fb072d28fcd72d301bfacccc272711658bf5356fc6b22ebfd311348ac1898402",
+        "lines": 199
       },
       {
         "path": "docs/upgrades/upstream-pr-candidates/channel-lifecycle-loop-affinity.md",
@@ -2380,8 +2401,8 @@
         "path": "docs/workflow-langgraph-runtime-v2-implementation-plan.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "96dbed94c89aefef72273ef03d5f2223c9a8de1a89cee3f173111e6796a3e5bc",
-        "lines": 56
+        "sha256": "e00075cf82710849c9c8539eb09e55172c6584ae320672e4c0685367ebafdca0",
+        "lines": 66
       },
       {
         "path": "docs/zero_agent_eval_cases/README.md",
@@ -2548,63 +2569,63 @@
         "path": "docs/多附件首字延迟诊断报告.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "dbc16f35e14ff8fcf62567cbecfb30cc60bbe2c5f6d1e342a3c4d4c6e995c7ac",
-        "lines": 76
+        "sha256": "944f2a86141656d96d090541a105e2ef5caf91b8e857fd425e005163ad25e2c7",
+        "lines": 85
       },
       {
         "path": "docs/归零智能体工作流引擎重构设计方案.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "50d9a8f3ed46b934ae6c789b8b585b23f16b0f2d0fad28d39b8457ab3f61a24d",
-        "lines": 959
+        "sha256": "18e8953c315b82188183fb89997cd9605f063a8673119f13b4e5722d9ae6ad56",
+        "lines": 969
       },
       {
         "path": "frontend/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "81e19d9143f982615d25724b94496f5bc7b744abd0d545ddb0346653624c962a",
-        "lines": 21
+        "sha256": "484c494912380e14aadd551a82b45ce0076cb98c03f324c3cf62d8906994a046",
+        "lines": 456
       },
       {
         "path": "frontend/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "81e19d9143f982615d25724b94496f5bc7b744abd0d545ddb0346653624c962a",
-        "lines": 21
+        "sha256": "484c494912380e14aadd551a82b45ce0076cb98c03f324c3cf62d8906994a046",
+        "lines": 456
       },
       {
         "path": "frontend/src/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
-        "lines": 177
+        "sha256": "e0091ba02f1ae86a8442cda2c0cf1726e145c0745cc3df255c0af4bd3ebb3601",
+        "lines": 273
       },
       {
         "path": "frontend/src/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
-        "lines": 177
+        "sha256": "e0091ba02f1ae86a8442cda2c0cf1726e145c0745cc3df255c0af4bd3ebb3601",
+        "lines": 273
       },
       {
         "path": "scripts/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "8ce3a5af84b7914a6c62073f2593af4a5a4725751998a1d2c7daa283f289d7cb",
-        "lines": 285
+        "sha256": "cec1dcfc096d4177881a00a243f6031f696bbee84912e606d7a24dfe5a77aa81",
+        "lines": 433
       },
       {
         "path": "scripts/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "8ce3a5af84b7914a6c62073f2593af4a5a4725751998a1d2c7daa283f289d7cb",
-        "lines": 285
+        "sha256": "cec1dcfc096d4177881a00a243f6031f696bbee84912e606d7a24dfe5a77aa81",
+        "lines": 433
       }
     ]
   },
   "exclusions": {
-    "total_tracked_markdown": 705,
-    "excluded_count": 342,
+    "total_tracked_markdown": 873,
+    "excluded_count": 348,
     "categories": [
       {
         "id": "agent-skills-and-resources",
@@ -2680,7 +2701,7 @@
       },
       {
         "id": "root-community-and-release-docs",
-        "count": 10,
+        "count": 12,
         "reason": "Community, release, and localized README entrypoints (CHANGELOG, CODE_OF_CONDUCT, Install, README_zh/fr/ja/ru, RELEASING, SECURITY). Release-facing material rather than engineering rules or references.",
         "paths": [
           "CHANGELOG.md",
@@ -2689,6 +2710,8 @@
           "Install.md",
           "README_fr.md",
           "README_ja.md",
+          "README_ko.md",
+          "README_pt.md",
           "README_ru.md",
           "README_zh.md",
           "RELEASING.md",
@@ -2697,7 +2720,7 @@
       },
       {
         "id": "component-and-ops-docs",
-        "count": 23,
+        "count": 27,
         "reason": "Component READMEs and ops/support docs outside the seed filter. Seven of them are reachable from inventoried current documents and are registered under supplements as reference-closure additions; the rest stay plain exclusions.",
         "paths": [
           "backend/CONTRIBUTING.md",
@@ -2710,6 +2733,10 @@
           "backend/samples/other_agent_demo/README.md",
           "backend/scripts/benchmark/context_snapshot/README.md",
           "backend/scripts/benchmark/deermem_eviction/README.md",
+          "backend/scripts/benchmark/deermem_scope_isolation/README.md",
+          "backend/scripts/benchmark/goal_loop_stop/README.md",
+          "backend/scripts/benchmark/sandbox/README.md",
+          "backend/scripts/benchmark/scheduled_tasks/README.md",
           "backend/test-baseline.md",
           "backend/tests/factories/README.md",
           "backend/tests/monocle/README.md",
@@ -2736,22 +2763,22 @@
     ]
   },
   "protected_files": {
-    "count": 47,
+    "count": 56,
     "source": "dev-log/governance-baseline.json protected_sha256",
     "outside_inventory_count": 6,
     "rule": "bodies are preserved; applicability is described here, never by rewriting content; the checker compares these fingerprints",
     "fingerprints": [
       {
         "path": "backend/packages/harness/deerflow/AGENTS.md",
-        "sha256": "bf960bf1b1cc403d2d0d79b88f0d00045fc940a50cbd4cf16f745646ea0d5bc2"
+        "sha256": "7162cb5f66c08f611a4fb6dd89d3433ff3243b217e1f8c3e2a0b21f43a06a6da"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
-        "sha256": "9bf6b20331cdc761ed7f0768366ee17f79c60d8bf2edc4108b92db350335256f"
+        "sha256": "506f33107bafb65e51a17245669b630e8190b02ff0121d3ac89685cb1386d2e4"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/memory/AGENTS.md",
-        "sha256": "21d092c195265824a27a0c040564abaa1b9e4c28e3ba6b8d68d8d1c4c4dc6906"
+        "sha256": "da3f5e4600125788cd1c0e9e788d29a5b0db5ea679313b45d868ce23ff645b29"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/memory/backends/README.md",
@@ -2759,55 +2786,55 @@
       },
       {
         "path": "backend/packages/harness/deerflow/agents/memory/backends/honcho/README.md",
-        "sha256": "5d6251ad2a494a153de7a56cf2de95e9971aba409c35018a692b29f1153863fc"
+        "sha256": "0f20440172cf12134eac6516ff4906d5d7e4624847dc536c1f3e48b72c2e1af2"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/memory/backends/mem0/README.md",
-        "sha256": "0ea66f63e32bad39f76c276fbbe3c05306fc71c4e9c6bc6e718218e0629904e4"
+        "sha256": "711d9071c2baa717c5687b056f2576ccc71991aa4de4e1b6bd9b9d804e3c4894"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "sha256": "bb1c96a9f25e3f5940eed7cff96e85f8251f6578d0235ca3279354d4f82afc09"
+        "sha256": "4668143ba569a09e3d68ad5161d64d7911ffd73fb1c4c3c42a0ab8c86d0cd345"
       },
       {
         "path": "backend/packages/harness/deerflow/community/boxlite/README.md",
-        "sha256": "b3696475b579b390afe04ecb0ca0a92f93c58e209ecef7b3f86dd90dae10e3c8"
+        "sha256": "de26c37c01ae53e2c6496828b4088601c225778fe2b0987aa25bcb11afef86fc"
       },
       {
         "path": "backend/packages/harness/deerflow/community/opensandbox/README.md",
-        "sha256": "073819924e003126465118f9f4d80f75e9b62efc616f6e49d66e9d12ccde1ef5"
+        "sha256": "dd38426bdc410401fd59bc414090f0b87b6e011ff7cf3787aaec2c485bcf4bac"
       },
       {
         "path": "backend/packages/harness/deerflow/community/tavily/AGENTS.md",
-        "sha256": "7c4b136d9aa64fdb60a1aacf4a156fbdcf17228353f10a92c020b707b51b2c3c"
+        "sha256": "98f46201021f3d3a86e66494c4a92d5e3dd3eb29300c535143a1e2e93e21cfdd"
       },
       {
         "path": "backend/packages/harness/deerflow/community/tenki/README.md",
-        "sha256": "02173475158010899fcee578d69d9ee4f87ef6b68d84a34078007a9737de091b"
+        "sha256": "2ae0c8b392bf080fe495b3c7dddf4329300e12b8fe5ded6da582b0303e711028"
       },
       {
         "path": "backend/packages/harness/deerflow/config/AGENTS.md",
-        "sha256": "528bff2271aafd4a3c176e784abd63e61353a99875f02d1c345321cb6318c6e5"
+        "sha256": "71197bfee0a70ea0278409c3bf0d4e766908cbc525d14702c14622bcbee4bcc5"
       },
       {
         "path": "backend/packages/harness/deerflow/extensions/AGENTS.md",
-        "sha256": "0a4f9cea989d5ce5a5dc4a25a729927915d82bcf6e43f97ea8de5ee0751cfae6"
+        "sha256": "fb472bd20cd420a7e08e8e48fa521b539689f4baa745f9b9b53d2209abfeb6a2"
       },
       {
         "path": "backend/packages/harness/deerflow/mcp/AGENTS.md",
-        "sha256": "7cb7244b1d1ddc7718098d279b12162180f599f57af6f0e41dcf5609fb853ccf"
+        "sha256": "65cf2dbcd2f8c1e56c0dda77112aab339ac2147b686efb1d5ca44f1dc76f9865"
       },
       {
         "path": "backend/packages/harness/deerflow/models/AGENTS.md",
-        "sha256": "c3d6ac66dbd8e43fe6b6533f4a0536eb212dec2c4bb9daefde6c3fa54f8b09e8"
+        "sha256": "b225740c385183392f9360ddf3e5d56d78ab1ca8ebcd9f5562ce002dd75a2b25"
       },
       {
         "path": "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md",
-        "sha256": "35accbe415a541dda56dea407a97b8351449b2c2e78d1bbce360274e2c58ad30"
+        "sha256": "47aa40a6b4da2e0b646088d45392240751760ed89bb9b79effbc781e026087de"
       },
       {
         "path": "backend/packages/harness/deerflow/persistence/user/AGENTS.md",
-        "sha256": "8d11658ce03ad1368ac0de8ab789df99b3b67679984f8359df164dfd1c44b602"
+        "sha256": "b8f67e78b20d661960480b530b2308a6767a165ee349f12b1d37310a9b64bc21"
       },
       {
         "path": "backend/packages/harness/deerflow/reflection/AGENTS.md",
@@ -2815,39 +2842,39 @@
       },
       {
         "path": "backend/packages/harness/deerflow/runtime/AGENTS.md",
-        "sha256": "29519149425a388d76a0c665e50f4dd5c451360eaec5448f2598804584ec9ddd"
+        "sha256": "20c9bd9c2c3d3c5d4635d8c3872ab273d5da091111227cf44ed0e8d894b55efd"
       },
       {
         "path": "backend/packages/harness/deerflow/sandbox/AGENTS.md",
-        "sha256": "b4bff8d1c3c86ffe3c8d53e4649131784c194dac4f3636af02bdb4d4c1cdcceb"
+        "sha256": "5073f468c53853631052cecc9d85e241974672296d7f68ebe8bdf89f32e9f80c"
       },
       {
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
-        "sha256": "179f9234ddd2199d2a59d64e4654fae20ad3b41e3d66c6421331b501eaa8cb23"
+        "sha256": "949e6b6871601148bd302111cec4c5d632bf1978887bd48f1cfdc527cbda99d3"
       },
       {
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
-        "sha256": "ec966773ed0381a715509d33809de7ea0f9d7025e317d10984124cf0bdf5b5c4"
+        "sha256": "7c985303bcf8e5051e985ee5953514f1eba8ad6b73e5dfad9844c5397b09f799"
       },
       {
         "path": "backend/packages/harness/deerflow/tools/AGENTS.md",
-        "sha256": "17d8953c00d530e18ad916fff11b8bee8cb4c58990196b49ea54e7579317fb0f"
+        "sha256": "9a7fd440831c3f32f76f03181ef4ecd010509113ccc2ceccf88bab07e0ec92cc"
       },
       {
         "path": "backend/packages/harness/deerflow/tracing/AGENTS.md",
-        "sha256": "85964dc56e55bf6a4a8e2ed3b151ff53f1ebb8a0d65afcc8de1d9fa5bf9dee14"
+        "sha256": "e85992a3b52dee9cb7ac1c913e3cc25d5434ade104e4490c12c8d80332e255ba"
       },
       {
         "path": "backend/packages/harness/deerflow/tui/AGENTS.md",
-        "sha256": "2d4a33d6c3bbd0b34b714564c7e52077ad9845ebcfc09fe0565c5593495ba12a"
+        "sha256": "0a9a7164207575b14223bf296b42ed69a1cfab877cbc1cc1db3aa79ab5033467"
       },
       {
         "path": "backend/packages/harness/deerflow/utils/AGENTS.md",
-        "sha256": "db4ea1813659b2a6fb9b6a325f6c34e8db3f2c9d1fb895f42005568814dd8229"
+        "sha256": "075ba880c86b38c58b85f64e3f6d0782fab89f6fe019a47d9ac2b1e3b9c82c63"
       },
       {
         "path": "docs/ARCHITECTURE.md",
-        "sha256": "f2f07e46c8cc2fdb605f1e705d6f9272663b28795e45d974815d3ea1a715c03c"
+        "sha256": "e8a8e32c63074b4534d68835af83e39d46247ed984d9cc4978d747972871c554"
       },
       {
         "path": "docs/upgrades/deerflow-main-0f7d8709/AUTHORIZATION_ACCEPTANCE_REPORT.md",
@@ -2928,6 +2955,42 @@
       {
         "path": "docs/upgrades/deerflow-v2.1.0/UPSTREAM_LOCK.md",
         "sha256": "0c58f156c3ebe3190dbccba9f91eb88c92bd13d5bf778b873f2b0afffbeb07be"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md",
+        "sha256": "0ea3adf8c10c84c7fae75a8f6f5b608bcafee4d4de6c753103aafb6d72cdf5fb"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/DoD_CHECKLIST.md",
+        "sha256": "f69e694fe2f8b24400caa76417e82de9edd7c1c1d9c99068f94919ab81fd965e"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/HISTORY_BRIEF.md",
+        "sha256": "6bbb8313906846452bf86e24e8d3037d012246cbdabdb3d232a76a28225c1664"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/MIGRATION_ACCEPTANCE_REPORT.md",
+        "sha256": "5e98ab56d19109414f213e03b4b7f71b12cd2b5922da2b1a35899bbea8a2bb93"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/PATH_POLICY.md",
+        "sha256": "0a0e7c8292bbf0921a3989aed95fe61dbd413028063b8c956b60084d01832471"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/PR_MATERIALS.md",
+        "sha256": "558f8910f5dcff2f4a08855b985c1f768f135b67e87e2c5edc4f92327d46f5b2"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/UPSTREAM_LOCK.md",
+        "sha256": "dee2a8fae42d353927107d0e45c063de8da57daf0f05bbde2d96417a8332ab15"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/WAVE_PLAN.md",
+        "sha256": "211f6142900e03dddc6d248c289748c565dcb41c6907df782d596ff17e5d6061"
+      },
+      {
+        "path": "docs/upgrades/deerflow-v2.2.0/WORKING_POINTER.md",
+        "sha256": "fb072d28fcd72d301bfacccc272711658bf5356fc6b22ebfd311348ac1898402"
       }
     ]
   },
@@ -2937,35 +3000,35 @@
     "bytes": [
       {
         "path": "AGENTS.md",
-        "bytes": 8137
+        "bytes": 21935
       },
       {
         "path": "backend/AGENTS.md",
-        "bytes": 2098
+        "bytes": 2433
       },
       {
         "path": "backend/app/channels/AGENTS.md",
-        "bytes": 19313
+        "bytes": 49321
       },
       {
         "path": "backend/app/gateway/AGENTS.md",
-        "bytes": 26562
+        "bytes": 32822
       },
       {
         "path": "backend/tests/AGENTS.md",
-        "bytes": 1415
+        "bytes": 31143
       },
       {
         "path": "frontend/AGENTS.md",
-        "bytes": 3875
+        "bytes": 35568
       },
       {
         "path": "frontend/src/AGENTS.md",
-        "bytes": 38816
+        "bytes": 49596
       },
       {
         "path": "scripts/AGENTS.md",
-        "bytes": 10940
+        "bytes": 27223
       }
     ]
   },
@@ -3169,14 +3232,14 @@
     }
   ],
   "supplements": {
-    "count": 93,
+    "count": 176,
     "purpose": "tracked Markdown outside the 360-path seed, registered as supplements so coverage is explicit and the seed count stays stable at 360; additions remain outside the frozen inventory until the next baseline capture",
     "files": [
       {
         "path": "UPSTREAM_PATCH_LEDGER.md",
         "registration": "reference-closure",
-        "sha256": "0e4163704412eaa2bab70c50416339cf92c4dd1e312254269d2784cb1807c96d",
-        "lines": 1216,
+        "sha256": "8fff7d1c5d226c08248bb10cb5025176f624a90f5a272476103163123533c4b9",
+        "lines": 1575,
         "classification": "inventory-only-supplement",
         "protected": false,
         "role": "sole current authority for harness local patches",
@@ -3185,8 +3248,8 @@
       {
         "path": "backend/README.md",
         "registration": "reference-closure",
-        "sha256": "aa1ea287917f471900249818770d986785c3cdac8c61aeba7e800eacab158277",
-        "lines": 582,
+        "sha256": "161e021bdb7bd9a3c9d71d550696311ef3cdb688de316353990270c6a767b216",
+        "lines": 625,
         "classification": "inventory-only-supplement",
         "protected": false,
         "role": "backend component README",
@@ -3195,8 +3258,8 @@
       {
         "path": "deploy/helm/deer-flow/README.md",
         "registration": "reference-closure",
-        "sha256": "93ee1046f7c28331abec5283103857aad582eeae69ed561bbd35668b4c2892c9",
-        "lines": 460,
+        "sha256": "6fd96b336af6fc02ee3c9053a68c1f3e4eebf50bdbf61d524eeba098a62fa5fd",
+        "lines": 655,
         "classification": "inventory-only-supplement",
         "protected": false,
         "role": "helm deployment README",
@@ -3205,8 +3268,8 @@
       {
         "path": "docker/provisioner/README.md",
         "registration": "reference-closure",
-        "sha256": "cc2bfdde4393aba24946cd6c67d5a7775fba58e6f9f23a818c3256ad1a237a8f",
-        "lines": 360,
+        "sha256": "9f6f1907555b91c31cf6cd05f2cdb6e87ede3a253bbbac1777d5f43f99bfb165",
+        "lines": 414,
         "classification": "inventory-only-supplement",
         "protected": false,
         "role": "provisioner deployment README",
@@ -3235,7 +3298,7 @@
       {
         "path": "docs/governance/document-governance.md",
         "registration": "post-baseline-addition",
-        "sha256": "1f5b938b330f1d2d87bd2ad3692fb43a3d001903b264f3e1bca6d8e5c763a382",
+        "sha256": "63fbab63bd9013da14d5027d3b9b74be3c783e73743681c11c3629897da5ce2d",
         "lines": 71,
         "classification": "engineering-body-review",
         "protected": false,
@@ -3245,7 +3308,7 @@
       {
         "path": "docs/project-state.md",
         "registration": "post-baseline-addition",
-        "sha256": "a1d11a13aefa810a4c67f4afb40daba5217062ce5df1ede166db19702cc20b74",
+        "sha256": "f6236c986a62c0701cf2d497b092f5294d31b6813dea19fd89d8519c38de61ff",
         "lines": 122,
         "classification": "engineering-body-review",
         "protected": false,
@@ -3255,8 +3318,8 @@
       {
         "path": "frontend/README.md",
         "registration": "reference-closure",
-        "sha256": "1c19ba008039db4ef383508fd2b0df592bc6887fe9fbc3be2c4f788bcbf9603c",
-        "lines": 159,
+        "sha256": "f82699a2976e808c5f5864a9a53e0c7f198da07336538fab4c5564e7788f0a04",
+        "lines": 185,
         "classification": "inventory-only-supplement",
         "protected": false,
         "role": "frontend component README",
@@ -3265,8 +3328,8 @@
       {
         "path": "scripts/README-intranet.md",
         "registration": "reference-closure",
-        "sha256": "20f3fe08d4a44ef661c1980874776506796c33642bdf1406ff44e50399bf88c7",
-        "lines": 289,
+        "sha256": "702931a5b71c216d57cdc7e588605cdb6c582799b546aa106bced3745f942651",
+        "lines": 374,
         "classification": "inventory-only-supplement",
         "protected": false,
         "role": "intranet scripts ops README",
@@ -3285,8 +3348,8 @@
       {
         "path": "docs/governance/skill-tree-governance.md",
         "registration": "post-baseline-addition",
-        "sha256": "6aa259c0150a8a4e42508307fd7377c81a9790ef67381ea1eda96d15c33ec184",
-        "lines": 106,
+        "sha256": "a4455935bc5ba0d8b676e47dcbcd6d1208b68e978897be9379d462e6b22f0cd3",
+        "lines": 120,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "skill-tree governance: authority relationship, upstream skill upgrade flow with lock-SHA diff command, overlap curation verdicts, and skill review waiver principles (created 2026-10-06 with curation ticket 18)",
@@ -3465,8 +3528,8 @@
       {
         "path": "docs/governance/disclosure-reading-collector-2026-10-07.md",
         "registration": "post-baseline-addition",
-        "sha256": "4b286bb42a0e157ceab57299b4fad7f30d42b3b9b56adb0e0b616c96dd61b3a0",
-        "lines": 232,
+        "sha256": "36c144d8b9bc8b521344247a7839e7e4ce199c180fa1e03195c81dd38d02a266",
+        "lines": 271,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "candidate-pinned reading session collector contract and reader-isolation record",
@@ -3505,8 +3568,8 @@
       {
         "path": "docs/specs/2026-10-08-disclosure-dual-track-recovery-spec.md",
         "registration": "post-baseline-addition",
-        "sha256": "46da9ee7335be87f570895ac4b80162a86a674c013ececeb7589a282dada440f",
-        "lines": 77,
+        "sha256": "a5cef44282ca943ae47e832e2c7dd801dadf38886545227b785f4c20cab1b652",
+        "lines": 81,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "specification for repaired disclosure tools, focused guidance, and dual-track reading acceptance; engineering work closed with measured acceptance incomplete",
@@ -3545,8 +3608,8 @@
       {
         "path": "docs/agents/routes/chat.md",
         "registration": "post-baseline-addition",
-        "sha256": "76c32aabfba8867dd95311566b57ccd19a6d86ceb7d2bc87ec6158cbc293bcb2",
-        "lines": 23,
+        "sha256": "0e800e4fd17f536672d7b4dd21c2dc921c7bd44e0869f01593fcba36e10672a1",
+        "lines": 26,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "focused chat task route with applicable contract, conditional references, code entry and first validation",
@@ -3555,8 +3618,8 @@
       {
         "path": "docs/agents/routes/permissions.md",
         "registration": "post-baseline-addition",
-        "sha256": "d415e190ff3a3b504f33bbfb7065a4c40b14d1193482077dbfd69a02d15b1dde",
-        "lines": 23,
+        "sha256": "f77d72db26045fba1a5c793c446fde82c01b7648db46534647d8685a6a2a6843",
+        "lines": 27,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "focused permissions task route with applicable contract, conditional references, code entry and first validation",
@@ -3565,8 +3628,8 @@
       {
         "path": "docs/agents/routes/knowledge.md",
         "registration": "post-baseline-addition",
-        "sha256": "e2bbe46f2d670bdd528c0275ac772435698d520942b1b0eae7a04bf512b326b6",
-        "lines": 23,
+        "sha256": "c2694464363285b3bc9600df7b30ebf3ca3482a7100a87c619405be8f337842d",
+        "lines": 25,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "focused knowledge task route with applicable contract, conditional references, code entry and first validation",
@@ -3585,8 +3648,8 @@
       {
         "path": "docs/agents/routes/local-runtime.md",
         "registration": "post-baseline-addition",
-        "sha256": "4e11884b75afc7edd902374567be3ac718613305ad90ec663fd229fa086cda64",
-        "lines": 23,
+        "sha256": "58f9368d7c39acf4321bcaf9e8369fd7600667aa4d9bc60c76cc86eda1c117e9",
+        "lines": 25,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "focused local-runtime task route with applicable contract, conditional references, code entry and first validation",
@@ -3605,8 +3668,8 @@
       {
         "path": "docs/agents/routes/tests.md",
         "registration": "post-baseline-addition",
-        "sha256": "6459b447a0e706e4ebb7d648875e779463d0dad15d32ac826a09bb8ab3b0fe72",
-        "lines": 23,
+        "sha256": "4de3e43f1820dda8996ded8b9f446e8721c1320d11ef2262a2f3ded026495883",
+        "lines": 27,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "focused tests task route with applicable contract, conditional references, code entry and first validation",
@@ -3655,8 +3718,8 @@
       {
         "path": "docs/specs/2026-10-09-disclosure-task-branch-navigation-spec.md",
         "registration": "post-baseline-addition",
-        "sha256": "e8dc273608d3da3c2b9ff71238b6042f479d6482d803f710cff286b38fe09a85",
-        "lines": 98,
+        "sha256": "19ede21bfc25d835db7376e828d043dc5d2275cdefb487a774ce7c9668a10b09",
+        "lines": 112,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "archived specification for delivered task-branch navigation; NAV effect gates remain incomplete and optional further measurement is deferred by user decision",
@@ -3665,8 +3728,8 @@
       {
         "path": "docs/specs/2026-10-09-root-gitnexus-guidance-compaction-spec.md",
         "registration": "post-baseline-addition",
-        "sha256": "113175e8a85ed30fbc35fbd68faff770cccf970e2b32af79f4e15caabd3034ec",
-        "lines": 99,
+        "sha256": "b57ec919ef0f9df4c20756079a69aade4c949fcc1817a5b475320ecd1b2ba14e",
+        "lines": 107,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "archived specification for delivered compact ROOT GitNexus guidance; formal reading effectiveness remains unmeasured and reading was deferred by user decision",
@@ -3695,7 +3758,7 @@
       {
         "path": "docs/agents/gitnexus-operations.md",
         "registration": "post-baseline-addition",
-        "sha256": "eb939529809a6beafd82f2ed702f7f9cd23f14ce542893bd5263f7c8c9834333",
+        "sha256": "b08ce3db76ee4d8eb8703dbfac2262d8c684a8fb58ff3223cb51112f0abcde64",
         "lines": 100,
         "classification": "engineering-body-review",
         "protected": false,
@@ -3725,8 +3788,8 @@
       {
         "path": "docs/local-runtime/BROWSER_LOGIN.md",
         "registration": "post-baseline-addition",
-        "sha256": "c5e934cdbb6302d19ac2358838b83bb0f506ca3e743897733153b2d51918961e",
-        "lines": 48,
+        "sha256": "c005a26cead0a0a5ad0dc5adc628b5d940691f3ea8bc78f1ece7b1f347f65944",
+        "lines": 51,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "Desktop browser approval, one-use completion, OS credential separation and unified public device WebSocket",
@@ -3735,8 +3798,8 @@
       {
         "path": "docs/acceptance/issue-98/report.md",
         "registration": "post-baseline-addition",
-        "sha256": "2d099f881ac52de35ef1f24b6a3f60537796adb4f88df2b7f51584f8979761b7",
-        "lines": 53,
+        "sha256": "9d4003aa902da7c84ab980c1516441d647383992666ffebfb0bde09cf98fffef",
+        "lines": 216,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "Issue 98 cross-repository candidate acceptance and explicit incomplete evidence",
@@ -3775,8 +3838,8 @@
       {
         "path": "docs/acceptance/issue-105/report.md",
         "registration": "post-baseline-addition",
-        "sha256": "2437b19550ffbd39064576051e8c62f6e24ce045e346cf6c7b760f275d36a1f2",
-        "lines": 86,
+        "sha256": "fa586318da93f99f4151fad7d5a4b0a272f2783ba2bd3448609dd4cc120744dc",
+        "lines": 97,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "Issue 105 Server implementation and coordinated acceptance evidence",
@@ -3785,8 +3848,8 @@
       {
         "path": "docs/acceptance/issue-107/report.md",
         "registration": "post-baseline-addition",
-        "sha256": "fcb8c2f35cc7b206545823c778cc1693b57ee50e5750f3f46b241b433f220a6e",
-        "lines": 86,
+        "sha256": "62a81383c27bc70fb33c84e8009da9d6d8b6b945a8ee7d83edb51d9443d72f4c",
+        "lines": 99,
         "classification": "engineering-body-review",
         "protected": false,
         "role": "Issue 107 Server implementation and coordinated acceptance evidence",
@@ -4101,6 +4164,782 @@
         "protected": false,
         "role": "Issue 171 append-only installed acceptance correction and reproducible evidence index",
         "referenced_by": "docs/testing/README.md and docs/acceptance/issue-171/report.md"
+      },
+      {
+        "path": "backend/app/gateway/routers/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "b5a02df3186fc765e933c5f13d3969d0c6be78a6fb47b294b6c79885e8538593",
+        "lines": 100,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "gateway routers scoped guidance"
+      },
+      {
+        "path": "backend/app/gateway/routers/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "b5a02df3186fc765e933c5f13d3969d0c6be78a6fb47b294b6c79885e8538593",
+        "lines": 100,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "gateway routers scoped guidance mirror"
+      },
+      {
+        "path": "backend/docs/KNOWLEDGE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "88af04d2bf768e7727fe26642c7cf810ee51b6a19246faf59ba67af6a2c121ad",
+        "lines": 345,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "backend engineering documentation",
+        "referenced_by": "README.md, README_ko.md"
+      },
+      {
+        "path": "backend/docs/MEMORY_COGNITIVE_STYLE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "2d470094798fcf47731f1444143abc1d980b285bb371671d7730605a262f0303",
+        "lines": 140,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "backend engineering documentation"
+      },
+      {
+        "path": "backend/docs/RUN_INTERACTION_POLICY.md",
+        "registration": "post-baseline-addition",
+        "sha256": "144c83669c2b668f3783f6a26c023ee8b7cb36654e03eca3e0c44b190afa2fc4",
+        "lines": 36,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "backend engineering documentation"
+      },
+      {
+        "path": "backend/docs/blob-storage.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d9e971298885be42ea7dd7d184f15a2d35a37ebe3526029a3b35744fe2320e74",
+        "lines": 138,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "backend engineering documentation",
+        "referenced_by": "README.md"
+      },
+      {
+        "path": "backend/docs/extension-agent-runs.md",
+        "registration": "post-baseline-addition",
+        "sha256": "80c2d6d9366857c57ba7392514de89d8d740af71d7ca781db40a4d2c54c765db",
+        "lines": 140,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "backend engineering documentation",
+        "referenced_by": "docs/full-stack-plugins.md"
+      },
+      {
+        "path": "backend/docs/extension-model-invocation.md",
+        "registration": "post-baseline-addition",
+        "sha256": "acc1a82764f14654d8c5b52b1dcaacf51d3452d1e0c005908f88e8680f18b7f1",
+        "lines": 155,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "backend engineering documentation",
+        "referenced_by": "README.md, README_ko.md, README_pt.md"
+      },
+      {
+        "path": "backend/docs/mcp-control-leases.md",
+        "registration": "post-baseline-addition",
+        "sha256": "25ffcf15e195e9135878b177ad45662e47f2d687645b96f000b8aee3fc6e9fa5",
+        "lines": 72,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "backend engineering documentation",
+        "referenced_by": "README.md"
+      },
+      {
+        "path": "backend/docs/runtime-guidance-details.md",
+        "registration": "post-baseline-addition",
+        "sha256": "abbd51a3f53c12d865bd0d0d1fc334aff01f36cc055dde662ac142f6e5d66263",
+        "lines": 390,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "backend engineering documentation",
+        "referenced_by": "backend/packages/harness/deerflow/runtime/AGENTS.md"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/agents/middlewares/TOOL_ARTIFACTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "be0a0f74a44cb77fa8ee6de3f64df49d4b69195c05d7bd188579e7bc1a968db6",
+        "lines": 36,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness topic note (upstream original)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/agents/middlewares/TOOL_OUTPUT_PERSISTENCE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "6bca49524a84885aa306f9cfaad7f04fff7f56f56f439612b828272a52c87fa0",
+        "lines": 107,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness topic note (upstream original)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/agents/task_continuity/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "2bd391f690777143b0cbedbd11167897a7b19f52e9fa3fc7c0de5ae335b0d2c6",
+        "lines": 39,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/aio_sandbox/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "0aefc736dcfe257887dc799edb7571bc1b1fa714e4473d1ae11f7bfbeffff210",
+        "lines": 131,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/brave/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "a0e37e5bd4a5c801c2a086fe78c8649b5beb60edefd71bdc1a17ba1b8bc0e978",
+        "lines": 23,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/ddg_search/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d7453962a1c193c08a9b36bcdac617729ee6bb034816ca6d8e1bcce0516be973",
+        "lines": 21,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/e2b_sandbox/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "6637eb7c452397747a3432c31c3a2e082f921676451214a7ca3923bf50b3e065",
+        "lines": 114,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/groundroute/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "aaa98fb47917f5a6aec9931dd587d3e7069c5f4385fb8cac918a36eaea841aa4",
+        "lines": 39,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/image_search/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "64e37087fdd6c8d530f607865c7c0f3077d06fa5c1cf428c67f04ad2c5550568",
+        "lines": 13,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/infoquest/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "f8f42686ab3fa569b12a9bf31be2338eb03d5710573c42081ab3321e9f2a3f77",
+        "lines": 21,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/jina_ai/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "6734f4d95ede3cc9647220864921b89d838d00da815ba81e8627dcec78dab344",
+        "lines": 25,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/opensandbox/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "57b16b7f38ba6cc3217b7ded22f923075842a18f0c228a5d828a4623d718d217",
+        "lines": 35,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/ragflow/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "da3a1aeabafe0d4a65caf04c1d6ec7c75d516fbc56daadf524f2187882c48724",
+        "lines": 46,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/community/serper/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "1f22ea16dfc3958847f114cd1c42837371106f4166751f2fe9798ad5ad5e88e1",
+        "lines": 52,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/persistence/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "89b07912ab9354d8d42572cbecc97007266d5c9db62cd56c80a02388f857f1f5",
+        "lines": 98,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/storage/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "510cf7dd8efb64a6cc638a939af7a6f103129613a7022a9f1cf45b03505425ec",
+        "lines": 109,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/typesafe/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "775747ec355c58988b88ce1bf6178319f7c2875c347799ba35da1266a76d2e5f",
+        "lines": 71,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)",
+        "referenced_by": "docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md"
+      },
+      {
+        "path": "backend/packages/harness/deerflow/uploads/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "ed01da762fb1b5587a422870dc68f945113a21b52488515aa7c50942b2e8b4d0",
+        "lines": 60,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "harness scoped guidance (upstream original, no mirror)"
+      },
+      {
+        "path": "docs/RELEASE_SOP.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d4de32b1b8585b26be78560110b92c1299c204b656ad7cb84474f47e2eec7e22",
+        "lines": 160,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "engineering documentation"
+      },
+      {
+        "path": "docs/capability-center.md",
+        "registration": "post-baseline-addition",
+        "sha256": "270d85dab3626725c3a603c5e7c7c0cd1f681f41c1bbf5bb3ed987c832197f02",
+        "lines": 257,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "engineering documentation",
+        "referenced_by": "README.md, README_ko.md, README_pt.md"
+      },
+      {
+        "path": "docs/experiments/aio-teardown-retry-20261017/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "706bfe0874e950fe27102d3cdc1a6c3c14cb8cb2db9f5486ad12d1f97a5966fc",
+        "lines": 185,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "experiment notes"
+      },
+      {
+        "path": "docs/full-stack-plugins.md",
+        "registration": "post-baseline-addition",
+        "sha256": "70d8a890e270262aebd715effefb65e832be19b2c7f73088b34a7f62b7a4b652",
+        "lines": 534,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "engineering documentation",
+        "referenced_by": "README.md, README_ko.md, README_pt.md"
+      },
+      {
+        "path": "docs/plans/2026-08-19-mcp-artifact-handle-registry.md",
+        "registration": "post-baseline-addition",
+        "sha256": "80b3b1a92bb647fec201358f0642b7eccb99887b1ac97d4d8bc917bd4fdbf6bb",
+        "lines": 674,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "planning artifact"
+      },
+      {
+        "path": "docs/plans/2026-09-23-reasoning-capability-contract.md",
+        "registration": "post-baseline-addition",
+        "sha256": "44dce64a5c40e8e02692bc883e184dc28f798ed02f799bb5931efb4cdb7cf7a1",
+        "lines": 243,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "planning artifact",
+        "referenced_by": "backend/packages/harness/deerflow/models/AGENTS.md"
+      },
+      {
+        "path": "docs/plans/workflows-phase4.md",
+        "registration": "post-baseline-addition",
+        "sha256": "a9c319113319471ad8d89b04fa6a104fa02551c2c764db42609016472eeac421",
+        "lines": 122,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "planning artifact"
+      },
+      {
+        "path": "docs/skill-evolution-host.md",
+        "registration": "post-baseline-addition",
+        "sha256": "1e9f3d345e798db90fb72634531ef6c586ea8272b3c2a5a684daaf16755b576e",
+        "lines": 224,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "engineering documentation",
+        "referenced_by": "README.md"
+      },
+      {
+        "path": "docs/skill-usage-ui.md",
+        "registration": "post-baseline-addition",
+        "sha256": "4283fbe7a6dc8987c88100aa5a365d4da1daf6bd3a9a17ea295b635f53a3f664",
+        "lines": 49,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "engineering documentation",
+        "referenced_by": "backend/packages/harness/deerflow/runtime/AGENTS.md, frontend/src/AGENTS.md, frontend/src/CLAUDE.md"
+      },
+      {
+        "path": "examples/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "6d8e1441b6c6a1a41a4826390aa60025eb57f372e7a13a3bb198aae3adc6fc37",
+        "lines": 62,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README"
+      },
+      {
+        "path": "examples/deerflow-extension-agent-teams/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d5d8bf26fc4dfac530e30115098a925b08e8ae94c9064bdd2ad916a01ccc53f0",
+        "lines": 81,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance"
+      },
+      {
+        "path": "examples/deerflow-extension-agent-teams/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d5d8bf26fc4dfac530e30115098a925b08e8ae94c9064bdd2ad916a01ccc53f0",
+        "lines": 81,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance mirror"
+      },
+      {
+        "path": "examples/deerflow-extension-agent-teams/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "1f99f190d105c12b6e9bfcaefb7ef09042858a93116271173b2d252ce6eb85c0",
+        "lines": 326,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, README_ko.md, README_pt.md"
+      },
+      {
+        "path": "examples/deerflow-extension-bookmarks/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "520c75386fdce102396b37dccc551636e1408f736bdb2adeff355ac3e67338b6",
+        "lines": 116,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, README_ko.md, README_pt.md"
+      },
+      {
+        "path": "examples/deerflow-extension-bookmarks/THIRD_PARTY_NOTICES.md",
+        "registration": "post-baseline-addition",
+        "sha256": "2cb2a9110c03eae67915b4db89bf4140b7be177ee5afb35df4e1be125c3f0ea4",
+        "lines": 32,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example third-party notices"
+      },
+      {
+        "path": "examples/deerflow-extension-jev-classify/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "ed7b40621ce6b112856868da6c5284eeddd0b5690463db2d707ae7b664e77f84",
+        "lines": 185,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "docs/full-stack-plugins.md"
+      },
+      {
+        "path": "examples/deerflow-extension-jev-context/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "53a739b7d127b281c35a73a4d56edb590a5576d08c9ef331fbc32e1c1ad763a0",
+        "lines": 156,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "docs/full-stack-plugins.md"
+      },
+      {
+        "path": "examples/deerflow-extension-jev-screening/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "7d84aa133578ffcb5511bb468924dea2f54a6063fa7d2c1f9281cee36e82c360",
+        "lines": 155,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, README_ko.md, README_pt.md"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-management/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "8fc0ea8ead4124b4b3669c14ae5399a84942a1dbfcdada2ad24ea794b428a688",
+        "lines": 51,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-management/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "8fc0ea8ead4124b4b3669c14ae5399a84942a1dbfcdada2ad24ea794b428a688",
+        "lines": 51,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance mirror"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-management/CONTRACT.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d8d41bd255cc9fe37c3966818f8ab3a05c8efbaa2bd9d1d3c4775e4bfac509f3",
+        "lines": 34,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example contract"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-management/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "b177d7d45d06a510124c273ba0e6c054480c0d07644fdf0b768b22868223b353",
+        "lines": 140,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, README_zh.md"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-management/VALIDATION.md",
+        "registration": "post-baseline-addition",
+        "sha256": "347254054171aa9aea6e4efe51a10a4854fd5a3a75a0e085886ff15a03b86b24",
+        "lines": 116,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example validation notes",
+        "referenced_by": "README.md, README_zh.md"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-platform/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "086331b6d3defa64560e166c2696995a7c395d56771776a5419330dff847118d",
+        "lines": 34,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-platform/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "086331b6d3defa64560e166c2696995a7c395d56771776a5419330dff847118d",
+        "lines": 34,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance mirror"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-platform/CONTRACT.md",
+        "registration": "post-baseline-addition",
+        "sha256": "285e71d9fa7b2a954cd213b69ca5a10018c2ccad8cb47130606a29eeb2c22a21",
+        "lines": 21,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example contract"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-platform/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "862444f9c31e41f44daadc859b46d944c55c89f73897bf17636324b411a288c8",
+        "lines": 127,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, README_zh.md"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge-platform/VALIDATION.md",
+        "registration": "post-baseline-addition",
+        "sha256": "adc67d954e5a0fda17a752d82e85e5989d65c527ba2943694bd27af1d99751e1",
+        "lines": 154,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example validation notes"
+      },
+      {
+        "path": "examples/deerflow-extension-knowledge/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "826c3b2f2e1e4fa5fba7d0fdee8666d28a38db68c030fafa06a5ae737bb66a7c",
+        "lines": 44,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, backend/docs/KNOWLEDGE.md"
+      },
+      {
+        "path": "examples/deerflow-extension-lightrag/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "aeda89ae97962525a1d66716df93165bb09eb7bd875218693bb45f000a5f8029",
+        "lines": 19,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance"
+      },
+      {
+        "path": "examples/deerflow-extension-lightrag/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "aeda89ae97962525a1d66716df93165bb09eb7bd875218693bb45f000a5f8029",
+        "lines": 19,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance mirror"
+      },
+      {
+        "path": "examples/deerflow-extension-lightrag/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "902bc63c6428eca22a5c3913d435f22534c76bd1ddbba2f8619adc4198883ebc",
+        "lines": 85,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md"
+      },
+      {
+        "path": "examples/deerflow-extension-lightrag/VALIDATION.md",
+        "registration": "post-baseline-addition",
+        "sha256": "f8f967a688829882afe557ad3bf06f55de387ea77e88dc57262ed92284b1fb14",
+        "lines": 234,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example validation notes",
+        "referenced_by": "README.md, backend/docs/KNOWLEDGE.md"
+      },
+      {
+        "path": "examples/deerflow-extension-report-sections/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "666fc8dc1390235ac14f86c3fefba9f689a82680ec656842ad30359eb6e4e7ac",
+        "lines": 65,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README"
+      },
+      {
+        "path": "examples/deerflow-extension-retrieval/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "5f8f3aaac954260d17f1ee466e420b5269888082ee69f0672ba9ba7d804add30",
+        "lines": 58,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, README_ko.md, docs/full-stack-plugins.md"
+      },
+      {
+        "path": "examples/deerflow-extension-weknora/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "1ea3ff7e46571c113b67005e241e3ab801d793150143c2bb61bc4a8391732233",
+        "lines": 30,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance"
+      },
+      {
+        "path": "examples/deerflow-extension-weknora/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "1ea3ff7e46571c113b67005e241e3ab801d793150143c2bb61bc4a8391732233",
+        "lines": 30,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance mirror"
+      },
+      {
+        "path": "examples/deerflow-extension-weknora/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "69a2442c08c35f7a972171637e33c5be64e51a13174cf58344c04dbdabd6bfa0",
+        "lines": 222,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, README_zh.md, backend/docs/KNOWLEDGE.md"
+      },
+      {
+        "path": "examples/deerflow-extension-weknora/VALIDATION.md",
+        "registration": "post-baseline-addition",
+        "sha256": "83d7a1a5a759b68e643749a8f6b9cd9a0095fe758b65c2af1830e1bfd3d8d2ce",
+        "lines": 113,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example validation notes",
+        "referenced_by": "backend/docs/KNOWLEDGE.md"
+      },
+      {
+        "path": "examples/deerflow-extension-workflows/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "1379c73a9f933dd6b43b7cea66178ad36071080617136ff47ad0a5699bc8ecf0",
+        "lines": 100,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance",
+        "referenced_by": "AGENTS.md, CLAUDE.md"
+      },
+      {
+        "path": "examples/deerflow-extension-workflows/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "1379c73a9f933dd6b43b7cea66178ad36071080617136ff47ad0a5699bc8ecf0",
+        "lines": 100,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example scoped guidance mirror"
+      },
+      {
+        "path": "examples/deerflow-extension-workflows/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "a6a1723cabbd0399b447eb426180b3e35d4f9268cc34c771e02dd5d40ab87e9b",
+        "lines": 518,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "extension example README",
+        "referenced_by": "README.md, README_ko.md"
+      },
+      {
+        "path": "frontend/DESIGN.md",
+        "registration": "post-baseline-addition",
+        "sha256": "07f06f00b45fb3a5bad6df973247976c30b55533461feaa2c4f5002a9638bfec",
+        "lines": 148,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend design documentation"
+      },
+      {
+        "path": "frontend/docs/conversation-ui-ownership.md",
+        "registration": "post-baseline-addition",
+        "sha256": "e9ec3c084cc5ebc1cd3661ffb0582ad91d73dfcb4676f5913507b9fc71168873",
+        "lines": 30,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend design documentation",
+        "referenced_by": "docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md, frontend/src/AGENTS.md, frontend/src/CLAUDE.md"
+      },
+      {
+        "path": "frontend/public/images/plugins/LOBE-ICONS-LICENSE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "add9d7531d1b21646317a8958e38fc727506fa39d24bdecb44154d943c82753a",
+        "lines": 21,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "plugin image asset license/readme"
+      },
+      {
+        "path": "frontend/public/images/plugins/README.md",
+        "registration": "post-baseline-addition",
+        "sha256": "07f3fc02d64cc3f391239cd4710685b72be02372109b19bfe76037b949a8f99f",
+        "lines": 14,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "plugin image asset license/readme"
+      },
+      {
+        "path": "frontend/public/images/plugins/SIMPLE-ICONS-LICENSE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "cf05aaae5b87aad2245e052fbc8f19155f6b4b448c3148265ab12413dd4091c9",
+        "lines": 30,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "plugin image asset license/readme"
+      },
+      {
+        "path": "frontend/src/components/workspace/browser-view/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "70ce2af274862f83cd93a565998ad8f1e5fb0f39dd28b5c49cfdc76c3102bb2a",
+        "lines": 18,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend scoped guidance"
+      },
+      {
+        "path": "frontend/src/components/workspace/browser-view/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "70ce2af274862f83cd93a565998ad8f1e5fb0f39dd28b5c49cfdc76c3102bb2a",
+        "lines": 18,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend scoped guidance mirror"
+      },
+      {
+        "path": "frontend/src/core/auth/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "184c8de1a3a250cbc9ea7a2c3daae8e0811e1c1a68d35d9e7687d17b4a97ce58",
+        "lines": 22,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend scoped guidance"
+      },
+      {
+        "path": "frontend/src/core/auth/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "184c8de1a3a250cbc9ea7a2c3daae8e0811e1c1a68d35d9e7687d17b4a97ce58",
+        "lines": 22,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend scoped guidance mirror"
+      },
+      {
+        "path": "frontend/src/core/memory/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "c0510dda902b4811b5ee5f7a488ba5c0cca9a89468826ba1451f513c7f8961ff",
+        "lines": 6,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend scoped guidance"
+      },
+      {
+        "path": "frontend/src/core/memory/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "c0510dda902b4811b5ee5f7a488ba5c0cca9a89468826ba1451f513c7f8961ff",
+        "lines": 6,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend scoped guidance mirror"
+      },
+      {
+        "path": "frontend/tests/e2e/AGENTS.md",
+        "registration": "post-baseline-addition",
+        "sha256": "8c5d0bdbe775d0f274601b2bba28244643f3fd4b30d5dfa8ee2ea8ee2a30cd38",
+        "lines": 14,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend scoped guidance"
+      },
+      {
+        "path": "frontend/tests/e2e/CLAUDE.md",
+        "registration": "post-baseline-addition",
+        "sha256": "8c5d0bdbe775d0f274601b2bba28244643f3fd4b30d5dfa8ee2ea8ee2a30cd38",
+        "lines": 14,
+        "classification": "inventory-only-supplement",
+        "protected": false,
+        "role": "frontend scoped guidance mirror"
       }
     ]
   },

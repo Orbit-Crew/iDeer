@@ -65,6 +65,7 @@ vi.mock("@/core/auth/AuthProvider", () => ({
 
 vi.mock("@/core/skills/api", () => ({
   importSkill: vi.fn(),
+  reloadSkills: vi.fn(),
   SkillRequestError: class SkillRequestError extends Error {
     isAdminRequired = false;
     status = 0;

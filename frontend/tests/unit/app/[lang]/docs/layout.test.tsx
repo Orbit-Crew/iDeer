@@ -36,12 +36,16 @@ vi.mock("nextra-theme-docs", () => ({
 
 vi.mock("nextra-theme-docs/style.css", () => ({}));
 
-vi.mock("@/core/i18n/locale", () => ({
-  getLocaleByLang: (lang: string) => {
-    const map: Record<string, string> = { en: "en-US", zh: "zh-CN" };
-    return map[lang] || "en-US";
-  },
-}));
+vi.mock("@/core/i18n/locale", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/i18n/locale")>();
+  return {
+    ...actual,
+    getLocaleByLang: (lang: string) => {
+      const map: Record<string, string> = { en: "en-US", zh: "zh-CN" };
+      return map[lang] || "en-US";
+    },
+  };
+});
 
 vi.mock("@/components/landing/header", () => ({
   Header: ({ locale, homeURL, className }: any) => (

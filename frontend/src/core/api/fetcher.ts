@@ -1,4 +1,9 @@
-import { buildLoginUrl } from "@/core/auth/types";
+import {
+  ACCOUNT_DISABLED_LOGIN_URL,
+  buildLoginUrl,
+  currentReturnPath,
+  parseAuthError,
+} from "@/core/auth/types";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { UnauthorizedError } from "./errors";
@@ -33,7 +38,16 @@ export function readCsrfCookie(): string | null {
   if (typeof document === "undefined") return null;
   for (const pair of document.cookie.split("; ")) {
     if (pair.startsWith(CSRF_COOKIE_PREFIX)) {
-      return decodeURIComponent(pair.slice(CSRF_COOKIE_PREFIX.length));
+      const value = pair.slice(CSRF_COOKIE_PREFIX.length);
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        // Cookies are shared by every app on the same host. A value set or
+        // truncated outside the gateway (or a stray `%` escape) is still a
+        // string, and throwing here would break every API call — fall back
+        // to the raw value, as `getLocaleFromCookie` does.
+        return value;
+      }
     }
   }
   return null;
@@ -64,23 +78,26 @@ export async function fetch(
   input: RequestInfo | string,
   init?: FetchOptions,
 ): Promise<Response> {
+  const request = typeof input === "string" ? undefined : input;
   const url = typeof input === "string" ? input : input.url;
+  const method = init?.method ?? request?.method ?? "GET";
+  let headers = init?.headers ?? request?.headers;
 
   // Static demos have no Gateway. Resolve REST calls before credentials,
   // CSRF, or redirects; demo assets and explicit mock routes still use HTTP.
   if (isStaticWebsiteOnly()) {
     const response = await staticApiResponse(url, {
       ...init,
-      method:
-        init?.method ?? (typeof input === "string" ? "GET" : input.method),
+      method,
+      headers,
+      signal: init?.signal === undefined ? request?.signal : init.signal,
     });
     if (response) return response;
   }
 
   // Inject CSRF for state-changing methods. GET/HEAD/OPTIONS/TRACE skip
   // it to mirror the gateway's ``should_check_csrf`` logic exactly.
-  let headers = init?.headers;
-  if (isStateChangingMethod(init?.method ?? "GET")) {
+  if (isStateChangingMethod(method)) {
     const token = readCsrfCookie();
     if (token) {
       // Fresh Headers instance so we don't mutate caller-supplied objects.
@@ -92,7 +109,7 @@ export async function fetch(
     }
   }
 
-  const res = await globalThis.fetch(url, {
+  const res = await globalThis.fetch(input, {
     ...init,
     headers,
     credentials: "include",
@@ -104,12 +121,21 @@ export async function fetch(
       // instead of throwing a ReferenceError (report 06-L4).
       throw new UnauthorizedError();
     }
-    // Include the search string: routes that carry their target in the query
-    // (e.g. the standalone artifact viewer) are otherwise unrecoverable after
-    // login, which lands on the default workspace instead.
-    window.location.href = buildLoginUrl(
-      `${window.location.pathname}${window.location.search}`,
-    );
+    // An operator-disabled account (#4063 gap 3) gets a distinct code on the
+    // session surface; it cannot sign back in, so skip the `next` round-trip
+    // and land on a login page that states the reason. The JSON body is
+    // consumed here and every branch exits by throwing UnauthorizedError.
+    const code = await res
+      .json()
+      .then((data) => parseAuthError(data).code)
+      .catch(() => null);
+    if (code === "account_disabled") {
+      window.location.href = ACCOUNT_DISABLED_LOGIN_URL;
+      throw new UnauthorizedError();
+    }
+    // Include path, search and hash: deep-linked routes are otherwise
+    // unrecoverable after login (report 06-L4).
+    window.location.href = buildLoginUrl(currentReturnPath());
     throw new UnauthorizedError();
   }
 

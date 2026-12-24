@@ -144,7 +144,10 @@ async def test_dingtalk_stream_thread_death_converges_is_running():
         raise RuntimeError("stream auth failed")
 
     stream_mod = MagicMock()
-    stream_mod.DingTalkStreamClient.return_value.start_forever.side_effect = _slow_death
+    # v2.2.0 DingTalk runs its own _serve_stream loop; a thread-lethal failure
+    # surfaces before the retry loop (SDK init/pre_start), matching the old
+    # start_forever injection point.
+    stream_mod.DingTalkStreamClient.return_value.pre_start.side_effect = _slow_death
 
     channel = DingTalkChannel(MessageBus(), {"client_id": "id", "client_secret": "secret"})
 
@@ -410,6 +413,7 @@ async def test_discord_connect_bind_runs_repo_on_main_loop_and_reply_on_discord_
     channel._connection_repo = _LoopBoundRepo()
 
     holder, discord_loop = _start_secondary_loop()
+    channel._discord_loop = discord_loop
     try:
         message = MagicMock()
         message.id = "msg_1"

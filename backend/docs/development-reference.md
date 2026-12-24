@@ -4,8 +4,8 @@ kind: reference
 status: current
 owner: backend maintainers
 scope: backend development reference: harness/app split, middleware chain, configuration system, gateway API, sandbox/subagent/tool/memory/tracing systems, and development commands
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ 3811ef515
+last-verified: 2026-12-24
+verified-against: worktree upstream v2.2.0 merge (integration/upstream-v2.2.0)
 ---
 
 # Backend development reference
@@ -804,3 +804,12 @@ GET /api/threads/{thread}/artifacts/{id}/download returns hash-verified bytes
 with attachment/nosniff headers and thread owner controls, without the original
 device. Task-bound upload identity keeps retries idempotent and different
 tasks' provenance separate. Generation/read/list never implicitly upload.
+
+## Upstream v2.2.0 runtime contract summary
+
+The v2.2.0 merge absorbed the upstream `backend/AGENTS.md` contract paragraphs. The implementing code is in the merged tree; this section is a quick orientation summary, and the cited module guidance stays authoritative for each contract.
+
+- **Subagent identity split** — the provider `tool_call_id` remains the correlation key for `ToolMessage`, `task_*` SSE events, persisted lifecycle events, frontend cards, and the public `ExtensionData.scope_id` contract, while `SubagentExecutor.execute_async()` mints a server-side `execution_id` for `SubagentResult.task_id`, the process-wide registry, polling, cancellation, timeout handling, and cleanup (`backend/packages/harness/deerflow/subagents/executor.py`). Provider IDs are not globally unique across parent runs and must never become registry ownership keys. Terminal subagent token usage travels in the current run's `ToolMessage.additional_kwargs`. Detail: `backend/packages/harness/deerflow/subagents/AGENTS.md`.
+- **Scheduled-task admission and leases** — scheduled runs use the normal Gateway run path. One active occurrence per task is enforced by `uq_scheduled_task_run_active` (`task_id WHERE status IN ('queued','launching','running')`, `backend/packages/harness/deerflow/persistence/scheduled_tasks/sql.py`); durable `queued` rows survive restarts, and only lease-fenced `launching` may call Gateway launch. Atomic queue claims serialize the budget count (Postgres advisory lock; SQLite `BEGIN IMMEDIATE`) before the UPDATE so distinct-row claims cannot overshoot `max_concurrent_runs`. `deployment.multi_instance=true` opts into lease-aware recovery across Gateway instances and requires shared Postgres, `run_ownership.heartbeat_enabled=true`, and `run_events.backend=db`. Detail: `backend/app/scheduler/` and the persistence guide (`backend/packages/harness/deerflow/persistence/AGENTS.md`).
+- **Durable MCP task runtime** — long-running MCP work uses `McpTaskService` + `mcp_tasks` with lease-based recovery (`backend/app/mcp_tasks/service.py`) instead of keeping remote task IDs or status polling inside the Agent loop; only submit remains Agent-visible, the database is the source of truth, and `ThreadState` receives only a bounded current-thread projection. Full contract — notification retries, dead-lettering, and cancel-endpoint fencing: `backend/packages/harness/deerflow/mcp/AGENTS.md`.
+- **extensions_config dual-lock writes** — Gateway MCP/skill updates write `extensions_config.json` at runtime. A read-modify-write must hold both `extensions_config_write_lock` and the sidecar advisory `extensions_config_file_lock` to prevent lost updates across workers; `atomic_write_extensions_config` uses temp-file replacement, with a mount-point `EBUSY`-only in-place fallback (`backend/packages/harness/deerflow/config/extensions_config.py`).

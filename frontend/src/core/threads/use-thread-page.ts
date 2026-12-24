@@ -11,17 +11,40 @@
  * the upstream route files see only call-site replacement.
  */
 
+import type { Message } from "@langchain/langgraph-sdk";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import { useMarkOpenThreadRead } from "@/components/workspace/chats/use-mark-open-thread-read";
 import { useI18n } from "@/core/i18n/hooks";
+import { KNOWLEDGE_SCOPE_KEY } from "@/core/knowledge";
+import { modelTaskInput } from "@/core/models/control";
+import { useModelControl } from "@/core/models/use-model-control";
+import { notificationBody } from "@/core/notification/body";
 import { useNotification } from "@/core/notification/hooks";
+import { useThreadScheduledTaskEvents } from "@/core/scheduled-tasks/events";
+import { useScheduleToolResultRefresh } from "@/core/scheduled-tasks/hooks";
+import { selectThreadModel } from "@/core/settings/store";
 import { env } from "@/env";
 
+import { createThread } from "./api";
 import { useBranchThread, useThreadMetadata, useThreadStream } from "./hooks";
-import { createTurnSubmitGate, useViewTurnSubmit } from "./turn-submit";
+import {
+  createTurnSubmitGate,
+  useViewTurnSubmit,
+  type TurnDispatchOptions,
+} from "./turn-submit";
 import { textOfMessage } from "./utils";
+
+/** Options the composer hands its page-level submit handler. */
+export type ChatSubmitOptions = {
+  additionalKwargs?: Record<string, unknown>;
+  additionalInputMessages?: Message[];
+  conversationReferences?: string[];
+  onSent?: () => void;
+};
 
 /** The page-incremental inputs a chat route contributes to the shared wiring. */
 export type UseThreadPageArgs = {
@@ -52,6 +75,10 @@ export type UseThreadPageArgs = {
    * new-chat project param, which can change without a thread-id change).
    */
   scopeKey?: string | null;
+  /** Authenticated user id (model-control state is owner-scoped). */
+  userId?: string | null;
+  /** Optional scope segment (agent name) in the model-control owner key. */
+  modelControlScope?: string;
 };
 
 export function useThreadPage({
@@ -67,9 +94,11 @@ export function useThreadPage({
   admit,
   extraContext,
   scopeKey,
+  userId,
+  modelControlScope,
 }: UseThreadPageArgs) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { showNotification } = useNotification();
 
   // `isNewThread` tracks whether the backend has the thread yet — gates the
@@ -90,6 +119,26 @@ export function useThreadPage({
   // below (composer submit chain) and joined by useThreadStream's send
   // paths, so duplicate submissions are fenced in exactly one place.
   const turnSubmitGate = useMemo(() => createTurnSubmitGate(), []);
+
+  // The canonical-title metadata query; keeping it on in mock mode is what
+  // lets a rename reach the header (the mock implements the single-thread
+  // GET and the rename's updateState write-back).
+  const threadMetadata = useThreadMetadata(threadId, {
+    enabled: !isNewThread,
+    isMock,
+  });
+
+  // A saved thread that exists on the server is being read while open:
+  // clears its unread dot (sidebar and chats list) on every device.
+  const markThreadRead = useMarkOpenThreadRead(threadId, {
+    enabled: !isNewThread && !isMock && threadMetadata.data != null,
+  });
+  // Lifecycle lines of schedules created in this chat ("Paused by agent",
+  // "Finished"); they stay after the task is deleted.
+  const scheduledTaskEvents = useThreadScheduledTaskEvents(threadId, {
+    isNewThread,
+    enabled: !isMock,
+  });
 
   const stream = useThreadStream({
     threadId: isNewThread ? undefined : threadId,
@@ -121,30 +170,25 @@ export function useThreadPage({
       history.replaceState(null, "", threadPath(createdThreadId));
     },
     onFinish: (state) => {
+      // A run in this thread ended (a send, or a joined scheduled run) while
+      // it is open: it has been read.
+      markThreadRead();
       if (document.hidden || !document.hasFocus()) {
-        let body = "Conversation finished";
         const lastMessage = state.messages.at(-1);
-        if (lastMessage) {
-          const textContent = textOfMessage(lastMessage);
-          if (textContent) {
-            body =
-              textContent.length > 200
-                ? textContent.substring(0, 200) + "..."
-                : textContent;
-          }
-        }
-        showNotification(state.title, { body });
+        showNotification(state.title, {
+          body: notificationBody(
+            lastMessage ? textOfMessage(lastMessage) : null,
+          ),
+        });
       }
     },
   });
 
-  // The canonical-title metadata query; keeping it on in mock mode is what
-  // lets a rename reach the header (the mock implements the single-thread
-  // GET and the rename's updateState write-back).
-  const threadMetadata = useThreadMetadata(threadId, {
-    enabled: !isNewThread,
-    isMock,
-  });
+  // A schedule_task result refreshes the header button and cards at once.
+  useScheduleToolResultRefresh(
+    isMock ? null : threadId,
+    stream.thread.messages,
+  );
 
   // A bookmarked/expired thread id has no metadata; fall back to a fresh
   // chat instead of an eternal empty transcript.
@@ -208,9 +252,183 @@ export function useThreadPage({
   );
 
   const handleEditAndRegenerate = useCallback(
-    (messageId: string, replacementText: string) =>
-      stream.editAndRegenerateMessage(threadId, messageId, replacementText),
+    (
+      messageId: string,
+      replacementText: string,
+      additionalKwargs?: Record<string, unknown>,
+    ) =>
+      stream.editAndRegenerateMessage(
+        threadId,
+        messageId,
+        replacementText,
+        additionalKwargs,
+      ),
     [stream, threadId],
+  );
+
+  // Model controls (slash-less "use model X" command in the composer): the
+  // model-control card and the per-scope selection it resolves on submit.
+  const modelControl = useModelControl(
+    `${userId ?? "anonymous"}${modelControlScope ? `:${modelControlScope}` : ""}:${threadId}`,
+    locale,
+  );
+  const [modelChoiceSummary, setModelChoiceSummary] = useState("");
+  useEffect(() => {
+    setModelChoiceSummary("");
+  }, [threadId, userId]);
+
+  /**
+   * Resolve model-control intent for one composer submission and fold the
+   * knowledge-scope snapshot into its options. Returns null when the
+   * submission only set the conversation default model (no run started).
+   */
+  const prepareModelSubmission = useCallback(
+    async (
+      message: PromptInputMessage,
+      options?: ChatSubmitOptions,
+      {
+        knowledgeScopeSnapshot,
+        extraContext: extra,
+      }: {
+        knowledgeScopeSnapshot?: Record<string, unknown> | null;
+        extraContext?: Record<string, unknown>;
+      } = {},
+    ): Promise<{
+      message: PromptInputMessage;
+      options?: TurnDispatchOptions & { onSent?: () => void };
+      extraContext?: Record<string, unknown>;
+    } | null> => {
+      const generation = turnSubmitGate.generation();
+      const zh = locale.startsWith("zh");
+      setModelChoiceSummary("");
+      const choice = await modelControl.prepare(message.text);
+      if (turnSubmitGate.generation() !== generation)
+        throw new Error("thread-submission-stale");
+      const modelInput = modelTaskInput(message.text, choice);
+      const runContext: Record<string, unknown> = {
+        ...(extraContext?.() ?? {}),
+        ...(extra ?? {}),
+      };
+      if (choice?.model_name) {
+        if (choice.scope === "task") {
+          if (context.mode !== "ultra") {
+            toast.error(
+              zh
+                ? "当前未启用子任务，请先启用 Ultra 模式。"
+                : "Subtasks are disabled. Enable Ultra mode first.",
+            );
+            throw new Error("subtasks-disabled");
+          }
+          runContext.subagent_model_name = choice.model_name;
+        } else {
+          runContext.model_name = choice.model_name;
+          runContext.model_selection_requested = choice.model_name;
+        }
+      }
+      if (
+        choice?.scope === "conversation" &&
+        !modelInput.text &&
+        message.files.length === 0 &&
+        isNewThread
+      ) {
+        if (prepare) await prepare();
+        await createThread(threadId);
+        if (turnSubmitGate.generation() !== generation)
+          throw new Error("thread-submission-stale");
+      }
+      if (choice?.model_name) {
+        if (choice.scope === "conversation") {
+          try {
+            selectThreadModel(threadId, choice.model_name);
+          } catch (error) {
+            toast.error(
+              zh
+                ? "无法在浏览器保存本对话的默认模型，请检查存储权限。"
+                : "Unable to save this conversation's default model. Check browser storage permissions.",
+            );
+            throw error;
+          }
+        }
+        const label =
+          choice.candidates.find((item) => item.name === choice.model_name)
+            ?.label ?? choice.model_name;
+        const scopeLabel = zh
+          ? ({
+              task: "本次子任务",
+              turn: "仅本次主任务",
+              conversation: "本对话默认模型",
+            } as const)
+          : ({
+              task: "This subtask",
+              turn: "This turn only",
+              conversation: "Conversation default",
+            } as const);
+        setModelChoiceSummary(`${scopeLabel[choice.scope!]} · ${label}`);
+      } else setModelChoiceSummary("");
+      const scopedOptions = knowledgeScopeSnapshot
+        ? {
+            ...options,
+            additionalKwargs: {
+              ...options?.additionalKwargs,
+              [KNOWLEDGE_SCOPE_KEY]: knowledgeScopeSnapshot,
+            },
+          }
+        : options;
+      const { onSent, ...dispatchOptions } = scopedOptions ?? {};
+      if (
+        choice?.scope === "turn" &&
+        !modelInput.text &&
+        message.files.length === 0
+      ) {
+        toast.info(
+          zh
+            ? "请补充这次需要处理的任务。"
+            : "Please include the task to run with this model.",
+        );
+        throw new Error("model-task-missing");
+      }
+      if (
+        choice?.scope === "conversation" &&
+        !modelInput.text &&
+        message.files.length === 0
+      ) {
+        if (isNewThread) {
+          history.replaceState(null, "", threadPath(threadId));
+          setThreadId(threadId);
+          setIsNewThread(false);
+        }
+        onSent?.();
+        toast.success(
+          zh ? "已设置本对话的默认模型。" : "Conversation default model saved.",
+        );
+        return null;
+      }
+      const executionOptions = {
+        ...dispatchOptions,
+        additionalKwargs: {
+          ...dispatchOptions.additionalKwargs,
+          ...modelInput.additionalKwargs,
+        },
+      };
+      return {
+        message: { ...message, text: modelInput.text },
+        options: { ...executionOptions, onSent },
+        extraContext: runContext,
+      };
+    },
+    [
+      context.mode,
+      extraContext,
+      isNewThread,
+      locale,
+      modelControl,
+      prepare,
+      setThreadId,
+      setIsNewThread,
+      threadId,
+      threadPath,
+      turnSubmitGate,
+    ],
   );
 
   const branchThread = useBranchThread();
@@ -245,6 +463,12 @@ export function useThreadPage({
     ...stream,
     isWelcomeMode,
     threadMetadata,
+    markThreadRead,
+    scheduledTaskEvents,
+    modelControl,
+    modelChoiceSummary,
+    setModelChoiceSummary,
+    prepareModelSubmission,
     /** Branch mutation in flight (message-list edit/branch gating). */
     branchPending: branchThread.isPending,
     turnSubmitGate,

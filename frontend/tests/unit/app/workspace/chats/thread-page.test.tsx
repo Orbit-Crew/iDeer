@@ -19,6 +19,79 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/styles/globals.css", () => ({}));
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: {
+      id: "user-1",
+      email: "user@example.test",
+      system_role: "super_admin",
+      needs_setup: false,
+      oauth_provider: null,
+      permissions: null,
+    },
+    isAuthenticated: true,
+    isLoading: false,
+  }),
+}));
+vi.mock("@/components/workspace/chats/use-mark-open-thread-read", () => ({
+  useMarkOpenThreadRead: () => vi.fn(),
+}));
+vi.mock("@/core/scheduled-tasks/events", () => ({
+  useThreadScheduledTaskEvents: () => ({ data: [] }),
+}));
+vi.mock("@/core/scheduled-tasks/hooks", () => ({
+  useScheduleToolResultRefresh: () => undefined,
+}));
+vi.mock("@/core/models/use-model-control", () => ({
+  useModelControl: () => ({
+    choice: null,
+    setChoice: vi.fn(),
+    clear: vi.fn(),
+    prepare: vi.fn().mockResolvedValue(null),
+    busy: false,
+    summary: "",
+  }),
+}));
+vi.mock("@/core/features", () => ({
+  useBrowserControlEnabled: () => ({ enabled: false, isLoading: false }),
+  useKnowledgeBaseEnabled: () => ({
+    scopeSelectionEnabled: false,
+    isLoading: false,
+  }),
+  useKnowledgeCapability: () => ({
+    enabled: false,
+    providerAvailable: false,
+    workerRunning: false,
+    maxFileSize: 0,
+    supportedExtensions: [],
+    isLoading: false,
+    error: null,
+  }),
+  useMcpTasksEnabled: () => ({ enabled: false, isLoading: false }),
+  useSubagentBatchesCapability: () => ({
+    repositoryAvailable: false,
+    workerRunning: false,
+    maxRunning: 0,
+    isLoading: false,
+  }),
+  useConversationReferencesCapability: () => ({
+    enabled: false,
+    maxReferences: 0,
+    isLoading: false,
+    isSuccess: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+  useScheduledTasksFeature: () => ({
+    available: false,
+    running: false,
+    toolEnabled: false,
+    groupNotifications: false,
+    minIntervalSeconds: 60,
+    isLoading: false,
+  }),
+  useThreadActivityFeature: () => ({ available: false, isLoading: false }),
+}));
 vi.mock("katex/dist/katex.min.css", () => ({}));
 
 vi.mock("@/core/i18n/hooks", () => ({
@@ -101,7 +174,15 @@ vi.mock("@/components/workspace/messages/context", () => ({
       <div data-testid="thread-context">{children}</div>
     ),
   },
-  useThread: () => ({ thread: null }),
+  useThread: () => ({
+    thread: {
+      messages: [],
+      isLoading: false,
+      isThreadLoading: false,
+      values: {},
+    },
+    isMock: false,
+  }),
 }));
 
 vi.mock("@/components/workspace/thread-title", () => ({

@@ -79,6 +79,8 @@ logs/
 docs/srs-writing-agent/samples/*.docx
 docs/srs-writing-agent/samples/*.pdf
 log/
+# nginx temp dirs and the BIND_HOST-rendered nginx config from local runs
+/temp/
 debug.log
 
 # Local git hooks (keep only on this machine, do not push)

@@ -180,7 +180,8 @@ vi.mock("@/core/i18n/hooks", async () => {
   };
 });
 
-vi.mock("lucide-react", () => ({
+vi.mock("lucide-react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("lucide-react")>()),
   Loader2Icon: (props: any) => <span data-testid="loader-icon" {...props} />,
   ChevronUpIcon: (props: any) => <span data-testid="chevron-icon" {...props} />,
   GitBranchPlusIcon: (props: any) => <span {...props} />,

@@ -6,10 +6,12 @@ import {
   canPolishInput,
   createGoalRequestState,
   findSuggestionTemplatePlaceholder,
+  filterSkillsForAgent,
   finishGoalRequest,
   getGoalObjectiveCounter,
   getInputSubmitAction,
-  getLeadingSlashSkillQuery,
+  getLeadingSlashCommandQuery,
+  getMatchingSlashCommands,
   GOAL_OBJECTIVE_COUNTER_VISIBLE_AT,
   isAbortError,
   isCurrentGoalRequest,
@@ -18,7 +20,27 @@ import {
   parseCompactCommand,
   parseGoalCommand,
   readGoalResponseError,
+  type SlashCommandSuggestion,
 } from "@/components/workspace/input-box-helpers";
+import type { Skill } from "@/core/skills";
+
+function makeSkill(name: string, enabled = true): Skill {
+  return {
+    name,
+    description: `${name} description`,
+    enabled,
+  } as Skill;
+}
+
+// Builtin command names are bare (no leading slash); the composer renders them
+// as `/${name}`. Mirror that shape here.
+const builtins: SlashCommandSuggestion[] = [
+  {
+    name: "goal",
+    description: "Set, show, or clear an active goal",
+  },
+  { name: "compact", description: "Compact earlier context" },
+];
 
 describe("parseGoalCommand", () => {
   it("returns status for a bare /goal", () => {
@@ -260,16 +282,65 @@ describe("canPolishInput", () => {
   });
 });
 
-describe("getLeadingSlashSkillQuery", () => {
+describe("getLeadingSlashCommandQuery", () => {
   it("returns the query for a leading slash token", () => {
-    expect(getLeadingSlashSkillQuery("/rev")).toBe("rev");
-    expect(getLeadingSlashSkillQuery("/")).toBe("");
+    expect(getLeadingSlashCommandQuery("/rev")).toBe("rev");
+    expect(getLeadingSlashCommandQuery("/")).toBe("");
   });
 
   it("returns null when there is no leading slash or the token is not bare", () => {
-    expect(getLeadingSlashSkillQuery("rev")).toBeNull();
-    expect(getLeadingSlashSkillQuery("/rev now")).toBeNull();
-    expect(getLeadingSlashSkillQuery("/a/b")).toBeNull();
+    expect(getLeadingSlashCommandQuery("rev")).toBeNull();
+    expect(getLeadingSlashCommandQuery("/rev now")).toBeNull();
+    expect(getLeadingSlashCommandQuery("/a/b")).toBeNull();
+  });
+});
+
+describe("filterSkillsForAgent", () => {
+  it("keeps all skills when the agent inherits the global catalog", () => {
+    const skills = [makeSkill("research"), makeSkill("writer")];
+
+    expect(filterSkillsForAgent(skills, null)).toEqual(skills);
+    expect(filterSkillsForAgent(skills, undefined)).toEqual(skills);
+  });
+
+  it("keeps only skills allowed by the active agent", () => {
+    const skills = [
+      makeSkill("research"),
+      makeSkill("writer"),
+      makeSkill("disabled-writer", false),
+    ];
+
+    expect(filterSkillsForAgent(skills, ["writer", "missing"])).toEqual([
+      makeSkill("writer"),
+    ]);
+  });
+
+  it("treats an empty allowlist as no skills available", () => {
+    expect(filterSkillsForAgent([makeSkill("research")], [])).toEqual([]);
+  });
+});
+
+describe("getMatchingSlashCommands", () => {
+  it("offers the builtin commands for an empty query", () => {
+    expect(
+      getMatchingSlashCommands("", builtins).map((item) => item.name),
+    ).toEqual(["goal", "compact"]);
+  });
+
+  it("matches command names case-insensitively", () => {
+    expect(
+      getMatchingSlashCommands("GO", builtins).map((item) => item.name),
+    ).toEqual(["goal"]);
+  });
+
+  it("matches command descriptions", () => {
+    expect(
+      getMatchingSlashCommands("context", builtins).map((item) => item.name),
+    ).toEqual(["compact"]);
+  });
+
+  it("returns no commands for an unmatched skill query", () => {
+    expect(getMatchingSlashCommands("research", builtins)).toEqual([]);
   });
 });
 

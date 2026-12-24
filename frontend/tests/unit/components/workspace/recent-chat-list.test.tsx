@@ -183,6 +183,9 @@ const mockT = {
     recentChats: "Recent Chats",
     demoChats: "Demo Chats",
   },
+  pages: {
+    untitled: "Untitled",
+  },
   common: {
     more: "More",
     rename: "Rename",
@@ -233,6 +236,9 @@ const mockT = {
     failedToCopyToClipboard: "Failed to copy",
   },
 };
+vi.mock("@/components/workspace/conversation-extension-actions", () => ({
+  ConversationExtensionActions: () => null,
+}));
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
     locale: "en-US",
@@ -364,6 +370,9 @@ vi.mock("@/core/api", () => ({
   }),
 }));
 
+vi.mock("@/core/static-mode", () => ({
+  isStaticWebsiteOnly: () => true,
+}));
 // env
 vi.mock("@/env", () => ({
   env: {

@@ -2,6 +2,7 @@ import { extractError } from "../api/errors";
 import { fetch } from "../api/fetcher";
 import { getBackendBaseURL } from "../config";
 
+import { normalizeUserMemory } from "./normalize";
 import type {
   MemoryFactInput,
   MemoryFactPatchInput,

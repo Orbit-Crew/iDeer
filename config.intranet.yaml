@@ -1,4 +1,29 @@
-config_version: 40
+# iDeer intranet deployment template (config_version 63).
+#
+# Decision 8 (DeerFlow v2.2.0 convergence, "code absorbed, intranet disabled"):
+# upstream capabilities are present in code but stay OFF in this template.
+#   - Computer Use / desktop bridge sidecar: not deployed, no desktop tool or
+#     plugin registered. Enable only by operating docker/desktop-bridge and
+#     adding its tool/plugin entries here.
+#   - Cloud sandboxes (veFaaS / Boxd / OpenSandbox / Tenki / E2B): keep
+#     sandbox.use on local AIO with the bundled ideer-sandbox image and
+#     sandbox.prewarm=false; never switch to a cloud provider by default.
+#   - External stars / public proxy: github-stars stays dropped; no outbound
+#     search/browser/proxy tools are declared and sandbox.network is isolated
+#     with approval: deny.
+#   - External IM OAuth / channel connections: no channels.* or
+#     channel_connections.* entries and no auth.oidc provider are configured.
+#     Enable only for an operator-approved internal relay/IdP.
+#   - MCP: mcp_tasks.enabled stays false and extensions_config.json keeps all
+#     mcpServers disabled (see extensions_config.example.json).
+#   - Example upstream extensions (deerflow-extension-workflows /
+#     deerflow-extension-knowledge-platform): not installed or listed under
+#     plugins; this template keeps the enterprise AgentPlatform plugin and
+#     Workflow V2 runtime (workflow_runtime / workflow_v2 persistence).
+config_version: 63
+# Decision 8: only the enterprise AgentPlatform plugin is loaded. Upstream
+# example extensions (deerflow-extension-workflows / knowledge-platform) are
+# deliberately not installed or listed here.
 plugins:
 - name: agentplatform
   package: agentplatform-extension
@@ -6,6 +31,9 @@ plugins:
   config:
     dynamic_context: true
 log_level: info
+knowledge:
+  publish_eval_required: false
+  reconciliation_interval_seconds: 0  # 0 disables scheduled reconciliation
 token_usage:
   enabled: true
 models:
@@ -89,8 +117,12 @@ uploads:
   pdf_converter: auto
   docx_converter: auto
 sandbox:
+  # Intranet stays on the local AIO provider; cloud sandbox providers
+  # (veFaaS/Boxd/OpenSandbox/Tenki/E2B) are intentionally not selected.
   use: deerflow.community.aio_sandbox:AioSandboxProvider
   image: ideer-sandbox:latest
+  prewarm: false
+  prewarm_max_concurrent: 1
   network:
     mode: isolated
     allow_domains: []
@@ -184,6 +216,8 @@ memory:
     consolidation_min_facts: 8
     consolidation_max_groups_per_cycle: 3
     consolidation_max_sources: 8
+    max_wait_seconds: 300
+    retrieval_index_path: ''
   shutdown_flush_timeout_seconds: 30.0
 skill_evolution:
   enabled: false
@@ -219,6 +253,7 @@ token_budget:
   max_output_tokens: null
   warn_threshold: 0.8
   hard_stop_threshold: 1.0
+recursion_limit: 100
 max_recursion_limit: 1000
 tool_output:
   enabled: true
@@ -232,6 +267,9 @@ tool_output:
   exempt_tools:
   - read_file
   - read_file_tool
+  elide_superseded_writes: true
+  superseded_write_min_chars: 2000
+  keep_recent_writes: 1
 suggestions:
   enabled: true
   max_suggestions: 3
@@ -241,6 +279,8 @@ input_polish:
   model_name: null
 read_before_write:
   enabled: true
+  elide_blocked_payloads: true
+  elide_min_chars: 2000
 subagent_runtime:
   max_running: 3
   max_queued: 64
@@ -270,9 +310,13 @@ scheduler:
   poll_interval_seconds: 5
   lease_seconds: 120
   max_concurrent_runs: 3
+  max_concurrent_runs_per_user: 2
   queue_timeout_seconds: 3600
   min_once_delay_seconds: 60
   recursion_limit: 1000
+  tool_enabled: false
+# Decision 8: MCP stays disabled for intranet. Keep extensions_config.json
+# mcpServers disabled as well; do not enable MCP task polling.
 mcp_tasks:
   enabled: false
   poll_interval_seconds: 5
@@ -287,8 +331,56 @@ run_ownership:
   lease_seconds: 30
   grace_seconds: 10
   heartbeat_enabled: false
+deployment:
+  multi_instance: false
 authorization:
   enabled: false
+# Decision 8: upstream Knowledge Platform extension disabled in intranet;
+# enterprise knowledge revisions remain under `knowledge:` above.
+knowledge_base:
+  enabled: false
+  scope_selection_enabled: false
+# Decision 8: PII redaction is optional; disabled until an operator supplies a
+# deployment-scoped token_secret (>=16 chars) and flips enabled to true.
+pii_redaction:
+  enabled: false
+# Decision 8: blob store is opt-in (host-shared state); leave off unless a
+# shared-volume/backend is provisioned for the intranet deployment.
+blob_storage:
+  enabled: false
+  backend: local_fs
+  backend_config: {}
+# Tool-artifact handle registry: local thread state only, no outbound calls;
+# keep off by default for intranet parity with the baseline and enable only
+# if intranet agents need durable artifact handles across compaction.
+tool_artifacts:
+  enabled: false
+  max_entries: 100
+  detect_refs_in_text: true
+  inject_model_context: true
+  resolve_handles_in_args: true
+projects:
+  instructions_max_bytes: 8192
+  shelf_index_max_entries: 50
+  shelf_index_max_bytes: 4096
+  trash_retention_days: 30
+  summaries_enabled: false
+  summary_max_bytes: 256
+  summary_concurrency: 2
+  summary_queue_size: 32
+  summary_timeout_seconds: 60
+  search_max_chars_per_document: 1000000
+  search_max_total_chars: 8000000
+task_continuity:
+  enabled: false
+  max_batches: 32
+  max_records_per_batch: 256
+  max_record_chars: 16000
+# Decision 8: Computer Use / external IM OAuth stay off. This template does
+# not declare `channels`, `channel_connections`, `auth.oidc` or any desktop
+# bridge plugin; keep them commented out unless the site explicitly operates
+# an internal relay/IdP and deploy target.
+
 workflow_runtime:
   upload_max_file_size: 104857600
   upload_max_total_size: 209715200
@@ -297,6 +389,8 @@ run_skill_views:
   grace_seconds: 86400
   orphan_grace_seconds: 86400
   staging_grace_seconds: 3600
+# Decision 8: only the enterprise code-evidence middleware is enabled; no
+# upstream example extension middlewares are loaded.
 extensions:
   middlewares:
     # Surfaces the server-expanded code-evidence package summary (fault-zeroing

@@ -102,7 +102,6 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     assert parsed.waivers[0].preapproved_file_sha256s == ("sha256:2877bde08bf3f437b9dae3d57585a0840b9b1024736d2e5c6c657b71899269d0",)
     assert parsed.waivers[1].preapproved_file_sha256s == ("sha256:ea2521ba41c8fd16b2900758c890bb6c6d2b4b01da10b4a860facb8587ed0bde",)
 
-
 def test_committed_waivers_match_current_error_findings() -> None:
     manifest = parse_manifest((REPO_ROOT / ".github/skill-review-waivers.v1.json").read_bytes(), source="committed manifest")
     facts_by_package = {package_rel: analyze_skill_package(LocalDirectoryReader(REPO_ROOT / package_rel).read(), profile="deerflow") for package_rel in sorted({waiver.package for waiver in manifest.waivers})}

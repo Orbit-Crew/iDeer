@@ -18,6 +18,7 @@ from app.gateway.auth.session_cookie_state import SESSION_COOKIE_MAX_AGE_STATE_A
 from app.gateway.auth_disabled import is_auth_disabled
 from app.gateway.device_gate import is_device_credential_route
 from app.gateway.request_path import get_request_route_path
+from app.gateway.utils import constant_time_equals
 
 CSRF_COOKIE_NAME = "csrf_token"
 CSRF_HEADER_NAME = "X-CSRF-Token"
@@ -257,7 +258,7 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                     content={"detail": "CSRF token missing. Include X-CSRF-Token header."},
                 )
 
-            if not secrets.compare_digest(cookie_token, header_token):
+            if not constant_time_equals(cookie_token, header_token):
                 return JSONResponse(
                     status_code=403,
                     content={"detail": "CSRF token mismatch."},

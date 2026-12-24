@@ -10,13 +10,26 @@ import {
 import type { ReactNode } from "react";
 
 import { PromptInputProvider } from "@/components/ai-elements/prompt-input";
-import { InputBox } from "@/components/workspace/input-box";
+import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import {
+  InputBox,
+  type InputBoxSubmitOptions,
+} from "@/components/workspace/input-box";
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { DEFAULT_LOCALE } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
-import { stageProjectAttachment } from "@/core/projects/composer-attach";
+import {
+  readProjectAttachments,
+  stageProjectAttachment,
+} from "@/core/projects/composer-attach";
 import type { AttachProjectDocumentResult } from "@/core/projects/types";
+import {
+  buildComposerDraftKey,
+  getSessionComposerDraftStorage,
+  readComposerDraft,
+  writeComposerDraft,
+} from "@/core/threads/composer-draft";
 import {
   createTurnSubmitController,
   createTurnSubmitGate,
@@ -297,5 +310,210 @@ describe("InputBox staged project attachments", () => {
       expect(screen.queryByTestId("project-attachment-chip")).toBeNull(),
     );
     expect(harness.requests).toHaveLength(1);
+  });
+});
+
+type SubmitSpy = ReturnType<typeof rs.fn>;
+
+function renderComposerOnSubmit({ onSubmit }: { onSubmit: SubmitSpy }) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const tree = (onSubmitProp: SubmitSpy, threadId = "thread-1"): ReactNode => (
+    <I18nProvider initialLocale={DEFAULT_LOCALE}>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider
+          initialUser={{
+            id: "user-1",
+            email: "user@example.test",
+            system_role: "user",
+            needs_setup: false,
+            oauth_provider: null,
+          }}
+        >
+          <ThreadContext.Provider
+            value={{ thread: { messages: [] } as never, isMock: true }}
+          >
+            <PromptInputProvider>
+              <InputBox
+                threadId={threadId}
+                status="ready"
+                context={{ mode: "flash" } as never}
+                onSubmit={onSubmitProp}
+              />
+            </PromptInputProvider>
+          </ThreadContext.Provider>
+        </AuthProvider>
+      </QueryClientProvider>
+    </I18nProvider>
+  );
+  const rendered = render(tree(onSubmit));
+  return {
+    ...rendered,
+    switchThread: (threadId: string) =>
+      rendered.rerender(tree(onSubmit, threadId)),
+  };
+}
+
+describe("InputBox staged project attachments (onSubmit path)", () => {
+  it("retires only the sending thread's state when its upload finishes after a thread switch", async () => {
+    stageProjectAttachment("thread-1", ATTACHMENT);
+    stageProjectAttachment("thread-2", OTHER_ATTACHMENT);
+    let dispatched!: () => void;
+    const onSubmit: SubmitSpy = rs.fn(
+      (_message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
+        // Keep the send open, as an attachment upload does, and report it
+        // dispatched only later.
+        dispatched = () => options?.onSent?.();
+        return new Promise<void>(() => undefined);
+      },
+    );
+    const { container, switchThread } = renderComposerOnSubmit({ onSubmit });
+    await screen.findByTestId("project-attachment-chip");
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "summarize it" },
+    });
+    const sendingDraftKey = buildComposerDraftKey({
+      userId: "user-1",
+      threadId: "thread-1",
+    });
+    const storage = window.sessionStorage;
+    await waitFor(() =>
+      expect(readComposerDraft(storage, sendingDraftKey)?.text).toBe(
+        "summarize it",
+      ),
+    );
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    switchThread("thread-2");
+    await screen.findByText(OTHER_ATTACHMENT.filename);
+    dispatched();
+
+    // The composer now shows thread-2: its staged chip survives, while the
+    // sent thread's persisted draft and staged attachment are retired.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getAllByTestId("project-attachment-chip")).toHaveLength(1);
+    expect(screen.getByText(OTHER_ATTACHMENT.filename)).toBeTruthy();
+    expect(readProjectAttachments("thread-2")).toEqual([OTHER_ATTACHMENT]);
+    expect(readProjectAttachments("thread-1")).toEqual([]);
+    expect(readComposerDraft(storage, sendingDraftKey)).toBeNull();
+  });
+
+  it("keeps a replacement draft saved under the same key after an unmounted composer's send is dispatched", async () => {
+    let dispatched!: () => void;
+    const onSubmit: SubmitSpy = rs.fn(
+      (_message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
+        dispatched = () => options?.onSent?.();
+        return new Promise<void>(() => undefined);
+      },
+    );
+    const { container, unmount } = renderComposerOnSubmit({ onSubmit });
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "first question" },
+    });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    // Leaving mid-upload persists the pending draft so a failed send could
+    // be retried; a later composer for the same key then saves its own.
+    unmount();
+    const draftKey = buildComposerDraftKey({
+      userId: "user-1",
+      threadId: "thread-1",
+    });
+    const storage = getSessionComposerDraftStorage();
+    expect(readComposerDraft(storage, draftKey)?.text).toBe("first question");
+    writeComposerDraft(storage, draftKey, {
+      text: "a different question",
+      skillName: null,
+    });
+    dispatched();
+
+    expect(readComposerDraft(storage, draftKey)?.text).toBe(
+      "a different question",
+    );
+  });
+
+  it("retires an unmounted composer's sent draft once its send is dispatched", async () => {
+    let dispatched!: () => void;
+    const onSubmit: SubmitSpy = rs.fn(
+      (_message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
+        dispatched = () => options?.onSent?.();
+        return new Promise<void>(() => undefined);
+      },
+    );
+    const { container, unmount } = renderComposerOnSubmit({ onSubmit });
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "first question" },
+    });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    unmount();
+    const draftKey = buildComposerDraftKey({
+      userId: "user-1",
+      threadId: "thread-1",
+    });
+    const storage = getSessionComposerDraftStorage();
+    expect(readComposerDraft(storage, draftKey)?.text).toBe("first question");
+    dispatched();
+
+    expect(readComposerDraft(storage, draftKey)).toBeNull();
+  });
+
+  it.each(["switches threads", "unmounts"] as const)(
+    "keeps a document staged during the upload after the composer %s",
+    async (leave) => {
+      stageProjectAttachment("thread-1", ATTACHMENT);
+      let dispatched!: () => void;
+      const onSubmit: SubmitSpy = rs.fn(
+        (_message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
+          dispatched = () => options?.onSent?.();
+          return new Promise<void>(() => undefined);
+        },
+      );
+      const { container, switchThread, unmount } = renderComposerOnSubmit({
+        onSubmit,
+      });
+      await screen.findByTestId("project-attachment-chip");
+      fireEvent.click(getSubmitButton(container));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+      if (leave === "unmounts") {
+        unmount();
+      } else {
+        switchThread("thread-2");
+      }
+      // Attached from the project page while the first send still uploads;
+      // that send cannot carry it, so the next message must.
+      stageProjectAttachment("thread-1", OTHER_ATTACHMENT);
+      dispatched();
+
+      expect(readProjectAttachments("thread-1")).toEqual([OTHER_ATTACHMENT]);
+    },
+  );
+});
+
+describe("InputBox staged project attachments (onSubmit happy path)", () => {
+  it("submits an attachment-only message through the onSubmit prop", async () => {
+    stageProjectAttachment("thread-1", ATTACHMENT);
+    const onSubmit: SubmitSpy = rs.fn(
+      (_message: unknown, options?: InputBoxSubmitOptions) => {
+        options?.onSent?.();
+      },
+    );
+    const { container } = renderComposerOnSubmit({ onSubmit });
+
+    await screen.findByTestId("project-attachment-chip");
+    fireEvent.click(getSubmitButton(container));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const [message, options] = onSubmit.mock.calls.at(-1) as [
+      PromptInputMessage,
+      InputBoxSubmitOptions?,
+    ];
+    expect(message.text).toBe("");
+    expect(options?.additionalKwargs?.files).toEqual([STAGED_FILE]);
   });
 });

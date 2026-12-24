@@ -26,6 +26,7 @@ const MOCK_MEMORY = {
     workContext: { summary: "work", updatedAt: "2026-01-01" },
     personalContext: { summary: "personal", updatedAt: "2026-01-01" },
     topOfMind: { summary: "mind", updatedAt: "2026-01-01" },
+    cognitiveStyle: { summary: "style", updatedAt: "2026-01-01" },
   },
   history: {
     recentMonths: { summary: "recent", updatedAt: "2026-01-01" },

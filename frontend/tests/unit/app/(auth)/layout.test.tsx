@@ -71,20 +71,20 @@ afterEach(() => {
 import AuthLayout from "@/app/(auth)/layout";
 
 describe("AuthLayout", () => {
-  test("redirects to /workspace when authenticated", async () => {
+  test("renders the page with the authenticated user instead of redirecting", async () => {
     mockGetServerSideUser.mockResolvedValue({
       tag: "authenticated",
       user: { id: "1" },
     });
-    mockRedirect.mockImplementation(() => {
-      throw new Error("REDIRECT");
-    });
 
-    await expect(AuthLayout({ children: <div>child</div> })).rejects.toThrow(
-      "REDIRECT",
+    render(await AuthLayout({ children: <div>child</div> }));
+
+    expect(screen.getByText("child")).toBeInTheDocument();
+    expect(screen.getByTestId("auth-provider")).toHaveAttribute(
+      "data-initial-user",
+      JSON.stringify({ id: "1" }),
     );
-
-    expect(mockRedirect).toHaveBeenCalledWith("/workspace");
+    expect(mockRedirect).not.toHaveBeenCalled();
   });
 
   test("renders the offline fallback with a banner instead of children when gateway unavailable", async () => {

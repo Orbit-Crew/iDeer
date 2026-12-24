@@ -92,6 +92,7 @@ vi.mock("@/core/i18n/hooks", () => ({
               confidence: "Confidence",
               createdAt: "Created",
               source: "Source",
+              unknown: "Unknown",
               view: "View",
               confidenceLevel: {
                 veryHigh: "Very High",
@@ -2086,13 +2087,14 @@ describe("MemorySettingsPage", () => {
   // ─── Comprehensive edge cases ────────────────────────────────────────────
 
   describe("Edge cases", () => {
-    test("fact with empty string source shows as link (not manual)", () => {
+    test("fact with empty string source renders as unknown (not manual)", () => {
       mockMemory = makeMemory({
         facts: [makeFact({ source: "" })],
       });
       render(<MemorySettingsPage />);
-      // Empty string is not "manual", so it should render as a link
-      expect(screen.getByText("View")).toBeInTheDocument();
+      // Empty source normalizes to unknown rather than a bogus thread link.
+      expect(screen.getByText("Unknown")).toBeInTheDocument();
+      expect(screen.queryByText("Manual")).not.toBeInTheDocument();
     });
 
     test("fact with zero confidence shows normal level", () => {
@@ -2582,7 +2584,7 @@ describe("MemorySettingsPage", () => {
 
     // ── isMemorySection validation ────────────────────────────────────────
 
-    test("import with section missing summary field shows error", async () => {
+    test("import with section missing summary normalizes to an empty section", async () => {
       mockMemory = makeMemory();
       const { container } = render(<MemorySettingsPage />);
       setupFileImport(
@@ -2604,11 +2606,11 @@ describe("MemorySettingsPage", () => {
         }),
       );
       await waitFor(() => {
-        expect(toast.error).toHaveBeenCalledWith("Invalid file");
+        expect(screen.getByText("Import memory?")).toBeInTheDocument();
       });
     });
 
-    test("import with section missing updatedAt field shows error", async () => {
+    test("import with section missing updatedAt normalizes cleanly", async () => {
       mockMemory = makeMemory();
       const { container } = render(<MemorySettingsPage />);
       setupFileImport(
@@ -2630,11 +2632,11 @@ describe("MemorySettingsPage", () => {
         }),
       );
       await waitFor(() => {
-        expect(toast.error).toHaveBeenCalledWith("Invalid file");
+        expect(screen.getByText("Import memory?")).toBeInTheDocument();
       });
     });
 
-    test("import with section as non-object shows error", async () => {
+    test("import with non-object section normalizes to an empty section", async () => {
       mockMemory = makeMemory();
       const { container } = render(<MemorySettingsPage />);
       setupFileImport(
@@ -2656,13 +2658,13 @@ describe("MemorySettingsPage", () => {
         }),
       );
       await waitFor(() => {
-        expect(toast.error).toHaveBeenCalledWith("Invalid file");
+        expect(screen.getByText("Import memory?")).toBeInTheDocument();
       });
     });
 
     // ── isMemoryFact validation ───────────────────────────────────────────
 
-    test("import with fact missing required fields shows error", async () => {
+    test("import with minimal fact defaults its metadata", async () => {
       mockMemory = makeMemory();
       const { container } = render(<MemorySettingsPage />);
       setupFileImport(
@@ -2684,11 +2686,11 @@ describe("MemorySettingsPage", () => {
         }),
       );
       await waitFor(() => {
-        expect(toast.error).toHaveBeenCalledWith("Invalid file");
+        expect(screen.getByText("Import memory?")).toBeInTheDocument();
       });
     });
 
-    test("import with fact having string confidence shows error", async () => {
+    test("import with string confidence parses the numeric value", async () => {
       mockMemory = makeMemory();
       const { container } = render(<MemorySettingsPage />);
       setupFileImport(
@@ -2719,7 +2721,7 @@ describe("MemorySettingsPage", () => {
         }),
       );
       await waitFor(() => {
-        expect(toast.error).toHaveBeenCalledWith("Invalid file");
+        expect(screen.getByText("Import memory?")).toBeInTheDocument();
       });
     });
 

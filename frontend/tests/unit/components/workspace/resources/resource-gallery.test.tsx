@@ -34,10 +34,15 @@ vi.mock("@/core/i18n/hooks", () => ({
         skills: "Skills",
         connectors: "Connectors",
       },
+      extensions: {
+        title: "Extensions",
+        search: "Search extensions",
+      },
       // 工作树为能力中心接入搜索框，占位符复用 capabilities 键。
       capabilities: {
         searchSkills: "Search skills by name or purpose",
         searchPlugins: "Search plugins by name or purpose",
+        plugins: "Plugins",
       },
     },
   }),
@@ -88,10 +93,19 @@ vi.mock("@/components/ui/tabs", () => ({
   ),
 }));
 
-vi.mock("@/components/ui/sidebar", () => ({
-  SidebarTrigger: ({ className }: { className?: string }) => (
+vi.mock("@/components/workspace/workspace-sidebar-trigger", () => ({
+  WorkspaceSidebarTrigger: ({ className }: { className?: string }) => (
     <button aria-label="Toggle Sidebar" className={className} />
   ),
+}));
+vi.mock("@/components/workspace/capabilities/skill-diagnostics", () => ({
+  SkillDiagnostics: () => <div data-testid="skill-diagnostics" />,
+}));
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { id: "u-admin", system_role: "super_admin" } }),
+}));
+vi.mock("@/env", () => ({
+  env: { NEXT_PUBLIC_STATIC_WEBSITE_ONLY: "false" },
 }));
 
 vi.mock("@/components/workspace/resources/agent-list", () => ({
@@ -109,12 +123,13 @@ vi.mock("@/components/workspace/resources/connector-list", () => ({
 // 合并后 skills/connectors tab 真实挂载上游 PluginGallery/SkillGallery
 //（台账裁决：上游组件必须挂进本地 [tab] 页）；二者内部走 react-query，
 // 本测试只覆盖本页结构与本地列表，mock 之。
-vi.mock("@/components/workspace/capabilities/skill-gallery", () => ({
-  SkillGallery: () => <div data-testid="skill-gallery">Skill Gallery</div>,
-}));
-
 vi.mock("@/components/workspace/capabilities/plugin-gallery", () => ({
   PluginGallery: () => <div data-testid="plugin-gallery">Plugin Gallery</div>,
+}));
+vi.mock("@/components/workspace/capabilities/extension-gallery", () => ({
+  ExtensionGallery: () => (
+    <div data-testid="extension-gallery">Extension Gallery</div>
+  ),
 }));
 
 // ── Dynamic import ───────────────────────────────────────────────────────────
@@ -149,20 +164,26 @@ describe("ResourceGallery", () => {
     ).toBeInTheDocument();
   });
 
-  test("renders tabs for experts, skills, connectors", () => {
+  test("renders tabs for experts, skills, connectors, plugins, extensions", () => {
     render(<ResourceGallery />);
     expect(screen.getByTestId("tabs")).toBeInTheDocument();
     expect(screen.getByTestId("tabs-list")).toBeInTheDocument();
     expect(screen.getByText("Experts")).toBeInTheDocument();
     expect(screen.getByText("Skills")).toBeInTheDocument();
     expect(screen.getByText("Connectors")).toBeInTheDocument();
+    expect(screen.getByText("Plugins")).toBeInTheDocument();
+    expect(screen.getByText("Extensions")).toBeInTheDocument();
   });
 
-  test("renders tab content sections", () => {
+  test("renders canonical tab content and admin diagnostics", () => {
     render(<ResourceGallery />);
     expect(screen.getByTestId("agent-list")).toBeInTheDocument();
     expect(screen.getByTestId("skill-list")).toBeInTheDocument();
     expect(screen.getByTestId("connector-list")).toBeInTheDocument();
+    expect(screen.getByTestId("plugin-gallery")).toBeInTheDocument();
+    expect(screen.getByTestId("extension-gallery")).toBeInTheDocument();
+    expect(screen.getByTestId("skill-diagnostics")).toBeInTheDocument();
+    expect(screen.queryByTestId("skill-gallery")).toBeNull();
   });
 
   test("uses the tab encoded by the route", () => {
@@ -174,8 +195,12 @@ describe("ResourceGallery", () => {
   test("has correct tab trigger values", () => {
     render(<ResourceGallery />);
     const triggers = screen.getAllByTestId("tabs-trigger");
-    expect(triggers[0]?.getAttribute("data-value")).toBe("agents");
-    expect(triggers[1]?.getAttribute("data-value")).toBe("skills");
-    expect(triggers[2]?.getAttribute("data-value")).toBe("connectors");
+    expect(triggers.map((t) => t.getAttribute("data-value"))).toEqual([
+      "agents",
+      "skills",
+      "connectors",
+      "plugins",
+      "extensions",
+    ]);
   });
 });

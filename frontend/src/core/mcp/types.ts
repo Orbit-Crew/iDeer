@@ -37,14 +37,14 @@ export interface McpTaskToolsetConfig {
   cancel_tool: string;
 }
 
-export interface MCPServerConfig {
+export interface MCPServerConfig extends Record<string, unknown> {
   enabled: boolean;
-  type: "stdio" | "sse" | "http";
+  type?: "stdio" | "sse" | "http";
   command?: string;
-  args: string[];
-  env: Record<string, string>;
+  args?: string[];
+  env?: Record<string, string>;
   url?: string;
-  headers: Record<string, string>;
+  headers?: Record<string, string>;
   oauth?: McpOAuthConfig;
   user_auth?: McpUserScopedAuthConfig;
   headers_from_context?: McpContextHeadersConfig;
@@ -55,6 +55,10 @@ export interface MCPServerConfig {
   tool_call_timeout?: number | null;
   session_init_timeout?: number | null;
   description: string;
+  /** Display-only metadata; never passed to the MCP transport. */
+  presentation?: Record<string, unknown>;
+  /** Catalog binding (plugin_id/version/id); never passed to the transport. */
+  capability?: Record<string, unknown>;
 }
 
 export interface MCPConfig {

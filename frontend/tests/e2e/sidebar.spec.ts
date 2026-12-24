@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { mockLangGraphAPI } from "./utils/mock-api";
+import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 // The workbench order: Chats → capability center (Agents tab) →
 // Workflows → Library, followed by the standalone Scheduled tasks entry.
@@ -174,5 +174,200 @@ test.describe("Sidebar navigation", () => {
     await expect(
       desktopSidebar.locator("a[href='/workspace/agents']"),
     ).toHaveCount(0); // redirect target, never rendered as a sidebar link
+  });
+
+  test.describe("collapsed mobile navigation", () => {
+    test.use({ hasTouch: true });
+    for (const width of [390, 767]) {
+      test(`collapsed sidebar remains usable at ${width}px`, async ({
+        page,
+        context,
+        baseURL,
+      }) => {
+        await context.addCookies([
+          { name: "sidebar_state", value: "false", url: baseURL! },
+        ]);
+        await page.setViewportSize({ width, height: 812 });
+        mockLangGraphAPI(page, {
+          threads: [
+            { thread_id: MOCK_THREAD_ID, title: "Existing conversation" },
+          ],
+        });
+        await page.goto("/workspace/chats/new");
+        await expect(page.getByRole("textbox").first()).toBeVisible();
+
+        const screenshot = test
+          .info()
+          .outputPath("collapsed-mobile-sidebar.png");
+        await page.screenshot({ path: screenshot });
+        await test.info().attach("collapsed-mobile-sidebar", {
+          path: screenshot,
+          contentType: "image/png",
+        });
+        const sidebar = page.locator("[data-sidebar='sidebar']:visible");
+        await expect(
+          sidebar.locator("a[href='/workspace/chats']"),
+        ).toBeVisible();
+        await expect(
+          sidebar.locator("a[href='/workspace/capabilities/agents']"),
+        ).toBeVisible();
+        const trigger = sidebar.locator("[data-sidebar='trigger']");
+        await expect(trigger).toBeVisible();
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+        await expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+        await trigger.tap();
+
+        const drawer = page.locator(
+          "[data-mobile='true'][data-sidebar='sidebar']",
+        );
+        await expect(drawer).toBeVisible();
+        const drawerTrigger = drawer.locator("[data-sidebar='trigger']");
+        await expect(drawerTrigger).toHaveAttribute("aria-expanded", "true");
+        await expect(drawerTrigger).toHaveAttribute("aria-haspopup", "dialog");
+        await expect(
+          drawer.getByText("Existing conversation", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          drawer.getByTestId("projects-display-mode-toggle"),
+        ).toBeVisible();
+        await expect(
+          drawer.getByText("Settings and more", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.locator("a[href='/workspace/capabilities/agents']:visible"),
+        ).toHaveCount(1);
+        await page.keyboard.press("Escape");
+
+        await expect(drawer).toBeHidden();
+        await expect(
+          sidebar.locator("a[href='/workspace/capabilities/agents']"),
+        ).toBeVisible();
+        await expect(sidebar.locator("[data-sidebar='trigger']")).toBeFocused();
+        await expect(
+          sidebar.locator("[data-sidebar='trigger']"),
+        ).toHaveAttribute("aria-expanded", "false");
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+          .toBeLessThanOrEqual(width);
+        expect(
+          (await context.cookies()).find(
+            (cookie) => cookie.name === "sidebar_state",
+          )?.value,
+        ).toBe("false");
+
+        await sidebar.locator("a[href='/workspace/capabilities/agents']").tap();
+        await expect(page).toHaveURL(/\/workspace\/capabilities\/agents$/);
+        await page.setViewportSize({ width: 768, height: 812 });
+        await expect(
+          page.locator("[data-slot='sidebar'][data-state='collapsed']"),
+        ).toBeVisible();
+        await expect(
+          page.locator("[data-mobile='true'][data-sidebar='sidebar']"),
+        ).toBeHidden();
+      });
+    }
+
+    test("mobile drawer closes after tapping a navigation link", async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      await context.addCookies([
+        { name: "sidebar_state", value: "false", url: baseURL! },
+      ]);
+      await page.setViewportSize({ width: 390, height: 812 });
+      mockLangGraphAPI(page);
+      await page.goto("/workspace/chats/new");
+      await expect(page.getByRole("textbox").first()).toBeVisible();
+
+      const sidebar = page.locator("[data-sidebar='sidebar']:visible");
+      await sidebar.locator("[data-sidebar='trigger']").tap();
+      const drawer = page.locator(
+        "[data-mobile='true'][data-sidebar='sidebar']",
+      );
+      await expect(drawer).toBeVisible();
+
+      await drawer.locator("a[href='/workspace/capabilities/agents']").tap();
+      await expect(page).toHaveURL(/\/workspace\/capabilities\/agents$/);
+      await expect(drawer).toBeHidden();
+      await expect(sidebar.locator("a[href='/workspace/chats']")).toBeVisible();
+      await expect(sidebar.locator("[data-sidebar='trigger']")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+
+      await sidebar.locator("a[href='/workspace/chats']").tap();
+      await expect(page).toHaveURL(/\/workspace\/chats$/);
+      expect(
+        (await context.cookies()).find(
+          (cookie) => cookie.name === "sidebar_state",
+        )?.value,
+      ).toBe("false");
+    });
+
+    for (const preference of ["false", "true"]) {
+      test(`chat header reflects the drawer state and restores focus with sidebar_state=${preference}`, async ({
+        page,
+        context,
+        baseURL,
+      }) => {
+        await context.addCookies([
+          { name: "sidebar_state", value: preference, url: baseURL! },
+        ]);
+        await page.setViewportSize({ width: 390, height: 812 });
+        mockLangGraphAPI(page);
+        await page.goto("/workspace/chats/new");
+        await expect(page.getByRole("textbox").first()).toBeVisible();
+
+        const pageTrigger = page.locator("header [data-sidebar='trigger']");
+        await expect(pageTrigger).toHaveAttribute("aria-expanded", "false");
+        await expect(pageTrigger).toHaveAttribute("aria-haspopup", "dialog");
+        await expect(
+          pageTrigger.locator(".lucide-panel-left-open"),
+        ).toBeVisible();
+        await pageTrigger.tap();
+
+        const drawer = page.getByRole("dialog", { name: "Sidebar" });
+        const drawerTrigger = drawer.locator("[data-sidebar='trigger']");
+        await expect(drawerTrigger).toHaveAttribute("aria-expanded", "true");
+        await expect(
+          drawerTrigger.locator(".lucide-panel-left-close"),
+        ).toBeVisible();
+        await drawerTrigger.tap();
+        await expect(drawer).toHaveCount(0);
+        await expect(pageTrigger).toBeFocused();
+        await expect(pageTrigger).toHaveAttribute("aria-expanded", "false");
+
+        await pageTrigger.tap();
+        await expect(drawer).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(drawer).toHaveCount(0);
+        await expect(pageTrigger).toBeFocused();
+      });
+
+      test(`drawer navigation preserves Chats search focus with sidebar_state=${preference}`, async ({
+        page,
+        context,
+        baseURL,
+      }) => {
+        await context.addCookies([
+          { name: "sidebar_state", value: preference, url: baseURL! },
+        ]);
+        await page.setViewportSize({ width: 390, height: 812 });
+        mockLangGraphAPI(page);
+        await page.goto("/workspace/chats/new");
+        await expect(page.getByRole("textbox").first()).toBeVisible();
+        const pageTrigger = page.locator("header [data-sidebar='trigger']");
+        await pageTrigger.tap();
+        const drawer = page.getByRole("dialog", { name: "Sidebar" });
+        await drawer.locator("a[href='/workspace/chats']").tap();
+        await expect(page).toHaveURL(/\/workspace\/chats$/);
+        await expect(drawer).toHaveCount(0);
+        const search = page.getByRole("searchbox");
+        await expect(search).toBeFocused();
+        await page.keyboard.type("Find a conversation");
+        await expect(search).toHaveValue("Find a conversation");
+      });
+    }
   });
 });

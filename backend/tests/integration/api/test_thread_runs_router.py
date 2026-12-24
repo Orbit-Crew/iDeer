@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -79,6 +79,7 @@ def _make_run_record(
     record.subagent_tokens = 0
     record.middleware_tokens = 0
     record.message_count = 0
+    record.stop_reason = None
     record.store_only = store_only
     return record
 
@@ -476,7 +477,10 @@ class TestListRunEvents:
             "thread-1",
             "run-1",
             event_types=["on_chat_model_stream", "custom"],
+            task_id=None,
             limit=500,
+            after_seq=None,
+            user_id=ANY,
         )
 
 

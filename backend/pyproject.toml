@@ -1,6 +1,6 @@
 [project]
 name = "deer-flow"
-version = "2.1.0"
+version = "2.2.0"
 description = "LangGraph-based AI agent system with sandbox execution capabilities"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,6 +16,7 @@ dependencies = [
     "deerflow-extension-api",
     "fastapi>=0.115.0",
     "httpx>=0.28.0",
+    "websockets>=16.0,<17",
     "python-multipart>=0.0.31",
     "sse-starlette>=2.1.0",
     # Direct dependency on purpose, even though FastAPI already pulls it in:
@@ -73,6 +74,8 @@ memory-zh = ["deerflow-harness[memory-zh]"]
 # the same locked runtime set without promoting those packages to core deps.
 extensions = []
 dev = [
+    # Direct SDK use in Claude provider serialization tests.
+    "anthropic>=0.97.0",
     "blockbuster>=1.5.26,<1.6",
     "hypothesis>=6.100,<7",
     # Starlette's TestClient requires the maintained httpx2 package; without
@@ -86,6 +89,10 @@ dev = [
     "pytest-xdist>=3.8.0",
     "pytest-cov>=7.0.0",
     "uvloop>=0.22.1; sys_platform != 'win32'",
+    # Optional POSIX workflow worker. Wheels: CPython 3.12 macOS/Linux x86_64;
+    # other Python/CPU combinations need a C compiler + Python headers (see extension README).
+    "quickjs==1.19.4; sys_platform != 'win32'",
+    "ruff>=0.14.11",
     # Monocle tracer (also the deerflow-harness[monocle] extra); kept in the dev
     # group so the tracing tests can import it without forcing it onto installs.
     "monocle_apptrace>=0.8.8",

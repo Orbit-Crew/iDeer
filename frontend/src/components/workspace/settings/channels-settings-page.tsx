@@ -33,16 +33,20 @@ import {
   prepareConnectWindow,
 } from "@/core/channels/open-connect-url";
 import {
+  channelProviderName,
   isUsableChannelProvider,
   providerCanConnect,
   providerCanEditRuntimeConfig,
+  providerNeedsRuntimeConfig,
 } from "@/core/channels/provider-state";
 import type { ChannelConnection, ChannelProvider } from "@/core/channels/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
+import { ChannelBindingCodeDialog } from "../channels/channel-binding-code-dialog";
 import { ChannelProviderIcon } from "../channels/channel-provider-icon";
 import { ChannelRuntimeConfigDialog } from "../channels/channel-runtime-config-dialog";
+import { ChannelScheduledUpdates } from "../channels/channel-scheduled-updates";
 
 import { SettingsSection } from "./settings-section";
 
@@ -62,16 +66,20 @@ function getConnectionLabel(connection: ChannelConnection): string | null {
   return account ?? workspace ?? connection.external_account_id ?? null;
 }
 
-/**
- * Connection status of a rendered provider. The page lists only usable
- * providers (enabled, configured, no availability problem), so the label only
- * needs to distinguish connection states.
- */
 function getStatusLabel(
   provider: ChannelProvider,
   connection: ChannelConnection | undefined,
   t: ReturnType<typeof useI18n>["t"],
 ): string {
+  if (!provider.enabled) {
+    return t.channels.disabled;
+  }
+  if (!provider.configured) {
+    return t.channels.unconfigured;
+  }
+  if (provider.unavailable_reason) {
+    return t.channels.unavailableShort;
+  }
   const status = connection?.status ?? provider.connection_status;
   if (status === "connected") {
     return t.channels.connected;
@@ -83,6 +91,22 @@ function getStatusLabel(
     return t.channels.revoked;
   }
   return t.channels.notConnected;
+}
+
+function getProviderUnavailableReason(
+  provider: ChannelProvider,
+  t: ReturnType<typeof useI18n>["t"],
+): string | undefined {
+  if (provider.unavailable_reason) {
+    return provider.unavailable_reason;
+  }
+  if (!provider.enabled) {
+    return t.channels.disabled;
+  }
+  if (!provider.configured) {
+    return t.channels.unconfigured;
+  }
+  return provider.unavailable_reason ?? undefined;
 }
 
 function ChannelProviderItem({
@@ -97,12 +121,21 @@ function ChannelProviderItem({
   const configureMutation = useConfigureChannelProvider();
   const disconnectProviderMutation = useDisconnectChannelProvider();
   const [setupOpen, setSetupOpen] = useState(false);
-  // Rendered providers are usable by construction (see visibleProviders), so
-  // connectedness only depends on the binding status.
+  const [setupStep, setSetupStep] = useState<"setup" | "binding">("setup");
+  const [bindingOpen, setBindingOpen] = useState(false);
+  const openSetup = () => {
+    setSetupStep("setup");
+    setSetupOpen(true);
+  };
+  const runtimeAvailable = provider.configured && !provider.unavailable_reason;
   const isConnected =
-    connection?.status === "connected" ||
-    provider.connection_status === "connected";
+    runtimeAvailable &&
+    (connection?.status === "connected" ||
+      provider.connection_status === "connected");
   const canEditRuntimeConfig = providerCanEditRuntimeConfig(provider);
+  const canConnect =
+    (provider.connectable ?? (provider.enabled && provider.configured)) &&
+    !isConnected;
   const isConnecting =
     (connectMutation.isPending &&
       connectMutation.variables === provider.provider) ||
@@ -113,11 +146,24 @@ function ChannelProviderItem({
     disconnectProviderMutation.variables === provider.provider;
   const connectionLabel = connection ? getConnectionLabel(connection) : null;
   const statusLabel = getStatusLabel(provider, connection, t);
+  const unavailableReason = getProviderUnavailableReason(provider, t);
 
   const startConnect = (
     connectProvider: ChannelProvider,
     preparedWindow?: Window | null,
   ) => {
+    if (connectProvider.provider === "wechat") {
+      closeConnectWindow(preparedWindow ?? null);
+      setSetupStep(connectProvider.configured ? "binding" : "setup");
+      setSetupOpen(true);
+      return;
+    }
+    // The command stays in a dialog with copy and expiry, not a passing toast.
+    if (connectProvider.auth_mode === "binding_code") {
+      closeConnectWindow(preparedWindow ?? null);
+      setBindingOpen(true);
+      return;
+    }
     const connectWindow =
       preparedWindow !== undefined
         ? preparedWindow
@@ -153,7 +199,7 @@ function ChannelProviderItem({
         </ItemMedia>
         <ItemContent className="min-w-0">
           <ItemTitle className="w-full">
-            <span className="truncate">{provider.display_name}</span>
+            <span className="truncate">{channelProviderName(provider, t)}</span>
             <Badge
               variant={isConnected ? "default" : "outline"}
               className={cn(!isConnected && "text-muted-foreground")}
@@ -167,7 +213,15 @@ function ChannelProviderItem({
             {isConnected && connectionLabel
               ? ` ${t.channels.connectedAs(connectionLabel)}`
               : ""}
+            {!isConnected && provider.unavailable_reason
+              ? ` ${provider.unavailable_reason}`
+              : ""}
           </ItemDescription>
+          <ChannelScheduledUpdates
+            provider={provider}
+            connected={isConnected}
+            className="mt-1"
+          />
         </ItemContent>
         <ItemActions className="ml-auto">
           {isConnected ? (
@@ -178,7 +232,7 @@ function ChannelProviderItem({
                   variant="outline"
                   size="sm"
                   disabled={isConnecting || isDisconnecting}
-                  onClick={() => setSetupOpen(true)}
+                  onClick={openSetup}
                 >
                   {isConnecting ? (
                     <LoaderCircleIcon className="animate-spin" />
@@ -218,13 +272,13 @@ function ChannelProviderItem({
             </>
           ) : (
             <>
-              {canEditRuntimeConfig ? (
+              {provider.configured && canEditRuntimeConfig ? (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   disabled={isConnecting || isDisconnecting}
-                  onClick={() => setSetupOpen(true)}
+                  onClick={openSetup}
                 >
                   {t.channels.modify}
                 </Button>
@@ -233,7 +287,20 @@ function ChannelProviderItem({
                 type="button"
                 size="sm"
                 disabled={isConnecting}
-                onClick={() => startConnect(provider)}
+                title={unavailableReason}
+                onClick={() => {
+                  if (providerNeedsRuntimeConfig(provider)) {
+                    openSetup();
+                    return;
+                  }
+
+                  if (!canConnect) {
+                    toast.error(unavailableReason ?? t.channels.unavailable);
+                    return;
+                  }
+
+                  startConnect(provider);
+                }}
               >
                 {isConnecting ? (
                   <LoaderCircleIcon className="animate-spin" />
@@ -249,7 +316,11 @@ function ChannelProviderItem({
         </ItemActions>
       </Item>
       <ChannelRuntimeConfigDialog
+        onConfigured={() => {
+          setSetupOpen(false);
+        }}
         provider={provider}
+        initialStep={setupStep}
         open={setupOpen}
         submitting={configureMutation.isPending}
         onOpenChange={setSetupOpen}
@@ -258,9 +329,10 @@ function ChannelProviderItem({
             submitProvider.auth_mode === "deep_link"
               ? prepareConnectWindow()
               : null;
-          void configureMutation
+          return configureMutation
             .mutateAsync({ provider: submitProvider.provider, values })
             .then((updated) => {
+              if (updated.provider === "wechat") return updated;
               setSetupOpen(false);
               if (providerCanConnect(updated)) {
                 startConnect(updated, connectWindow);
@@ -276,6 +348,11 @@ function ChannelProviderItem({
               );
             });
         }}
+      />
+      <ChannelBindingCodeDialog
+        provider={provider}
+        open={bindingOpen}
+        onOpenChange={setBindingOpen}
       />
     </>
   );

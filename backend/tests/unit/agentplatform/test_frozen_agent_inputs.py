@@ -139,11 +139,16 @@ def test_assemble_lead_agent_builds_from_frozen_inputs(monkeypatch):
     assert result.descriptor is None  # no observers registered
 
 
-def test_assemble_lead_agent_freezes_skill_tool_policy(monkeypatch):
-    """Frozen skills narrow the assembled tools to their allowed set."""
+def test_assemble_lead_agent_keeps_skill_allowed_tools_as_metadata(monkeypatch):
+    """Skill allowed-tools is compatibility metadata and does not narrow tools."""
+    import deerflow.tools.tools as tools_module
+
     app_config = _make_app_config()
     captured: dict = {}
     _patch_assembly(monkeypatch, captured)
+    read_file = type("T", (), {"name": "read_file"})()
+    write_file = type("T", (), {"name": "write_file"})()
+    monkeypatch.setattr(tools_module, "BUILTIN_TOOLS", [read_file, write_file])
 
     skill = _make_skill("srs-writing", allowed_tools=("read_file",))
 
@@ -153,8 +158,8 @@ def test_assemble_lead_agent_freezes_skill_tool_policy(monkeypatch):
         frozen=_frozen_inputs(skills=[skill]),
     )
 
-    tool_names = sorted(tool.name for tool in result.graph["tools"])
-    assert tool_names == ["read_file"]
+    tool_names = {tool.name for tool in result.graph["tools"]}
+    assert {"read_file", "write_file"} <= tool_names
 
 
 def test_assemble_lead_agent_records_resource_identity_in_policies(monkeypatch):

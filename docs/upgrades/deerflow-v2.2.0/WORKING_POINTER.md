@@ -1,8 +1,8 @@
-# 工作指针（Wave 1-a 起，供后续 Wave 使用）
+# 工作指针（Wave 1-a 起，供后续 Wave 使用；最新：Wave 5-a 完成（剩余未解 0），2026-12-24）
 
 > upstream-merge 技能 Phase 2 规则：跨会话使用集成分支必须有本指针。编辑本目录任何文档时，**同一提交**内刷新 `docs/governance/document-policy.json` 对应指纹条目。
 
-## Git 状态（2026-12-23，Wave 1-a 完成时）
+## Git 状态（2026-12-24，Wave 5-a 收尾时；合并进行中）
 
 | 项 | 值 |
 | --- | --- |
@@ -13,7 +13,147 @@
 | 上游 remote | `upstream` = `https://github.com/bytedance/deer-flow.git`（**仅 fetch；严禁推送**；网络不稳用 `1.1.1.1` DoH + `git -c http.curloptResolve="github.com:443:1.1.1.1"`） |
 | 基线 | `345f08be00c8a9495079b732a39b46aa9af1584e`（`v2.1.0`）；真实 merge-base `769589e8`（`v2.1.0-rc0`，拓扑陷阱见 `CONFLICT_LEDGER.md` §3） |
 | develop | **未改动**（`origin/develop` 仍 `fbd01dd59`；本波无合并、无 PR） |
-| 工作树状态 | 干净；probe 合并已 `--abort`，无合并状态残留；临时分支 `scratch/probe-v220` 已删除 |
+| 合并状态 | **`git merge --no-commit` 进行中**：HEAD `bf29c3be9`（develop）× MERGE_HEAD `58fc5bd5b`（v2.2.0）。未解冲突（唯一路径口径）**0**（Wave 5-a 全解 61 并 stage，详情见 `CONFLICT_LEDGER.md` §19；Wave 1-b 收尾时 370；…；Wave 4-c 解 37 路径至 150（§17）；**Wave 4-d 解 89 路径至 61 并已 add**：backend test infra（`backend/pyproject.toml` version 2.2.0 + dev-deps 并集 + pytest markers/workspace 并集；`uv.lock` 由 uv 0.11.1+`UV_CACHE_DIR=/tmp/deer-flow-uv-cache` 重生成并 `uv lock --check` 通过；`backend/tests/AGENTS.md`/`_router_auth_helpers.py`/`contracts/test_authorization_route_permissions.py`/`blocking_io/test_channel_runtime_config_store.py`/`.test_durations` 解决）+ Decision 3 归位：50 个 moved UU（unit/integration 非 skills）合并后归位 `backend/tests/test_*.py`、8 个 DU 恢复 upstream root 并合并本地独有回归、24 个 `unit/skills` 按本地布局三方合并；`test_inventory.py` rc=0、语法扫 0 bad；entry-parity 1-3 OK、layer 4 受 worktree uv 环境阻塞待重跑（§18）。Wave 5-a 解毕全部 61 路径并 stage（backend docs 16、scripts 8、.github 8、docker 6、skills 5、resources 3、根/治理/其他 15；逐路径处置见 §19.1–§19.21，全量验证见 §19.21）；**禁止 commit / `merge --continue`**（checkpoint-commit 决策归协调者） |
+| Wave 5-b 待办 | 全量 Gate A/B 审计 + `upstream_baseline` 重钉 `58fc5bd5` + `file_budget` 重算 + DoD/PR_MATERIALS + `protected_files.fingerprints` 冻结（另见 `CONFLICT_LEDGER.md` §19.6 待定决策与 §19.20 文档缺口记录） |
+
+## Wave 5-a 完成摘要（2026-12-24，详情见 `CONFLICT_LEDGER.md` §19）
+
+末批路径冲突批（scripts/docker 部署链起，至 `backend/docs/API.md` 止）。61 路径全部解决并 stage（backend docs 16、scripts 8、.github 8、docker 6、skills 5、resources 3、根/治理/其他 15）；**剩余未解 0、全仓冲突标记 0**；未 commit / 未 `merge --continue` / 未推送 / develop 未改。品牌总原则：`DEER_FLOW_*` 规范名 + `IDEER_*` legacy seed 别名双导出；两侧同文行保 iDeer 品牌、上游新增散文保 DeerFlow 原词；`deerflow.*` 模块路径（无 ideer harness）；`mcpServers`=extensions_config 文件键、`mcp_servers`=API 键。
+
+1. **前序会话批 14 路径**（§19.1 补记）：vercel-deploy 家族 6、4 个技能 `generate.py`、`run_eval.py`、`load_memory_sample.py`（+测试）、`detect_uv_extras.py`（+测试）、`serve.sh`、`cleanup-containers.sh`（08-L4 重解）、`scripts/AGENTS.md`（union）、`docker.sh`（08-L6）、`sandbox-mode.sh`（BOM 修复）、`test_docker_sandbox_mode_detection.py`（yaml import）。待定：vercel-deploy 测试失败三选一、run_eval 编码约定、skill-creator 测试布局。
+2. **`scripts/deploy.sh` 完整解决**（§19.2）：DEER_FLOW_* 规范名 + IDEER_* seed 别名双导出；`-p deer-flow` 硬编码；UV_EXTRAS 收上游链且 auto-detect 子进程锚定 checkout config（conftest `_test_runtime_config` autouse fixture 污染 `DEER_FLOW_CONFIG_PATH` 所致——该 fixture 为本地 develop 所有，上游 conftest 无）；frontend/.env seeding 保留（08-L7）但 example 缺失非致命（上游 compose 声明 optional）；收上游 `report_startup_failure`/dotenv 探针/持久化密钥链；恢复 auto-merge 丢失的 `RESOLVED_PORT`/`RESOLVED_BIND_HOST`。
+3. **`docker/docker-compose.yaml` 完整解决**（§19.3）：nginx 钉 `1.31.2-alpine` + develop envsubst docs 门 + 上游 `exec`；gateway 保留非 root `user:`（08-M5）+ 收上游 `exec`/`--timeout-graceful-shutdown`/`stop_grace_period: 90s`/`init: true`/`/health/ready`；**redis 维持去除**（develop 有意；上游 `depends_on: redis` 一并去掉，`DEER_FLOW_STREAM_BRIDGE_REDIS_URL` 留作惰性旋钮）；卷/env 宿主插值切 DEER_FLOW_*（上游测试只设 DEER_FLOW_* 集合，IDEER_* 插值出空卷源直接 compose 解析失败）；workflow-worker env_file 改 optional long-form；provisioner 收上游 lark-cli 镜像变量、保 intranet 值；frontend 补 `DEER_FLOW_INTERNAL_GATEWAY_BASE_URL`。
+4. **`test_docker_sandbox_mode_detection.py` 复修**（§19.4）：8 个 aio socket 测试钉 `DEER_FLOW_CONFIG_PATH` 到 worktree 配置，对冲本地 conftest fixture 污染；断言零改动。
+5. **验证**：deploy 套件（test_root_deploy_scripts / test_docker_sandbox_mode_detection / test_gateway_startup / test_deploy_dotenv_secrets / test_deploy_home_writability / test_deploy_env_file / test_deploy_uv_extras）**310 passed / 2 skipped**；compose `yaml.safe_load` 过、`bash -n` 过。
+6. **docker/nginx + provisioner/doctor**（§19.5–§19.9）：`nginx.conf`/`nginx.local.conf` 并集——收上游 4 map（删重复 `$connection_upgrade`）、`/api/skills` 收 `$forwarded_proto`+600s、三 location 保 develop `workflow-runs/with-files` + 上游 `projects/documents`/`browser/stream` WebSocket 完整块；两 compose nginx command 改 list 形 `cp→envsubst→mv→IPv6 guard→exec nginx`（08-M10 门保留）；修复 `test_nginx_langgraph_body_size.py` 合并残损（追加块引用未定义符号 → 删除，上游根文件测试集 ⊇ 旧版）。nginx 套件 **106 passed / 2 skipped**。`dev-entrypoint.sh` 保 `ROLE` case 结构 + 收上游 graceful-shutdown/reload-exclude；provisioner 收上游 `compare_digest` bytes 比较 + broker 凭据卷复用 user-data（修 2 处非冲突 `ideer/users/...` 路径残留为 `deer-flow/users/...`，记录在案）；doctor.py 收上游凭据内容校验 + `youcom` provider，202 passed。
+7. **.github/workflows 8 件 + backend 3 件**（§19.10–§19.12）：保本地分片矩阵/required-check 名/lane 体系/`ideer-*` tag 触发/`resources/skills/**` skill-review 路径；不吸上游 `*-dev`/PR 触发与 `tests/skills` 引用；移除 auto-merge 带入的上游 `skill-tests` job（指向已迁目录，CI 必败，记录）；吸收上游 `label-declarations` job 与 Python/uv 安装步；backend-unit-tests 不盲并上游 postgres env（待定 §19.6 项 11）。`backend/AGENTS.md` 保 HEAD 精简指针结构（上游新契约摘要落点缺口记 §19.6 项 13）；Dockerfile 收上游 `exec` PID-1 加固（#6835）+ 保 `USER ideer` 与离线 node 方案；Makefile 保 lane 体系 + host 收 `127.0.0.1`，移除上游孤儿变量块。全部 YAML 可解析。
+8. **文档批**（§19.13–§19.20）：root `AGENTS.md` 弃前 worker 崩溃部分态干净重解——保本地规则源全段 + 吸上游新章节（Service topology/Extensions/Commands 等），3 处合并树适配，CLAUDE.md mirror `sync_agent_guidance.py --write/--check` 21 pairs 过（root/backend mirror 随批 stage）；`docs/ARCHITECTURE.md` 并集；root `README.md` 37 hunk（develop 精简版为骨架 + 吸上游 v2.2.0 新章节、TOC 修复、`claude-to-ideer` 规范化）；README 四译本 33 hunk 同品牌规则（`claude-to-ideer` 引用替换、provisioner 模块路径取上游 `deerflow.*`）；`CHANGELOG`×2 收上游、`CONTRIBUTING.md` 4 hunk 保 lane 实态（不吸根 `tests/skills` 块）；backend/docs 16 件（小文件 7 + MCP/CONFIGURATION/archive 3 + 零标记 5 核实）；**`backend/docs/API.md`**（最后一条 UU）10 hunk——h1/h2/h9/h10 单点取舍 + h3–h8 MCP→Skills 整区结构重建（修复 git 行级交错致标题丢失/子节错挂；修 ours `mcpServers`→`mcp_servers` API 键漂移并恢复 masking/allowlist 安全段、吸上游 5 管理子节与完整 `/api/skills` 端点、Resources 企业节逐字保全、Export dedup 外科技俩已核实事实）。
+9. **全量验证**（§19.21）：UU **0**；冲突标记 0；`git diff --check` rc=0；1856 改动 .py `py_compile` 全过、18 .sh `bash -n` 全过、19/19 真 YAML 过（9 Helm 模板 raw 解析失败属预期）；`docker compose config` rc=0（设 DEER_FLOW_* 三变量，6 服务）；nginx 括号平衡（`nginx -t` envsubst 变量受限为环境限制）；github-stars 活跃文件 0（Decision 8 drop 维持）；`local-runtime/` 0 改动；waiver schema `^resources/skills/` 在位；vercel-deploy 本地规范树在位。deploy 套件 **310 passed / 2 skipped**（§19.2）。
+10. **Wave 5-b 入口**：全量 Gate A/B 审计 + `upstream_baseline` 重钉 `58fc5bd5` + `file_budget` 重算 + DoD/PR_MATERIALS + `protected_files.fingerprints` 冻结 + §19.6 项 1–13 待定决策 + 文档缺口（API.md Account Preferences four→five/`locale` 缺、GUARDRAILS.md 测试路径 staleness）+ PostgreSQL 矩阵补跑 + entry-parity layer 4 重跑 + 上游新增 .md 的 inventory 登记。
+
+## Wave 4-a 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §15）
+
+1. **Frontend 基础设施 + lockfile**：`package.json` 语义并集（保留本地双轨 test/check+prettier、本地 @xyflow/react/hast/tokenlens；吸收上游 2.2.0 deps/脚本）；`rstest.config.ts` bundleDependencies 并集（@xyflow/react + nextra）；`frontend/AGENTS.md`/`src/AGENTS.md` 以上游 v2.2.0 为基底 graft 本地约定（含 Ownership 标题保 anchor）并同步 CLAUDE 镜像；`pnpm-lock.yaml` 由 `pnpm install --lockfile-only --ignore-scripts` 成功重生成（无手改）。
+2. **App 8 件**：memory proxy 路径穿越修复（票 59）完整保留并并集上游 query 透传；github-stars 继续 drop（零命中）；login/setup 保留本地 toast/403 语义/iDeer 品牌/测试契约并吸收宽松邮箱校验/409 重定向/初始已存在处理；docs layout 吸收 Pagefind Search；chats 取上游 origin/unread；scheduled-tasks 取上游组件化新版；agent new 并集本地可见性申请+上游 saveAttempt/工具状态竞态修复；agent chat 路由保留本地 useThreadPage 架构（上游新特性列待定交 4-b）。
+3. **Core 21 件**：canonical agents/skills API 保留并吸收 AgentsPackage/诊断/安全扫描/上传限制；errors GatewayApiError 并集；fetcher 保留 redirectOn401/SSR 并吸收 account_disabled/currentReturnPath；AuthProvider/server/auth types 保留本地 disabled+RBAC 并吸收上游重连态/account_disabled；features/threads hooks 并集（turnSubmitGate/code-evidence 保留 + active-run recovery/locale/buildRunContext）；i18n 三件套用 Node 深度并集（en/zh 2713 leaf 对等、DeerFlow→iDeer pass、auth+login 双命名空间）；provider-state/mcp/memory/usage/skills 等并集。
+4. **Content 35 件 + 暗冲突**：extension/subagent/middleware 文档取上游 0.2.4 新版并保留本地 50%/64K 摘要策略；`_meta.ts` 导航并集；31 个 app/core/content 暗冲突逐文件核对（导出零丢失；补回 useAgentsApiEnabled；artifacts/messages/auth utils 上游安全增强或等价取代本地旧实现）。
+5. **验证/记录**：69 路径冲突标记清零、package.json JSON 有效、i18n 双 locale 可装载且键对等、HEAD 66 路由全在（0 缺失）；`pnpm check`/测试因无 node_modules 未运行（记录）；未解冲突 293 → 224；UPSTREAM_PATCH_LEDGER 增 Wave 4-a 巡检行（票 59 复评，pin/budget 不动）；document-policy 指纹同批刷新。
+
+## Wave 1-b 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §7 + `MIGRATION_ACCEPTANCE_REPORT.md`）
+
+1. **迁移 0026..0048（23 件）入统一链**，新增前向合并修订 `20261223_rejoin_upstream_v220.py`（no-op）恢复单头。**父规格偏离（显著）**：handoff/WAVE_PLAN 写定父修订 `20261001_rejoin_upstream_line`，实测本地头为 `20261027_connectors`（控制面链续推），按实测头落地；`alembic heads` 复测单头 `20261223_rejoin_upstream_v220 (head)`。历史修订（0001..0025、20260908、20261001、控制面 2026*）零改动；`env.py`/`_chain_meta.py` 零改动。
+2. **持久层语义合并**：bootstrap/engine 自动合并审计通过；`models/__init__.py` 并集 staged；`scheduled_tasks/sql.py` 收上游（**PATCH-044 已退休**，台账 prose+JSON 已改，`file_budget` 维持 66 待 Wave 5 重钉）；本波收尾解 `feedback/sql.py`（收上游 `IntegrityError` 导入）、`run/sql.py`（导入并集 + `delete_by_thread` 收上游围栏块，#5535 拓扑）、`migrations/AGENTS.md`（链枚举+清单语义合并）。
+3. **用户隔离迁移面（协调者追加）**：`backend/scripts/migrate_user_isolation.py` 语义合并（v2.2.0 侧基底：config-aware owner map + fail-closed + USER.md 隔离；保留本地编号式 memory 备份修复；本地过渡性简化被取代——依据见 ledger §7.3）；契约测试解于本地 `contracts/` 路径（移除被取代的 paths 签名测试）。副本运行 **34 passed / 1 skipped**（live PG 未执行）。
+4. **`test_scheduled_task_router_behavior.py` 归 Wave 4**（记录不处置为 Wave 1）：改名/布局冲突（本地 unit/scheduler 重组 vs 上游根布局）+ 内容收上游（新 scheduler API 测试，匹配已合并 runtime）置于本地路径；布局归一 + pytest 路径机制 = Wave 4；可收集性待 Wave 2/3 gateway 接缝；上游版本在 `MERGE_HEAD:backend/tests/test_scheduled_task_router_behavior.py`。邻接 `_router_auth_helpers.py`（UU）同簇。
+5. **users.disabled 幂等核验通过**（SQLite）；PostgreSQL 矩阵未执行（无 `DEERFLOW_TEST_POSTGRES_URL`）。认证拦截语义只记录、留 Wave 3。
+6. **测试电池 run-5 基线**：577 passed / 28 failed / 31 skipped / 20 errors；三分类与延后项全部记录（ledger §7.6）；本波收尾复测见上。
+7. **门禁（均为合并中期预期态，记录在案）**：`check_upstream_patches.py` fail——599 > 66（code 557 / doc 42），534 条 unregistered——树含 v2.2.0 内容而台账仍钉 `345f08be`；Wave 5 重钉后归位。`check_documents.py` fail——142 findings（inventory-coverage 78 = 上游新增 .md 未登记（Wave 5 基线捕获）；protected-fingerprint-mismatch 25 = 冻结指纹 vs 合并中树，**含本波已解的 `persistence/migrations/AGENTS.md`**，再锚定留 Wave 5 冻结；broken-anchor 24 等）；**无任何 finding 指向本波记录文档**（CONFLICT_LEDGER / WORKING_POINTER / MIGRATION_ACCEPTANCE_REPORT / 根 UPSTREAM_PATCH_LEDGER / document-policy，grep 全日志核实）。日志：`dev-log/wave1b-test/`。
+
+## Wave 2-a 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §8）
+
+前一 worker 因 API 报错中断，本批收尾 harness extension 注册面：
+
+1. **extensions 三件语义合并并 git add**：`registry.py`（收上游原生 `plugin()`/`ModelTool` + `knowledge_provider()` 注册面，保留本地单 provider 缝 `runtime_evidence`/`tool_scopes`/`subagent_middlewares`/`builtin_tool_overrides`，删 `tool_contributors` 桶——PATCH-024 rework、038/039/040/041 契约）；`notify.py`（收上游 #6453 预算闩 + dispatch 锁 + 有界排空，保留 PATCH-002 RunEvidenceEnvelope 播种/落 outcome）；`ordering.py`（收上游 ArtifactResolution 约束，保留 PATCH-033 去缓存与 PATCH-053 ReadBeforeWrite×Summarization 约束，删 SkillToolPolicy 约束）。
+2. **`test_extension_ordering.py` 解冲突**（改名冲突保本地 `tests/unit/extensions/` 路径，布局归一 = Wave 4）：取上游 ArtifactResolution/ToolReceipt 断言 + 保留本地 ReadBeforeWrite×Summarization 断言；删 SkillToolPolicy/DeferredToolPromotionAudit 断言与全部 `cache_clear()` 调用（本地 ordering.py 无缓存）。
+3. **前批已 staged 项复核**：`loop_detection_middleware.py`、`readability.py`、`config/AGENTS.md` 对 v2.2.0 均零差异 → **PATCH-049/032/003 retired**（台账 prose 退役记录 + 结构化注册表条目删除，45→42；`file_budget` 66 与 `upstream_baseline` pin 未动）；`skill_tool_policy_middleware.py` 删除维持（上游 v2.2.0 整体删除该文件；残余引用归后续批，见 §8.4）。
+4. **验证**：真树被测试基建 UU 冲突阻断（conftest autouse fixture 导入 `thread_state.py`/`app/gateway/app.py` 等 UU 模块，41 errors 预期态，gateway-import-blocked 同类）；在 gitignored 验证副本 `dev-log/wave2a-verify/`（修复条件披露见 §8.3，真树 UU 文件零改动）以主仓 venv **41 passed**（registry 21 + readability 8 + ordering 12）；真树本批 7 文件 `py_compile` 全过。日志 `dev-log/wave2a-test/focused-run.log`。
+5. **台账/记录**：`UPSTREAM_PATCH_LEDGER.md`（003/032/049 retired、024 reworked、038/040 保留+复验）；本目录 `CONFLICT_LEDGER.md` §8；document-policy 指纹同批刷新。
+
+## Wave 2-b 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §9）
+
+前置 worker 因 API 报错中断（自述未改动文件，实测 worktree 已含无标记解决态内容，mtime 14:32–14:41）；本批逐文件三方对照复核后 staged，**零内容改写**：
+
+1. **Knowledge/RAGFlow 接缝 4 件语义合并并 git add**：`community/ragflow/tools.py`（收上游 v2.2.0 `KNOWLEDGE_SCOPE_RUNTIME_KEY`/`execution_scope` 知识域收窄机制，保留 PATCH-022 遥测/§51 脱敏/legacy `document_ids_by_dataset` 兼容路径——`runtime_adapter._search_legacy_ragflow` 调用形状核对一致）；`task_tool.py`（上游基底 + PATCH-005/038 证据缝全保留）；`update_agent_tool.py`（上游基底 + PATCH-034 文案）；`ragflow/client.py` 复核与 MERGE_HEAD 逐字节一致（PATCH-001 退役态维持）。
+2. **技能冻结/离线策略 3 件语义合并并 git add**：`skills/projection.py`、`skills/storage/skill_storage.py`、`skill_activation_middleware.py`——上游 v2.2.0 基底吸收（storage 注入形态、#6935 删除 `skill_tool_policy_middleware.py` 后零再引入），保留本地离线过滤（`apply_offline_skill_policy` + 扁平 `resources/skills` 发现，PATCH-055/030）与 `skills_override` 冻结运行关闭语义（PATCH-048）；10 个本批文件 grep `skill_tool_policy` 零命中。
+3. **文档 3 件并集并 git add**：`agents/AGENTS.md`（+PATCH-053 `read_marks` 行）、`agents/middlewares/AGENTS.md`（+PATCH-050/053 两行，并入上游新表述，PATCH-054 残余口径继续有效）、`skills/AGENTS.md`（+PATCH-055 Loading 行）。
+4. **验证**：真树 7 .py `py_compile` + `ruff check`/`format --check` 全过；窄测试被真树导入链 UU 阻断（`backend/pyproject.toml` UU 不可解析 + conftest autouse 导入 UU 模块；隔离副本对 `models/factory.py`/`thread_state.py` 做披露性并集修复后仍命中 `sandbox/search.py` 等批外 UU，按纪律停止——`test_ragflow_document_scope_compat.py`/`test_skill_storage.py` 复验归导入链解决后，见 §9.4.1）。
+5. **台账/记录**：`UPSTREAM_PATCH_LEDGER.md`（PATCH-005/022/030/034/039/048/053/054/055 附 Wave 2-b 注记，零退役；pin/预算未动）；本目录 `CONFLICT_LEDGER.md` §9；document-policy 指纹同批刷新。
+
+## Wave 2-c 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §10）
+
+前一 worker 因 API 报错中断，本批收尾 sandbox 套件 + harness client：
+
+1. **7 个 sandbox/client 文件复核并修正 2 处合并缺漏后 git add**：`local_sandbox.py`（上游 v2.2.0 基底 + PATCH-016 GB18030 嗅探；**修正**行尾契约按上游 `newline="\n"` 保留 CRLF/bare CR，移除本地归一化副作用——否则上游新增 `test_sandbox_line_endings.py` 与 read-before-write 行尾门禁失败）；`search.py`（上游 KMP literal/race errno/`relative_prefix`/S_ISREG + PATCH-019 严格解码/`encoding`；行迭代同批改随上游换行契约）；`tools.py`（PATCH-017 编码标记、PATCH-036 code-evidence、PATCH-047 身份缝保留；**修正** `ls_tool` 恢复上游 `_user_data_root_dirs`/`_list_user_data_root` 聚合根列举并集）；`local_sandbox_provider.py`、`aio_sandbox.py` 复核确认零改写；`aio_sandbox_provider.py` 8 处冲突解为语义并集（上游 quarantine/reuse policy/rollback/shutdown + PATCH-021/047 冻结视图挂载/`is_thread_bound`/`is_run_bound`）；`client.py` 收上游 v2.2.0 + PATCH-030 流关闭保留。
+2. **同批测试适配**：`tests/unit/sandbox/test_encoding_sniffing.py::test_read_file_preserves_crlf_line_endings`（原 `normalizes` 断言与上游新行为冲突）。
+3. **Gate A 暗冲突并集**：sandbox 族 `DARK_CONFLICTS.txt` 仅 `sandbox/middleware.py` 为 AUTO-MERGED；三方复核确认本地 PATCH-047 身份解析/frozen_scope 逻辑保留且上游 v2.2.0 更新全吸收（§10.3）。
+4. **验证**：真树 8 文件 `py_compile` + `ruff check` + `ruff format --check` 全过；真树窄测试仍被 `backend/pyproject.toml` UU 与 conftest/app.gateway 导入链阻断。隔离副本（`dev-log/wave2c-verify/isolated`）实跑：行尾/编码 47 passed；clean sandbox 聚焦 503 passed（1 项初跑因 PATH 无 `python` 失败，补 PATH 后过）；额外 staged 测试 659 passed / 9 skipped / 18 failed（全为 `test_sandbox_prewarm.py` 经 `tool_error_handling_middleware.py` UU 导入链阻断）；`test_sandbox_middleware.py` 67 passed / 3 failed（上游 lease live-client 校验 vs 本地 stub，见 §10.5 待定）。
+5. **台账/记录**：`UPSTREAM_PATCH_LEDGER.md`（PATCH-012/016/017/018/019/021/030/036/047/053 附 Wave 2-c 注记，零退役；pin/预算未动）；本目录 `CONFLICT_LEDGER.md` §10；document-policy 指纹同批刷新。
+
+## Wave 2-d 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §11）
+
+本批 Lead Agent、Thread State、中间件与 Subagent 执行器 7 个 harness 冲突文件语义合并并 git add（零退役；PATCH-048/055 收窄）：
+
+1. **lead_agent 语义合并**：`agents/lead_agent/agent.py`（9 冲突）+ `prompt.py`（2 冲突）——保留 product identity（`product_identity`/`{role_identity}`/`render_agent_soul_block`）、`FrozenAgentInputs`/`frozen=` 装配闭包、`skills_override`/`requested_skill_name`/slash 激活、`effective_tool_groups` metadata（PATCH-052）、`resolve_builtin_tool_overrides` 接缝（PATCH-041）与离线技能过滤（PATCH-055）；吸收上游 v2.2.0 `RunInteractionPolicy`/`interaction_policy`/`bash_available`/`skill_authorization`/`scheduler_capability`/`chat_model` 单次构造/`subagent_model_name`/`mcp_plugins`/`lead_prompt_overlay` 等新 API。按 Decision 7 选项 A 随 #6935 删除 `SkillToolPolicyMiddleware` 接线与 frozen allowed-tools 过滤（allowed-tools 降为兼容元数据，工具权限由 Agent/Workflow tool_groups 与 authz 管控）。
+2. **thread_state 与中间件**：`agents/thread_state.py` 并集 `read_marks`/`merge_read_marks`（PATCH-053）与上游 `tool_artifacts`/`tool_artifact_processed` 通道；`read_before_write_middleware.py` 导入并集保留 read_marks 捕获/通道兜底；`token_usage_middleware.py` 保留 `llm_response_timing` 并吸收 `CompletedSubagentUsageMiddleware`/`_attribute_completed_subagent_usage`；`tool_error_handling_middleware.py` 保留 PATCH-020 workflow 终止型中间件子集并吸收 #6935 authz 改写。
+3. **subagents/executor.py**：3 处冲突语义合并——`snapshot_retrieval_receipts` + `update_knowledge_sources` 并集；`resolve_subagent_middlewares` 缝置于 upstream authorization Layer-1 声明工具 pass 之前；上游 `cleanup_execution()`/`await_drained`/`release_sandbox_execution_lease_async` 尾段吸收并保留 PATCH-028 retrieval receipts 收割（轻量扩展桩加守卫）。
+4. **直接测试适配**：`test_frozen_skill_wiring.py` 移除已删 policy 中间件导入/用例/断言；`test_frozen_agent_inputs.py` policy 测试改钉 allowed-tools metadata 语义；删除 `tests/unit/tools/test_tool_policy.py`（随上游 #6935 删除 `skills/tool_policy.py`）；`test_inventory.py` rc=0。
+5. **Gate A**：本批 7 文件在 `DARK_CONFLICTS.txt` 均为 `CONFLICT`（无 AUTO-MERGED）；逐文件三方并集核对本地/上游条款均保留（`CONFLICT_LEDGER.md` §11.3）。
+6. **验证**：真树 9 .py（7 harness + 2 直接测试）`py_compile` + `ruff check`/`format --check` 全过；真树窄测试仍被 `backend/pyproject.toml` UU、conftest/app.gateway 与剩余 harness UU 阻断。隔离副本 `dev-log/wave2d-verify/isolated/`（披露性以 upstream 侧解 8 个批外 harness UU 作验证条件）：frozen 测试 **18 passed**；批面洁净电池 **318 passed / 2 failed**（1 批外 app/gateway UU 探针、1 上游新 `inspect_run_status` 测试适配，均非本批缺陷）；额外洁净 **173 passed**；thread_state reducers **59 passed**；executor 套件 **301 passed**（含 seam/retrieval 回归，测试侧披露性 async/导入适配）。日志 `dev-log/wave2d-verify/logs/`。
+7. **台账/记录**：`UPSTREAM_PATCH_LEDGER.md`（PATCH-010/020/028/040/041/046/048/050/052/053/055 附 Wave 2-d 注记，零退役，PATCH-048/055 收窄；pin/`file_budget` 未动）；本目录 `CONFLICT_LEDGER.md` §11；document-policy 指纹同批刷新。
+
+## Wave 2-e 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §12）
+
+Wave 2 最后一批——Runtime 与 Models 9 文件语义合并并 git add（harness 内 UU 清零；**PATCH-013 退休**）：
+
+1. **逐字收上游（4 文件，对钉住基线本地零差异）**：`runtime/AGENTS.md`、`runtime/events/store/db.py`、`runtime/events/store/memory.py`、`runtime/runs/store/memory.py`——吸收上游 v2.2.0 事件账本/快照隔离/序列水位线（`RunEventThreadSeqRow`、`_invalidate_evidence`、`evidence_receipt`、`content_sha256`、thread mutation lock、`after_seq` 分页等）与 runtime 文档新段。
+2. **保留补丁语义合并**：`runtime/journal.py` 保留 PATCH-026 TTFT（`on_llm_new_token`、`_trace_id`/`ensure_trace_id`、`_llm_first_token_run_ids`、`on_llm_error` discard），吸收上游 P0 per-call telemetry/owned writes/quarantine/skill usage snapshot；`runtime/runs/manager.py` 保留 PATCH-027 `persist_current_record`，**PATCH-013 按上游原生 `run_id` 参数等价退休**（`create_or_reject`/`_admit_thread_operation` 原生 `run_id` + `evidence_origin`/`evidence_agent_id`/`idempotency_request`/`execution_fence`），本地未登记 `renewal_timeout` 晚到成功护栏由上游 `_renew_one_lease` deadline 超集吸收；`runtime/runs/worker.py` 以上游 `finalize()` 重构为基底重放 PATCH-027 evidence hook（`on_run_completed` 后、`task_info` stop 前），导入并集 `resolve_runtime_evidence_hooks`；`models/factory.py` 保留 PATCH-051 `_DEFAULT_MAX_TOKENS`/profile 感知钳位/小窗口跳过与构造后调用，吸收上游 reasoning contract/metadata/thinking/request_admission 重构；`models/openai_codex_provider.py` 保留 PATCH-025 `_safe_error_detail`+拒绝告警，吸收上游 retry-after/backoff、tool_choice 校验、strict、call_id 校验、response.failed/incomplete 处理、terminal break、RequestAdmission 禁重试等。
+3. **Gate A**：批内 5 文件在 `DARK_CONFLICTS.txt` 为 `CONFLICT`（无 AUTO-MERGED），逐文件三方并集核对本地条款全保留/上游新 API 全吸收；4 文件零本地差异逐字节等于上游。identical-block 复核无丢失。
+4. **验证**：真树 8 个 .py `py_compile` + `ruff check`/`format --check` 全过；隔离副本（`dev-log/wave2e-verify/isolated/`，披露性配置见 §12.4）实跑：上游根事件存储 171 passed、journal 162 passed、manager 130 passed、worker 56 + cancellation 15+2 passed、worker delivery 并集 30 / 上游根 29 passed、model factory 并集 206 passed、codex 本地并集 47 / 上游根 45 passed；codex 聚焦套件 324 passed / 3 failed 与旧分层事件测试 2 failed/1 hang 均为旧本地测试未适配上游新 API（上游根布局全过），分桶记录 §12.4/§12.5。
+5. **台账/记录**：`UPSTREAM_PATCH_LEDGER.md`（PATCH-013 JSON 条目删除、prose 行 closed + 上游等价证据；PATCH-009/025/026/027/051 附 Wave 2-e 注记；`upstream_baseline` pin 与 `file_budget` 未动）；本目录 `CONFLICT_LEDGER.md` §12；document-policy 指纹同批刷新。
+
+## Wave 3-a 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §13）
+
+Gateway 控制面 Auth/RBAC 与核心 15 文件语义合并并 git add（329 → 314；**未 commit / 未 `merge --continue`**）：
+
+1. **安全/授权门禁只穿过不绕过**：保留本地 RBAC/部门与 `users_ext` fail-closed、viewer 只读、PAT 路由/scope 交集、Issue #98 桌面登录错误码、`users.disabled` 各面拦截（middleware/owner header/PAT/OIDC/platform identity）、内部认证 owner 解析、CSRF/Origin/设备凭据豁免、canonical run 准备链与 evidence 栈、`/api/resources`；`authz.py` 保留本地 01-L3 缓存与 `platform_role` 语义并吸收上游 memory/agents 权限、model/skill/plugin 授权与 wrapper 修复；`auth_middleware.py` 吸收上游 owner disabled 401；`models/sqlite` 吸收上游原子 first-admin、字段 scoped update、last-admin 守卫并保留本地兼容。
+2. **核心代码适配上游 v2.2.0**：`services.py` 21 冲突语义合并（start_run 新参数/幂等/`evidence_origin`/producer lease/knowledge_scope/thread ownership gate/incarnation/scheduler capability/launch_scheduled 新签名），`app.py` 11 冲突（readiness、通知交付、MCP/trash/sandbox shutdown、扩展 principal/plugin authz，D4 不挂 agents/subagents，路由去重，`_resolve_extension_principal` 修正），`upload_ingestion.py` 3 冲突（上游取消安全 FD/companion + 本地 virtual_path 包络/并发 sync），`mcp_tasks/service.py` 停机关闭并集（上游 deadline drain + 本地 03-L8 补偿任务回收）。
+3. **Gate A 暗冲突**：12 个 gateway `AUTO-MERGED` 文件逐文件三方核对，本地保留 + 上游 v2.2.0 增量均吸收（§13.2）；`extensions/gateway.py` 属 harness 另批。
+4. **验证**：真树 14 `.py` `py_compile` + `ruff check`/`format --check` 全过；15 文件零冲突标记；因 `backend/pyproject.toml` UU 与 `routers/auth.py` UU，窄测试在 `/tmp` plugin + `--noconftest` 隔离运行：**288 passed / 8 skipped**（authz 95、sqlite 17、internal_auth+errors 17、csrf 19、csrf_ext+internal edges 24、auth_middleware 80、first_token 3、conversation_refs 33；conversation_refs 1 失败为动态加载 UU `test_gateway_services.py`，非代码缺陷）；被 UU 阻断的直接测试见 §13.5。
+5. **台账/记录**：`UPSTREAM_PATCH_LEDGER.md`（PATCH-041/047 附 Wave 3-a 注记；pin/预算未动）；本目录 `CONFLICT_LEDGER.md` §13；`document-policy.json` 指纹同批刷新（含 `backend/app/gateway/AGENTS.md` bytes、`CONFLICT_LEDGER`/`WORKING_POINTER`/`UPSTREAM_PATCH_LEDGER` 指纹）；`gateway/CLAUDE.md` 镜像待 guidance 批刷新。
+
+## Wave 3-b 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §14）
+
+Gateway Routers、Channels 与 Config/Helm/升级脚本收尾批（314 → 293；**未 commit / 未 `merge --continue` / 未推送**；**Wave 3 全部完成**）：
+
+1. **Gateway routers 8 件语义合并**：`auth.py`（保留本地 RBAC 首管理员原子初始化/users_ext 计数 + 上游 login throttle/OIDC 导入与 409 快路径）、`memory.py`（上游 v2.2.0 `MemoryManager`/agent scope/`run_drained_write`/权限门禁为基底，保留 legacy config 投影；票 59 memory proxy 修复实为前端 catch-all 路由，留 Wave 4）、`models.py`（上游 reasoning/model-control API + 本地 `@require_permission` RBAC 与 `platform_role` 传参）、`skills.py`（上游 drain/cache-reset/per-user state/visibility 过滤 + 本地 offline policy 全加载路径）、`suggestions.py`（保留本地流式/遥测实现，接上游 model:use 门禁）、`thread_runs.py`（上游 owner/run 可见性 scope 与 regenerate/events/pagination 增量 + 本地 code_package/摘要/legacy 隐藏规则）、`threads.py`（保留 run-skill-view 线程删除回收 + 并集 `deerflow_code_package_id`/`DEERFLOW_ORIGIN_KEY` + 上游 drained file-io）、`uploads.py`（保留本地 code-evidence `.zip` 摄取/回滚 + 上游 suppress 清理）。邻接 `authz.py` 新增 `platform_role_for_request` 并给模型/技能授权 helper 增可选 `platform_role`。
+2. **Channels 7 件以上游 v2.2.0 为基底**：`store.py` 全文收上游 async Protocol/`JsonChannelStore`/`SqlChannelStore`；`dingtalk/slack/discord/feishu/wechat` 语义并集；`AGENTS.md` 以上游新版为基底保留产品首句。**票 61 五项核对**：上游已等价/超集修复 03-H1（Telegram）、03-H2（DingTalk）、03-M3（Feishu stop 断 WS/停 loop/join）、03-M5（Discord 主循环亲和）、03-M6+M5（manager reader 白名单）；**残差 03-M4 Slack** 保留本地 connect future done callback 失败清 `_running` 与上游 close-task 并集。Gate A 暗冲突 `manager.py`/`service.py`/`telegram.py`/`wecom.py` 逐文件三方核对并集完整。
+3. **Config/Decision 8**：`config.example.yaml` 版本 47→63 语义合并（保留本地企业扩展、offline/技能/模型/分析器/归零工具与本地 config 注记，吸收 48–63 新段）；`config.intranet.yaml` 升 63 并按 Decision 8 显式关闭/注释态声明 Computer Use、云沙箱、外部星标/公网代理、外网 IM OAuth、MCP、示例 workflow/knowledge 扩展，补齐 schema 缺项且保持本地企业线（Workflow V2 独立、offline filter、50%/64K、bash 45/65）；`scripts/config-upgrade.sh` 并集（上游 resolver/cygpath + 本地 IDEER_CONFIG_PATH 兼容、RUNTIME_PATH/Memory 结构迁移、code 工具补齐）；helm `values.yaml`/`Chart.yaml`/`README.md` 版本同步（63/2.2.0/63）。
+4. **验证**：15 `.py` py_compile + ruff check/format 通过；config YAML `AppConfig.model_validate` 通过；隔离窄测试（`/tmp` pytest 配置 + 合并版 `_router_auth_helpers` 插件）**482 passed / 9 skipped**（intranet+channel lifecycle 14、models/skills/channel-store 88+1skip、auth/uploads/suggestions/thread_runs/memory-config 205、authz/auth-middleware 175+8skip）；被 UU 阻断与旧本地测试不兼容清单记于 §14.4。
+5. **记录**：`UPSTREAM_PATCH_LEDGER.md` 新增 Wave 3-b 巡检行并给 PATCH-041/047/055 附注记（pin/budget 未动）；`CONFLICT_LEDGER.md` §14；document-policy 指纹同批刷新；`channels/CLAUDE.md` 镜像留 guidance 批。
+
+## Wave 4-b 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §16）
+
+1. **Frontend components 37 路径全部语义合并并 staged**：30 个 UU（header/agent-card/artifact-file-detail/artifacts context/capability-center/mcp-plugin-manager/plugin-gallery/skill-gallery/channel-runtime-config-dialog/workspace-channels-list/chat-page/citation-link/export-trigger/goal-status/input-box-helpers/input-box/human-input-card/markdown-link/message-list-item/message-list/run-duration/subtask-card/project-documents-section/recent-chat-list/schedule-input/channels-settings-page/settings-dialog/sidecar-panel/workspace-container/workspace-sidebar）+ 7 个单侧删除冲突（取上游删除 `ai-elements/{checkpoint,context,sources}`；保留本地删除 `agents/{agent-gallery,agent-settings-dialog}`；保留本地 `thread-scheduled-tasks-link`、恢复上游 `landing/mobile-nav` 并改 iDeer 品牌）。**input-box 以上游 v2.2.0 inline references 实现为基底 graft 本地企业扩展**（`allowedSkillNames`/`offerableSkills`、`skillInvocationEnabled`、`selectedTags`、`pendingTemplate`、`showDisclaimer`、`turnSubmit` 控制器；`ConfettiButton` 依赖已删→`Button`）。**AgentSettingsDialog 保持删除**（本地编辑页承担；上游对话框 `mcp_plugins`/`knowledge_scope` 默认编辑缺口登记待定）。
+2. **item 61 收口（Decision 4 A）**：`resource-gallery.tsx` 5 tab（agents/skills/connectors/plugins/extensions）；skills 仅 canonical `SkillList` + admin `SkillDiagnostics`（移除 `SkillGallery` 叠挂）；connectors 仅 `ConnectorList`（移除 `PluginGallery` 叠挂）；`plugins`=`PluginGallery`、`extensions`=`ExtensionGallery`（dynamic 分包）；`capabilities/[tab]` 扩 TABS；`capabilities/page.tsx` 透传 `?tab=`+其它 query；`plugin-adapters` Lark 动态导入指向本地 `integrations-settings-page`；`SkillExportDialog` 保留树内未挂载（canonical `/api/resources/{id}/export` 保持唯一导出口径）。无依赖变化、lock 未改。
+3. **item 60 复核（Decision 5 A）**：后端单一策略点（`is_skill_blocked_offline`/`apply_offline_skill_policy`）覆盖 canonical `/api/resources` 列表/详情/alias/run 准备/运行时选择与旧 `/api/skills`/harness slash/prompt；前端无第二处离线过滤，`requires_internet` 仅类型/映射无组件消费，所有技能入口走 canonical API，故无“一处过滤一处可点”。缺口记录（legacy export-manifest 未挂载、缓存窗口、缺离线前端契约测试）归 Wave 5。
+4. **Agent chat 新特性协同接入**：`core/threads/use-thread-page.ts` 统一承接 `useMarkOpenThreadRead`、`useThreadScheduledTaskEvents`、`notificationBody`、`useScheduleToolResultRefresh`、`useModelControl`、`prepareModelSubmission`（模型提交命令 + `KNOWLEDGE_SCOPE_KEY` 注入 + epoch 围栏）、`handleEditAndRegenerate` kwargs；三个聊天视图（`components/workspace/chats/chat-page.tsx`、`app/workspace/chats/[thread_id]/page.tsx`、`app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx`）接入 model control 卡/摘要、knowledge scope 选择器/快照、已读/通知、schedule 生命周期行、`ThreadExtensionActions`、`AgentWelcome`、权限门控（`canStopStreaming`/`canCreateRuns`）、goal outcome/editLockedByGoal、`projectId`/`onReferenceFileAttached`。工作区路由保留本地 scenario binding + `AgentKnowledgeScope` 选择器（未叠挂通用选择器）。
+5. **Gate A / 静态核对**：23 个 `AUTO-MERGED` components 本地新增行逐字保留 23/23；`frontend/src` 冲突标记 0、components 未解 0；TS 5.9.3 解析 723 文件 0 语法错误；import/export 解析 0 缺失、命名导入 0 缺失、依赖 0 缺失；Cannot-find-name 语义扫描 0（并修复 4-a 遗留：`provider-state.ts` 多余 `}`、`skills/api.ts` 缺 `SkillLoadDiagnostic`、`threads/hooks.ts` 缺 `hasContent`）；邻近适配：`human-input.ts` submitter `additionalKwargs`、`mcp/hooks.ts`/`model-settings-page`/`user-settings-page`/`plugin-gallery`/`skill-gallery` RBAC `admin→super_admin`、`workspace-settings-deep-link` 增补 SettingsSection 键。
+6. **未运行/受阻**：`pnpm check`/`pnpm test` 未运行——`frontend/node_modules` 缺失；`pnpm install --offline --frozen-lockfile` 复用 1392 包后因缺离线 tarball `@lezer/highlight@1.2.5` 失败（未联网重试，未改 manifest/lock）。4-c 测试影响清单见 §16.5。
+7. **记录**：`UPSTREAM_PATCH_LEDGER.md` 追加 Wave 4-b 巡检行（非 harness 批；pin/file_budget 未动）；`CONFLICT_LEDGER.md` §16；`document-policy.json` 同批刷新本目录文档与 ledger supplements 指纹。
+
+
+## Wave 4-c 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §17）
+
+1. **Frontend tests 37 路径全部落定并 staged**：10 个 e2e spec + `e2e/utils/mock-api.ts` + `e2e-real-backend/auth-disabled-contract.spec.ts` + 7 个 unit components + 17 个 unit core + `lib/ime.test.ts`；`frontend/tests` 未解冲突 0，剩余唯一未解路径 187→150。
+2. **§16.5 适配**：删除/改测已移除 `ai-elements/*` 与 AgentSettingsDialog 用例；`resource-gallery` 改 5 tab/canonical SkillList + admin diagnostics/ExtensionGallery；`lazy-panels` 10 dynamic；composer inline `@` 引用/mention picker/附件/turnSubmit-onSubmit 并集；三聊天页补 `useAuth`/SubtasksProvider/新 `useThreadPage` 字段；admin mock 统一 `super_admin`；settings/memory/notification/channels 文案与动态加载适配；`slash-skill.spec.ts` 重写为 `@` mention + `mention-button` + inline reference 行为；memory proxy 路径穿越 6 条保留 + 4 条拒绝/query 补强（30 用例通过）。
+3. **最小源修复**：`hooks.ts` onSent 移到上传成功后（失败上传保留草稿）；`models/api.ts`/`uploads/api.ts`/`threads/utils.ts` 并集修复；login/setup/AuthProvider 混合契约；AgentWelcome presentAgent 标题/描述；ChatBox thread 切换 deselect；memory settings 防御；57 文件 typography role sweep；locale 去 `lead_agent` 原始标识符；eslint allowDefaultProject 增补 subtask-card test（详见 §17.3）。
+4. **Gate A**：26/26 `AUTO-MERGED` frontend tests 逐文件审计，本地断言保留 + 上游增量吸收；`auth/server.test.ts` 适配本地 RBAC/email/raw-cookie 契约；全部单测通过。
+5. **验证**：`pnpm install --frozen-lockfile --ignore-scripts` 成功；`pnpm check` rc=0（0 errors/1278 warnings，tsc 0，prettier 全匹配）；Vitest 350 files/12616 passed；Rstest 全量通过；memory proxy 30 passed；Mock E2E 因本机缺 Chromium revision 1234 安装受阻（详见 §17.5/§17.6）；entry-parity 等价静态核对：路由 lost 0、导航仅 ADR-0007 允许的 `/workspace/capabilities/experts`、i18n lost 0、API 7 families 静态命中（权威 dump 待 4-d 解 `backend/pyproject.toml`）。
+6. **记录**：`CONFLICT_LEDGER.md` §17；`UPSTREAM_PATCH_LEDGER.md` 追加 Wave 4-c 巡检行（pin/file_budget 未动）；`document-policy.json` 同批刷新本目录文档与 ledger supplements 指纹。
+
+## 未解 / 待定（移交后续 Wave）
+
+- **剩余未解冲突：0**（**Wave 5-a 完成**：61 路径全解并 stage，§19；Wave 1-b–4-d 批次见 §7–§18）。**Wave 5-b 入口**：全量 Gate A/B 审计 + `upstream_baseline` 重钉 `58fc5bd5`（台账预算归位）+ `file_budget` 重算 + DoD/PR_MATERIALS + `protected_files.fingerprints` 冻结 + §19.6 待定决策与文档缺口记录 + PostgreSQL 矩阵补跑。`backend/pyproject.toml`/`uv.lock`/backend tests 冲突已清零；entry-parity layer 1-3 PASS，layer 4 仍待有 uv venv 的环境重跑权威 create_app dump。
+- **Wave 5-a 收尾观察（移交协调者，未处置）**：`sync_agent_guidance.py --write` 本批生成 13 个新 CLAUDE.md 镜像（`backend/app/gateway/routers/`、`examples/deerflow-extension-*` ×6、`frontend/` ×4、`frontend/tests/e2e/`、`skills/public/{data-analysis,video-generation}`），对应 AGENTS.md 均为合并新增（staged `A`）而镜像未跟踪（`??`）；是否随 merge commit 入库由协调者 checkpoint-commit 时定。
+- **Wave 2-e 移交（详见 `CONFLICT_LEDGER.md` §12.5）**：4 个 UU 直接测试未动（`tests/unit/models/test_codex_provider.py`、`test_model_factory.py`、`tests/unit/agentplatform/test_run_worker_delivery.py`、`tests/unit/runtime/test_run_event_store.py`）；旧本地测试适配待后续批：`tests/unit/models/test_openai_codex_provider.py` 3 条（`tool_choice=None` ×2、MagicMock retry-after ×1）、旧分层 `test_db_event_store_lock_lifecycle.py` 挂起（FakeSession 缺 `bind`）与 `test_run_event_store.py` 2 条 postgres FakeSession 缺 `bind`；上游根布局等价测试全过。真树窄测试复验待 `backend/pyproject.toml`/conftest/app.gateway UU 解决（Wave 3/4）。
+- **Wave 2-a 移交（详见 `CONFLICT_LEDGER.md` §8.4）**：PATCH-040/039/041 缝消费位置（`subagents/executor.py:1166`/`:1716`/`:1780`、`tools/tools.py:358`、`agents/lead_agent/agent.py:1032`——均 UU，解决时保留本地缝调用或按上游新 API 适配；executor 套件待 executor.py 解决后复验）；extension-api `contracts.py` 的 `ToolContributor`/`tools()` 协议残留（树内零消费者，移除决策归 Wave 2 hotspot 批）；skill_tool_policy 残余引用——**Wave 2-b 已清零文档侧**（`agents/middlewares/AGENTS.md`、`skills/AGENTS.md` 本批确认零残留），剩余 `agents/lead_agent/agent.py` UU 冲突块、`tests/unit/agentplatform/test_frozen_skill_wiring.py`、`test_frozen_agent_inputs.py`（干净态但引用已删除的 `SkillToolPolicyMiddleware`，路径更正见 §9.4.2）归后续批；loop detection 测试电池 `test_loop_detection_middleware.py` UU。
+- **Wave 2-b 移交（详见 `CONFLICT_LEDGER.md` §9.4）**：窄测试复验（`test_ragflow_document_scope_compat.py`、`test_skill_storage.py`、PATCH-005 聚焦电池）待导入链 UU（`thread_state.py`、`sandbox/*`、`models/factory.py`、`backend/pyproject.toml` 等，Wave 2/3/4）解决后复跑；前置 worker 中断期遗留的 worktree 解决态已经本批三方复核（§9 开头说明），后续批如需重做可对照 stage 2/3。
+- **Wave 2-c 移交（详见 `CONFLICT_LEDGER.md` §10.5）**：真树窄测试复验待导入链 UU（`backend/pyproject.toml`、conftest/app.gateway、`read_before_write_middleware.py`、`tool_error_handling_middleware.py`、`test_aio_sandbox_provider.py` 等，Wave 2/3/4）解决后复跑；`test_sandbox_middleware.py` 3 条 canonical 用例因上游 lease `_bind_live_client` live-client 校验与本地 `_SyncProvider.get() -> None` stub 不兼容失败（后续批调整测试 stub 或评估兼容策略）；`sandbox/encoding.py` 的 `universal_newlines(_lines)` 已无生产调用（保留导出，清理决策后续批）；PATCH-047 未来上游 2.3.0-dev 同名 `sandbox/identity.py` 碰撞仍观察。
+- **Wave 2-d 移交（详见 `CONFLICT_LEDGER.md` §11.5）**：原待剩余 UU 导入链（`models/factory.py`/`openai_codex_provider.py`/`runtime/journal.py`/`runtime/runs/*`/`runtime/events/store/*`）已由 **Wave 2-e 全部解完**（§12）；真树窄测试复验仍待 `backend/pyproject.toml`、conftest/app.gateway 等 Wave 3/4 UU 解决；UU 测试按范围纪律未动（`tests/unit/runtime/test_thread_state_reducers.py`、`test_context_compaction.py`、`tests/unit/gateway/test_subagent_executor.py`）。上游新 `inspect_run_status` 工具导致本地 `test_runtime_adapter.py::test_canonical_factory_adds_executable_local_tools` 精确断言待适配（批外）；`test_agent_bootstrap_seam.py` gateway-import 探针待 `app/gateway/app.py` 解决。冻结 allowed-tools 过滤按 Decision 7 A 已降为兼容元数据（工具权限由 `effective_tool_groups` + authz 管控），如业务要求恢复需重新裁决；`skill_tool_policy`/`skills.tool_policy` 引用已在本批 7 文件与直接测试清零（`test_tool_policy.py` 删除）；PATCH-048/055 JSON `paths` 中已删路径待 Wave 5 重锚 `58fc5bd5` 后清理。
+- **PostgreSQL 矩阵未执行**（users.disabled、迁移测试、用户隔离 live PG）——需有 PG 的环境补跑。
+- **延后项**：合并头单目标 downgrade 非确定（多分支链固有）；repair-history 历史双根重建需重设计；`sql_injection_safety` ×17（Wave 3）；gateway-import-blocked 收集错误（Wave 2/3）。
+- **checkpoint-commit 决策归协调者**；merge 保持 `--no-commit`。
+- `protected_files.fingerprints`：本目录文档 Wave 5 冻结时补入（v2.1.0 先例）；本轮仅 `inventory.files` 指纹同批刷新。
 
 ## 本目录文件
 
@@ -21,7 +161,8 @@
 | --- | --- |
 | `UPSTREAM_LOCK.md` | Phase 0 锁点记录（SHA/tag/日期/remote/probe 结果） |
 | `PATH_POLICY.md` | 沿袭上一轮 + 17 个路径族所有权区域表（Phase 1 归类口径） |
-| `CONFLICT_LEDGER.md` | Phase 1 盘点：本地 4,376 文件归类（harness 66 = 62+4 对账、unmapped 1 处置）、上游 2,838 文件面、拓扑陷阱、probe 378 普查、暗冲突 389 = 242 + 147（含 Gate A 审计全清单）、撞车/退休预告。**合并期逐路径处置表在此追加**（片 A–E 体例见 v2.1.0 轮） |
+| `CONFLICT_LEDGER.md` | Phase 1 盘点（§1–§6）+ **§7 Wave 1-b、§8 Wave 2-a、§9 Wave 2-b、§10 Wave 2-c、§11 Wave 2-d、§12 Wave 2-e、§13 Wave 3-a、§14 Wave 3-b、§15 Wave 4-a、§16 Wave 4-b、§17 Wave 4-c、§18 Wave 4-d、§19 Wave 5-a 逐路径处置表**（合并期产出持续追加，片 A–E 体例见 v2.1.0 轮） |
+| `MIGRATION_ACCEPTANCE_REPORT.md` | **Wave 1-b 新增**：迁移验收证据（单头断言、历史零改动、门禁、测试电池、偏离记录） |
 | `HISTORY_BRIEF.md` | 历史简报：轮次边界、补丁族意图、已知脆弱点（恢复提交索引）、上游意图摘要 |
 | `WAVE_PLAN.md` | Wave 1–5 执行建议（范围/风险/验证/产出记录） |
 | `LOCAL_INVENTORY.tsv` | 全量逐文件归类数据（4,376 行：status/类别/区域/路径）——Gate A 基线 |
@@ -29,21 +170,30 @@
 
 ## 文档治理登记说明
 
-- 本目录 6 个 `.md` 已登记 `docs/governance/document-policy.json` `inventory.files`（classification `protected-baseline`，count 349→355），`check_documents.py` 0 findings（2026-12-23 实测）。
+- 本目录 `.md` 已登记 `docs/governance/document-policy.json` `inventory.files`（classification `protected-baseline`，count 355→356，含新增 `MIGRATION_ACCEPTANCE_REPORT.md`）。Wave 1-a 时 `check_documents.py` 曾 0 findings（干净树实测）；**当前合并中期为 142 findings（预期态）**，无一条指向本波记录文档（核实见上节第 7 条与 `MIGRATION_ACCEPTANCE_REPORT.md` Gate status）。
 - **本轮文档仍在活跃编辑期**：暂不加入 `protected_files.fingerprints`（v2.1.0 轮先例是轮次冻结后才入列）；Wave 5 轮次收尾冻结时，按 v2.1.0 先例把冻结后的本目录文档补入 `protected_files.fingerprints`。
-- 编辑本目录任何文档时，**同一提交**内刷新 `inventory.files` 对应行的 `sha256`/`lines`（治理要求，#91 教训）。
+- 编辑本目录任何文档时，**同一提交**内刷新 `inventory.files` 对应行的 `sha256`/`lines`（治理要求，#91 教训）；根 `UPSTREAM_PATCH_LEDGER.md` 同批刷新 `supplements.files` 指纹（Wave 2-c 已随 §10、Wave 2-d 已随 §11、Wave 2-e 已随 §12 同批刷新）。
 
-## 下一步（Wave 1 执行入口）
+## Wave 4-d 完成摘要（2026-12-23，详情见 `CONFLICT_LEDGER.md` §18）
 
-1. 在本 worktree 直接开工（`WAVE_PLAN.md` Wave 1 节）：吸收上游迁移 `0026..0048`、新增前向合并修订 `202612xx_rejoin_upstream_v220.py`、语义合并持久层四件、退休 PATCH-044、`users.disabled` 幂等核验。
-2. 合并上游用 `git merge --no-ff v2.2.0`（自然基线 `769589e8`；rc0 假冲突按桶记录，不换基、不 rebase）。
-3. 每波结束：更新本目录记录 + 台账 reassess；Wave 5 才允许 `--no-ff` 合入 develop 与推送（需主人授权）。
+1. **后端测试基础设施**：`backend/pyproject.toml` 语义合并（version 2.2.0；dev deps 并集 `pytest-xdist`/`pytest-cov`/`uvloop` + upstream `quickjs`/`ruff`；保留本地 markers/workspace/agentplatform-extension）；`backend/uv.lock` 以 MERGE_HEAD 为基底用 uv 0.11.1 + `UV_CACHE_DIR=/tmp/deer-flow-uv-cache` 重生成并 `uv lock --check` 通过（262 packages）；`backend/tests/AGENTS.md`、`_router_auth_helpers.py`（权限并集保留 MODELS_READ/ASSISTANTS_READ + MEMORY/AGENTS/PROJECTS，保留 bind_current_user/auth_source）、`contracts/test_authorization_route_permissions.py`、`blocking_io/test_channel_runtime_config_store.py`、`.test_durations`（取上游）解决。
+2. **Decision 3 归位**：50 个 moved UU（44 个 unit 非 skills + 6 个 integration）冲突解决后归位 `backend/tests/test_*.py`，删除 moved 副本并修正 `parents[]` 深度；8 个 DU 恢复 upstream root 并追加本地独有回归（discord 22 / extension_route_principal 5 / infoquest 10 / skills_bundled 1 / token_usage_middleware 10 / vllm 8 / wechat 87 / db_event_store_lock_lifecycle 0）；24 个 `unit/skills/**`（17 UA + 7 UU）保留本地布局按三方合并/适配。
+3. **验证**：`git ls-files -u -- backend/tests backend/pyproject.toml backend/uv.lock` 为空；全 `backend/tests/**/*.py` py_compile 0 bad；`scripts/test_inventory.py --json` exit 0（2613 entries，0 missing）；定向 pytest 222 passed（auth_config 4 + authz route-permissions contracts 4 + mcp_cache 75 + loop_detection 71 + 5 个 skills 66 + blocking_io channel runtime config store 2）；扩大样本 68 passed / 4 failed / 2 errors（memory_router 符号差异、file_conversion 重复/期望、gateway_services 行为差异、threads_router 缺 langgraph 环境）记录未掩盖。
+4. **entry-parity**：`.entry-parity-routes.txt` 已删除；`scripts/check-frontend-entry-parity.sh dbb2a813 HEAD` layer 1-3 PASS（routes OK / nav OK，`/workspace/capabilities/experts` 为 ADR-0007 允许移除 / sidebar i18n keys OK）；layer 4 因 worktree 无 uv venv 未能执行权威 create_app route dump（`uv run` 报 No virtual environment found），需在可用后端 venv 环境重跑。
+
+## 下一步（Wave 2 完成 / Wave 3 执行入口）
+
+1. Wave 2（WAVE_PLAN §Wave 2）：harness 运行时、Extension API 与补丁退役/重构——**Wave 2-a（extension 注册面，§8）、Wave 2-b（knowledge/RAGFlow 接缝 + 技能冻结/离线策略 + 邻接文档，§9）、Wave 2-c（sandbox 套件 + client 语义合并，§10）、Wave 2-d（lead_agent/thread_state/中间件/executor，§11）、Wave 2-e（runtime events/runs/journal + models factory/codex，§12）全部已完成；harness 内 UU 清零**。剩余接缝：PATCH-039/041 过渡缝向原生上游缝的重构（hotspot 批）、PATCH-024 extension-api 协议残留决策、`test_sandbox_middleware` stub/lease 适配与 sandbox/encoding helper 清理、UU 直接测试（§12.5）与 `test_lead_agent_skills`/`test_runtime_adapter` 等上游新行为测试适配。
+2. **Wave 3（下一批入口）**：Gateway 控制面、Auth/RBAC、Channels——剩余 329 件中 `backend/app/gateway` 22 冲突 + 12 暗冲突、channels 7 冲突 + 4 暗冲突、`config.example.yaml`（`config_version` 47 → 63）/`config.intranet.yaml`（Decision 8）/Helm 版本、`scripts/config-upgrade.sh`；含 `sql_injection_safety` ×17（base.py/sqlite.py）、users.disabled 认证拦截语义对齐、`0035_login_throttle` vs `20261018_desktop_login`、票 61 五项残差核对。详见 `WAVE_PLAN.md` §Wave 3。
+3. Wave 4：Frontend + item 61 收口 + 测试基建对齐——含 router_behavior 布局簇、pyproject/uv.lock、flat vs package 导入。
+4. Wave 5：部署/脚本/文档、双防审计——含 `upstream_baseline` 重钉 `58fc5bd5`（台账预算归位）、`protected_files.fingerprints` 冻结、PostgreSQL 矩阵补跑。
+5. 每波结束：更新本目录记录 + 台账 reassess；跨波纪律见 `WAVE_PLAN.md`（不改 develop、不推送，直到 Wave 5 落地授权）。
 
 ## 关键引用
 
-- 任务说明：`/home/neowyh/.orca/bots/matt/handoffs/upstream-wave1/wave1-phase01-inventory.md`
+- 任务说明：`/home/neowyh/.orca/bots/matt/handoffs/upstream-wave1/wave2e-runtime-models.md`（Wave 2-e，本批）；`wave2d-lead-agent-subagents.md`（Wave 2-d）；`wave2c-finish.md` + `wave2c-sandbox.md`（Wave 2-c）；`wave2b-knowledge-skills.md`（Wave 2-b）；`wave2a-finish.md`（Wave 2-a）；`wave1b-migrations-persistence.md`（Wave 1-b）；`wave1-phase01-inventory.md`（Phase 0/1）
 - 评估报告：`/home/neowyh/orca/handoffs/upstream-sync-assessment/report.md`（Decision 1–8、Wave 0–5、51 条补丁裁决）
 - 技能：`.agent/skills/upstream-merge/SKILL.md`（+ `references/anti-clobber-audits.md`、`references/frontend-merge-principles.md`）
 - 上一轮档案：`docs/upgrades/deerflow-v2.1.0/`、`docs/upgrades/deerflow-main-0f7d8709/`
-- 权威台账：`UPSTREAM_PATCH_LEDGER.md`（结构化注册表 pin `345f08be`；本轮落地后刷新为 `58fc5bd5`）
-- 本波会话 scratch（不入库）：`dev-log/wave1-phase01/`（原始 name-status、归类 TSV、probe 输出）
+- 权威台账：`UPSTREAM_PATCH_LEDGER.md`（仓库根；结构化注册表 pin `345f08be`；Wave 5 落地后刷新为 `58fc5bd5`）
+- 本波会话 scratch（不入库）：`dev-log/wave1b-test/`（pytest run-2..5 日志、verify/focused 日志、check_upstream_patches 日志、辅助脚本）；`dev-log/wave2a-verify/`（Wave 2-a 验证副本）、`dev-log/wave2a-test/`（聚焦测试日志）；`dev-log/wave2b-verify/`（Wave 2-b 三方对照基线副本 + 隔离验证副本 copy/）；`dev-log/wave2c-verify/`（Wave 2-c 三方基线副本 + 隔离验证副本 isolated/ 与 logs/）、`dev-log/wave2c-sandbox/`（stages/ 三方副本）、`dev-log/wave2d-verify/`（Wave 2-d 隔离验证副本 isolated/ 与 logs/）、`dev-log/wave2e-verify/`（Wave 2-e 三方基线/上游 stage 副本 stages/、stages 验证 tests、隔离验证副本 isolated/ 与 logs-*.log）

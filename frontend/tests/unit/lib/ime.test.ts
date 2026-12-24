@@ -1,6 +1,11 @@
-import { describe, expect, test } from "vitest";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { describe, expect, it, test } from "vitest";
 
-import { isIMEComposing } from "@/lib/ime";
+import {
+  COMPOSITION_CONFIRM_ENTER_MS,
+  isCompositionConfirmEnter,
+  isIMEComposing,
+} from "@/lib/ime";
 
 /**
  * Helper to build a minimal React KeyboardEvent-like object.
@@ -104,6 +109,64 @@ describe("isIMEComposing", () => {
   test("returns false when isComposing parameter is explicitly false", () => {
     expect(
       isIMEComposing(makeEvent({ isComposing: false, keyCode: 0 }), false),
+    ).toBe(false);
+  });
+});
+
+function enter(
+  overrides: Partial<ReactKeyboardEvent<HTMLElement>> = {},
+): ReactKeyboardEvent<HTMLElement> {
+  return {
+    key: "Enter",
+    shiftKey: false,
+    keyCode: 13,
+    nativeEvent: { isComposing: false },
+    ...overrides,
+  } as ReactKeyboardEvent<HTMLElement>;
+}
+
+describe("isCompositionConfirmEnter", () => {
+  const endedAt = 1_000;
+
+  it("matches the Enter that arrives just after compositionend", () => {
+    expect(isCompositionConfirmEnter(enter(), endedAt, endedAt)).toBe(true);
+    expect(
+      isCompositionConfirmEnter(
+        enter(),
+        endedAt,
+        endedAt + COMPOSITION_CONFIRM_ENTER_MS - 1,
+      ),
+    ).toBe(true);
+  });
+
+  it("lets a later Enter through", () => {
+    expect(
+      isCompositionConfirmEnter(
+        enter(),
+        endedAt,
+        endedAt + COMPOSITION_CONFIRM_ENTER_MS,
+      ),
+    ).toBe(false);
+    expect(isCompositionConfirmEnter(enter(), 0, endedAt)).toBe(false);
+  });
+
+  it("does not claim Shift+Enter or a keydown that is still composing", () => {
+    expect(
+      isCompositionConfirmEnter(enter({ shiftKey: true }), endedAt, endedAt),
+    ).toBe(false);
+    expect(
+      isCompositionConfirmEnter(enter({ keyCode: 229 }), endedAt, endedAt),
+    ).toBe(false);
+    expect(
+      isCompositionConfirmEnter(
+        enter({
+          nativeEvent: {
+            isComposing: true,
+          } as unknown as ReactKeyboardEvent<HTMLElement>["nativeEvent"],
+        }),
+        endedAt,
+        endedAt,
+      ),
     ).toBe(false);
   });
 });

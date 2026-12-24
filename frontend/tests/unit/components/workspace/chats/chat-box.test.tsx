@@ -24,6 +24,13 @@ if (typeof window.matchMedia !== "function") {
 vi.mock("next/navigation", () => ({
   usePathname: () => "/workspace/chats/test-thread",
 }));
+vi.mock("@/core/i18n/hooks", () => ({
+  useI18n: () => ({
+    t: {
+      common: { more: "More" },
+    },
+  }),
+}));
 
 let mockStaticWebsiteOnly = "false";
 vi.mock("@/env", () => ({

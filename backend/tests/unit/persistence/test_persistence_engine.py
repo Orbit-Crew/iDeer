@@ -264,12 +264,20 @@ class TestInitEngine:
         mock_conn_success.run_sync = AsyncMock(return_value=False)
         mock_conn_success.execute = AsyncMock()
 
+        def _missing_database_error() -> RuntimeError:
+            # Upstream v2.2.0 detects a missing database by SQLSTATE 3D000
+            # (carried by asyncpg / SQLAlchemy-wrapped exceptions), not by the
+            # exception message; the mock must present the same signal.
+            exc = RuntimeError('database "mydb" does not exist')
+            exc.sqlstate = "3D000"  # type: ignore[attr-defined]
+            return exc
+
         class _FailingBegin:
             async def __aenter__(self_inner):
                 nonlocal call_count
                 call_count += 1
                 if call_count == 1:
-                    raise RuntimeError('database "mydb" does not exist')
+                    raise _missing_database_error()
                 return mock_conn_success
 
             async def __aexit__(self_inner, exc_type, exc_val, exc_tb):
@@ -284,7 +292,7 @@ class TestInitEngine:
             nonlocal bootstrap_calls
             bootstrap_calls += 1
             if bootstrap_calls == 1:
-                raise RuntimeError('database "mydb" does not exist')
+                raise _missing_database_error()
 
         with (
             patch.dict("sys.modules", {"asyncpg": MagicMock()}),

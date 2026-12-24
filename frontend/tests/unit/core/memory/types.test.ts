@@ -94,6 +94,10 @@ describe("UserMemory", () => {
           summary: "Working on project X",
           updatedAt: "2024-01-01T00:00:00Z",
         },
+        cognitiveStyle: {
+          summary: "Direct and concise",
+          updatedAt: "2024-01-01T00:00:00Z",
+        },
       },
       history: {
         recentMonths: {

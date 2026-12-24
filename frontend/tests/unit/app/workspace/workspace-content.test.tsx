@@ -55,6 +55,10 @@ vi.mock("@/components/ui/sidebar", () => ({
   ),
 }));
 
+vi.mock("@/core/extensions/hooks", () => ({
+  ExtensionPageBootstrap: () => null,
+}));
+
 vi.mock("@/components/workspace/command-palette", () => ({
   CommandPalette: () => <div data-testid="command-palette" />,
 }));

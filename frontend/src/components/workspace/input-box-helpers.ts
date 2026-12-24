@@ -1,11 +1,12 @@
+import type { Message } from "@langchain/langgraph-sdk";
+
+import type { SidecarContext } from "@/core/sidecar";
+import type { Skill } from "@/core/skills";
+
 export {
   SUGGESTION_TEMPLATE_PLACEHOLDER_PATTERN,
   findSuggestionTemplatePlaceholder,
 } from "@/core/suggestions/placeholders";
-
-import type { Message } from "@langchain/langgraph-sdk";
-
-import type { SidecarContext } from "@/core/sidecar";
 
 export type InputMode = "flash" | "thinking" | "pro" | "ultra";
 
@@ -129,6 +130,11 @@ export function getGoalObjectiveCounter(
   };
 }
 
+export type SlashCommandSuggestion = {
+  name: string;
+  description: string;
+};
+
 export type GoalCommand =
   | { kind: "status" }
   | { kind: "clear" }
@@ -219,7 +225,7 @@ export function isAbortError(error: unknown): boolean {
   );
 }
 
-export function getLeadingSlashSkillQuery(value: string): string | null {
+export function getLeadingSlashCommandQuery(value: string): string | null {
   if (!value.startsWith("/")) {
     return null;
   }
@@ -230,6 +236,30 @@ export function getLeadingSlashSkillQuery(value: string): string | null {
   }
 
   return query;
+}
+
+export function filterSkillsForAgent(
+  skills: Skill[],
+  agentSkillNames?: string[] | null,
+): Skill[] {
+  if (!agentSkillNames) {
+    return skills;
+  }
+
+  const allowedNames = new Set(agentSkillNames);
+  return skills.filter((skill) => allowedNames.has(skill.name));
+}
+
+export function getMatchingSlashCommands(
+  query: string,
+  commands: SlashCommandSuggestion[],
+): SlashCommandSuggestion[] {
+  const normalizedQuery = query.toLowerCase();
+  return commands.filter(
+    ({ name, description }) =>
+      name.toLowerCase().includes(normalizedQuery) ||
+      description.toLowerCase().includes(normalizedQuery),
+  );
 }
 
 export function parseGoalCommand(value: string): GoalCommand | null {

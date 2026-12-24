@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 import uuid
 
@@ -111,3 +112,15 @@ class ResourceMetadataStore:
         except Exception as e:
             logger.warning("Failed to hard-delete meta: %s", e)
             return False
+
+
+def constant_time_equals(a: str, b: str) -> bool:
+    """Compare two secret strings in constant time, never raising on content.
+
+    ``hmac.compare_digest`` raises ``TypeError`` for ``str`` operands holding
+    non-ASCII characters, and headers, cookies and query values are client
+    controlled, so a stray byte would turn a rejection into a 500. Comparing
+    the UTF-8 encodings keeps the same result for ASCII input; ``surrogatepass``
+    lets even a lone surrogate encode instead of raising.
+    """
+    return hmac.compare_digest(a.encode("utf-8", "surrogatepass"), b.encode("utf-8", "surrogatepass"))

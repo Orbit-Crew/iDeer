@@ -17,6 +17,8 @@ iDeer now supports Apple Container as the preferred container runtime on macOS, 
 Starting with this version, iDeer automatically detects and uses Apple Container on macOS when available, falling back to Docker when:
 - Apple Container is not installed
 - Running on non-macOS platforms
+- A restricted sandbox network mode is configured
+- Managed Docker sandboxes need startup reconciliation
 
 This provides better performance on Apple Silicon Macs while maintaining compatibility across all platforms.
 
@@ -60,11 +62,12 @@ container system start
 
 The `LocalContainerBackend` used by `AioSandboxProvider` automatically detects the available container runtime:
 
-1. On macOS: Try `container --version`
-   - Success → Use Apple Container
+1. On macOS with open sandbox networking: Try `container --version`
+   - Success and no managed Docker sandboxes → Use Apple Container
+   - Managed Docker sandboxes found → Keep Docker so they remain visible to startup reconciliation
    - Failure → Fall back to Docker
 
-2. On other platforms: Use Docker directly
+2. With restricted sandbox networking or on other platforms: Use Docker directly
 
 ### Runtime Differences
 
@@ -184,17 +187,22 @@ The project includes a unified cleanup script that handles both runtimes:
 All cleanup commands in `Makefile` automatically handle both runtimes:
 ```bash
 make stop   # Stops all services and cleans up containers
-make clean  # Full cleanup including logs
+make clean  # Also deletes local runtime data (backend/.deer-flow) and logs
 ```
 
 ## Testing
 
-Test the container runtime detection:
+Test the macOS runtime selection logic:
 
 ```bash
 cd backend
-uv run pytest tests/test_aio_sandbox_local_backend.py -k "apple or runtime"
+uv run python -m pytest \
+  tests/test_aio_sandbox_local_backend.py::test_darwin_open_keeps_docker_to_reconcile_restricted_sandbox \
+  tests/test_aio_sandbox_local_backend.py::test_darwin_open_uses_apple_container_without_managed_docker_sandboxes \
+  -q
 ```
+
+These tests mock the runtime commands and require neither Docker nor the Apple Container service.
 
 ## Troubleshooting
 

@@ -12,7 +12,9 @@ import {
 } from "react";
 
 import { useSidebar } from "@/components/ui/sidebar";
+import { useArtifactDrafts } from "@/core/artifacts/draft-context";
 import type { ArtifactDraftState } from "@/core/artifacts/editing";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { env } from "@/env";
 
 export interface ArtifactsContextType {
@@ -20,10 +22,12 @@ export interface ArtifactsContextType {
   setArtifacts: (artifacts: string[]) => void;
 
   selectedArtifact: string | null;
-  select: (artifact: string) => void;
+  autoSelect: boolean;
+  select: (artifact: string, autoSelect?: boolean) => void;
   deselect: () => void;
 
   open: boolean;
+  autoOpen: boolean;
   setOpen: (open: boolean) => void;
 
   drafts: Record<string, ArtifactDraftState>;
@@ -83,13 +87,19 @@ interface ArtifactsProviderProps {
 export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   const [artifacts, setArtifacts] = useState<string[]>([]);
   const [selectedArtifact, setSelectedArtifact] = useState<string | null>(null);
+  const [autoSelect, setAutoSelect] = useState(true);
   const [open, setOpen] = useState(
     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true",
   );
-  const [drafts, setDrafts] = useState<Record<string, ArtifactDraftState>>({});
+  const [autoOpen, setAutoOpen] = useState(true);
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const { setOpen: setSidebarOpen } = useSidebar();
   const pathname = usePathname();
+  const { user } = useAuth();
+  const { drafts, setDrafts } = useArtifactDrafts(
+    pathname ?? "",
+    user?.id ?? null,
+  );
   const hydratedPathRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -106,24 +116,11 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
       env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" &&
         (persisted?.open ?? true),
     );
-    setDrafts({});
+    setAutoOpen(true);
+    setAutoSelect(!persisted?.selectedArtifact);
     setEditingPath(null);
     hydratedPathRef.current = pathname;
   }, [pathname]);
-
-  useEffect(() => {
-    const hasUnsavedDrafts = Object.values(drafts).some(
-      (draft) => draft.draftContent !== draft.baselineContent,
-    );
-    if (!hasUnsavedDrafts) {
-      return;
-    }
-    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [drafts]);
 
   useEffect(() => {
     if (!pathname || hydratedPathRef.current !== pathname) {
@@ -140,17 +137,21 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   }, [artifacts, open, pathname, selectedArtifact]);
 
   const select = useCallback(
-    (artifact: string) => {
+    (artifact: string, autoSelect = false) => {
       setSelectedArtifact(artifact);
       if (env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true") {
         setSidebarOpen(false);
       }
+      if (!autoSelect) {
+        setAutoSelect(false);
+      }
     },
-    [setSidebarOpen, setSelectedArtifact],
+    [setSidebarOpen, setSelectedArtifact, setAutoSelect],
   );
 
   const deselect = useCallback(() => {
     setSelectedArtifact(null);
+    setAutoSelect(true);
     setOpen(false);
   }, []);
 
@@ -159,7 +160,15 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     setArtifacts,
 
     open,
-    setOpen,
+    autoOpen,
+    autoSelect,
+    setOpen: (isOpen: boolean) => {
+      if (!isOpen && autoOpen) {
+        setAutoOpen(false);
+        setAutoSelect(false);
+      }
+      setOpen(isOpen);
+    },
 
     selectedArtifact,
     select,

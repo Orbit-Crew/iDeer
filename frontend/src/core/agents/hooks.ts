@@ -1,14 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { fetchAgentsApiEnabled } from "@/core/features/api";
+
 import {
   createAgent,
   deleteAgent,
   getAgent,
+  importAgentPackage,
+  listAgentToolGroups,
   listAgents,
   toggleAgentFavorite,
   updateAgent,
 } from "./api";
 import type { CreateAgentRequest, UpdateAgentRequest } from "./types";
+
+export function useAgentsApiEnabled() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["features", "agents_api"],
+    queryFn: () => fetchAgentsApiEnabled(),
+    retry: false,
+  });
+  return { enabled: data ?? false, isLoading, error };
+}
 
 export function useAgents() {
   const { data, isLoading, error, refetch } = useQuery({
@@ -16,6 +29,14 @@ export function useAgents() {
     queryFn: () => listAgents(),
   });
   return { agents: data ?? [], isLoading, error, refetch };
+}
+
+export function useAgentToolGroups() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["agent-tool-groups"],
+    queryFn: () => listAgentToolGroups(),
+  });
+  return { toolGroups: data ?? [], isLoading, error };
 }
 
 export function useAgent(name: string | null | undefined) {
@@ -31,6 +52,22 @@ export function useCreateAgent() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (request: CreateAgentRequest) => createAgent(request),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["agents"] });
+    },
+  });
+}
+
+export function useImportAgentPackage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      agentPackage,
+      name,
+    }: {
+      agentPackage: unknown;
+      name?: string;
+    }) => importAgentPackage(agentPackage, name),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["agents"] });
     },

@@ -83,7 +83,13 @@ function deepResearchSkill(overrides: Partial<Skill> = {}): Skill {
   };
 }
 
-function renderComposer(allowedSkillNames?: readonly string[]) {
+function renderComposer(
+  allowedSkillNames?: readonly string[],
+  extra: {
+    agentSkillNames?: string[] | null;
+    agentSkillsLoading?: boolean;
+  } = {},
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -107,6 +113,8 @@ function renderComposer(allowedSkillNames?: readonly string[]) {
                 threadId="thread-1"
                 draftAgentName="researcher"
                 allowedSkillNames={allowedSkillNames}
+                agentSkillNames={extra.agentSkillNames}
+                agentSkillsLoading={extra.agentSkillsLoading}
                 context={{ mode: "flash" } as never}
                 turnSubmit={makeTurnSubmitTestController().controller}
               />
@@ -127,7 +135,7 @@ afterEach(() => {
 });
 
 describe("InputBox skill draft hydration", () => {
-  it("waits for the skill catalog before restoring a saved skill chip", async () => {
+  it("waits for the skill catalog before restoring a saved skill as an inline reference", async () => {
     window.sessionStorage.setItem(
       draftKey,
       JSON.stringify({ version: 1, text: "topic", skillName: "research" }),
@@ -136,9 +144,7 @@ describe("InputBox skill draft hydration", () => {
 
     const view = renderComposer(["research"]);
 
-    expect(
-      screen.queryByRole("button", { name: "Remove /research" }),
-    ).toBeNull();
+    expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
     expect(window.sessionStorage.getItem(draftKey)).toContain(
       '"skillName":"research"',
     );
@@ -184,11 +190,9 @@ describe("InputBox skill draft hydration", () => {
     );
 
     await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Remove /research" }),
-      ).toBeInTheDocument();
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
     });
-    expect(screen.getByRole("textbox").textContent).toBe("topic");
+    expect(screen.getByRole("textbox").textContent).toBe("✦research topic");
   });
 
   it("preserves inherit semantics when no allowlist is set", async () => {
@@ -200,9 +204,7 @@ describe("InputBox skill draft hydration", () => {
     renderComposer(undefined);
 
     await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Remove /research" }),
-      ).toBeInTheDocument();
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
     });
   });
 
@@ -217,15 +219,30 @@ describe("InputBox skill draft hydration", () => {
     await waitFor(() => {
       expect(screen.getByRole("textbox").textContent).toBe("/research topic");
     });
-    expect(
-      screen.queryByRole("button", { name: "Remove /research" }),
-    ).toBeNull();
+    expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
   });
 
-  it("restores legacy display-name, slug, and resource-id drafts as the invocation chip", async () => {
+  it("restores a saved skill by its enabled name as an inline reference", async () => {
+    skillState.skills = [
+      deepResearchSkill({ name: "research", slug: "research" }),
+    ];
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ version: 1, text: "topic", skillName: "research" }),
+    );
+
+    renderComposer();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
+    });
+    expect(screen.getByRole("textbox").textContent).toBe("✦research topic");
+  });
+
+  it("degrades legacy slug and resource-id draft selections to editable slash text", async () => {
     skillState.skills = [deepResearchSkill()];
 
-    for (const saved of ["深度研究", "deep-research", DEEP_RESEARCH_ID]) {
+    for (const saved of ["deep-research", DEEP_RESEARCH_ID]) {
       window.sessionStorage.setItem(
         draftKey,
         JSON.stringify({ version: 1, text: "topic", skillName: saved }),
@@ -234,11 +251,9 @@ describe("InputBox skill draft hydration", () => {
       renderComposer();
 
       await waitFor(() => {
-        expect(
-          screen.getByRole("button", { name: "Remove /deep-research" }),
-        ).toBeInTheDocument();
+        expect(screen.getByRole("textbox").textContent).toBe(`/${saved} topic`);
       });
-      expect(screen.getByRole("textbox").textContent).toBe("topic");
+      expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
       cleanup();
     }
   });
@@ -255,9 +270,7 @@ describe("InputBox skill draft hydration", () => {
     await waitFor(() => {
       expect(screen.getByRole("textbox").textContent).toBe("/深度研究 topic");
     });
-    expect(
-      screen.queryByRole("button", { name: "Remove /deep-research" }),
-    ).toBeNull();
+    expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
   });
 
   it("degrades an unofferable saved slug using the saved reference", async () => {
@@ -274,8 +287,86 @@ describe("InputBox skill draft hydration", () => {
         "/deep-research topic",
       );
     });
-    expect(
-      screen.queryByRole("button", { name: "Remove /deep-research" }),
-    ).toBeNull();
+    expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
+  });
+});
+
+describe("InputBox agent skill draft hydration", () => {
+  it("waits for the agent scope before restoring a legacy selection as an inline reference", async () => {
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ version: 1, text: "topic", skillName: "research" }),
+    );
+
+    const view = renderComposer(undefined, {
+      agentSkillsLoading: true,
+      agentSkillNames: undefined,
+    });
+
+    expect(screen.queryByRole("button", { name: "Remove skill" })).toBeNull();
+    expect(window.sessionStorage.getItem(draftKey)).toContain(
+      '"skillName":"research"',
+    );
+
+    view.rerender(
+      <I18nProvider initialLocale={DEFAULT_LOCALE}>
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            })
+          }
+        >
+          <AuthProvider
+            initialUser={{
+              id: "user-1",
+              email: "user@example.test",
+              system_role: "user",
+              needs_setup: false,
+              oauth_provider: null,
+            }}
+          >
+            <ThreadContext.Provider
+              value={{ thread: { messages: [] } as never, isMock: true }}
+            >
+              <PromptInputProvider>
+                <InputBox
+                  threadId="thread-1"
+                  draftAgentName="researcher"
+                  agentSkillNames={["research"]}
+                  agentSkillsLoading={false}
+                  context={{ mode: "flash" } as never}
+                  turnSubmit={makeTurnSubmitTestController().controller}
+                />
+              </PromptInputProvider>
+            </ThreadContext.Provider>
+          </AuthProvider>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
+    });
+    expect(screen.getByRole("textbox").textContent).toBe("✦research topic");
+  });
+
+  it("preserves inherit semantics when an agent fetch fails", async () => {
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ version: 1, text: "topic", skillName: "research" }),
+    );
+
+    renderComposer(undefined, {
+      agentSkillsLoading: false,
+      agentSkillNames: undefined,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
+    });
   });
 });

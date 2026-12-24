@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { STATIC_WEBSITE_USER } from "@/core/auth/static-user";
+import { userSchema } from "@/core/auth/types";
 
 vi.mock("next/headers", () => ({
   cookies: vi.fn(),
@@ -8,6 +9,7 @@ vi.mock("next/headers", () => ({
 }));
 
 const ENV_KEYS = [
+  "DEER_FLOW_AUTH_DISABLED",
   "IDEER_AUTH_DISABLED",
   "IDEER_INTERNAL_GATEWAY_BASE_URL",
   "NEXT_PUBLIC_STATIC_WEBSITE_ONLY",
@@ -354,7 +356,7 @@ describe("getServerSideUser", () => {
     consoleSpy.mockRestore();
   });
 
-  test("returns gateway_unavailable when /auth/me returns user with invalid email", async () => {
+  test("accepts a non-empty backend-owned email format on /auth/me", async () => {
     const { headers } = await import("next/headers");
     vi.mocked(headers).mockResolvedValue({
       get: vi
@@ -381,8 +383,9 @@ describe("getServerSideUser", () => {
 
     const { getServerSideUser } = await loadFreshServerAuth();
 
-    await expect(getServerSideUser()).resolves.toEqual({
-      tag: "gateway_unavailable",
+    await expect(getServerSideUser()).resolves.toMatchObject({
+      tag: "authenticated",
+      user: { email: "not-valid" },
     });
     consoleSpy.mockRestore();
   });
@@ -435,6 +438,7 @@ describe("getServerSideUser", () => {
       vi.fn().mockResolvedValue({
         ok: false,
         status: 401,
+        json: () => Promise.resolve({}),
       }),
     );
 
@@ -460,6 +464,7 @@ describe("getServerSideUser", () => {
       vi.fn().mockResolvedValue({
         ok: false,
         status: 403,
+        json: () => Promise.resolve({}),
       }),
     );
 
@@ -854,6 +859,7 @@ describe("getServerSideUser - /auth/me edge cases", () => {
       vi.fn().mockResolvedValue({
         ok: false,
         status: 401,
+        json: () => Promise.resolve({}),
       }),
     );
 
@@ -927,5 +933,202 @@ describe("getServerSideUser - duplicate access_token cookies", () => {
     const result = await getServerSideUser();
 
     expect(result.tag).toBe("unauthenticated");
+  });
+});
+
+// ── account_disabled contract (RFC #4063 gap 3) ────────────────────
+
+describe("getServerSideUser — account_disabled contract", () => {
+  let saved: EnvSnapshot;
+
+  beforeEach(() => {
+    saved = snapshotEnv();
+    setEnv("DEER_FLOW_AUTH_DISABLED", undefined);
+    setEnv("NEXT_PUBLIC_STATIC_WEBSITE_ONLY", undefined);
+    vi.doMock("next/headers", () => ({
+      cookies: vi.fn(async () => ({
+        get: (name: string) =>
+          name === "access_token" ? { value: "stub-token" } : undefined,
+      })),
+      headers: vi.fn(async () => ({
+        get: (name: string) =>
+          name === "cookie" ? "access_token=stub-token" : null,
+      })),
+    }));
+  });
+
+  afterEach(() => {
+    restoreEnv(saved);
+    vi.unstubAllGlobals();
+    vi.doUnmock("next/headers");
+  });
+
+  function stubMeResponse(body: unknown, status = 401) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+  }
+
+  test("maps a 401 account_disabled session to the account_disabled tag", async () => {
+    stubMeResponse({
+      detail: { code: "account_disabled", message: "Account disabled" },
+    });
+
+    const { getServerSideUser } = await loadFreshServerAuth();
+
+    await expect(getServerSideUser()).resolves.toEqual({
+      tag: "account_disabled",
+    });
+  });
+
+  test("keeps every other 401 a plain unauthenticated result", async () => {
+    stubMeResponse({
+      detail: { code: "token_expired", message: "Token expired" },
+    });
+
+    const { getServerSideUser } = await loadFreshServerAuth();
+
+    await expect(getServerSideUser()).resolves.toEqual({
+      tag: "unauthenticated",
+    });
+  });
+
+  test("a non-JSON 401 body still degrades to unauthenticated", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("nope", { status: 401 })),
+    );
+
+    const { getServerSideUser } = await loadFreshServerAuth();
+
+    await expect(getServerSideUser()).resolves.toEqual({
+      tag: "unauthenticated",
+    });
+  });
+});
+
+// ── email contract ─────────────────────────────────────────────────
+
+// Each address is one the backend registers with EmailStr and returns from
+// /auth/me as shown (IDN domains come back in Unicode).
+const BACKEND_ACCEPTED_EMAILS = [
+  "a&b@example.com",
+  "a@b.c",
+  "a~b@example.com",
+  "josé@example.com",
+  "user@exämple.com",
+];
+
+describe("getServerSideUser — accepts every address the backend accepts", () => {
+  let saved: EnvSnapshot;
+
+  beforeEach(() => {
+    saved = snapshotEnv();
+    setEnv("DEER_FLOW_AUTH_DISABLED", undefined);
+    setEnv("NEXT_PUBLIC_STATIC_WEBSITE_ONLY", undefined);
+    vi.doMock("next/headers", () => ({
+      cookies: vi.fn(async () => ({
+        get: (name: string) =>
+          name === "access_token" ? { value: "stub-token" } : undefined,
+      })),
+      headers: vi.fn(async () => ({
+        get: (name: string) =>
+          name === "cookie" ? "access_token=stub-token" : null,
+      })),
+    }));
+  });
+
+  afterEach(() => {
+    restoreEnv(saved);
+    vi.unstubAllGlobals();
+    vi.doUnmock("next/headers");
+  });
+
+  test.each(BACKEND_ACCEPTED_EMAILS)(
+    "authenticates a session for %s",
+    async (email) => {
+      const me = {
+        id: "u-1",
+        email,
+        system_role: "user",
+        needs_setup: false,
+        oauth_provider: null,
+        permissions: null,
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          async () =>
+            new Response(JSON.stringify(me), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+        ),
+      );
+
+      const { getServerSideUser } = await loadFreshServerAuth();
+
+      await expect(getServerSideUser()).resolves.toMatchObject({
+        tag: "authenticated",
+        user: { email },
+      });
+    },
+  );
+});
+
+describe("userSchema email", () => {
+  test.each(BACKEND_ACCEPTED_EMAILS)("keeps %s verbatim", (email) => {
+    const parsed = userSchema.parse({
+      id: "1",
+      email,
+      system_role: "user",
+    });
+
+    expect(parsed.email).toBe(email);
+  });
+
+  test("still rejects an empty or missing email", () => {
+    expect(() =>
+      userSchema.parse({ id: "1", email: "", system_role: "user" }),
+    ).toThrow();
+    expect(() => userSchema.parse({ id: "1", system_role: "user" })).toThrow();
+  });
+});
+
+// ── system_role contract (RFC #4063 gap 2) ─────────────────────────
+
+describe("userSchema system_role", () => {
+  test("normalizes the legacy admin role to the local super_admin role", () => {
+    const parsed = userSchema.parse({
+      id: "1",
+      email: "g@example.com",
+      system_role: "admin",
+      needs_setup: false,
+      oauth_provider: null,
+      permissions: null,
+    });
+
+    expect(parsed.system_role).toBe("super_admin");
+  });
+
+  test("still rejects an empty role string", () => {
+    expect(() =>
+      userSchema.parse({
+        id: "1",
+        email: "g@example.com",
+        system_role: "",
+        needs_setup: false,
+        disabled: false,
+        oauth_provider: null,
+        permissions: null,
+      }),
+    ).toThrow();
   });
 });

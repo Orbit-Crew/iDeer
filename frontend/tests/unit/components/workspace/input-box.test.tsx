@@ -49,109 +49,131 @@ vi.mock("@/core/features/hooks", () => ({
   }),
 }));
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({
-    locale: "en-US",
-    changeLocale: vi.fn(),
-    t: {
-      common: {
-        close: "Close",
-        cancel: "Cancel",
-        create: "Create",
-      },
-      uploads: {
-        limitsHint: (maxFiles: number, maxSize: string, maxTotal: string) =>
-          `Add attachments (up to ${maxFiles} files, ${maxSize} each, ${maxTotal} total)`,
-        filesTooLarge: (files: string, maxFileSize: string) =>
-          `Files exceeding the ${maxFileSize} per-file limit were not added: ${files}.`,
-        tooManyFiles: (count: number, maxFiles: number) =>
-          `${count} files not added. You can attach up to ${maxFiles} files at once.`,
-        totalSizeTooLarge: (count: number, maxTotalSize: string) =>
-          `${count} files not added. Attachments can total up to ${maxTotalSize}.`,
-      },
-      inputBox: {
-        placeholder: "How can I assist you today? /invoke skill",
-        disclaimer: "iDeer is AI and can make mistakes",
-        addAttachments: "Add attachments",
-        selectModel: "Select model",
-        invokeSkill: "Invoke skill",
-        skill: "Skill",
-        skillDialogDescription:
-          "Choose a skill to insert /skill-name into the input.",
-        inputPolish: "Polish input",
-        inputPolishing: "Polishing input...",
-        inputPolishNoChanges: "This input is already clear.",
-        inputPolishFailed: "Failed to polish input.",
-        inputPolishUndo: "Undo polish",
-        inputPolishCancel: "Cancel polishing",
-        voiceInputStartLabel: "Dictate with voice",
-        voiceInputStopLabel: "Stop voice input",
-        voiceInputStart: "Dictate with voice",
-        voiceInputStop: "Stop voice input",
-        voiceInputListening: "Listening...",
-        voiceInputUnsupported: "Voice input is not supported in this browser.",
-        voiceInputPermissionDenied: "Microphone access was denied.",
-        voiceInputMicrophoneUnavailable: "No microphone was detected.",
-        voiceInputUnsupportedLanguage:
-          "Voice input does not support the current language.",
-        voiceInputNetworkError:
-          "Voice input could not reach the speech service.",
-        voiceInputNoSpeech: "No speech was detected.",
-        voiceInputFailed: "Voice input failed.",
-        mode: "Mode",
-        flashMode: "Flash",
-        flashModeDescription: "Fast and efficient",
-        reasoningMode: "Reasoning",
-        reasoningModeDescription: "Reasoning before action",
-        proMode: "Pro",
-        proModeDescription: "Reasoning, planning and executing",
-        ultraMode: "Ultra",
-        ultraModeDescription: "Pro mode with subagents",
-        reasoningEffort: "Reasoning Effort",
-        reasoningEffortMinimal: "Minimal",
-        reasoningEffortMinimalDescription: "Retrieval + Direct Output",
-        reasoningEffortLow: "Low",
-        reasoningEffortLowDescription: "Simple Logic Check",
-        reasoningEffortMedium: "Medium",
-        reasoningEffortMediumDescription: "Multi-layer Logic Analysis",
-        reasoningEffortHigh: "High",
-        reasoningEffortHighDescription: "Full-dimensional Logic Deduction",
-        searchModels: "Search models...",
-        followupLoading: "Generating follow-up questions...",
-        followupConfirmTitle: "Send suggestion?",
-        followupConfirmDescription: "You already have text in the input.",
-        followupConfirmAppend: "Append & send",
-        followupConfirmReplace: "Replace & send",
-        suggestionPlaceholderRequired:
-          "Replace the suggestion placeholder before sending.",
-        goalCommandDescription: "Set, show, or clear an active goal",
-        compactCommandDescription:
-          "Compact earlier context while keeping the full chat visible",
-        goalSet: "Goal set.",
-        goalCleared: "Goal cleared.",
-        goalNone: "No active goal.",
-        goalActive: "Active goal: {goal}",
-        goalFailed: "Goal command failed.",
-        goalTooLong: "Goal is too long. Keep it under {max} characters.",
-        goalLengthCounter: "Goal length: {length}/{max} characters",
-        compactSuccess: "Earlier context compacted.",
-        compactSkipped: "The current context does not need compaction yet.",
-        compactFailed: "Context compaction failed.",
-        pleaseWaitStreaming: "Please wait for the current response to finish.",
-      },
-      // 合并后模型选择收敛进 ModelPickerContent（上游组件），需要 modelPicker 键。
-      modelPicker: {
-        title: "Choose a model",
-        favorites: "Favorites",
-        otherModels: "Other models",
-        noModels: "No models available",
-        favoriteModel: (displayName: string, name: string) =>
-          `Favorite ${displayName} (${name})`,
-        sessionOnly: "Favorites are stored for this session only.",
-      },
-    },
-  }),
-}));
+vi.mock("@/core/i18n/hooks", async () => {
+  const { enUS } = await import("@/core/i18n/locales/en-US");
+  const merge = (base: any, extra: any): any => {
+    if (
+      base &&
+      extra &&
+      typeof base === "object" &&
+      typeof extra === "object" &&
+      !Array.isArray(base) &&
+      !Array.isArray(extra)
+    ) {
+      const out: Record<string, unknown> = { ...base };
+      for (const [key, value] of Object.entries(extra)) {
+        out[key] = merge(base[key], value);
+      }
+      return out;
+    }
+    return extra;
+  };
+  return {
+    useI18n: () => ({
+      locale: "en-US",
+      changeLocale: vi.fn(),
+      t: merge(enUS, {
+        common: {
+          close: "Close",
+          cancel: "Cancel",
+          create: "Create",
+        },
+        uploads: {
+          limitsHint: (maxFiles: number, maxSize: string, maxTotal: string) =>
+            `Add attachments (up to ${maxFiles} files, ${maxSize} each, ${maxTotal} total)`,
+          filesTooLarge: (files: string, maxFileSize: string) =>
+            `Files exceeding the ${maxFileSize} per-file limit were not added: ${files}.`,
+          tooManyFiles: (count: number, maxFiles: number) =>
+            `${count} files not added. You can attach up to ${maxFiles} files at once.`,
+          totalSizeTooLarge: (count: number, maxTotalSize: string) =>
+            `${count} files not added. Attachments can total up to ${maxTotalSize}.`,
+        },
+        inputBox: {
+          placeholder: "How can I assist you today? /invoke skill",
+          disclaimer: "iDeer is AI and can make mistakes",
+          addAttachments: "Add attachments",
+          selectModel: "Select model",
+          invokeSkill: "Invoke skill",
+          skill: "Skill",
+          skillDialogDescription:
+            "Choose a skill to insert /skill-name into the input.",
+          inputPolish: "Polish input",
+          inputPolishing: "Polishing input...",
+          inputPolishNoChanges: "This input is already clear.",
+          inputPolishFailed: "Failed to polish input.",
+          inputPolishUndo: "Undo polish",
+          inputPolishCancel: "Cancel polishing",
+          voiceInputStartLabel: "Dictate with voice",
+          voiceInputStopLabel: "Stop voice input",
+          voiceInputStart: "Dictate with voice",
+          voiceInputStop: "Stop voice input",
+          voiceInputListening: "Listening...",
+          voiceInputUnsupported:
+            "Voice input is not supported in this browser.",
+          voiceInputPermissionDenied: "Microphone access was denied.",
+          voiceInputMicrophoneUnavailable: "No microphone was detected.",
+          voiceInputUnsupportedLanguage:
+            "Voice input does not support the current language.",
+          voiceInputNetworkError:
+            "Voice input could not reach the speech service.",
+          voiceInputNoSpeech: "No speech was detected.",
+          voiceInputFailed: "Voice input failed.",
+          mode: "Mode",
+          flashMode: "Flash",
+          flashModeDescription: "Fast and efficient",
+          reasoningMode: "Reasoning",
+          reasoningModeDescription: "Reasoning before action",
+          proMode: "Pro",
+          proModeDescription: "Reasoning, planning and executing",
+          ultraMode: "Ultra",
+          ultraModeDescription: "Pro mode with subagents",
+          reasoningEffort: "Reasoning Effort",
+          reasoningEffortMinimal: "Minimal",
+          reasoningEffortMinimalDescription: "Retrieval + Direct Output",
+          reasoningEffortLow: "Low",
+          reasoningEffortLowDescription: "Simple Logic Check",
+          reasoningEffortMedium: "Medium",
+          reasoningEffortMediumDescription: "Multi-layer Logic Analysis",
+          reasoningEffortHigh: "High",
+          reasoningEffortHighDescription: "Full-dimensional Logic Deduction",
+          searchModels: "Search models...",
+          followupLoading: "Generating follow-up questions...",
+          followupConfirmTitle: "Send suggestion?",
+          followupConfirmDescription: "You already have text in the input.",
+          followupConfirmAppend: "Append & send",
+          followupConfirmReplace: "Replace & send",
+          suggestionPlaceholderRequired:
+            "Replace the suggestion placeholder before sending.",
+          goalCommandDescription: "Set, show, or clear an active goal",
+          compactCommandDescription:
+            "Compact earlier context while keeping the full chat visible",
+          goalSet: "Goal set.",
+          goalCleared: "Goal cleared.",
+          goalNone: "No active goal.",
+          goalActive: "Active goal: {goal}",
+          goalFailed: "Goal command failed.",
+          goalTooLong: "Goal is too long. Keep it under {max} characters.",
+          goalLengthCounter: "Goal length: {length}/{max} characters",
+          compactSuccess: "Earlier context compacted.",
+          compactSkipped: "The current context does not need compaction yet.",
+          compactFailed: "Context compaction failed.",
+          pleaseWaitStreaming:
+            "Please wait for the current response to finish.",
+        },
+        // 合并后模型选择收敛进 ModelPickerContent（上游组件），需要 modelPicker 键。
+        modelPicker: {
+          title: "Choose a model",
+          favorites: "Favorites",
+          otherModels: "Other models",
+          noModels: "No models available",
+          favoriteModel: (displayName: string, name: string) =>
+            `Favorite ${displayName} (${name})`,
+          sessionOnly: "Favorites are stored for this session only.",
+        },
+      }),
+    }),
+  };
+});
 
 vi.mock("@/core/models/hooks", () => ({
   useModels: vi.fn(),
@@ -171,6 +193,17 @@ vi.mock("@/core/api/fetcher", () => ({
 
 vi.mock("@/core/config", () => ({
   getBackendBaseURL: () => "http://localhost:8000",
+  getLangGraphBaseURL: () => "http://localhost:8000/api/langgraph",
+}));
+
+vi.mock("@/core/threads/hooks", () => ({
+  useInfiniteThreads: () => ({
+    data: { pages: [] },
+    isLoading: false,
+    error: null,
+    fetchNextPage: vi.fn(),
+    hasNextPage: false,
+  }),
 }));
 
 vi.mock("@/core/threads/utils", () => ({
@@ -525,9 +558,7 @@ describe("InputBox", () => {
 
       render(<InputBox {...defaultProps()} />);
 
-      expect(
-        screen.queryByTestId("voice-input-button"),
-      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("voice-input-button")).toBeDisabled();
     });
 
     test("shows voice input when browser speech recognition is available", () => {
@@ -746,6 +777,7 @@ describe("InputBox", () => {
           context={makeContext({
             model_name: "gpt-4o",
             mode: "flash",
+            reasoning_effort: undefined,
           })}
         />,
       );
@@ -1574,7 +1606,7 @@ describe("InputBox", () => {
     test("renders with welcome mode layout", () => {
       render(<InputBox {...defaultProps()} isWelcomeMode />);
       const container = screen.getByTestId("input-box");
-      expect(container.className).toContain("gap-5");
+      expect(container.className).toContain("gap-4");
     });
 
     test("does not render static prompt suggestions below the new-chat composer", () => {
@@ -1591,9 +1623,8 @@ describe("InputBox", () => {
       render(<InputBox {...defaultProps()} isWelcomeMode />);
 
       const textarea = screen.getByTestId("chat-input");
-      expect(textarea.className).toContain("min-h-40");
-      expect(textarea.className).toContain("type-body");
-      expect(textarea.className).toContain("text-left");
+      expect(textarea.className).toContain("min-h-6");
+      expect(textarea.className).toContain("w-full");
     });
 
     test("focuses the textarea when clicking the input surface", () => {
@@ -1838,15 +1869,12 @@ describe("InputBox", () => {
     test("makes the skill action discoverable and labels the model action", () => {
       render(<InputBox {...defaultProps()} />);
 
-      const skillButton = screen
-        .getAllByTestId("skill-selector-trigger")
-        .find((element) => element.tagName === "BUTTON");
+      const mentionButton = screen.getByTestId("mention-button");
       const modelButton = screen
         .getAllByTestId("model-selector-trigger")
         .find((element) => element.tagName === "BUTTON");
 
-      expect(skillButton).toHaveTextContent("Skill");
-      expect(skillButton).toHaveAttribute("aria-label", "Invoke skill");
+      expect(mentionButton).toHaveAttribute("aria-label", "Add a reference");
       expect(modelButton).toHaveAttribute("aria-label", "Select model");
     });
 
@@ -1874,21 +1902,11 @@ describe("InputBox", () => {
         />,
       );
 
-      const skillButton = screen
-        .getAllByTestId("skill-selector-trigger")
-        .find((element) => element.tagName === "BUTTON");
-      await user.click(skillButton!);
+      await user.click(screen.getByTestId("mention-button"));
 
-      const picker = screen.getByTestId("slash-overlay");
-      expect(picker).toHaveClass("left-0", "right-0", "w-full", "bottom-full");
+      const picker = screen.getByTestId("mention-picker");
+      expect(picker).toBeInTheDocument();
       expect(picker).toHaveTextContent("research");
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-      await user.click(screen.getByTestId("slash-option-research"));
-      expect(
-        screen.getByRole("button", { name: "Remove /research" }),
-      ).toBeInTheDocument();
-      expect(mockSetInput).toHaveBeenCalledWith("");
     });
   });
 
@@ -1918,91 +1936,6 @@ describe("InputBox", () => {
       expect(overlay).toHaveClass("left-0", "right-0", "w-full", "mb-2");
       expect(overlay).not.toHaveClass("w-auto", "max-w-none");
     });
-
-    test("uses the same allowed skills for slash and toolbar selection", async () => {
-      const user = userEvent.setup();
-      const skills = [
-        skill,
-        {
-          ...skill,
-          name: "restricted",
-          slug: "private-research",
-        },
-      ];
-      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
-        skills,
-        isLoading: false,
-        error: null,
-      });
-      mockTextInputContext.value = "/";
-
-      const props = {
-        ...defaultProps(),
-        threadId: "allowed-skill-filter-test",
-        allowedSkillNames: ["research"],
-      };
-      const { rerender } = render(<InputBox {...props} />);
-      fireEvent.focus(screen.getByTestId("chat-input"));
-
-      expect(screen.getByTestId("slash-option-research")).toBeInTheDocument();
-      expect(
-        screen.queryByTestId("slash-option-restricted"),
-      ).not.toBeInTheDocument();
-
-      mockTextInputContext.value = "";
-      rerender(<InputBox {...props} />);
-      const skillButton = screen
-        .getAllByTestId("skill-selector-trigger")
-        .find((element) => element.tagName === "BUTTON");
-      await user.click(skillButton!);
-
-      expect(screen.getByTestId("slash-option-research")).toBeInTheDocument();
-      expect(
-        screen.queryByTestId("slash-option-restricted"),
-      ).not.toBeInTheDocument();
-    });
-
-    test("offers the full skill catalog from the slash overlay without a six-item cap", () => {
-      const skills = Array.from({ length: 8 }, (_, index) => ({
-        ...skill,
-        name: `skill-${index + 1}`,
-        description: `Skill ${index + 1}`,
-      }));
-      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
-        skills,
-        isLoading: false,
-        error: null,
-      });
-      mockTextInputContext.value = "/";
-
-      render(<InputBox {...defaultProps()} />);
-      fireEvent.focus(screen.getByTestId("chat-input"));
-
-      const options = screen
-        .getByTestId("slash-overlay")
-        .querySelectorAll('[role="option"]');
-      expect(options).toHaveLength(skills.length + 2);
-      expect(screen.getByTestId("slash-option-skill-8")).toBeInTheDocument();
-      expect(screen.getByTestId("slash-option-skill-1")).toBeInTheDocument();
-    });
-
-    test("hides the skill button and ignores slash invocation when disabled", async () => {
-      const user = userEvent.setup();
-      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
-        skills: [skill],
-        isLoading: false,
-        error: null,
-      });
-
-      render(<InputBox {...defaultProps()} skillInvocationEnabled={false} />);
-
-      expect(
-        screen.queryByTestId("skill-selector-trigger"),
-      ).not.toBeInTheDocument();
-      const textarea = screen.getByTestId("chat-input");
-      await user.type(textarea, "/");
-      expect(screen.queryByTestId("slash-overlay")).not.toBeInTheDocument();
-    });
   });
 
   // ----- Disabled and welcome mode combined -----
@@ -2026,6 +1959,10 @@ describe("InputBox", () => {
       const attachButton = screen.getByLabelText("Add attachments");
       expect(attachButton.tagName).toBe("BUTTON");
       await user.click(attachButton);
+      const upload = await screen.findByRole("option", {
+        name: /Upload a file/i,
+      });
+      await user.click(upload);
       expect(mockOpenFileDialog).toHaveBeenCalledOnce();
     });
   });

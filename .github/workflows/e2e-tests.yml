@@ -29,6 +29,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # The bookmark browser test starts the real Python action/router fixture.
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          # Keep aligned with backend/Dockerfile and other backend workflows.
+          version: "0.11.1"
+
+      - name: Install backend dependencies (bookmark plugin gateway)
+        working-directory: backend
+        run: uv sync --locked
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

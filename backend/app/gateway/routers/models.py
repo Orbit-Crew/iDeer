@@ -1,60 +1,62 @@
+import asyncio
+import logging
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.gateway import authz
-from app.gateway.authz import require_permission
+from app.gateway.authz import (
+    _AuthorizationUnavailable,
+    _is_internal_caller,
+    authorize_model_use,
+    platform_role_for_request,
+    require_permission,
+    resolve_model_authorization,
+)
 from app.gateway.deps import get_config, get_optional_user_from_request
-from deerflow.authz.principal import build_principal_from_context
-from deerflow.authz.provider import AuthzRequest
+from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from deerflow.config.app_config import AppConfig
+from deerflow.config.model_config import ModelConfig
+from deerflow.models.reasoning import reasoning_capabilities_payload, resolve_reasoning_contract
+from deerflow.models.selection import ModelScope, resolve_model_control
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["models"])
 
 
-async def _authorized_model_names(request: Request, config: AppConfig) -> set[str] | None:
-    """Return the model names visible to the request, or ``None`` for all."""
-    auth_config = authz._get_route_authorization_config()
-    if not auth_config.enabled:
-        return None
-    user = await get_optional_user_from_request(request)
-    if user is None:
-        return None
-    try:
-        provider = authz._get_cached_route_provider(auth_config)
-        if provider is None:
-            raise RuntimeError("authorization provider unavailable")
-        principal = build_principal_from_context(
-            {"user_id": str(user.id), "user_role": getattr(user, "system_role", None)},
-            default_role=auth_config.default_role,
-        )
-        names = [model.name for model in config.models]
-        allowed = provider.filter_resources(principal, "model", names)
-        if not isinstance(allowed, list):
-            raise TypeError("AuthorizationProvider.filter_resources must return list[str]")
-        return set(allowed)
-    except Exception:
-        if auth_config.fail_closed:
-            return set()
-        return None
+async def _resolve_bound_owner_for_model_list(request: Request) -> object | None:
+    """Resolve the trusted bound owner behind an internal channel call.
+
+    Internal callers (IM channel workers, the scheduler) authenticate as a
+    synthetic user whose role is popped to ``default_role`` when the
+    authorization principal is built, so the filtered list reflects the
+    default role — not the account the conversation actually belongs to.
+    When the call carries a trusted ``X-DeerFlow-Owner-User-Id`` header, the
+    channel acts on behalf of that owner (same identity run admission
+    stamps), and the list must be filtered with the owner's role so commands
+    like ``/model`` gate on the same principal the run would.
+    """
+    from app.gateway.services import resolve_trusted_internal_owner_for_attribution
+
+    return await resolve_trusted_internal_owner_for_attribution(request, get_trusted_internal_owner_user_id(request))
 
 
-async def _authorize_model_use(request: Request, model_name: str, user: object, auth_config: object) -> bool | None:
-    """Evaluate per-model use while preserving the configured failure mode."""
-    try:
-        provider = authz._get_cached_route_provider(auth_config)
-        if provider is None:
-            raise RuntimeError("authorization provider unavailable")
-        principal = build_principal_from_context(
-            {"user_id": str(user.id), "user_role": getattr(user, "system_role", None)},
-            default_role=auth_config.default_role,
-        )
-        result = provider.aauthorize(AuthzRequest(principal=principal, resource="model", action="use", target=model_name))
-        decision = await result if hasattr(result, "__await__") else result
-        return bool(decision.allow)
-    except Exception:
-        if auth_config.fail_closed:
-            return False
-        return None
+class ReasoningEffortCapabilitiesResponse(BaseModel):
+    """Effort values a model accepts, in display order."""
+
+    values: list[str] = Field(..., description="Accepted effort values (provider vocabulary)")
+    default: str | None = Field(default=None, description="Effort applied when the caller does not choose one")
+    aliases: dict[str, str] = Field(default_factory=dict, description="Generic DeerFlow value -> provider value")
+
+
+class ReasoningCapabilitiesResponse(BaseModel):
+    """Normalized reasoning contract (issue #5073), derived for legacy profiles."""
+
+    thinking: Literal["unsupported", "optional", "required"] = Field(..., description="Whether thinking can be toggled, is always on, or is unavailable")
+    effort: ReasoningEffortCapabilitiesResponse | None = Field(default=None, description="Effort control; null when the model exposes none")
+    history: Literal["preserve", "clear"] | None = Field(default=None, description="Reasoning-history requirement, when declared")
+    source: Literal["legacy", "contract"] = Field(..., description="Whether the profile declared a contract or the booleans were projected")
 
 
 class ModelResponse(BaseModel):
@@ -64,8 +66,21 @@ class ModelResponse(BaseModel):
     model: str = Field(..., description="Actual provider model identifier")
     display_name: str | None = Field(None, description="Human-readable name")
     description: str | None = Field(None, description="Model description")
-    supports_thinking: bool = Field(default=False, description="Whether model supports thinking mode")
-    supports_reasoning_effort: bool = Field(default=False, description="Whether model supports reasoning effort")
+    supports_thinking: bool = Field(default=False, description="Whether model supports thinking mode (deprecated: derived from `reasoning`)")
+    supports_reasoning_effort: bool = Field(default=False, description="Whether model supports reasoning effort (deprecated: derived from `reasoning`)")
+    reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
+
+
+def _model_response(model: ModelConfig) -> ModelResponse:
+    return ModelResponse(
+        name=model.name,
+        model=model.model,
+        display_name=model.display_name,
+        description=model.description,
+        supports_thinking=model.supports_thinking,
+        supports_reasoning_effort=model.supports_reasoning_effort,
+        reasoning=ReasoningCapabilitiesResponse(**reasoning_capabilities_payload(resolve_reasoning_contract(model))),
+    )
 
 
 class TokenUsageResponse(BaseModel):
@@ -79,6 +94,46 @@ class ModelsListResponse(BaseModel):
 
     models: list[ModelResponse]
     token_usage: TokenUsageResponse
+
+
+class ModelControlRequest(BaseModel):
+    text: str = Field(max_length=4000)
+    model_name: str | None = Field(default=None, max_length=200)
+    scope: ModelScope | None = None
+
+
+@router.post("/models/resolve", summary="Resolve a direct user model selection")
+async def resolve_model_selection(body: ModelControlRequest, request: Request, config: AppConfig = Depends(get_config)) -> dict:
+    """Read-only preview. Never starts a run or changes model defaults."""
+    listing = await list_models(request, config)
+    visible_names = {model.name for model in listing.models}
+    visible_models = [model for model in config.models if model.name in visible_names]
+    result = resolve_model_control(body.text, visible_models, model_name=body.model_name, scope=body.scope)
+    if result["candidates"]:
+        user = await get_optional_user_from_request(request)
+        if user is not None:
+            owner = await _resolve_bound_owner_for_model_list(request)
+            internal = _is_internal_caller(request, user)
+            principal_user = owner or user
+            platform_role = platform_role_for_request(request, principal_user)
+            if result["status"] == "resolved":
+                await asyncio.to_thread(authorize_model_use, principal_user, result["model_name"], is_internal=internal, app_config=config, platform_role=platform_role)
+            else:
+                usable_names = set()
+                for candidate in result["candidates"]:
+                    try:
+                        await asyncio.to_thread(authorize_model_use, principal_user, candidate["name"], is_internal=internal, app_config=config, platform_role=platform_role)
+                    except HTTPException as exc:
+                        if exc.status_code != 403:
+                            raise
+                    else:
+                        usable_names.add(candidate["name"])
+                if not usable_names:
+                    # A recognized but denied choice must not become ordinary task text.
+                    result.update(status="unavailable", model_name=None, candidates=[])
+                else:
+                    result = resolve_model_control(body.text, [model for model in visible_models if model.name in usable_names], model_name=body.model_name, scope=body.scope)
+    return result
 
 
 @router.get(
@@ -107,7 +162,8 @@ async def list_models(request: Request, config: AppConfig = Depends(get_config))
                     "display_name": "GPT-4",
                     "description": "OpenAI GPT-4 model",
                     "supports_thinking": false,
-                    "supports_reasoning_effort": false
+                    "supports_reasoning_effort": false,
+                    "reasoning": {"thinking": "unsupported", "effort": null, "history": null, "source": "legacy"}
                 },
                 {
                     "name": "claude-3-opus",
@@ -115,7 +171,8 @@ async def list_models(request: Request, config: AppConfig = Depends(get_config))
                     "display_name": "Claude 3 Opus",
                     "description": "Anthropic Claude 3 Opus model",
                     "supports_thinking": true,
-                    "supports_reasoning_effort": false
+                    "supports_reasoning_effort": false,
+                    "reasoning": {"thinking": "optional", "effort": null, "history": null, "source": "legacy"}
                 }
             ],
             "token_usage": {
@@ -124,19 +181,39 @@ async def list_models(request: Request, config: AppConfig = Depends(get_config))
         }
         ```
     """
-    allowed_names = await _authorized_model_names(request, config)
-    models = [
-        ModelResponse(
-            name=model.name,
-            model=model.model,
-            display_name=model.display_name,
-            description=model.description,
-            supports_thinking=model.supports_thinking,
-            supports_reasoning_effort=model.supports_reasoning_effort,
-        )
-        for model in config.models
-        if allowed_names is None or model.name in allowed_names
-    ]
+    visible_models = config.models
+    fail_closed = config.authorization.fail_closed
+
+    user = await get_optional_user_from_request(request)
+    if user is not None:
+        # Internal channel calls authenticate as a synthetic principal that
+        # falls under default_role; when they carry a trusted bound owner,
+        # filter with the owner's role so the list matches what run admission
+        # would admit for that account.
+        owner = await _resolve_bound_owner_for_model_list(request)
+        principal_user = owner if owner is not None else user
+        try:
+            provider, principal = resolve_model_authorization(
+                principal_user,
+                is_internal=_is_internal_caller(request, user),
+                platform_role=platform_role_for_request(request, principal_user),
+            )
+        except _AuthorizationUnavailable as exc:
+            if exc.fail_closed:
+                visible_models = []
+        else:
+            if provider is not None and principal is not None:
+                try:
+                    allowed_names = provider.filter_resources(principal, "model", [m.name for m in config.models])
+                    if not isinstance(allowed_names, list) or any(not isinstance(n, str) for n in allowed_names):
+                        raise TypeError("AuthorizationProvider.filter_resources must return list[str]")
+                    allowed_set = set(allowed_names)
+                    visible_models = [m for m in config.models if m.name in allowed_set]
+                except Exception:
+                    logger.warning("Authorization provider failed while filtering models", exc_info=True)
+                    visible_models = [] if fail_closed else config.models
+
+    models = [_model_response(model) for model in visible_models]
     return ModelsListResponse(
         models=models,
         token_usage=TokenUsageResponse(enabled=config.token_usage.enabled),
@@ -176,22 +253,16 @@ async def get_model(request: Request, model_name: str, config: AppConfig = Depen
     if model is None:
         raise HTTPException(status_code=404, detail=f"Model '{model_name}' not found")
 
-    auth_config = authz._get_route_authorization_config()
-    user = await get_optional_user_from_request(request) if auth_config.enabled else None
+    # Phase 3: enforce model:use authorization (deny → 403, not 404, since the
+    # model exists but the role lacks permission to use it).
+    user = await get_optional_user_from_request(request)
     if user is not None:
-        allowed = await _authorize_model_use(request, model_name, user, auth_config)
-        if allowed is False:
-            raise HTTPException(status_code=403, detail="Model access denied")
+        authorize_model_use(
+            user,
+            model_name,
+            is_internal=_is_internal_caller(request, user),
+            app_config=config,
+            platform_role=platform_role_for_request(request, user),
+        )
 
-    allowed_names = await _authorized_model_names(request, config)
-    if allowed_names is not None and model_name not in allowed_names:
-        raise HTTPException(status_code=403, detail="Model access denied")
-
-    return ModelResponse(
-        name=model.name,
-        model=model.model,
-        display_name=model.display_name,
-        description=model.description,
-        supports_thinking=model.supports_thinking,
-        supports_reasoning_effort=model.supports_reasoning_effort,
-    )
+    return _model_response(model)

@@ -99,6 +99,7 @@ export default tseslint.config(
             "tests/unit/components/workspace/citations/citation-link.test.tsx",
             "tests/unit/components/workspace/messages/message-group.test.tsx",
             "tests/unit/components/workspace/messages/markdown-content.test.tsx",
+            "tests/unit/components/workspace/messages/subtask-card.test.tsx",
           ],
         },
       },

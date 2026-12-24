@@ -1,8 +1,9 @@
 import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
 
-vi.mock("@/core/i18n", () => ({
-  detectLocale: vi.fn(() => "en-US"),
-}));
+vi.mock("@/core/i18n", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/i18n")>();
+  return { ...actual, detectLocale: vi.fn(() => "en-US") };
+});
 
 vi.mock("@/core/i18n/cookies", () => ({
   getLocaleFromCookie: vi.fn(() => null),

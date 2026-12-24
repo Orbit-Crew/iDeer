@@ -3,11 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enableSkill, getSkill, loadSkills, updateSkill } from "./api";
 
 export function useSkills() {
-  const { data, isLoading, error, refetch } = useQuery({
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ["skills"],
     queryFn: () => loadSkills(),
   });
-  return { skills: data ?? [], isLoading, error, refetch };
+  return { skills: data ?? [], isLoading, isFetching, error, refetch };
 }
 
 export function useEnableSkill() {

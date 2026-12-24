@@ -55,6 +55,13 @@ const langGraphClientMock = vi.hoisted(() => {
 
 vi.mock("@langchain/langgraph-sdk/client", () => ({
   Client: langGraphClientMock.Constructor,
+  RunsClient: class {
+    asyncCaller = { fetch: vi.fn() };
+    stream = vi.fn(() => (async function* () {})());
+    joinStream = vi.fn(() => (async function* () {})());
+    cancel = vi.fn();
+    constructor(_config?: unknown) {}
+  },
 }));
 
 import { getAPIClient } from "@/core/api/api-client";
@@ -264,6 +271,13 @@ describe("static client (isStaticWebsiteOnly = true)", () => {
           threads: {},
         };
       }),
+      RunsClient: class {
+        asyncCaller = { fetch: vi.fn() };
+        stream = vi.fn(() => (async function* () {})());
+        joinStream = vi.fn(() => (async function* () {})());
+        cancel = vi.fn();
+        constructor(_config?: unknown) {}
+      },
     }));
 
     Object.defineProperty(globalThis, "window", {

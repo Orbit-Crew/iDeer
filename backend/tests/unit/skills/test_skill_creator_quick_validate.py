@@ -134,13 +134,18 @@ def test_skill_creator_text_io_declares_utf8() -> None:
             if not isinstance(node, ast.Call):
                 continue
 
+            read_only = False
             if isinstance(node.func, ast.Attribute) and node.func.attr in {"read_text", "write_text"}:
                 operation = node.func.attr
+                read_only = operation == "read_text"
             elif isinstance(node.func, ast.Name) and node.func.id == "open":
                 mode = node.args[1] if len(node.args) > 1 else next((keyword.value for keyword in node.keywords if keyword.arg == "mode"), None)
                 if isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "b" in mode.value:
                     continue
                 operation = "open"
+                # ``utf-8-sig`` is the documented read encoding for SKILL.md
+                # (it strips a leading BOM); writes must stay plain UTF-8.
+                read_only = not (isinstance(mode, ast.Constant) and isinstance(mode.value, str) and any(flag in mode.value for flag in "wax+"))
             elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess":
                 keywords = {keyword.arg: keyword.value for keyword in node.keywords if keyword.arg is not None}
                 text_mode = any(isinstance(keywords.get(name), ast.Constant) and keywords[name].value is True for name in ("text", "universal_newlines"))
@@ -151,7 +156,8 @@ def test_skill_creator_text_io_declares_utf8() -> None:
                 continue
 
             encoding = next((keyword.value for keyword in node.keywords if keyword.arg == "encoding"), None)
-            if not isinstance(encoding, ast.Constant) or encoding.value != "utf-8":
+            allowed = {"utf-8", "utf-8-sig"} if read_only else {"utf-8"}
+            if not isinstance(encoding, ast.Constant) or encoding.value not in allowed:
                 relative_path = script_path.relative_to(SKILL_CREATOR_ROOT)
                 missing_encoding.append(f"{relative_path}:{node.lineno} {operation}")
 

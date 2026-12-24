@@ -1,5 +1,36 @@
 ### Gateway API (`app/gateway/`)
 
+Reject external `sandbox`, `thread_data`, `viewed_images`, `goal_outcome`. Non-null goals: valid text, int counters/limits >=0, no Overwrite; keep sparse data.
+
+Studio retains sanitized creation metadata.
+
+Capability Center's `business` adapter validates bundled credentials and creates
+an MCP connection. The MCP API permits only its isolated launcher and credential
+environment keys; reject arbitrary commands and manifest-policy bypasses. Keep
+credentials out of tool schemas and preserve admin checks, masked atomic edits,
+and MCP cache reloads.
+
+Memory shutdown resolves hot-reloaded config/backend, flushes and closes in one
+`await_drained` operation. Resolve config off-loop inside the best-effort handler
+so malformed edits cannot abort teardown. Cancellation waits for owned workers.
+The host sets no close timeout: `close()` must be quick or internally bounded;
+budget it, flush timeout and other hooks within pod grace. Drain extension
+`stop_services()` across cancellation before later resources unwind; each
+service `stop()` has a 30-second `asyncio.timeout`.
+
+Routers with persistent writes drain through
+`app.gateway.persistent_writes.run_drained_write`.
+
+`lifespan` first holds `hold_sandbox_shutdown_ownership()`. After
+`langgraph_runtime` drains runs and extensions, close MCP (bounded, isolated),
+then drain `shutdown_sandbox_provider()` off-loop in `finally`, even on
+cancel. Never allocate for cleanup; log failures, stay retryable.
+
+Retention holds durable thread admission and the checkpoint lock before
+checkpoint reads. Inspect root head/parent and leaf writes only; protect selectors,
+require equal channel versions and invalidate caches before deletion. No scans,
+stats or blob GC; failures stay non-fatal.
+
 `conversation_access.py` binds an opt-in read-only tool to a run request's
 explicit `conversation_references` and effective `runs:read` permission; never
 derive grants from message contents or checkpoints. The callback travels
@@ -13,13 +44,12 @@ top-level field and drops it from `context`, so
 `conversation_references_enabled()` is the one "tool is configured"
 predicate, used by admission and by `/api/features`.
 
-FastAPI listens on port 8001; health: `GET /health` (liveness) and
-`GET /health/ready` (readiness; probes the ORM engine and the effective
-LangGraph checkpointer/Store backend, 503 while either is unreachable —
-probe mechanics: [backend development
-reference](../../docs/development-reference.md#gateway-api-appgateway)). Set
-`GATEWAY_ENABLE_DOCS=false` to disable the default `/docs`, `/redoc`, and
-`/openapi.json` endpoints.
+FastAPI listens on 8001. `GET /health` is liveness; `GET /health/ready` concurrently
+probes startup snapshots of ORM, checkpointer/Store and stream bridge
+(`StreamBridge.ping()`) under one deadline and per-kind gates. Unreachable or
+unresolved gating backends return 503; `memory` reports `not_configured`;
+provisioner `/health` is report-only. See `health.py`. `GATEWAY_ENABLE_DOCS=false`
+disables `/docs`, `/redoc` and `/openapi.json`.
 
 `build_run_config()` resolves the default LangGraph super-step budget from the
 hot-reloaded top-level `recursion_limit` setting. A valid request-level value
@@ -30,7 +60,7 @@ Durable MCP notifications use internal Agent runs. Keep their trusted delivery
 instruction outside the user-input boundary, and frame serialized remote events
 as untrusted before model invocation. Strict thread existence/ownership
 admission dead-letters events whose task outlives its deleted chat instead of
-recreating the thread.
+recreating the thread. `start_run` marks run-manager admission conflicts with `BusyThreadConflict`; the notification launcher retries only that typed 409 and treats other 409 responses as permanent.
 
 CORS is same-origin by default behind nginx on port 2026. Split-origin or
 port-forwarded browser clients must opt in with `GATEWAY_CORS_ORIGINS` (exact
@@ -50,6 +80,10 @@ double-submit pair expires together (including re-issue after password changes
 and OIDC callbacks). An `HttpOnly` preference cookie preserves the remember
 choice across re-issues. Logout clears all auth cookies and suppresses CSRF
 re-issue.
+
+OIDC redirects retain existing endpoint query bytes (RFC 6749 section 3.1).
+Malformed IdP bodies raise `OIDCError` (502/`sso_failed`).
+`tests/test_oidc_auth.py` pins query, state-cookie, nonce and PKCE agreement.
 
 Personal Access Tokens (`app.gateway.auth.pat`, `Authorization: Bearer dfp_...`)
 run as their owning user: an invalid Bearer is a hard 401 with no cookie
@@ -106,6 +140,9 @@ Router-level contracts that survive:
   above.
 - **MCP** (`/api/mcp`): validate expanded, save raw; reload/reset; invalid ->
   400.
+- **Managed Models** (`/api/managed-models`): admin-only GET/PUT with revisions; streaming POST `/test` (DeepSeek thinking off). Clients/storage off-loop; YAML names reserved; keys private.
+- **Thread Activity** (`/api/thread-activity`): per-user feed over `runs.change_seq`; `GET /?cursor=` seeds with no cursor, lists threads of the caller\'s server-originated runs, passes interactive rows; `POST /api/threads/{id}/read` and search `unread` use `thread_read_markers`. SQL only.
+- **Knowledge** (`/api/knowledge`): authenticated, capability-driven read-only retrieval catalog and per-assistant `/capabilities`; adapter owns resource authorization/mapping; unsupported filters fail admission/execution without widening scope; management stays outside core.
 - **MCP Tasks** (`/api/threads/{id}/mcp-tasks`): durable task detail for one
   owned thread is bounded and excludes remote task IDs and driver
   configuration.
@@ -404,3 +441,34 @@ archive/search behavior, read [Thread lifecycle
 invariants](../../docs/THREAD_LIFECYCLE.md). It owns lineage and settled
 -checkpoint rules, legacy fallback boundaries, archive filtering before
 pagination, owner isolation, and activity-time preservation.
+
+MCP create/replace/state writes require unique installation IDs. DELETE validates
+schema but permits residual legacy ID collisions. Explicit selections exclude
+ambiguous IDs until repaired.
+
+Capability skill discovery (`/api/capabilities/installations/skills`) reuses
+`routers/skills.py::_filter_visible_skills` after its off-thread storage read.
+It must preserve the ordinary skill listing's caller visibility and provider
+failure policy rather than exposing the unfiltered user-scoped catalog.
+
+Cap edit reads at `MAX_EDITABLE_ARTIFACT_BYTES + 1` despite stale `lstat`.
+
+### Route and skill listing authorization
+
+`authz.authorize_model_use` shares the `model:use` decision between model details
+and follow-up suggestions, including the factory's first configured model when
+the caller omits `model_name`. Suggestions check admission before their
+best-effort LLM error handler: explicit denies return 403 without invoking the
+model, while provider failures honor `authorization.fail_closed`.
+
+`authz.py::resolve_route_permissions()` is shared by HTTP, decorator-only auth, and Live Browser WebSocket admission. It evaluates full `resource:action` targets; provider errors follow `authorization.fail_closed`, while disabled authorization preserves legacy permissions. Owner/admin checks stay separate. Live requires `threads:write` with `is_internal=False` after login/Origin checks; denial closes 4403 and setup errors close 4501. Admission is connection-scoped. On disconnect, Live drains owned `stop_screencast()` cleanup before releasing the session lease. Tests: `test_authorization_route_permissions.py`, `test_browser_readonly_security.py`, `test_auth.py`, `test_auth_middleware.py`.
+
+Skill listing authorization mirrors the models pattern: `routers/skills.py` routes resolve `(provider, principal)` through `authz.py::resolve_skill_authorization()` — a thin sibling of `resolve_model_authorization`, both delegating to the shared `_resolve_route_scoped_authorization` core — and the shared `_filter_visible_skills` helper filters the user-scoped catalog (public + caller's custom skills) through `filter_resources(principal, "skill", ...)` by name. Three user-facing surfaces apply it: `GET /api/skills` (the frontend skill list / slash-command autocomplete), `GET /api/skills/custom`, and `GET /api/skills/{name}` — the detail endpoint returns the standard 404 for an invisible skill so it cannot become an existence oracle the filtered list closed (`get_model`'s 403 is an execution decision via `authorize("model", "use")`, which has no skills equivalent in this layer). Anonymous callers are unfiltered (mirroring `list_models`), and provider resolution/decision errors follow `authorization.fail_closed` (fail-closed → empty listing / 404, fail-open → full listing). Skill management endpoints (`install`/`upload`/`reload`/custom-skill CRUD) stay `require_admin_user`-gated, and runtime activation authorization is a separate layer. The built-in RBAC provider maps this to the per-role `skills` policy key. Tests: `tests/test_skills_listing_authorization.py`.
+
+Batch workers pin `app.state.extensions`; never persist snapshots.
+
+Personal MCP is owner-only; platform MCP shared.
+
+### Web model provider presets
+
+Managed model routes expose provider metadata; routing stays server-owned. Align validation, probing, storage, keys, and revisions.

@@ -22,6 +22,8 @@ import type { Translations } from "@/core/i18n";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
+import { KnowledgeCitationLink } from "./knowledge-source";
+
 type EvidenceCopy = Translations["citations"]["evidence"];
 
 type EvidenceItem = {
@@ -78,6 +80,12 @@ export function CitationLink({
     extractReactNodeText(children)?.replace(/^citation:\s*/i, "") ?? null;
   const isGenericText = childrenText === "Source" || childrenText === "来源";
   const displayText = (!isGenericText && childrenText) ?? domain;
+
+  if (href && /^#(?:user-content-)?knowledge-/.test(href)) {
+    return (
+      <KnowledgeCitationLink href={href}>{displayText}</KnowledgeCitationLink>
+    );
+  }
 
   return (
     <HoverCard closeDelay={0} openDelay={0}>

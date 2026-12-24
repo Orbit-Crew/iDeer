@@ -61,6 +61,7 @@ export function AgentCard({ agent }: AgentCardProps) {
     t.agents.toolGroupLabels,
     locale,
   );
+  const [exporting, setExporting] = useState(false);
 
   function handleChat() {
     router.push(pathOfThread("new", { agent_name: chatIdentity }));
@@ -95,6 +96,7 @@ export function AgentCard({ agent }: AgentCardProps) {
   }
 
   async function handleExport() {
+    setExporting(true);
     try {
       const blob = await exportAgent(resourceIdentity);
       const url = URL.createObjectURL(blob);
@@ -108,6 +110,8 @@ export function AgentCard({ agent }: AgentCardProps) {
       toast.success(t.agents.exportSuccess);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -207,6 +211,7 @@ export function AgentCard({ agent }: AgentCardProps) {
               variant="ghost"
               className="h-8 w-8 shrink-0"
               onClick={handleExport}
+              disabled={exporting}
               title={t.common.export}
               data-testid="agent-export-button"
             >

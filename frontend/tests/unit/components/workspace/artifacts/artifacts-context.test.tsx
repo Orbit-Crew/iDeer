@@ -1,3 +1,18 @@
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: {
+      id: "user-1",
+      email: "user@example.test",
+      system_role: "super_admin",
+      needs_setup: false,
+      oauth_provider: null,
+      permissions: null,
+    },
+    isAuthenticated: true,
+    isLoading: false,
+  }),
+}));
+
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -19,6 +34,8 @@ vi.mock("@/env", () => ({
 }));
 
 // ── Dynamic import ───────────────────────────────────────────────────────────
+
+import { ArtifactDraftsProvider } from "@/core/artifacts/draft-context";
 
 import {
   ArtifactsProvider,
@@ -60,9 +77,11 @@ function TestConsumer() {
 describe("ArtifactsProvider", () => {
   test("provides default context values", () => {
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     expect(screen.getByTestId("artifacts")).toHaveTextContent("[]");
     expect(screen.getByTestId("selected")).toHaveTextContent("");
@@ -71,9 +90,11 @@ describe("ArtifactsProvider", () => {
 
   test("select sets selectedArtifact and closes sidebar", () => {
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     fireEvent.click(screen.getByTestId("select-btn"));
     expect(screen.getByTestId("selected")).toHaveTextContent("file-1");
@@ -82,9 +103,11 @@ describe("ArtifactsProvider", () => {
 
   test("deselect clears selectedArtifact and closes the panel", () => {
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     // First select
     fireEvent.click(screen.getByTestId("select-btn"));
@@ -98,9 +121,11 @@ describe("ArtifactsProvider", () => {
 
   test("setOpen(true) sets open to true", () => {
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     fireEvent.click(screen.getByTestId("set-open-btn"));
     expect(screen.getByTestId("open")).toHaveTextContent("true");
@@ -108,9 +133,11 @@ describe("ArtifactsProvider", () => {
 
   test("setOpen(false) sets open to false", () => {
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     fireEvent.click(screen.getByTestId("set-close-btn"));
     expect(screen.getByTestId("open")).toHaveTextContent("false");
@@ -118,9 +145,11 @@ describe("ArtifactsProvider", () => {
 
   test("setArtifacts updates the artifacts list", () => {
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     fireEvent.click(screen.getByTestId("set-artifacts-btn"));
     expect(screen.getByTestId("artifacts")).toHaveTextContent(

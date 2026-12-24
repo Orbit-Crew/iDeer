@@ -40,6 +40,19 @@ vi.mock("@/core/i18n/hooks", () => ({
       breadcrumb: {
         workspace: "Workspace",
         chats: "Chats",
+        agents: "Agents",
+        skills: "Skills",
+        connectors: "Connectors",
+        plugins: "Plugins",
+        extensions: "Extensions",
+        scheduledTasks: "Scheduled tasks",
+        library: "Library",
+        workflows: "Workflows",
+        newChat: "New chat",
+      },
+      sidebar: {
+        agents: "Agents",
+        scheduledTasks: "Scheduled tasks",
       },
       common: {
         home: "Home",

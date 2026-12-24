@@ -41,14 +41,16 @@ import { ThreadContext } from "@/components/workspace/messages/context";
 import type { Agent } from "@/core/agents";
 import {
   AgentNameCheckError,
+  AgentsApiDisabledError,
   checkAgentName,
   getAgent,
 } from "@/core/agents/api";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { createHumanInputSubmitter } from "@/core/messages/human-input";
+import { safeLocalStorage } from "@/core/settings/local";
 import { SubtasksProvider } from "@/core/tasks/context";
-import { useThreadStream } from "@/core/threads/hooks";
+import { getToolResultStatus, useThreadStream } from "@/core/threads/hooks";
 import { uuid } from "@/core/utils/uuid";
 import { createVisibilityApplication } from "@/core/visibility-applications/api";
 import { isIMEComposing } from "@/lib/ime";
@@ -151,6 +153,15 @@ function NewAgentPageContent() {
     ],
   );
 
+  // Each Save or later setup result supersedes earlier read-back callbacks.
+  const saveAttempt = useRef(0);
+  useEffect(
+    () => () => {
+      saveAttempt.current += 1;
+    },
+    [],
+  );
+
   const threadId = useMemo(() => uuid(), []);
 
   const { thread, sendMessage } = useThreadStream({
@@ -159,20 +170,32 @@ function NewAgentPageContent() {
       mode: "flash",
       is_bootstrap: true,
     },
-    onFinish() {
-      if (!agent && setupAgentStatus === "requested") {
-        setSetupAgentStatus("idle");
+    onFinish(state) {
+      if (agent || setupAgentStatus !== "requested") {
+        return;
       }
-    },
-    onToolEnd({ name }) {
-      if (name !== "setup_agent" || !agentName) return;
-      setSetupAgentStatus("completed");
+      const attempt = ++saveAttempt.current;
+      const resultStatus = getToolResultStatus(state.messages, "setup_agent");
+      if (!agentName || resultStatus === "pending") {
+        setSetupAgentStatus("idle");
+        return;
+      }
+      if (resultStatus === "error") {
+        setSetupAgentStatus("idle");
+        toast.error(t.agents.agentSaveFailed);
+        return;
+      }
       void getAgentWithRetry(agentName).then((fetched) => {
+        if (saveAttempt.current !== attempt) {
+          return;
+        }
         if (fetched) {
+          setSetupAgentStatus("completed");
           completeAgentCreation(fetched);
           return;
         }
 
+        setSetupAgentStatus("idle");
         toast.error(t.agents.agentCreatedPendingRefresh);
       });
     },
@@ -204,11 +227,11 @@ function NewAgentPageContent() {
     if (typeof window === "undefined" || step !== "chat") {
       return;
     }
-    if (window.localStorage.getItem(SAVE_HINT_STORAGE_KEY) === "1") {
+    if (safeLocalStorage.getItem(SAVE_HINT_STORAGE_KEY) === "1") {
       return;
     }
     setShowSaveHint(true);
-    window.localStorage.setItem(SAVE_HINT_STORAGE_KEY, "1");
+    safeLocalStorage.setItem(SAVE_HINT_STORAGE_KEY, "1");
   }, [step]);
 
   const handleConfirmName = useCallback(async () => {
@@ -228,20 +251,26 @@ function NewAgentPageContent() {
         return;
       }
     } catch (err) {
-      if (
+      if (err instanceof AgentsApiDisabledError) {
+        setNameError(t.agents.nameStepApiDisabledError);
+      } else if (
         err instanceof AgentNameCheckError &&
         err.reason === "backend_unreachable"
       ) {
         setNameError(t.agents.nameStepNetworkError);
       } else if (
         err instanceof AgentNameCheckError &&
-        err.reason === "request_failed" &&
-        err.detail
+        err.reason === "request_failed"
       ) {
-        // Surface the backend-provided detail so a validation failure is
-        // actionable instead of a generic check error.
+        // Surface the backend-provided detail (e.g. validation error) when
+        // one is present, wrapped in a localised prefix.
         setNameError(
-          t.agents.nameStepCheckErrorWithDetail.replace("{detail}", err.detail),
+          err.detail
+            ? t.agents.nameStepCheckErrorWithDetail.replace(
+                "{detail}",
+                err.detail,
+              )
+            : t.agents.nameStepCheckError,
         );
       } else {
         setNameError(t.agents.nameStepCheckError);
@@ -269,6 +298,7 @@ function NewAgentPageContent() {
     t.agents.nameStepBootstrapMessage,
     t.agents.nameStepCheckError,
     t.agents.nameStepCheckErrorWithDetail,
+    t.agents.nameStepApiDisabledError,
     t.agents.nameStepInvalidError,
     threadId,
   ]);
@@ -315,6 +345,7 @@ function NewAgentPageContent() {
       return;
     }
 
+    const attempt = ++saveAttempt.current;
     setSetupAgentStatus("requested");
     setShowSaveHint(false);
     try {
@@ -324,8 +355,14 @@ function NewAgentPageContent() {
         { agent_name: agentName },
         { additionalKwargs: { hide_from_ui: true } },
       );
-      toast.success(t.agents.saveRequested);
+      if (saveAttempt.current === attempt) {
+        toast.success(t.agents.saveRequested);
+      }
     } catch (error) {
+      if (saveAttempt.current !== attempt) {
+        return;
+      }
+      saveAttempt.current += 1;
       setSetupAgentStatus("idle");
       toast.error(error instanceof Error ? error.message : String(error));
     }

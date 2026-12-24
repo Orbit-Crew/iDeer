@@ -732,15 +732,17 @@ describe("useDeleteThread", () => {
     expect(infiniteUpdater).toBeDefined();
     const infiniteResult = infiniteUpdater({
       pages: [
-        [
-          { thread_id: "t1", values: { title: "Thread 1" } },
-          { thread_id: "t2", values: { title: "Thread 2" } },
-        ],
+        {
+          threads: [
+            { thread_id: "t1", values: { title: "Thread 1" } },
+            { thread_id: "t2", values: { title: "Thread 2" } },
+          ],
+        },
       ],
       pageParams: [0],
-    }) as { pages: Array<Array<{ thread_id: string }>> };
-    expect(infiniteResult.pages[0]).toHaveLength(1);
-    expect(infiniteResult.pages[0]?.[0]?.thread_id).toBe("t2");
+    }) as { pages: Array<{ threads: Array<{ thread_id: string }> }> };
+    expect(infiniteResult.pages[0]?.threads).toHaveLength(1);
+    expect(infiniteResult.pages[0]?.threads[0]?.thread_id).toBe("t2");
   });
 
   it("throws when backend delete returns non-ok response", async () => {
@@ -885,17 +887,21 @@ describe("useRenameThread", () => {
     const infiniteUpdater = updaterForFilter("searchInfinite");
     const infiniteResult = infiniteUpdater({
       pages: [
-        [
-          { thread_id: "t1", values: { title: "Old Title" } },
-          { thread_id: "t2", values: { title: "Other" } },
-        ],
+        {
+          threads: [
+            { thread_id: "t1", values: { title: "Old Title" } },
+            { thread_id: "t2", values: { title: "Other" } },
+          ],
+        },
       ],
       pageParams: [0],
     }) as {
-      pages: Array<Array<{ thread_id: string; values: { title: string } }>>;
+      pages: Array<{
+        threads: Array<{ thread_id: string; values: { title: string } }>;
+      }>;
     };
-    expect(infiniteResult.pages[0]?.[0]?.values.title).toBe("New Title");
-    expect(infiniteResult.pages[0]?.[1]?.values.title).toBe("Other");
+    expect(infiniteResult.pages[0]?.threads[0]?.values.title).toBe("New Title");
+    expect(infiniteResult.pages[0]?.threads[1]?.values.title).toBe("Other");
 
     // Metadata cache updater renames the single cached thread
     const metadataUpdater = updaterForFilter("metadata");

@@ -8,11 +8,17 @@ Use the repository test policy in the root `AGENTS.md`. Backend live tests use `
 
 Before changing configuration, runtime, tools, channels, memory, uploads, or retrieval evidence, read the [backend development reference](docs/development-reference.md). It preserves the detailed runtime and architecture contracts migrated from the former backend guidance.
 
+Image result URL policy: [image search guide](packages/harness/deerflow/community/image_search/AGENTS.md).
+
 ### Backend Benchmarks
 
 Benchmarks in `scripts/benchmark/` must be standalone and reproducible. Import
 the production function a benchmark measures; never duplicate it or introduce an
 alternative runtime implementation.
+
+Sandbox benchmarks reuse production lifecycle. Reject negative/NaN timing values
+before provider creation, export no secrets, and fail on final cleanup errors.
+See the sandbox benchmark README for supported options and tests.
 
 - Pin every external dataset by immutable revision and SHA-256. Callers provide
   the local dataset path; evaluation commands must not silently download data.

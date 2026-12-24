@@ -26,7 +26,7 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-function createRequest(method = "GET") {
+function createRequest(method = "GET", search = "") {
   const headers = new Headers({
     host: "localhost:3000",
     connection: "keep-alive",
@@ -35,6 +35,7 @@ function createRequest(method = "GET") {
   return {
     method,
     headers,
+    nextUrl: { search },
     arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
   } as unknown as import("next/server").NextRequest;
 }
@@ -214,6 +215,22 @@ describe("memory catch-all API route", () => {
       name: "empty segment",
       path: ["facts", ""],
     },
+    {
+      name: "single-dot segment",
+      path: [".", "admin"],
+    },
+    {
+      name: "percent-encoded slash inside a segment",
+      path: ["facts%2F..%2Fadmin"],
+    },
+    {
+      name: "query delimiter inside a segment",
+      path: ["facts?admin=1"],
+    },
+    {
+      name: "fragment delimiter inside a segment",
+      path: ["facts#admin"],
+    },
   ])("returns 404 for $name without proxying", async ({ path }) => {
     const traversalParams = { params: Promise.resolve({ path }) };
     const result = await GET(createRequest("GET"), traversalParams);
@@ -221,6 +238,31 @@ describe("memory catch-all API route", () => {
     expect(result.status).toBe(404);
     expect(mockFetch).not.toHaveBeenCalled();
     expect(await result.text()).toBe("");
+  });
+
+  test("forwards query parameters for safe paths", async () => {
+    const mockResponse = new Response("", { status: 200 });
+    mockFetch.mockResolvedValueOnce(mockResponse);
+
+    await GET(createRequest("GET", "?limit=5&cursor=abc"), mockParams);
+
+    const [url] = mockFetch.mock.calls[0]!;
+    expect(url.toString()).toBe(
+      "http://internal-gateway.test:9123/api/memory/facts?limit=5&cursor=abc",
+    );
+  });
+
+  test("rejects traversal even when a query string is present", async () => {
+    const traversalParams = {
+      params: Promise.resolve({ path: ["..", "v1", "admin"] }),
+    };
+    const result = await GET(
+      createRequest("GET", "?debug=1"),
+      traversalParams,
+    );
+
+    expect(result.status).toBe(404);
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   test("returns the backend response", async () => {

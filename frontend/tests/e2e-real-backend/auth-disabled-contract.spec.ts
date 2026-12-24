@@ -8,7 +8,7 @@ const APP =
 // Phase 4). Auth-disabled mode grants the full registered set, in the order
 // of backend _ALL_PERMISSIONS (backend/app/gateway/authz.py) — after the
 // v2.1.0 merge that set is the upstream projects/trash scopes unioned with
-// the local assistants:read / models:read scopes (11 items).
+// the local assistants:read / models:read scopes and upstream memory/agents scopes (15 items).
 const AUTH_DISABLED_PERMISSIONS = [
   "threads:read",
   "threads:write",
@@ -18,6 +18,10 @@ const AUTH_DISABLED_PERMISSIONS = [
   "runs:cancel",
   "assistants:read",
   "models:read",
+  "memory:read",
+  "memory:write",
+  "agents:read",
+  "agents:write",
   "projects:read",
   "projects:write",
   "projects:delete",

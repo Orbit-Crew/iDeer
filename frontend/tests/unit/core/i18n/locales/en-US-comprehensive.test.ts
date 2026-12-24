@@ -146,7 +146,7 @@ describe("enUS locale comprehensive", () => {
     });
 
     it("has 2 keys", () => {
-      expect(Object.keys(enUS.home)).toHaveLength(2);
+      expect(Object.keys(enUS.home)).toHaveLength(7);
     });
   });
 
@@ -163,7 +163,7 @@ describe("enUS locale comprehensive", () => {
     });
 
     it("has 2 keys", () => {
-      expect(Object.keys(enUS.welcome)).toHaveLength(3);
+      expect(Object.keys(enUS.welcome)).toHaveLength(4);
     });
   });
 
@@ -258,7 +258,7 @@ describe("enUS locale comprehensive", () => {
     }
 
     it("has 11 keys", () => {
-      expect(Object.keys(enUS.sidebar)).toHaveLength(11);
+      expect(Object.keys(enUS.sidebar)).toHaveLength(13);
     });
   });
 
@@ -402,7 +402,7 @@ describe("enUS locale comprehensive", () => {
       // (skillsCatalogLoadError) = 108, plus 3 confirmation-dialog keys
       // for the bulk cleanup (review M-1, PM decision A: neutral
       // "unavailable" copy) = 111
-      expect(Object.keys(enUS.agents)).toHaveLength(111);
+      expect(Object.keys(enUS.agents)).toHaveLength(134);
     });
 
     it("nameStepBootstrapMessage contains {name} placeholder", () => {
@@ -894,7 +894,7 @@ describe("enUS locale comprehensive", () => {
       }
 
       it("has 7 keys", () => {
-        expect(Object.keys(enUS.settings.sections)).toHaveLength(10);
+        expect(Object.keys(enUS.settings.sections)).toHaveLength(12);
       });
     });
 
@@ -1127,7 +1127,7 @@ describe("enUS locale comprehensive", () => {
 
       it("has the merged key count", () => {
         // 合并后 skills 设置页承接上游能力中心键（键级并集）。
-        expect(Object.keys(enUS.settings.skills)).toHaveLength(99);
+        expect(Object.keys(enUS.settings.skills)).toHaveLength(108);
       });
     });
 
@@ -1156,7 +1156,7 @@ describe("enUS locale comprehensive", () => {
       }
 
       it("has 9 keys", () => {
-        expect(Object.keys(enUS.settings.notification)).toHaveLength(9);
+        expect(Object.keys(enUS.settings.notification)).toHaveLength(10);
       });
     });
 

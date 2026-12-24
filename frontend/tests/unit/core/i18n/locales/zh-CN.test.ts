@@ -107,7 +107,7 @@ describe("zhCN locale", () => {
     });
 
     it("has the correct number of keys", () => {
-      expect(Object.keys(zhCN.home)).toHaveLength(2);
+      expect(Object.keys(zhCN.home)).toHaveLength(7);
     });
   });
 
@@ -217,7 +217,7 @@ describe("zhCN locale", () => {
     }
 
     it("has 11 keys", () => {
-      expect(Object.keys(zhCN.sidebar)).toHaveLength(11);
+      expect(Object.keys(zhCN.sidebar)).toHaveLength(13);
     });
   });
 
@@ -755,7 +755,7 @@ describe("zhCN locale", () => {
       }
 
       it("has 7 keys", () => {
-        expect(Object.keys(zhCN.settings.sections)).toHaveLength(10);
+        expect(Object.keys(zhCN.settings.sections)).toHaveLength(12);
       });
     });
 
@@ -1016,7 +1016,7 @@ describe("zhCN locale", () => {
       }
 
       it("has 9 keys", () => {
-        expect(Object.keys(zhCN.settings.notification)).toHaveLength(9);
+        expect(Object.keys(zhCN.settings.notification)).toHaveLength(10);
       });
     });
 

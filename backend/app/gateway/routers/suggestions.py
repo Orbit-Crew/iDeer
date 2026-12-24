@@ -6,8 +6,13 @@ import re
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from app.gateway.authz import require_permission
-from app.gateway.deps import get_config
+from app.gateway.authz import (
+    _is_internal_caller,
+    authorize_model_use,
+    platform_role_for_request,
+    require_permission,
+)
+from app.gateway.deps import get_config, get_current_user_from_request
 from deerflow.config.app_config import AppConfig
 from deerflow.config.suggestions_config import DEFAULT_MAX_SUGGESTIONS, SuggestionsConfig
 from deerflow.runtime.user_context import get_effective_user_id
@@ -143,6 +148,18 @@ async def generate_suggestions(
     conversation = _format_conversation(body.messages)
     if not conversation:
         return SuggestionsResponse(suggestions=[])
+
+    # Check the same effective model the factory will use, including its
+    # default when the caller omits model_name. Keep permission failures out
+    # of the best-effort LLM error handler below so a denial remains a 403.
+    user = await get_current_user_from_request(request)
+    authorize_model_use(
+        user,
+        body.model_name,
+        is_internal=_is_internal_caller(request, user),
+        app_config=config,
+        platform_role=platform_role_for_request(request, user),
+    )
 
     system_instruction = (
         "You are generating follow-up questions to help the user continue the conversation.\n"

@@ -1825,3 +1825,148 @@ suite are retained unchanged.
 | Deleted source | Retained primary owner | Contract retained | Validation |
 | --- | --- | --- | --- |
 | `frontend/tests/unit/core/scenarios/descriptions.test.ts::findSkillForChip` (`resource_id`/`slug`/`name` hits, unknown → `undefined`) plus its unused `skill()` helper and `Skill` import; production `frontend/src/core/scenarios/descriptions.ts::findSkillForChip` | `frontend/tests/unit/core/skills/identity.test.ts` (three-field hits, trim/case normalization, layered field priority, `enabledOnly`, dedup, prototype-key safety), `frontend/tests/unit/core/skills/identity-consumers.test.ts` (API consistency), and `frontend/tests/unit/components/workspace/scenario/task-chip-bar.test.tsx` (chip tooltip through `resolveSkill`: display-name and padded-case slug refs, field priority, disabled skill, unknown skill) | Unknown references resolve to `null` (no raw-return); `resource_id`/`slug`/`name` resolve with trim + case folding and field priority in `identity.test.ts`; `TaskChipBar` keeps the presented tooltip and unknown/blank behavior; `findAgentForPill` assertions remain | `cd frontend && pnpm vitest run tests/unit/core/skills/identity.test.ts tests/unit/core/skills/identity-consumers.test.ts tests/unit/core/skills/index.test.ts tests/unit/core/scenarios/descriptions.test.ts tests/unit/components/workspace/scenario/task-chip-bar.test.tsx` → 5 files, 56 tests passed; `python3 scripts/test_inventory.py` exit 0; `pnpm check` exit 0 (0 errors); `pnpm exec prettier --check` on all changed files clean |
+
+## Batch 2026-12-23: Wave 4-d upstream v2.2.0 merge — Decision 3 layout relocation (conflict-set only)
+
+Scope: integration branch `integration/upstream-v2.2.0`, merge of upstream tag `v2.2.0` (`58fc5bd5`). Decision 3 (A): upstream tests stay at `backend/tests/test_*.py`; only iDeer self-owned tests stay under `unit/integration/contracts`. This batch relocates only the conflicted/moved upstream test set (not the full 981-test local re-layout). No test was deleted to hide a regression; local-only regression defs were appended into the relocated upstream root file when a local moved copy contained them.
+
+### 1) UU moved upstream tests relocated to `backend/tests/` root (50 files)
+
+For each file below: local path `backend/tests/unit/**` or `backend/tests/integration/**` (conflicted UU) was merged (conflict markers resolved by union for imports/permission sets; additive "both-sides kept" for non-import content conflicts where both sides added tests) and written to `backend/tests/<basename>.py`; the local moved copy was `git rm`-ed. `parents[]` depth references were adjusted by the source→root depth delta. Upstream v2.2.0 root test used as merge base (`MERGE_HEAD:backend/tests/<basename>` present for every row).
+
+| Local moved path (removed) | Canonical root path (kept) | Assertion mapping / replacement strength |
+| --- | --- | --- |
+| `backend/tests/integration/api/test_auth_me_permissions.py` | `backend/tests/test_auth_me_permissions.py` | merged; local permission assertions preserved (ASSISTANTS_READ/MODELS_READ union with upstream MEMORY/AGENTS). |
+| `backend/tests/integration/api/test_memory_router.py` | `backend/tests/test_memory_router.py` | merged; local router behavior + upstream additions kept (both-sides). |
+| `backend/tests/integration/api/test_threads_router.py` | `backend/tests/test_threads_router.py` | merged; local thread/run-skill-view cleanup assertions + upstream MCP session cleanup assertions both kept. |
+| `backend/tests/integration/sandbox/test_aio_sandbox.py` | `backend/tests/test_aio_sandbox.py` | merged; local+upstream transport/session regression cases both kept. |
+| `backend/tests/integration/sandbox/test_aio_sandbox_local_backend.py` | `backend/tests/test_aio_sandbox_local_backend.py` | merged; local+upstream subprocess/encoding cases both kept. |
+| `backend/tests/integration/sandbox/test_docker_sandbox_mode_detection.py` | `backend/tests/test_docker_sandbox_mode_detection.py` | merged (import conflict resolved); upstream+local mode-detection cases kept. |
+| `backend/tests/unit/agentplatform/test_run_worker_delivery.py` | `backend/tests/test_run_worker_delivery.py` | merged; local retrieval-evidence assertion + upstream deferred-error frames assertion both kept. |
+| `backend/tests/unit/channels/test_channel_file_attachments.py` | `backend/tests/test_channel_file_attachments.py` | merged; local+upstream attachment cases both kept. |
+| `backend/tests/unit/channels/test_channels.py` | `backend/tests/test_channels.py` | merged; local telegram/private-topic + upstream human-input payload cases both kept. |
+| `backend/tests/unit/channels/test_dingtalk_channel.py` | `backend/tests/test_dingtalk_channel.py` | merged; local+upstream download-guard/logging cases both kept. |
+| `backend/tests/unit/gateway/test_agent_guidance_check.py` | `backend/tests/test_agent_guidance_check.py` | merged; local workflow/script assertions + upstream guidance-chain budget assertions both kept. |
+| `backend/tests/unit/gateway/test_auth_config.py` | `backend/tests/test_auth_config.py` | merged; local production-secret-required assertions + upstream peer-replica secret convergence assertions both kept. |
+| `backend/tests/unit/gateway/test_durable_context_middleware.py` | `backend/tests/test_durable_context_middleware.py` | conflict-resolved (import); assertions preserved. |
+| `backend/tests/unit/gateway/test_feedback.py` | `backend/tests/test_feedback.py` | conflict-resolved; local `_TEST_USER_ID` retained. |
+| `backend/tests/unit/gateway/test_gateway_lifespan_shutdown.py` | `backend/tests/test_gateway_lifespan_shutdown.py` | merged; local OIDC shutdown assertion + upstream MCP/session/batch lifespan assertions both kept. |
+| `backend/tests/unit/gateway/test_gateway_services.py` | `backend/tests/test_gateway_services.py` | merged; local canonical-factory/context-merge assertions + upstream agent-knowledge/scheduled-launch assertions both kept. |
+| `backend/tests/unit/gateway/test_initialize_admin.py` | `backend/tests/test_initialize_admin.py` | merged; local seeding assertion + upstream atomic/concurrent first-admin claim assertions both kept. |
+| `backend/tests/unit/gateway/test_langgraph_studio_routes.py` | `backend/tests/test_langgraph_studio_routes.py` | merged (parents/import path); assertions preserved. |
+| `backend/tests/unit/gateway/test_llm_error_handling_middleware.py` | `backend/tests/test_llm_error_handling_middleware.py` | merged (import union). |
+| `backend/tests/unit/gateway/test_loop_detection_middleware.py` | `backend/tests/test_loop_detection_middleware.py` | merged; local skill-workflow frequency-threshold coverage + upstream save-before-final-answer warning coverage both kept. |
+| `backend/tests/unit/gateway/test_oidc_auth.py` | `backend/tests/test_oidc_auth.py` | merged; local auto-create/session-factory assertion + upstream non-ASCII state/id-token hardening assertions both kept. |
+| `backend/tests/unit/gateway/test_subagent_executor.py` | `backend/tests/test_subagent_executor.py` | merged; local+upstream executor cancellation/cleanup assertions both kept. |
+| `backend/tests/unit/gateway/test_thread_runs_internal_scope.py` | `backend/tests/test_thread_runs_internal_scope.py` | merged; local+upstream internal-scope/token-usage isolation assertions both kept. |
+| `backend/tests/unit/gateway/test_thread_runs_page.py` | `backend/tests/test_thread_runs_page.py` | conflict-resolved (import). |
+| `backend/tests/unit/gateway/test_view_image_middleware.py` | `backend/tests/test_view_image_middleware.py` | merged; local+upstream host-image scoping/custom-base assertions both kept. |
+| `backend/tests/unit/mcp_tasks/test_mcp_task_service.py` | `backend/tests/test_mcp_task_service.py` | merged; local compensation assertions + upstream stop/deadline/batch cancellation assertions both kept. |
+| `backend/tests/unit/memory/test_deermem_self_contained.py` | `backend/tests/test_deermem_self_contained.py` | merged (timestamp helper conflict kept local `_iso_days_ago` form where used + upstream `recent_fact_timestamp` additions retained by both-sides resolution). |
+| `backend/tests/unit/models/test_client_live_policy.py` | `backend/tests/test_client_live_policy.py` | merged; local+upstream live-policy workflow assertions both kept. |
+| `backend/tests/unit/models/test_codex_provider.py` | `backend/tests/test_codex_provider.py` | merged (import). |
+| `backend/tests/unit/models/test_model_factory.py` | `backend/tests/test_model_factory.py` | merged; local default-max-tokens assertions + upstream declarative reasoning-contract assertions both kept. |
+| `backend/tests/unit/runtime/test_context_compaction.py` | `backend/tests/test_context_compaction.py` | merged (import). |
+| `backend/tests/unit/runtime/test_run_event_store.py` | `backend/tests/test_run_event_store.py` | merged; local+upstream seq-watermark/lock-lifecycle assertions both kept (conflict markers fixed). |
+| `backend/tests/unit/runtime/test_stream_bridge.py` | `backend/tests/test_stream_bridge.py` | merged; local+upstream redis/end-scan assertions both kept. |
+| `backend/tests/unit/runtime/test_thread_state_reducers.py` | `backend/tests/test_thread_state_reducers.py` | merged; local read_marks + upstream tool_artifacts reducer assertions both kept. |
+| `backend/tests/unit/sandbox/test_aio_sandbox_provider.py` | `backend/tests/test_aio_sandbox_provider.py` | conflict-resolved (import). |
+| `backend/tests/unit/sandbox/test_local_sandbox_encoding.py` | `backend/tests/test_local_sandbox_encoding.py` | merged; local+upstream Windows/encoding cases both kept. |
+| `backend/tests/unit/sandbox/test_opensandbox_provider.py` | `backend/tests/test_opensandbox_provider.py` | merged; local fake-client/helper block + upstream Paths/helper cases both kept. |
+| `backend/tests/unit/sandbox/test_tenki_provider.py` | `backend/tests/test_tenki_provider.py` | merged; monotonic-clock idle reaper form retained (upstream-aligned) with existing assertion kept. |
+| `backend/tests/unit/scripts/test_check_script.py` | `backend/tests/test_check_script.py` | merged; local+upstream check-script coverage both kept. |
+| `backend/tests/unit/scripts/test_config_version.py` | `backend/tests/test_config_version.py` | merged; local legacy-memory-migration coverage + upstream PII/token-secret upgrade coverage both kept. |
+| `backend/tests/unit/scripts/test_gateway_startup.py` | `backend/tests/test_gateway_startup.py` | conflict-resolved (import). |
+| `backend/tests/unit/scripts/test_nginx_langgraph_body_size.py` | `backend/tests/test_nginx_langgraph_body_size.py` | replaced with upstream v2.2.0 root version (equivalent coverage, uses support.nginx_conf helper; no local-only assertions). |
+| `backend/tests/unit/tools/test_browser_router.py` | `backend/tests/test_browser_router.py` | merged (import markers fixed); upstream+local router/auth coverage both kept. |
+| `backend/tests/unit/tools/test_fastcrw_tools.py` | `backend/tests/test_fastcrw_tools.py` | merged (fixture conflict resolved to upstream public_dns form). |
+| `backend/tests/unit/tools/test_file_conversion.py` | `backend/tests/test_file_conversion.py` | merged; local legacy app.agentplatform conversion imports kept + upstream deerflow.utils conversion coverage kept (broken import block repaired). |
+| `backend/tests/unit/tools/test_invoke_acp_agent_tool.py` | `backend/tests/test_invoke_acp_agent_tool.py` | merged; upstream absolute-path spawn assertion + local cases kept. |
+| `backend/tests/unit/tools/test_mcp_cache.py` | `backend/tests/test_mcp_cache.py` | merged; local+upstream MCP cache invalidation coverage both kept. |
+| `backend/tests/unit/tools/test_setup_agent_tool.py` | `backend/tests/test_setup_agent_tool.py` | merged; upstream atomic-publish regressions + local cases kept. |
+| `backend/tests/unit/tools/test_skill_manage_tool.py` | `backend/tests/test_skill_manage_tool.py` | merged; upstream per-(user,skill) lock/cancel regressions + local cases kept. |
+| `backend/tests/unit/tools/test_tool_error_handling_middleware.py` | `backend/tests/test_tool_error_handling_middleware.py` | upstream v2.2.0 root version kept as base (ordering expectations match v2.2.0 middleware stack) + local-only `test_workflow_subagent_runtime_avoids_non_terminating_after_model_hooks` retained (already present). |
+
+### 2) DU root tests restored from upstream and local-only regressions merged (8 files)
+
+Upstream modified the root `backend/tests/test_*.py`; local had moved the same file to `unit/**`. Resolution: restore upstream root (MERGE_HEAD) as canonical, remove local moved copy, then append local-only test defs not present upstream.
+
+| Upstream root (restored) | Local moved copy (removed) | Local-only defs appended (count) |
+| --- | --- | ---: |
+| `backend/tests/test_db_event_store_lock_lifecycle.py` | `backend/tests/unit/runtime/test_db_event_store_lock_lifecycle.py` | 0 (upstream superset) |
+| `backend/tests/test_discord_channel.py` | `backend/tests/unit/channels/test_discord_channel.py` | 22 |
+| `backend/tests/test_extension_route_principal.py` | `backend/tests/unit/extensions/test_extension_route_principal.py` | 5 |
+| `backend/tests/test_infoquest_client.py` | `backend/tests/unit/models/test_infoquest_client.py` | 10 |
+| `backend/tests/test_skills_bundled.py` | `backend/tests/unit/skills/test_skills_bundled.py` | 1 |
+| `backend/tests/test_token_usage_middleware.py` | `backend/tests/unit/gateway/test_token_usage_middleware.py` | 10 |
+| `backend/tests/test_vllm_provider.py` | `backend/tests/unit/models/test_vllm_provider.py` | 8 |
+| `backend/tests/test_wechat_channel.py` | `backend/tests/unit/channels/test_wechat_channel.py` | 87 |
+
+### 3) `backend/tests/unit/skills/**` unresolved (24 files) — kept at local layout (Decision 3 self-owned skill tests)
+
+Upstream v2.2.0 added/changed these under `tests/skills/` (repo-root path in upstream tree); local has no upstream root `backend/tests/test_*.py` equivalent. Per handoff: keep local `unit/skills/` layout.
+
+| File | Resolution | Notes |
+| --- | --- | --- |
+| `backend/tests/unit/skills/requirements.txt` | took upstream stage-3 content (identical to MERGE_HEAD `tests/skills/requirements.txt`) | UA conflict. |
+| `backend/tests/unit/skills/skill_loader.py` | merged (import/comment conflict); kept local `resources/skills` path + local bytecode-suppression variable name | UU; no upstream root. |
+| `backend/tests/unit/skills/test_chart_visualization.py` | upstream stage-3 adapted (`parents[2]`→`parents[4]`, paths kept) | UA. |
+| `backend/tests/unit/skills/test_data_analysis_dependency_setup.py` | upstream stage-3 adapted (`parents` depth) | UA. |
+| `backend/tests/unit/skills/test_data_analysis_export_paths.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_data_analysis_input_identity.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_data_analysis_json_export.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_data_analysis_markdown_export.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_github_deep_research.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_github_research_issues.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_music_generation.py` | upstream stage-3 adapted (`parents` depth) | UU; upstream added ID3/header handling. |
+| `backend/tests/unit/skills/test_podcast_cli.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_ppt_exif_orientation.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_ppt_transparency.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_skill_creator_benchmark.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_skill_creator_eval_output.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_skill_creator_frontmatter.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_skill_creator_quick_validate.py` | merged; kept local `resources/skills` path/parents[4] + upstream import additions where non-conflicting | UU; local-only assertions preserved. |
+| `backend/tests/unit/skills/test_skill_projection.py` | merged (kept local flat-layout offline-policy test on conflict); upstream-only additions not auto-merged in that conflict block | UU. |
+| `backend/tests/unit/skills/test_skill_review_core.py` | merged; kept local resource path; fixed joined-line syntax | UU. |
+| `backend/tests/unit/skills/test_skill_review_waivers.py` | merged (kept local waiver-count expectation) | UU. |
+| `backend/tests/unit/skills/test_skills_custom_router.py` | merged (import union); local+upstream kept | UU. |
+| `backend/tests/unit/skills/test_video_generation_cli.py` | upstream stage-3 adapted | UA. |
+| `backend/tests/unit/skills/test_video_generation_reference_mime.py` | upstream stage-3 adapted | UA. |
+
+### 4) Infra / config / governance touched by this batch
+
+| Path | Decision |
+| --- | --- |
+| `backend/pyproject.toml` | semantic union: version `2.2.0`; kept local deps (`agentplatform-extension`) + local dev deps (`pytest-xdist`, `pytest-cov`, `uvloop`) + upstream dev dep (`quickjs`) + `ruff` present; kept local pytest markers (`serial/requires_llm/external`) and local workspace members/sources (`agentplatform-extension`). |
+| `backend/uv.lock` | regenerated with `uv 0.11.1` (`UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv lock`) after restoring MERGE_HEAD lock as base; `uv lock --check` passed (Resolved 262 packages). Conflict markers cleared. |
+| `backend/.test_durations` | took upstream `MERGE_HEAD:backend/.test_durations` (32395 lines); local had no `.test_durations` at HEAD. |
+| `backend/tests/AGENTS.md` | union merge: kept local run-scoped-paths note + upstream managed-DeepSeek/readability/JEv/Helm/launcher guidance. |
+| `backend/tests/_router_auth_helpers.py` | union merge: kept local `auth_source`/`owner_check_passes`/session semantics and added upstream `bind_current_user`; permissions union includes ASSISTANTS_READ/MODELS_READ + MEMORY/AGENTS + PROJECTS. |
+| `backend/tests/contracts/test_authorization_route_permissions.py` | union merge of 6 permission-list conflicts (kept ASSISTANTS_READ/MODELS_READ + upstream MEMORY_READ/WRITE/AGENTS_READ/WRITE). |
+| `backend/tests/blocking_io/test_channel_runtime_config_store.py` | union import merge (kept local auth_disabled import + upstream SqlChannelRuntimeConfigStore import). |
+| `scripts/test_inventory.py` | no code change required; inventory run `python3 scripts/test_inventory.py --json` exit 0 after relocation (2613 test files; 52 under `backend/tests/unit/skills/`; 625 root `backend/tests/test_*.py`; 0 missing paths). |
+| `scripts/test_preflight.py` | no layout-specific path assumptions found; no change. |
+| `docs/testing/test-migration-ledger.md` | this batch appended. |
+
+### 5) Validation evidence (actual commands/results)
+
+- `git ls-files -u -- backend/tests backend/pyproject.toml backend/uv.lock` → empty.
+- `rg -n "^<<<<<<<|^=======|^>>>>>>>" backend/tests backend/pyproject.toml backend/uv.lock` → no matches.
+- `python3 -m py_compile` on changed infra/tests (syntax sweep) → pass after fixing merge-induced import/indentation errors (`test_tool_error_handling_middleware.py`, `test_loop_detection_middleware.py`, `test_mcp_cache.py`, `test_view_image_middleware.py`, `test_subagent_executor.py`, `test_initialize_admin.py`, `test_gateway_services.py`, `test_config_version.py`, `test_check_script.py`, `test_stream_bridge.py`, `test_oidc_auth.py`, `test_mcp_task_service.py`, `test_model_factory.py`, `test_gateway_lifespan_shutdown.py`, `test_client_live_policy.py`, `test_opensandbox_provider.py`, `test_invoke_acp_agent_tool.py`, `test_file_conversion.py`, unit/skills fixes). `python3 -m py_compile` over all `backend/tests/**/*.py` → 0 bad.
+- `cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache /home/neowyh/orca/workspaces/iDeer/wave0-e-patch037-retry/dev-log/uv011/uv-x86_64-unknown-linux-gnu/uv lock --check` → `Resolved 262 packages in 13ms` (pass).
+- `python3 scripts/test_inventory.py --json` → exit 0 (`/tmp/test_inventory_after.json`, 2613 entries, 0 missing paths).
+- Focused backend tests (venv unavailable in worktree; used system python with `PYTHONPATH=backend:backend/packages/harness:backend/packages/extension-api:backend/packages/agentplatform-extension:backend/tests`):
+  - `tests/test_auth_config.py tests/contracts/test_authorization_route_permissions.py` → 4 passed.
+  - `tests/test_mcp_cache.py` → 75 passed.
+  - `tests/test_loop_detection_middleware.py` → 71 passed.
+  - `tests/unit/skills/test_skill_loader.py tests/unit/skills/test_skill_review_core.py tests/unit/skills/test_skill_review_waivers.py tests/unit/skills/test_skill_creator_quick_validate.py tests/unit/skills/test_skill_projection.py` → 70 passed.
+  - `tests/blocking_io/test_channel_runtime_config_store.py` → 2 passed.
+- Broader relocated batch attempted: `tests/test_auth_config.py tests/test_gateway_services.py tests/test_stream_bridge.py tests/test_memory_router.py tests/test_threads_router.py tests/test_client_live_policy.py tests/test_config_version.py tests/test_file_conversion.py` → 4 failed / 68 passed / 2 errors. Failures/errors are merge-context/environment issues, not missing-file/layout issues: `test_memory_router` expects `get_memory_data` symbol not present in current merged router; `test_file_conversion` has a local/merged duplicate test name (`TestDoConvert`) and one expectation mismatch; `test_gateway_services` 2 cases fail against merged service behavior; 2 `test_threads_router` cases error on missing `langgraph` in this minimal interpreter env. Recorded as follow-up for Wave 4/5 test adaptation (not hidden).
+- Entry-parity: `rm -f .entry-parity-routes.txt && bash scripts/check-frontend-entry-parity.sh` (default refs `dbb2a813..HEAD`) → layers 1–3 PASS (route-file parity OK, visible nav OK including allowed ADR-0007 removal, i18n sidebar keys OK). Layer 4 API orphan sweep could not run authoritative backend route dump because `backend/pyproject.toml` was in conflicted state during initial attempt? (pyproject was resolved before rerun; actual blocker was uv/project resolution in this worktree: `No virtual environment found; run uv venv ...`). Layer 4 static fallback was not produced by script; **needs rerun after uv env available / with uv venv**.
+
+### 6) Not done / follow-ups
+
+- Did not touch backend docs/scripts/.github/docker/skills/resources unrelated to this batch (Wave 5 scope).
+- Did not mass-move non-conflicted local tests.
+- Remaining unresolved conflicts outside this batch remain (backend docs 16, scripts 8, .github 8, docker 6, skills 5, resources 3, root/governance/other 18 = 64 paths) plus any others reported by git status.
+- `scripts/check-frontend-entry-parity.sh` layer 4 needs a clean rerun in an environment where `uv run` can resolve backend deps (or an equivalent create_app dump). No old `.entry-parity-routes.txt` cache remains.

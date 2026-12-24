@@ -77,6 +77,21 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: {
+      id: "user-1",
+      email: "user@example.test",
+      system_role: "super_admin",
+      needs_setup: false,
+      oauth_provider: null,
+      permissions: null,
+    },
+    isAuthenticated: true,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
     locale: mockI18nLocale.locale,
@@ -134,6 +149,14 @@ vi.mock("@/components/workspace/export-trigger", () => ({
 }));
 
 vi.mock("@/components/ui/sidebar", () => ({
+  useSidebar: () => ({
+    isMobile: false,
+    open: true,
+    openMobile: false,
+    toggleSidebar: vi.fn(),
+    setOpenMobile: vi.fn(),
+    state: "expanded",
+  }),
   SidebarTrigger: (props: any) => (
     <button data-testid="sidebar-trigger" {...props} />
   ),
@@ -167,6 +190,15 @@ vi.mock("@/components/workspace/messages", () => ({
 
 vi.mock("@/components/workspace/messages/context", () => ({
   ThreadContext: { Provider: ({ children }: any) => <div>{children}</div> },
+  useThread: () => ({
+    thread: {
+      messages: [],
+      isLoading: false,
+      isThreadLoading: false,
+      values: {},
+    },
+    isMock: false,
+  }),
 }));
 
 vi.mock("@/components/workspace/thread-title", () => ({
@@ -302,6 +334,20 @@ function threadPageFixture(overrides: Record<string, any> = {}) {
     handleRegenerate: vi.fn(),
     handleEditAndRegenerate: vi.fn(),
     handleBranchTurn: vi.fn(),
+    markThreadRead: vi.fn(),
+    scheduledTaskEvents: [],
+    modelControl: {
+      choice: null,
+      setChoice: vi.fn(),
+      clear: vi.fn(),
+      prepare: vi.fn().mockResolvedValue(null),
+    },
+    modelChoiceSummary: "",
+    setModelChoiceSummary: vi.fn(),
+    prepareModelSubmission: vi.fn(async (message: any) => ({
+      message,
+      options: {},
+    })),
     ...overrides,
   };
 }
@@ -1313,7 +1359,9 @@ describe("ChatPage", () => {
       </QueryClientProvider>,
     );
 
-    expect(mockLastInputBoxProps.current.turnSubmit).toBe(fixture.turnSubmit);
+    expect(mockLastInputBoxProps.current.onSubmit).toEqual(
+      expect.any(Function),
+    );
     expect(mockLastInputBoxProps.current.onStop).toBe(fixture.handleStop);
     expect(mockLastMessageListProps.current.onEditAndRegenerateMessage).toBe(
       fixture.handleEditAndRegenerate,

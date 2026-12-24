@@ -53,7 +53,9 @@ def test_merge_revision_joins_both_heads() -> None:
     merge = script.get_revision(MERGE_REVISION)
     assert set(merge._normalized_down_revisions) == {CONTROL_PLANE_HEAD, RUNTIME_HEAD}
     # Desktop knowledge, skills and connectors extend the rejoin without splitting the chain.
-    assert script.get_heads() == ["20261027_connectors"]
+    # Wave 1-b (upstream v2.2.0 merge) adds the forward merge revision
+    # 20261223_rejoin_upstream_v220, re-joining the upstream runtime chain.
+    assert script.get_heads() == ["20261223_rejoin_upstream_v220"]
     task_history = script.get_revision("20261024_task_history")
     assert task_history._normalized_down_revisions == ("20261021_receipt_outbox",)
     receipt_outbox = script.get_revision("20261021_receipt_outbox")
