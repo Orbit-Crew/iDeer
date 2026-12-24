@@ -746,6 +746,8 @@ def test_wait_routes_propagate_bridge_failures(route_name: str) -> None:
     error = RuntimeError("stream bridge unavailable")
     request = SimpleNamespace()
     body = thread_runs.RunCreateRequest(config={"configurable": {"thread_id": THREAD_ID}})
+    # _stream_existing_run reads the bridge from app state, not the helper.
+    request.app = SimpleNamespace(state=SimpleNamespace(stream_bridge=SimpleNamespace(supports_cross_process=True)))
     record = SimpleNamespace(
         run_id="run-route-bridge-failure",
         thread_id=THREAD_ID,
