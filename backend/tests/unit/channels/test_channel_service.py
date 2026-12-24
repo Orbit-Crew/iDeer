@@ -185,7 +185,16 @@ class TestFromAppConfig:
 
         app_cfg = _make_app_config(extra={"channels": {"slack": {"enabled": True}}})
         ChannelService.from_app_config(app_cfg)
-        mock_init.assert_called_once_with(channels_config={"slack": {"enabled": True}}, connection_repo=None, require_bound_identity=True, app_config=mock_init.call_args.kwargs["app_config"], get_stream_bridge=None)
+        mock_init.assert_called_once_with(
+            channels_config={"slack": {"enabled": True}},
+            connection_repo=None,
+            require_bound_identity=True,
+            app_config=mock_init.call_args.kwargs["app_config"],
+            get_stream_bridge=None,
+            leadership=None,
+            runtime_config_store=mock_init.call_args.kwargs["runtime_config_store"],
+            credentials_cipher=None,
+        )
 
     @patch("app.channels.service.ChannelService.__init__", return_value=None)
     def test_from_app_config_without_channels_key(self, mock_init):
@@ -193,7 +202,16 @@ class TestFromAppConfig:
 
         app_cfg = _make_app_config(extra={})
         ChannelService.from_app_config(app_cfg)
-        mock_init.assert_called_once_with(channels_config={}, connection_repo=None, require_bound_identity=True, app_config=mock_init.call_args.kwargs["app_config"], get_stream_bridge=None)
+        mock_init.assert_called_once_with(
+            channels_config={},
+            connection_repo=None,
+            require_bound_identity=True,
+            app_config=mock_init.call_args.kwargs["app_config"],
+            get_stream_bridge=None,
+            leadership=None,
+            runtime_config_store=mock_init.call_args.kwargs["runtime_config_store"],
+            credentials_cipher=None,
+        )
 
     @patch("app.channels.service.ChannelService.__init__", return_value=None)
     def test_from_app_config_none_extra(self, mock_init):
@@ -202,7 +220,16 @@ class TestFromAppConfig:
         app_cfg = _make_app_config(extra=None)
         app_cfg.model_extra = None
         ChannelService.from_app_config(app_cfg)
-        mock_init.assert_called_once_with(channels_config={}, connection_repo=None, require_bound_identity=True, app_config=mock_init.call_args.kwargs["app_config"], get_stream_bridge=None)
+        mock_init.assert_called_once_with(
+            channels_config={},
+            connection_repo=None,
+            require_bound_identity=True,
+            app_config=mock_init.call_args.kwargs["app_config"],
+            get_stream_bridge=None,
+            leadership=None,
+            runtime_config_store=mock_init.call_args.kwargs["runtime_config_store"],
+            credentials_cipher=None,
+        )
 
     @patch("deerflow.config.app_config.get_app_config")
     @patch("app.channels.service.ChannelService.__init__", return_value=None)
@@ -212,7 +239,16 @@ class TestFromAppConfig:
         mock_get.return_value = _make_app_config(extra={"channels": {"feishu": {}}})
         ChannelService.from_app_config(None)
         mock_get.assert_called_once()
-        mock_init.assert_called_once_with(channels_config={"feishu": {}}, connection_repo=None, require_bound_identity=True, app_config=mock_init.call_args.kwargs["app_config"], get_stream_bridge=None)
+        mock_init.assert_called_once_with(
+            channels_config={"feishu": {}},
+            connection_repo=None,
+            require_bound_identity=True,
+            app_config=mock_init.call_args.kwargs["app_config"],
+            get_stream_bridge=None,
+            leadership=None,
+            runtime_config_store=mock_init.call_args.kwargs["runtime_config_store"],
+            credentials_cipher=None,
+        )
 
 
 # ---------------------------------------------------------------------------
