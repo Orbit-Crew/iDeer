@@ -657,7 +657,8 @@ class TestWaitReadyAsync:
 class TestImageSearchToolWrapper:
     """Lines 49-74."""
 
-    def test_config_override(self):
+    @pytest.mark.asyncio
+    async def test_config_override(self):
         from deerflow.community.image_search.tools import image_search_tool
 
         with (
@@ -667,10 +668,11 @@ class TestImageSearchToolWrapper:
             cfg = MagicMock()
             cfg.model_extra = {"max_results": 10}
             mc.return_value.get_tool_config.return_value = cfg
-            image_search_tool.func(query="q", max_results=5)
+            await image_search_tool.coroutine(query="q", max_results=5)
         assert ms.call_args[1]["max_results"] == 10
 
-    def test_no_results(self):
+    @pytest.mark.asyncio
+    async def test_no_results(self):
         from deerflow.community.image_search.tools import image_search_tool
 
         with (
@@ -678,11 +680,12 @@ class TestImageSearchToolWrapper:
             patch("deerflow.community.image_search.tools._search_images", return_value=[]),
         ):
             mc.return_value.get_tool_config.return_value = None
-            result = image_search_tool.func(query="q")
+            result = await image_search_tool.coroutine(query="q")
         data = json.loads(result)
         assert "error" in data
 
-    def test_with_filters(self):
+    @pytest.mark.asyncio
+    async def test_with_filters(self):
         from deerflow.community.image_search.tools import image_search_tool
 
         with (
@@ -690,13 +693,14 @@ class TestImageSearchToolWrapper:
             patch("deerflow.community.image_search.tools._search_images", return_value=[{"title": "t", "thumbnail": "u"}]) as ms,
         ):
             mc.return_value.get_tool_config.return_value = None
-            image_search_tool.func(query="q", max_results=3, size="Large", type_image="photo", layout="Wide")
+            await image_search_tool.coroutine(query="q", max_results=3, size="Large", type_image="photo", layout="Wide")
         kw = ms.call_args[1]
         assert kw["size"] == "Large"
         assert kw["type_image"] == "photo"
         assert kw["layout"] == "Wide"
 
-    def test_result_normalization(self):
+    @pytest.mark.asyncio
+    async def test_result_normalization(self):
         from deerflow.community.image_search.tools import image_search_tool
 
         results = [
@@ -708,7 +712,7 @@ class TestImageSearchToolWrapper:
             patch("deerflow.community.image_search.tools._search_images", return_value=results),
         ):
             mc.return_value.get_tool_config.return_value = None
-            result = image_search_tool.func(query="q")
+            result = await image_search_tool.coroutine(query="q")
         data = json.loads(result)
         assert data["total_results"] == 2
         assert data["results"][0]["image_url"] == "http://a.jpg"
