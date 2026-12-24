@@ -605,6 +605,7 @@ class TestStartChannel:
         mock_resolve.return_value = mock_cls
         svc = ChannelService()
 
+        svc._running = True
         result = await svc._start_channel("slack", {"enabled": True, "bot_token": "tok"})
         assert result is False
         ch.start.assert_awaited_once()
@@ -624,6 +625,7 @@ class TestStartChannel:
         svc = ChannelService()
 
         config: dict[str, Any] = {"enabled": True, "bot_token": "tok"}
+        svc._running = True
         result = await svc._start_channel("slack", config)
         assert result is True
         assert svc._channels["slack"] is ch
@@ -956,6 +958,7 @@ class TestStartChannelEdgeCases:
 
         svc = ChannelService()
         config: dict[str, Any] = {"enabled": True, "client_id": "cid", "client_secret": "csec"}
+        svc._running = True
         result = await svc._start_channel("dingtalk", config)
         assert result is True
         mock_resolve.assert_called_once_with("app.channels.dingtalk:DingTalkChannel", base_class=None)
@@ -975,6 +978,7 @@ class TestStartChannelEdgeCases:
 
         svc = ChannelService()
         config: dict[str, Any] = {"enabled": True, "bot_token": "tok"}
+        svc._running = True
         await svc._start_channel("slack", config)
         # The config dict passed to the channel class should have channel_store
         call_args = mock_cls.call_args
@@ -999,6 +1003,7 @@ class TestStartChannelEdgeCases:
                 ch = _make_channel_mock(name, running=True)
                 mock_resolve.return_value = MagicMock(return_value=ch)
                 config: dict[str, Any] = {"enabled": True}
+                svc._running = True
                 result = await svc._start_channel(name, config)
                 assert result is True, f"Failed to start channel {name}"
                 mock_resolve.assert_called_once_with(import_path, base_class=None)
@@ -1060,6 +1065,7 @@ class TestCoverageCompleteness:
         mock_resolve.return_value = MagicMock(return_value=ch)
         svc = ChannelService()
 
+        svc._running = True
         result = await svc._start_channel("wechat", {"enabled": True, "bot_token": "tok"})
         assert result is False
         ch.stop.assert_awaited_once()
@@ -1119,6 +1125,7 @@ class TestCoverageCompleteness:
         mock_resolve.return_value = MagicMock(return_value=ch)
         svc = ChannelService()
 
+        svc._running = True
         result = await svc._start_channel("feishu", {"enabled": True, "app_id": "aid", "app_secret": "asec"})
         assert result is False
         ch.stop.assert_awaited_once()
