@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from langchain_core.messages import HumanMessage
 from pydantic import SecretStr, ValidationError
 
@@ -16,6 +16,7 @@ from deerflow.config.app_config import AppConfig, get_app_config, reset_app_conf
 from deerflow.config.managed_model_providers import PROVIDERS
 from deerflow.config.managed_models import ManagedModel, ManagedModelInputError, ManagedModelStore, merge_managed_models
 from deerflow.models.factory import create_chat_model
+from tests._router_auth_helpers import make_authed_test_app
 
 
 @pytest.fixture
@@ -159,7 +160,7 @@ async def test_provider_metadata_requires_admin():
 
 @pytest.mark.asyncio
 async def test_http_validation_never_echoes_draft_keys():
-    app = FastAPI()
+    app = make_authed_test_app(user_factory=lambda: _ADMIN.state.user)
     app.include_router(router.router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         for config in [
@@ -345,7 +346,7 @@ async def test_preset_api_save_refresh_yaml_conflict_and_disable(store, tmp_path
     monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(path))
     monkeypatch.delenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", raising=False)
     reset_app_config()
-    app = FastAPI()
+    app = make_authed_test_app(user_factory=lambda: _ADMIN.state.user)
     app.include_router(router.router)
     app.include_router(models_router.router)
     app.middleware("http")(_admin_request)
