@@ -57,8 +57,9 @@ def test_get_authorization_header_refreshes_under_lock():
     oauth_config = _make_oauth_config(refresh_skew_seconds=300)
     manager = OAuthTokenManager({"s1": oauth_config})
 
-    # Set an expiring token
-    manager._tokens["s1"] = _OAuthToken(
+    # Set an expiring token on the per-server state (the manager replaced
+    # the shared _tokens dict with per-server _OAuthState entries).
+    manager._states["s1"].token = _OAuthToken(
         access_token="old-token",
         token_type="Bearer",
         expires_at=datetime.now(UTC) + timedelta(seconds=10),  # within skew
