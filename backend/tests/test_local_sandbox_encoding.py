@@ -684,9 +684,10 @@ def test_execute_command_uses_cmd_command_mode_on_windows(monkeypatch):
 def test_execute_command_uses_posix_shell_command_mode_on_windows(monkeypatch):
     captured: dict = {}
 
-    def fake_run_windows(args, timeout, env=None):
+    def fake_run_windows(args, timeout, env=None, **kwargs):
         captured["args"] = args
         captured["env"] = env
+        captured.update(kwargs)
         return ("ok", "", 0, False)
 
     monkeypatch.setattr(local_sandbox.os, "name", "nt")
@@ -702,6 +703,8 @@ def test_execute_command_uses_posix_shell_command_mode_on_windows(monkeypatch):
 
     assert output == "ok"
     assert captured["args"] == [r"C:\Program Files\Git\bin\sh.exe", "-c", "echo hello"]
+    assert captured["encoding"] == "utf-8"
+    assert captured["fallback_encoding"] == local_sandbox.locale.getencoding()
     env = captured["env"]
     assert env is not None
     assert env.get("PATH") == r"C:\Program Files\Git\bin"
