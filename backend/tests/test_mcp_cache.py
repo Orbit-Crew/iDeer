@@ -30,12 +30,12 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from langchain_core.tools import StructuredTool
 
 import deerflow.mcp.cache as cache_module
 from deerflow.config.extensions_config import ExtensionsConfig, atomic_write_extensions_config
 from deerflow.config.file_signature import get_config_signature
 from deerflow.mcp.session_pool import get_session_pool, reset_session_pool
-from langchain_core.tools import StructuredTool
 
 _MISSING = object()
 
@@ -105,7 +105,6 @@ def cache_globals():
     cache_module._cache_generation = 0
     # ``_has_mcp_reconciliation_state`` now also counts durable-only deployment
     # bindings, so "never initialized" requires a fresh pool singleton too.
-    from deerflow.mcp.session_pool import reset_session_pool
 
     reset_session_pool()
 
@@ -131,7 +130,7 @@ def _patch_discovery(monkeypatch, flat_fake):
     The flattened ordering the tests assert is unchanged.
     """
     from deerflow.mcp.client import build_servers_config
-    from deerflow.mcp.session_pool import get_session_pool, normalized_connection_fingerprint
+    from deerflow.mcp.session_pool import normalized_connection_fingerprint
     from deerflow.mcp.tools import ServerDiscoveryResult
 
     async def grouped(*, extensions_config, server_names=None, session_pool=None, personal_user_id=None):
@@ -1143,9 +1142,9 @@ class TestGetCachedMcpTools:
 
         assert result == []
 
+
 def test_skills_only_change_keeps_tools_and_pool(cache_globals, monkeypatch, tmp_path):
     """Toggling a skill must not rebuild tools, replace the pool, or close sessions."""
-    from deerflow.mcp.session_pool import get_session_pool, reset_session_pool
 
     cfg = tmp_path / "extensions_config.json"
     _write_extensions_config(cfg, {"srv1": _server()}, skills={"skill-a": {"enabled": True}})
@@ -1174,6 +1173,7 @@ def test_skills_only_change_keeps_tools_and_pool(cache_globals, monkeypatch, tmp
     finally:
         reset_session_pool()
 
+
 def test_same_mtime_same_size_skills_only_change_is_not_stale(cache_globals, monkeypatch, tmp_path):
     """A skills-only edit that hides behind mtime+size still updates the checked signature."""
     cfg = tmp_path / "extensions_config.json"
@@ -1190,6 +1190,7 @@ def test_same_mtime_same_size_skills_only_change_is_not_stale(cache_globals, mon
     assert cache_module._is_cache_stale() is False
     assert cache_module._config_signature == get_config_signature(cfg)
 
+
 def test_mcp_connection_change_is_still_stale(cache_globals, monkeypatch, tmp_path):
     """A real MCP change must keep retiring the cache (no over-narrowing)."""
     cfg = tmp_path / "extensions_config.json"
@@ -1200,6 +1201,7 @@ def test_mcp_connection_change_is_still_stale(cache_globals, monkeypatch, tmp_pa
 
     assert cache_module._is_cache_stale() is True
 
+
 def test_mcp_interceptors_change_is_still_stale(cache_globals, monkeypatch, tmp_path):
     """A global mcpInterceptors change must keep retiring the cache."""
     cfg = tmp_path / "extensions_config.json"
@@ -1209,6 +1211,7 @@ def test_mcp_interceptors_change_is_still_stale(cache_globals, monkeypatch, tmp_
     _write_extensions_config(cfg, {"srv1": _server()}, interceptors=["pkg.b:build"])
 
     assert cache_module._is_cache_stale() is True
+
 
 def test_explicit_reset_still_clears_after_skills_only_change(cache_globals, monkeypatch, tmp_path):
     """The semantic comparison must never suppress an explicit global reset."""
@@ -1224,6 +1227,7 @@ def test_explicit_reset_still_clears_after_skills_only_change(cache_globals, mon
     assert cache_module._mcp_tools_cache is None
     assert cache_module._mcp_config_snapshot is None
 
+
 def _write_remote_cache_reset_marker(config_path: Path, generation: str) -> Path:
     """Simulate a reset published by another Gateway worker."""
     marker_path = cache_module._cache_reset_marker_path(config_path)
@@ -1232,6 +1236,7 @@ def _write_remote_cache_reset_marker(config_path: Path, generation: str) -> Path
         {"version": 1, "generation": generation},
     )
     return marker_path
+
 
 def test_initialization_records_existing_shared_reset_marker(cache_globals, monkeypatch, tmp_path):
     """A restarted worker adopts the current generation without a needless reset."""
@@ -1244,6 +1249,7 @@ def test_initialization_records_existing_shared_reset_marker(cache_globals, monk
     assert cache_module._cache_reset_marker_signature == get_config_signature(marker_path)
     assert cache_module._is_cache_stale() is False
 
+
 def test_remote_shared_reset_marker_invalidates_unchanged_mcp_config(cache_globals, monkeypatch, tmp_path):
     """A reset in another worker retires tools even when config bytes did not change."""
     cfg = tmp_path / "extensions_config.json"
@@ -1255,6 +1261,7 @@ def test_remote_shared_reset_marker_invalidates_unchanged_mcp_config(cache_globa
 
     assert cache_module._is_cache_stale() is True
 
+
 def test_same_shared_reset_generation_is_a_noop(cache_globals, monkeypatch, tmp_path):
     """Repeated cache reads do not retire tools again for an observed generation."""
     cfg = tmp_path / "extensions_config.json"
@@ -1264,6 +1271,7 @@ def test_same_shared_reset_generation_is_a_noop(cache_globals, monkeypatch, tmp_
 
     assert cache_module._is_cache_stale() is False
     assert cache_module._is_cache_stale() is False
+
 
 def test_shared_reset_during_initialization_discards_stale_tools(cache_globals, monkeypatch, tmp_path):
     """A remote reset fences discovery that started under the previous generation."""
@@ -1282,6 +1290,7 @@ def test_shared_reset_during_initialization_discards_stale_tools(cache_globals, 
     assert result == []
     assert cache_module._cache_initialized is False
     assert cache_module._mcp_tools_cache is None
+
 
 def test_publish_shared_reset_changes_marker_and_resets_local_cache(cache_globals, monkeypatch, tmp_path):
     """Each admin reset publishes a fresh durable generation before local retirement."""
@@ -1304,6 +1313,7 @@ def test_publish_shared_reset_changes_marker_and_resets_local_cache(cache_global
     assert local_resets == [True, True]
     assert not list(tmp_path.glob(f".{marker_path.name}.*.tmp"))
 
+
 def test_malformed_config_is_still_stale(cache_globals, monkeypatch, tmp_path):
     """An unreadable config must never be mistaken for a skills-only no-op."""
     cfg = tmp_path / "extensions_config.json"
@@ -1313,6 +1323,7 @@ def test_malformed_config_is_still_stale(cache_globals, monkeypatch, tmp_path):
     cfg.write_text("{not json", encoding="utf-8")
 
     assert cache_module._is_cache_stale() is True
+
 
 def test_refresh_is_noop_before_initialization(cache_globals, monkeypatch):
     """Deployments that never initialized MCP pay no config-hashing cost."""
@@ -1326,9 +1337,9 @@ def test_refresh_is_noop_before_initialization(cache_globals, monkeypatch):
     assert cache_module.refresh_mcp_cache_if_active() is False
     assert calls == []
 
+
 def test_refresh_retires_cache_when_last_server_is_disabled(cache_globals, monkeypatch, tmp_path):
     """Disabling the last server converges the cache without swapping the pool."""
-    from deerflow.mcp.session_pool import get_session_pool, reset_session_pool
 
     cfg = tmp_path / "extensions_config.json"
     _write_extensions_config(cfg, {"srv1": _server()})
@@ -1352,6 +1363,7 @@ def test_refresh_retires_cache_when_last_server_is_disabled(cache_globals, monke
     finally:
         reset_session_pool()
 
+
 def test_refresh_keeps_cache_when_only_skills_changed(cache_globals, monkeypatch, tmp_path):
     """The lightweight refresh path honours the effective-MCP comparison."""
     cfg = tmp_path / "extensions_config.json"
@@ -1362,6 +1374,7 @@ def test_refresh_keeps_cache_when_only_skills_changed(cache_globals, monkeypatch
 
     assert cache_module.refresh_mcp_cache_if_active() is False
     assert cache_module._cache_initialized is True
+
 
 def test_skills_only_change_during_initialization_publishes_loaded_tools(cache_globals, monkeypatch, tmp_path):
     """A skills-only edit during tool discovery must not force a needless rebuild."""
@@ -1385,6 +1398,7 @@ def test_skills_only_change_during_initialization_publishes_loaded_tools(cache_g
     assert cache_module._cache_initialized is True
     assert cache_module._mcp_tools_cache == ["loaded-tools"]
     assert calls == 1
+
 
 def test_refresh_during_initialization_discards_stale_publish(cache_globals, monkeypatch, tmp_path):
     """Disabling the last server while discovery is in flight must void the result."""
@@ -1416,6 +1430,7 @@ def test_refresh_during_initialization_discards_stale_publish(cache_globals, mon
     assert cache_module._cache_initialized is False
     assert cache_module._mcp_tools_cache is None
 
+
 def test_initialization_without_a_readable_snapshot_discards_result(cache_globals, monkeypatch, tmp_path):
     """Never publish tools that cannot be tied to a parsed MCP snapshot."""
     cfg = tmp_path / "extensions_config.json"
@@ -1433,6 +1448,7 @@ def test_initialization_without_a_readable_snapshot_discards_result(cache_global
     assert result == []
     assert cache_module._cache_initialized is False
     assert cache_module._mcp_tools_cache is None
+
 
 def test_parse_failure_log_does_not_leak_resolved_credentials(cache_globals, monkeypatch, tmp_path, caplog):
     """A malformed config must not echo resolved $VAR secrets into the log."""
@@ -1458,6 +1474,7 @@ def test_parse_failure_log_does_not_leak_resolved_credentials(cache_globals, mon
 
     assert "TOPSECRET123" not in caplog.text
 
+
 def test_equivalent_transport_alias_spellings_are_not_stale(cache_globals, monkeypatch, tmp_path):
     """``type=stdio`` and ``transport=stdio`` describe the same connection."""
     cfg = tmp_path / "extensions_config.json"
@@ -1467,6 +1484,7 @@ def test_equivalent_transport_alias_spellings_are_not_stale(cache_globals, monke
     _write_extensions_config(cfg, {"srv1": {"enabled": True, "transport": "stdio", "command": "npx"}})
 
     assert cache_module._is_cache_stale() is False
+
 
 def test_initialization_hands_the_snapshotted_config_to_discovery(cache_globals, monkeypatch, tmp_path):
     """Discovery must use the exact revision the cache snapshotted, not re-read."""
@@ -1499,6 +1517,7 @@ def test_initialization_hands_the_snapshotted_config_to_discovery(cache_globals,
     assert cache_module._cache_initialized is True
     assert cache_module._mcp_config_snapshot is not None
 
+
 def test_config_appearing_after_unconfigured_init_is_stale(cache_globals, monkeypatch, tmp_path):
     """A config that appears after an unconfigured init must be picked up."""
     cfg = tmp_path / "extensions_config.json"
@@ -1525,6 +1544,7 @@ def test_config_appearing_after_unconfigured_init_is_stale(cache_globals, monkey
 
     assert cache_module._is_cache_stale() is True
 
+
 def test_initialization_with_unreadable_post_signature_discards_result(cache_globals, monkeypatch, tmp_path):
     """A resolved path with an unreadable signature must not publish an unpinned cache."""
     cfg = tmp_path / "extensions_config.json"
@@ -1542,6 +1562,7 @@ def test_initialization_with_unreadable_post_signature_discards_result(cache_glo
     assert result == []
     assert cache_module._cache_initialized is False
     assert cache_module._mcp_tools_cache is None
+
 
 def test_lazy_init_does_not_leak_credentials_on_malformed_config(cache_globals, monkeypatch, tmp_path, caplog):
     """Lazy init must not echo resolved secrets when the config is malformed."""
@@ -1567,9 +1588,9 @@ def test_lazy_init_does_not_leak_credentials_on_malformed_config(cache_globals, 
 
     assert "TOPSECRET123" not in caplog.text
 
+
 def _assert_cache_survives_edit(monkeypatch, cfg, sentinel, rewrite):
     """Initialize with *sentinel*, apply *rewrite*, and prove nothing was retired."""
-    from deerflow.mcp.session_pool import get_session_pool, reset_session_pool
 
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(cfg))
 
@@ -1591,6 +1612,7 @@ def _assert_cache_survives_edit(monkeypatch, cfg, sentinel, rewrite):
     finally:
         reset_session_pool()
 
+
 def test_string_and_single_element_interceptor_list_are_equivalent(cache_globals, monkeypatch, tmp_path):
     """A bare string and its single-element list select the same interceptor chain."""
     cfg = tmp_path / "extensions_config.json"
@@ -1602,6 +1624,7 @@ def test_string_and_single_element_interceptor_list_are_equivalent(cache_globals
         sentinel,
         lambda: _write_extensions_config(cfg, {"srv1": _server()}, interceptors=["pkg.interceptor:build"]),
     )
+
 
 def test_missing_and_empty_interceptors_are_equivalent(cache_globals, monkeypatch, tmp_path):
     """An absent key and an empty list both select no custom interceptors."""
@@ -1615,6 +1638,7 @@ def test_missing_and_empty_interceptors_are_equivalent(cache_globals, monkeypatc
         lambda: _write_extensions_config(cfg, {"srv1": _server()}, interceptors=[]),
     )
 
+
 def test_interceptor_order_change_is_still_stale(cache_globals, monkeypatch, tmp_path):
     """Order is part of the effective chain and must keep retiring the cache."""
     cfg = tmp_path / "extensions_config.json"
@@ -1625,9 +1649,9 @@ def test_interceptor_order_change_is_still_stale(cache_globals, monkeypatch, tmp
 
     assert cache_module._is_cache_stale() is True
 
+
 def test_path_switch_with_equivalent_mcp_config_keeps_tools_and_pool(cache_globals, monkeypatch, tmp_path):
     """Switching to a file whose MCP slice is identical must not retire sessions."""
-    from deerflow.mcp.session_pool import get_session_pool, reset_session_pool
 
     cfg_a = tmp_path / "a_extensions_config.json"
     cfg_b = tmp_path / "b_extensions_config.json"
@@ -1663,6 +1687,7 @@ def test_path_switch_with_equivalent_mcp_config_keeps_tools_and_pool(cache_globa
     finally:
         reset_session_pool()
 
+
 def test_path_switch_with_different_mcp_config_is_still_stale(cache_globals, monkeypatch, tmp_path):
     """A path switch to a file with a different MCP slice keeps the global reset."""
     cfg_a = tmp_path / "a_extensions_config.json"
@@ -1682,6 +1707,7 @@ def test_path_switch_with_different_mcp_config_is_still_stale(cache_globals, mon
 
     assert cache_module._is_cache_stale() is True
 
+
 def test_unverifiable_signature_is_not_treated_as_stable(cache_globals, monkeypatch, tmp_path):
     """A signature without a sha256 digest must never be published as stable."""
     cfg = tmp_path / "extensions_config.json"
@@ -1700,6 +1726,7 @@ def test_unverifiable_signature_is_not_treated_as_stable(cache_globals, monkeypa
 
     assert cache_module._read_stable_mcp_snapshot(cfg, incomplete) is None
     assert cache_module._is_cache_stale() is True
+
 
 class TestLazyInitializationFailure:
     """``get_cached_mcp_tools()`` must run discovery exactly once per call.
@@ -1822,9 +1849,9 @@ class TestLazyInitializationFailure:
         assert len(calls) == 1
         assert cache_module._cache_initialized is True
 
+
 def test_failed_task_server_discovery_publishes_healthy_tools_once(cache_globals, monkeypatch, tmp_path):
     """An unreachable task-enabled server must not leave the cache uninitialized."""
-    from langchain_core.tools import StructuredTool
 
     cfg = tmp_path / "extensions_config.json"
     toolset = {"name": "reports", "submit_tool": "submit_report", "status_tool": "get_report_status", "cancel_tool": "cancel_report"}
@@ -1858,6 +1885,7 @@ def test_failed_task_server_discovery_publishes_healthy_tools_once(cache_globals
     assert second == first
     assert cache_module._cache_initialized is True
     assert sorted(discovered) == ["healthy", "reports"]
+
 
 def test_config_change_during_initialization_retires_pool_for_same_server_connection_change(cache_globals, monkeypatch, tmp_path):
     """Discarding a mid-load config change must also retire pooled sessions.

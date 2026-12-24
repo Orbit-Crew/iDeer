@@ -779,6 +779,7 @@ async def test_retrieval_evidence_is_persisted_with_terminal_run():
     assert stored["metadata"]["run_evidence"]["retrieval_receipts"] == [{"receipt_kind": "retrieval", "receipt_id": "rr-1"}]
     assert stored["metadata"]["run_evidence"]["archive_status"] == "archived"
 
+
 @pytest.mark.anyio
 async def test_delivery_write_retries_before_persisting_success():
     class FlakyReceiptStore(MemoryRunEventStore):
@@ -962,6 +963,7 @@ async def test_delivery_event_emitted_when_cancelled_waiting_for_prior_finalizat
     fetched = await run_manager.get(record.run_id)
     assert fetched.status == RunStatus.interrupted
     run_manager.update_run_completion.assert_not_awaited()
+
 
 @pytest.mark.anyio
 async def test_deferred_error_stream_frames_follow_durable_terminal_status():

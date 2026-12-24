@@ -2,7 +2,6 @@ import io
 import json
 import os
 import stat
-import subprocess
 import tempfile
 import time
 import zipfile
@@ -553,6 +552,7 @@ def _is_case_insensitive_directory(path: Path) -> bool:
     finally:
         probe.unlink(missing_ok=True)
         folded.unlink(missing_ok=True)
+
 
 @pytest.mark.parametrize(
     "shadow_name",

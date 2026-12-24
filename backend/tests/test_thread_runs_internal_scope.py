@@ -707,6 +707,7 @@ def test_helper_fallback_paths_keep_per_user_filter_for_browser_sessions() -> No
     assert store.get_user_ids[-2] == str(BROWSER_USER_ID)
     assert store.get_user_ids[-1] is None
 
+
 def test_token_usage_isolated_without_meta_for_internal_callers() -> None:
     """Token-usage aggregate honors the acting owner's raw stamp (#5484 r4)."""
     thread_store = MemoryThreadMetaStore(InMemoryStore())  # no meta row
@@ -736,6 +737,7 @@ def test_token_usage_isolated_without_meta_for_internal_callers() -> None:
     assert body["total_tokens"] == 111
     assert body["total_runs"] == 1
 
+
 def test_token_usage_narrowed_for_browser_sessions_without_meta() -> None:
     """Browser sessions on shared threads see only their own spend too."""
     thread_store = MemoryThreadMetaStore(InMemoryStore())  # no meta row
@@ -759,6 +761,7 @@ def test_token_usage_narrowed_for_browser_sessions_without_meta() -> None:
 
     assert response.status_code == 200
     assert response.json()["total_tokens"] == 222
+
 
 def test_token_usage_unfiltered_on_established_ownership_for_internal_callers() -> None:
     """Established meta ownership keeps the unfiltered aggregate.
@@ -795,6 +798,7 @@ def test_token_usage_unfiltered_on_established_ownership_for_internal_callers() 
     body = response.json()
     assert body["total_tokens"] == 166  # both stamps fold when ownership is established
 
+
 @pytest.fixture()
 def db_event_store(tmp_path):
     async def _init() -> DbRunEventStore:
@@ -803,6 +807,7 @@ def db_event_store(tmp_path):
 
     yield anyio.run(_init)
     anyio.run(close_engine)
+
 
 def _as_owner(owner: str, write) -> None:
     """Run ``write`` under ``owner``'s user context, as ``start_run`` does."""
@@ -816,6 +821,7 @@ def _as_owner(owner: str, write) -> None:
 
     anyio.run(_run)
 
+
 def _seed_owner_stamped_message(event_store: DbRunEventStore, run_id: str, message_id: str, *, owner: str) -> None:
     _as_owner(
         owner,
@@ -828,6 +834,7 @@ def _seed_owner_stamped_message(event_store: DbRunEventStore, run_id: str, messa
             metadata={},
         ),
     )
+
 
 @pytest.mark.parametrize("ownership", ["established", "missing_meta"])
 def test_internal_caller_reads_raw_owner_stamped_run_events(db_event_store: DbRunEventStore, ownership: str) -> None:
@@ -856,6 +863,7 @@ def test_internal_caller_reads_raw_owner_stamped_run_events(db_event_store: DbRu
     assert events.status_code == 200
     assert [event["content"]["id"] for event in events.json()] == ["msg-owner"]
 
+
 def test_browser_session_run_events_keep_per_user_filter(db_event_store: DbRunEventStore) -> None:
     """Browser sessions still read only rows stamped with their own id."""
     run_store = _RecordingRunStore()
@@ -878,6 +886,7 @@ def test_browser_session_run_events_keep_per_user_filter(db_event_store: DbRunEv
     assert messages.json()["data"] == []
     assert events.status_code == 200
     assert events.json() == []
+
 
 def test_regenerate_target_lookup_reads_raw_owner_stamped_events(db_event_store: DbRunEventStore) -> None:
     """The regenerate source-run scan finds the AI message by its raw stamp.
@@ -909,6 +918,7 @@ def test_regenerate_target_lookup_reads_raw_owner_stamped_events(db_event_store:
             reset_current_user(token)
 
     assert anyio.run(_lookup) == RUN_OWNER
+
 
 @pytest.mark.parametrize("ownership", ["established", "null_owner"])
 def test_internal_caller_reads_raw_owner_stamped_run_outputs(db_event_store: DbRunEventStore, ownership: str) -> None:

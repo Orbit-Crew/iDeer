@@ -7,10 +7,7 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb")
 pytest.importorskip("openpyxl")
-SCRIPT = (
-    Path(__file__).resolve().parents[4]
-    / "skills/public/data-analysis/scripts/analyze.py"
-)
+SCRIPT = Path(__file__).resolve().parents[4] / "skills/public/data-analysis/scripts/analyze.py"
 
 
 @pytest.mark.parametrize(
@@ -23,9 +20,7 @@ SCRIPT = (
         ("数量", 12, "数量", "12"),
     ],
 )
-def test_query_markdown_export_keeps_each_cell_on_one_line(
-    tmp_path, header, value, expected_header, expected_value
-):
+def test_query_markdown_export_keeps_each_cell_on_one_line(tmp_path, header, value, expected_header, expected_value):
     analysis = runpy.run_path(str(SCRIPT))
     output = tmp_path / "result.md"
     with duckdb.connect() as con:

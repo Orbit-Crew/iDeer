@@ -9,10 +9,7 @@ import pytest
 from PIL import Image
 from pptx import Presentation
 
-SCRIPT = (
-    Path(__file__).resolve().parents[4]
-    / "skills/public/ppt-generation/scripts/generate.py"
-)
+SCRIPT = Path(__file__).resolve().parents[4] / "skills/public/ppt-generation/scripts/generate.py"
 
 
 @pytest.mark.parametrize("mode", ["RGBA", "LA", "P", "RGB", "L"])
@@ -36,9 +33,7 @@ def test_ppt_preserves_png_transparency(tmp_path, mode):
         expected = original.convert("RGBA")
 
     plan = tmp_path / "plan.json"
-    plan.write_text(
-        json.dumps({"slides": [{"title": "Transparent slide"}]}), encoding="utf-8"
-    )
+    plan.write_text(json.dumps({"slides": [{"title": "Transparent slide"}]}), encoding="utf-8")
     output = tmp_path / "slides.pptx"
     generate_ppt = runpy.run_path(str(SCRIPT))["generate_ppt"]
 
@@ -49,10 +44,7 @@ def test_ppt_preserves_png_transparency(tmp_path, mode):
     with Image.open(BytesIO(picture.image.blob)) as embedded:
         assert embedded.format == "PNG"
         assert embedded.convert("RGBA").tobytes() == expected.tobytes()
-    assert (
-        "Title: Transparent slide"
-        in presentation.slides[0].notes_slide.notes_text_frame.text
-    )
+    assert "Title: Transparent slide" in presentation.slides[0].notes_slide.notes_text_frame.text
 
 
 @pytest.mark.parametrize("mode", ["RGB", "L", "P"])

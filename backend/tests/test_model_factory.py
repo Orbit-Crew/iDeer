@@ -2607,6 +2607,7 @@ def test_anthropic_when_thinking_disabled_applies_even_when_supports_thinking_fa
     assert payload_with.get("thinking") == {"type": "disabled"}
     assert payload_with.get("max_tokens") == 16384
 
+
 @pytest.mark.parametrize("provider_name", ["ollama_qwen", "ollama_gemma"])
 def test_ollama_wizard_native_reasoning_survives_config_load_and_model_build(monkeypatch, provider_name):
     import yaml
@@ -2633,6 +2634,7 @@ def test_ollama_wizard_native_reasoning_survives_config_load_and_model_build(mon
     factory_module.create_chat_model(name=model.name, thinking_enabled=True)
     assert captured["reasoning"] is True
 
+
 @pytest.mark.parametrize("level", ["low", "medium", "high"])
 def test_native_provider_reasoning_level_string_is_forwarded(monkeypatch, level):
     """langchain-ollama accepts ``reasoning: low|medium|high`` (e.g. gpt-oss). Before the
@@ -2649,6 +2651,7 @@ def test_native_provider_reasoning_level_string_is_forwarded(monkeypatch, level)
 
     assert captured["reasoning"] == level
 
+
 def test_native_provider_reasoning_false_is_forwarded(monkeypatch):
     model = ModelConfig(name="ollama", use="langchain_ollama:ChatOllama", model="ollama", reasoning=False)
     captured: dict = {}
@@ -2658,8 +2661,10 @@ def test_native_provider_reasoning_false_is_forwarded(monkeypatch):
 
     assert captured["reasoning"] is False
 
+
 def _glm_effort() -> dict:
     return {"values": ["low", "high", "max"], "default": "max", "aliases": {"minimal": "low", "medium": "high"}}
+
 
 def _contract_model(name: str = "contract-model", *, use: str = "langchain_openai:ChatOpenAI", reasoning: dict, **extras) -> ModelConfig:
     return ModelConfig(
@@ -2673,6 +2678,7 @@ def _contract_model(name: str = "contract-model", *, use: str = "langchain_opena
         reasoning=reasoning,
         **extras,
     )
+
 
 def test_contract_required_thinking_never_receives_a_disable_payload():
     """A background caller asking for ``thinking_enabled=False`` on GLM-5.3-Flash
@@ -2702,6 +2708,7 @@ def test_contract_required_thinking_never_receives_a_disable_payload():
     assert payload["reasoning_effort"] == "high"
     assert chat_model.stream_usage is False
 
+
 def test_contract_required_thinking_uses_the_default_effort_for_background_callers():
     model = _contract_model(
         "glm-5.3-flash",
@@ -2715,6 +2722,7 @@ def test_contract_required_thinking_uses_the_default_effort_for_background_calle
     assert payload["extra_body"]["thinking"] == {"type": "enabled"}
     assert payload["reasoning_effort"] == "max"
 
+
 def test_contract_optional_thinking_disable_path_maps_effort_instead_of_synthesizing_minimal(monkeypatch):
     model = _contract_model(
         reasoning={"thinking": "optional", "dialect": "openai_extra_body", "effort": {"values": ["low", "medium", "high"], "aliases": {"minimal": "low"}}},
@@ -2727,6 +2735,7 @@ def test_contract_optional_thinking_disable_path_maps_effort_instead_of_synthesi
     assert captured["extra_body"] == {"thinking": {"type": "disabled"}}
     assert captured["reasoning_effort"] == "low"
 
+
 def test_contract_unknown_effort_without_default_is_not_forwarded(monkeypatch):
     model = _contract_model(reasoning={"thinking": "optional", "effort": {"values": ["low", "high"]}})
     captured: dict = {}
@@ -2735,6 +2744,7 @@ def test_contract_unknown_effort_without_default_is_not_forwarded(monkeypatch):
     factory_module.create_chat_model(name="contract-model", thinking_enabled=True, reasoning_effort="medium")
 
     assert "reasoning_effort" not in captured
+
 
 def test_contract_custom_effort_path_drops_generic_override(monkeypatch):
     model = _contract_model(reasoning={"thinking": "optional", "effort": {"values": ["low", "high"], "default": "high", "path": "extra_body.thinking.effort"}})
@@ -2745,6 +2755,7 @@ def test_contract_custom_effort_path_drops_generic_override(monkeypatch):
 
     assert "reasoning_effort" not in captured
     assert captured["extra_body"]["thinking"]["effort"] == "high"
+
 
 def test_contract_custom_effort_path_stays_canonical_for_codex(monkeypatch):
     model = _contract_model(
@@ -2761,6 +2772,7 @@ def test_contract_custom_effort_path_stays_canonical_for_codex(monkeypatch):
     assert "reasoning_effort" not in FakeChatModel.captured_kwargs
     assert FakeChatModel.captured_kwargs["extra_body"]["thinking"]["effort"] == "high"
 
+
 def test_contract_without_effort_never_forwards_reasoning_effort(monkeypatch):
     model = _contract_model(reasoning={"thinking": "optional"})
     captured: dict = {}
@@ -2769,6 +2781,7 @@ def test_contract_without_effort_never_forwards_reasoning_effort(monkeypatch):
     factory_module.create_chat_model(name="contract-model", thinking_enabled=True, reasoning_effort="high")
 
     assert "reasoning_effort" not in captured
+
 
 def test_contract_dialect_auto_infers_disable_payload_from_when_thinking_enabled(monkeypatch):
     model = _contract_model(
@@ -2782,6 +2795,7 @@ def test_contract_dialect_auto_infers_disable_payload_from_when_thinking_enabled
 
     assert captured["extra_body"] == {"thinking": {"type": "disabled"}}
     assert "reasoning_effort" not in captured
+
 
 @pytest.mark.parametrize(
     ("reasoning", "thinking_enabled", "expected"),
@@ -2816,6 +2830,7 @@ def test_contract_non_mapping_template_values_build_on_both_thinking_paths(monke
         else:
             assert key not in captured, f"non-mapping template value leaked an unexpected {key} payload"
 
+
 @pytest.mark.parametrize(("thinking_enabled", "expected"), [(True, True), (False, False)])
 def test_contract_dialect_vllm_synthesizes_chat_template_kwargs(monkeypatch, thinking_enabled, expected):
     model = _contract_model(reasoning={"thinking": "optional", "dialect": "vllm_chat_template"})
@@ -2825,6 +2840,7 @@ def test_contract_dialect_vllm_synthesizes_chat_template_kwargs(monkeypatch, thi
     factory_module.create_chat_model(name="contract-model", thinking_enabled=thinking_enabled)
 
     assert captured["extra_body"] == {"chat_template_kwargs": {"enable_thinking": expected}}
+
 
 def test_contract_dialect_vllm_enable_mirrors_the_declared_template_keys(monkeypatch):
     """A template that declares the older ``thinking`` switch must not also grow
@@ -2840,6 +2856,7 @@ def test_contract_dialect_vllm_enable_mirrors_the_declared_template_keys(monkeyp
 
     assert captured["extra_body"] == {"chat_template_kwargs": {"thinking": True}}
 
+
 def test_contract_dialect_vllm_disable_mirrors_the_declared_template_keys(monkeypatch):
     model = _contract_model(
         reasoning={"thinking": "optional", "dialect": "vllm_chat_template"},
@@ -2852,6 +2869,7 @@ def test_contract_dialect_vllm_disable_mirrors_the_declared_template_keys(monkey
 
     assert captured["extra_body"] == {"chat_template_kwargs": {"thinking": False}}
 
+
 def test_contract_dialect_anthropic_merges_the_thinking_shortcut(monkeypatch):
     model = _contract_model(reasoning={"thinking": "optional", "dialect": "anthropic"}, thinking={"budget_tokens": 2048})
     captured: dict = {}
@@ -2863,6 +2881,7 @@ def test_contract_dialect_anthropic_merges_the_thinking_shortcut(monkeypatch):
     factory_module.create_chat_model(name="contract-model", thinking_enabled=False)
     assert captured["thinking"] == {"type": "disabled"}
 
+
 @pytest.mark.parametrize(("thinking_enabled", "expected"), [(True, True), (False, False)])
 def test_contract_dialect_ollama_sets_the_reasoning_flag(monkeypatch, thinking_enabled, expected):
     model = _contract_model(reasoning={"thinking": "optional", "dialect": "ollama"})
@@ -2872,6 +2891,7 @@ def test_contract_dialect_ollama_sets_the_reasoning_flag(monkeypatch, thinking_e
     factory_module.create_chat_model(name="contract-model", thinking_enabled=thinking_enabled)
 
     assert captured["reasoning"] is expected
+
 
 def test_contract_dialect_none_leaves_the_payload_alone(monkeypatch):
     model = _contract_model(reasoning={"thinking": "optional", "dialect": "none", "effort": {"values": ["minimal", "low", "medium", "high"]}})
@@ -2884,6 +2904,7 @@ def test_contract_dialect_none_leaves_the_payload_alone(monkeypatch):
     assert "thinking" not in captured
     assert captured["reasoning_effort"] == "minimal"
 
+
 def test_contract_history_preserve_serializes_clear_thinking_false(monkeypatch):
     model = _contract_model(reasoning={"thinking": "optional", "dialect": "openai_extra_body", "history": "preserve"})
     captured: dict = {}
@@ -2892,6 +2913,7 @@ def test_contract_history_preserve_serializes_clear_thinking_false(monkeypatch):
     factory_module.create_chat_model(name="contract-model", thinking_enabled=True)
 
     assert captured["extra_body"] == {"thinking": {"type": "enabled", "clear_thinking": False}}
+
 
 def test_contract_history_is_inferred_for_auto_dialect(monkeypatch):
     model = _contract_model(
@@ -2905,6 +2927,7 @@ def test_contract_history_is_inferred_for_auto_dialect(monkeypatch):
 
     assert captured["extra_body"] == {"thinking": {"type": "enabled", "clear_thinking": True}}
 
+
 def test_contract_effort_path_serializes_nested_values(monkeypatch):
     model = _contract_model(
         reasoning={"thinking": "optional", "dialect": "openai_extra_body", "effort": {"values": ["low", "high"], "path": "extra_body.thinking.effort"}},
@@ -2916,6 +2939,7 @@ def test_contract_effort_path_serializes_nested_values(monkeypatch):
 
     assert captured["extra_body"] == {"thinking": {"type": "enabled", "effort": "high"}}
     assert "reasoning_effort" not in captured
+
 
 def test_contract_when_thinking_enabled_deep_merges_into_the_base_extra_body(monkeypatch):
     model = _contract_model(
@@ -2930,6 +2954,7 @@ def test_contract_when_thinking_enabled_deep_merges_into_the_base_extra_body(mon
 
     assert captured["extra_body"] == {"tool_stream": True, "thinking": {"type": "enabled"}}
 
+
 def test_contract_when_thinking_disabled_template_wins_over_dialect_synthesis(monkeypatch):
     model = _contract_model(
         reasoning={"thinking": "optional", "dialect": "openai_extra_body", "effort": {"values": ["low", "high"]}},
@@ -2942,6 +2967,7 @@ def test_contract_when_thinking_disabled_template_wins_over_dialect_synthesis(mo
 
     assert "extra_body" not in captured
     assert captured["reasoning_effort"] == "low"
+
 
 @pytest.mark.parametrize(("requested", "expected"), [("high", "high"), (None, "medium")])
 def test_contract_validated_request_wins_over_template_effort(monkeypatch, requested, expected):
@@ -2956,6 +2982,7 @@ def test_contract_validated_request_wins_over_template_effort(monkeypatch, reque
 
     assert captured["reasoning_effort"] == expected
 
+
 def test_contract_reject_policy_fails_before_the_provider_is_built(monkeypatch):
     model = _contract_model(reasoning={"thinking": "required", "on_disable_request": "reject", "dialect": "openai_extra_body"})
     captured: dict = {}
@@ -2965,6 +2992,7 @@ def test_contract_reject_policy_fails_before_the_provider_is_built(monkeypatch):
         factory_module.create_chat_model(name="contract-model", thinking_enabled=False)
 
     assert captured == {}
+
 
 def test_contract_codex_maps_aliases_before_codex_validation(monkeypatch):
     model = _contract_model(
@@ -2980,6 +3008,7 @@ def test_contract_codex_maps_aliases_before_codex_validation(monkeypatch):
 
     assert FakeChatModel.captured_kwargs.get("reasoning_effort") == "low"
 
+
 def test_legacy_profiles_are_untouched_by_the_contract_machinery(monkeypatch):
     """A profile without ``reasoning:`` still takes the historical disable path, including
     the hard-coded ``minimal`` effort the contract path deliberately drops."""
@@ -2992,6 +3021,7 @@ def test_legacy_profiles_are_untouched_by_the_contract_machinery(monkeypatch):
 
     assert captured["extra_body"] == {"thinking": {"type": "disabled"}}
     assert captured["reasoning_effort"] == "minimal"
+
 
 def test_gpt6_model_routes_through_responses_api_by_default(monkeypatch):
     """A gpt-6 model configured with ``langchain_openai:ChatOpenAI`` must receive
@@ -3014,6 +3044,7 @@ def test_gpt6_model_routes_through_responses_api_by_default(monkeypatch):
 
     assert captured.get("use_responses_api") is True
     assert captured.get("output_version") == "responses/v1"
+
 
 def test_gpt6_explicit_responses_config_not_overridden(monkeypatch):
     """If the operator already set ``use_responses_api``/``output_version`` on a
@@ -3039,6 +3070,7 @@ def test_gpt6_explicit_responses_config_not_overridden(monkeypatch):
     assert captured.get("use_responses_api") is False
     assert captured.get("output_version") is None
 
+
 def test_non_gpt6_openai_model_not_rerouted(monkeypatch):
     """The default must not fire for non-gpt-6 OpenAI models (gpt-4o, gpt-5, …),
     which keep their historical chat-completions routing.
@@ -3054,6 +3086,7 @@ def test_non_gpt6_openai_model_not_rerouted(monkeypatch):
 
     assert captured.get("use_responses_api") is None
     assert captured.get("output_version") is None
+
 
 def test_gpt6_custom_base_url_not_rerouted(monkeypatch):
     """A gpt-6 model pointed at an OpenAI-compatible gateway/proxy via ``base_url``
@@ -3079,6 +3112,7 @@ def test_gpt6_custom_base_url_not_rerouted(monkeypatch):
     assert captured.get("use_responses_api") is None
     assert captured.get("output_version") is None
 
+
 def test_gpt6_openai_api_base_alias_not_rerouted(monkeypatch):
     """The legacy ``openai_api_base`` alias is treated like a custom endpoint:
     after ``_normalize_openai_base_url`` it is the canonical key the gate reads.
@@ -3101,6 +3135,7 @@ def test_gpt6_openai_api_base_alias_not_rerouted(monkeypatch):
 
     assert captured.get("use_responses_api") is None
     assert captured.get("output_version") is None
+
 
 def test_gpt6_azure_not_rerouted(monkeypatch):
     """``AzureChatOpenAI`` is a ``BaseChatOpenAI`` subclass, but Azure's Responses
@@ -3127,6 +3162,7 @@ def test_gpt6_azure_not_rerouted(monkeypatch):
 
     assert captured.get("use_responses_api") is None
     assert captured.get("output_version") is None
+
 
 def test_gpt6_output_version_only_still_routes(monkeypatch):
     """An operator who pinned only ``output_version`` (implying Responses
@@ -3156,6 +3192,7 @@ def test_gpt6_output_version_only_still_routes(monkeypatch):
     assert captured.get("use_responses_api") is True
     assert captured.get("output_version") == "responses/v1"
 
+
 @pytest.mark.parametrize("endpoint_env", ["OPENAI_BASE_URL", "OPENAI_API_BASE"])
 def test_gpt6_env_var_base_url_not_rerouted(monkeypatch, endpoint_env):
     """A gpt-6 model with no ``base_url`` in settings but a gateway wired purely
@@ -3177,6 +3214,7 @@ def test_gpt6_env_var_base_url_not_rerouted(monkeypatch, endpoint_env):
 
     assert captured.get("use_responses_api") is None
     assert captured.get("output_version") is None
+
 
 def test_gpt6_explicit_responses_config_wins_on_custom_endpoint(monkeypatch):
     """An explicit ``use_responses_api`` is the operator's routing decision and

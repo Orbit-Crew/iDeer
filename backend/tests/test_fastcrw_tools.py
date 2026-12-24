@@ -16,6 +16,7 @@ def _public_dns_for_offline_tests(monkeypatch):
         lambda _hostname: [ipaddress.ip_address("93.184.216.34")],
     )
 
+
 class TestWebSearchTool:
     @patch.dict("os.environ", {}, clear=True)
     @patch("deerflow.community.fastcrw.tools.FirecrawlApp")
@@ -347,6 +348,7 @@ def test_search_normalizes_max_results_before_calling_the_client(mock_get_app_co
     assert result == "[]"
     mock_fastcrw_cls.return_value.search.assert_called_once_with("q", limit=expected_limit)
     assert ("Invalid fastCRW max_results" in caplog.text) is warns
+
 
 @pytest.fixture
 def public_dns():

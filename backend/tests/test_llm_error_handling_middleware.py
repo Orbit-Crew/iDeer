@@ -15,7 +15,6 @@ import httpx
 import openai
 import pytest
 from _eventual import wait_until
-from langchain_core.messages import AIMessage
 from langchain.agents import create_agent
 from langchain.agents.middleware.types import ModelResponse
 from langchain_core.callbacks import AsyncCallbackHandler

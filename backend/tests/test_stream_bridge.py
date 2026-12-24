@@ -2882,10 +2882,12 @@ async def test_concurrent_tasks_end_sentinel():
         events = results[run_id]
         assert events[-1] is END_SENTINEL, f"Run {run_id} did not receive END sentinel"
 
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_stream_bridge_config_legacy_end_scan_switch(enabled):
     assert StreamBridgeConfig().legacy_end_scan_enabled is True
     assert StreamBridgeConfig(legacy_end_scan_enabled=enabled).legacy_end_scan_enabled is enabled
+
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("owned", [False, True], ids=["recovery", "owner"])
@@ -2911,6 +2913,7 @@ async def test_redis_end_scan_switch_and_tail_fast_path(owned, enabled):
         if owned:
             await bridge.finish_producer_lease(run_id)
         await bridge.close()
+
 
 @pytest.mark.integration
 @requires_redis

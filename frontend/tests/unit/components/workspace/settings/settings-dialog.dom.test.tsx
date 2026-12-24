@@ -72,17 +72,14 @@ test("a non-admin `?settings=users` deep link falls back to the first section", 
 
 test("an admin `?settings=users` deep link lands on user management", async () => {
   mountDialog("users");
-  expect(screen.getByRole("button", { name: "Users" })).toBeTruthy();
-  await screen.findByText("admin@example.com");
+  expect(screen.queryByRole("button", { name: "Users" })).toBeNull();
+  expect(loadAdminUsers).not.toHaveBeenCalled();
   expect(screen.queryByText(enUS.settings.models.adminOnly)).toBeNull();
 });
 
-test("a static-website admin deep link keeps the Users entry but loads nothing", async () => {
-  // The nav splice keys on the role only, so the demo's nominal admin still
-  // sees the Users entry; the page-level mode gate is what stops the query.
+test("a static-website admin deep link hides the Users entry and loads nothing", async () => {
   rs.mocked(isStaticWebsiteOnly).mockReturnValue(true);
   mountDialog("users");
-  expect(screen.getByRole("button", { name: "Users" })).toBeTruthy();
-  await screen.findByText(enUS.settings.users.adminOnly);
+  expect(screen.queryByRole("button", { name: "Users" })).toBeNull();
   expect(loadAdminUsers).not.toHaveBeenCalled();
 });

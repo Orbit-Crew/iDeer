@@ -5846,6 +5846,7 @@ def test_merge_run_context_overrides_resource_ids():
     assert config["context"]["agent_resource_id"] == "agent-1"
     assert config["context"]["skill_resource_id"] == "skill-1"
 
+
 @pytest.mark.parametrize(
     ("assistant_id", "run_options", "effective_agent"),
     [
@@ -5902,6 +5903,7 @@ async def test_agent_knowledge_default_reaches_run_and_idempotent_retry_keeps_or
             await start_run(body.model_copy(update={"input": {"messages": [{"type": "human", "content": "Different?"}]}}), "thread-default-scope", request, idempotency_key="request-1")
         assert exc.value.status_code == 409
     assert load.await_args.kwargs["assistant_id"] == effective_agent
+
 
 @pytest.mark.parametrize("run_store_backend", ["memory", "sql"])
 @pytest.mark.parametrize("record_format", ["current", "legacy-canonical", "legacy-raw"])
@@ -5976,6 +5978,7 @@ async def test_initially_unbound_agent_retry_preserves_original_run(_stub_app_co
         if run_store_backend == "sql":
             await close_engine()
 
+
 @pytest.mark.parametrize(
     "bootstrap_kwargs",
     [
@@ -6001,6 +6004,7 @@ async def test_knowledge_default_lookup_does_not_break_new_agent_bootstrap(_stub
         await record.task
     load.assert_not_awaited()
 
+
 async def _capture_scheduled_launch(**kwargs):
     from unittest.mock import patch
 
@@ -6017,6 +6021,7 @@ async def _capture_scheduled_launch(**kwargs):
         await launch_scheduled_thread_run(thread_id="thread-scheduled", assistant_id="lead_agent", prompt="Check the checklist", app=SimpleNamespace(state=SimpleNamespace()), owner_user_id="user-1", **kwargs)
     return captured
 
+
 @pytest.mark.asyncio
 async def test_scheduled_launch_message_has_a_stable_id_and_origin_metadata(_stub_app_config):
     from app.gateway.services import SCHEDULED_ORIGIN_KEY
@@ -6029,6 +6034,7 @@ async def test_scheduled_launch_message_has_a_stable_id_and_origin_metadata(_stu
     # The id is per occurrence, so a retried launch stays idempotent.
     assert captured["idempotency_key"] == "scheduled-task:task-run-1"
 
+
 @pytest.mark.asyncio
 async def test_reuse_thread_launch_keeps_the_thread_title_and_unknown_runs_get_a_fresh_id(_stub_app_config):
     captured = await _capture_scheduled_launch(metadata={"scheduled_task_id": "task-1"})
@@ -6037,6 +6043,7 @@ async def test_reuse_thread_launch_keeps_the_thread_title_and_unknown_runs_get_a
     (message,) = body_input["messages"]
     assert message["id"].startswith("scheduled-") and len(message["id"]) > len("scheduled-")
     assert "additional_kwargs" not in message
+
 
 def test_scheduled_origin_key_is_server_owned_and_stripped_from_external_input():
     from app.gateway.services import _SERVER_OWNED_MESSAGE_METADATA_KEYS, SCHEDULED_ORIGIN_KEY, normalize_input, strip_server_owned_state_metadata
@@ -6052,6 +6059,7 @@ def test_scheduled_origin_key_is_server_owned_and_stripped_from_external_input()
     assert internal.id == "scheduled-x"
     (state_message,) = strip_server_owned_state_metadata({"messages": forged["messages"]})["messages"]
     assert SCHEDULED_ORIGIN_KEY not in state_message.additional_kwargs
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -6088,6 +6096,7 @@ async def test_client_timezone_reaches_only_the_schedule_capability(_stub_app_co
     config = captured["config"]
     assert "client_timezone" not in config.get("context", {})
     assert "client_timezone" not in config.get("configurable", {})
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("carrier", ["context", "config.context", "config.configurable", "both-config-sections"])
@@ -6138,6 +6147,7 @@ async def test_start_run_forwards_sanitized_client_context_to_runtime_context_on
     assert record.kwargs["config"] == expected_stored_config
     assert body.config == original_config
 
+
 def test_normalize_input_handles_non_human_roles():
     """The previous implementation collapsed every role to HumanMessage with a
     `# TODO: handle other message types` comment.  Resuming a thread with prior
@@ -6163,6 +6173,7 @@ def test_normalize_input_handles_non_human_roles():
     assert result["messages"][1].id == "ai-1"
     assert result["messages"][2].tool_call_id == "call-1"
 
+
 def test_non_interactive_context_override_is_internal_only():
     """Client-supplied ``non_interactive`` must be dropped: it strips the
     ``ask_clarification`` tool, so only the internal scheduler path may set it."""
@@ -6174,6 +6185,7 @@ def test_non_interactive_context_override_is_internal_only():
     assert "non_interactive" not in config["configurable"]
     assert "non_interactive" not in config["context"]
 
+
 def test_non_interactive_context_override_honored_for_internal_caller():
     from app.gateway.services import build_run_config, merge_run_context_overrides
 
@@ -6183,6 +6195,7 @@ def test_non_interactive_context_override_honored_for_internal_caller():
     assert config["configurable"]["non_interactive"] is True
     assert config["context"]["non_interactive"] is True
     assert config["configurable"]["model_name"] == "gpt"
+
 
 def test_strip_internal_context_keys_scrubs_config_smuggled_non_interactive():
     """A non-internal client must not force ``non_interactive`` via the free-form

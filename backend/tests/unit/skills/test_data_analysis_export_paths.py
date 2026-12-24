@@ -13,28 +13,17 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb")
 pytest.importorskip("openpyxl")
-SCRIPT = (
-    Path(__file__).resolve().parents[4]
-    / "skills/public/data-analysis/scripts/analyze.py"
-)
+SCRIPT = Path(__file__).resolve().parents[4] / "skills/public/data-analysis/scripts/analyze.py"
 
 
 def assert_export(path, extension, empty=False):
     if extension == "csv":
         with path.open(encoding="utf-8", newline="") as handle:
-            assert list(csv.reader(handle)) == (
-                [["answer", "label"]]
-                if empty
-                else [["answer", "label"], ["42", "分析"]]
-            )
+            assert list(csv.reader(handle)) == ([["answer", "label"]] if empty else [["answer", "label"], ["42", "分析"]])
     elif extension == "json":
-        assert json.loads(path.read_text(encoding="utf-8")) == (
-            [] if empty else [{"answer": 42, "label": "分析"}]
-        )
+        assert json.loads(path.read_text(encoding="utf-8")) == ([] if empty else [{"answer": 42, "label": "分析"}])
     else:
-        assert path.read_text(encoding="utf-8") == (
-            "| answer | label |\n| --- | --- |\n" + ("" if empty else "| 42 | 分析 |\n")
-        )
+        assert path.read_text(encoding="utf-8") == ("| answer | label |\n| --- | --- |\n" + ("" if empty else "| 42 | 分析 |\n"))
 
 
 @pytest.mark.parametrize("extension", ["csv", "json", "md"])
@@ -70,9 +59,7 @@ def test_cli_exports_basename_from_real_read_only_cache(tmp_path, extension):
     table_map = {}
     with duckdb.connect(str(cache_dir / f"{key}.duckdb")) as con:
         analysis["_load_csv"](con, str(source), table_map)
-    (cache_dir / f"{key}.table_map.json").write_text(
-        json.dumps(table_map), encoding="utf-8"
-    )
+    (cache_dir / f"{key}.table_map.json").write_text(json.dumps(table_map), encoding="utf-8")
     output = f"report.{extension}"
     completed = subprocess.run(
         [

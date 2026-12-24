@@ -297,6 +297,7 @@ def test_setup_status_false_when_only_regular_user_exists(client):
     assert auth_role == "user"
     assert rbac_role == "user"
 
+
 @pytest.mark.asyncio
 async def test_concurrent_initialize_creates_only_one_admin(_setup_auth):
     """Two first-boot requests arriving together must not both become admins."""
@@ -315,6 +316,7 @@ async def test_concurrent_initialize_creates_only_one_admin(_setup_auth):
 
     assert sorted([first.status_code, second.status_code]) == [201, 409]
     assert await get_local_provider().count_admin_users() == 1
+
 
 @pytest.mark.asyncio
 async def test_create_first_admin_claim_is_atomic(_setup_auth):
@@ -337,6 +339,7 @@ async def test_create_first_admin_claim_is_atomic(_setup_auth):
     assert len(created) == 1, "exactly one caller may claim the first admin"
     assert await repo.count_admin_users() == 1
 
+
 @pytest.mark.asyncio
 async def test_create_first_admin_declines_once_an_admin_exists(_setup_auth):
     from app.gateway.auth.models import User
@@ -350,6 +353,7 @@ async def test_create_first_admin_declines_once_an_admin_exists(_setup_auth):
 
     assert result is None
     assert await repo.count_admin_users() == 1
+
 
 @pytest.mark.asyncio
 async def test_create_first_admin_reports_a_taken_email(_setup_auth):
@@ -365,6 +369,7 @@ async def test_create_first_admin_reports_a_taken_email(_setup_auth):
         await repo.create_first_admin(User(email="taken@example.com", password_hash="hash", system_role="admin", needs_setup=False))
 
     assert await repo.count_admin_users() == 0
+
 
 @pytest.mark.asyncio
 async def test_create_first_admin_refuses_a_dialect_it_cannot_serialize():

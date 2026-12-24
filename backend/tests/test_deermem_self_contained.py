@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import sys
 from datetime import UTC, datetime, timedelta
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -769,7 +768,8 @@ def test_hybrid_capacity_keeps_recent_confirmation_over_stale_confidence(deermem
                         "content": f"high {index}",
                         "category": "preference",
                         "confidence": 0.99,
-                        "createdAt": _iso_days_ago(2),                    }
+                        "createdAt": _iso_days_ago(2),
+                    }
                     for index in range(8)
                 ],
                 {
@@ -785,7 +785,8 @@ def test_hybrid_capacity_keeps_recent_confirmation_over_stale_confidence(deermem
                     "category": "preference",
                     "confidence": 0.7,
                     "createdAt": _iso_days_ago(400),
-                    "lastConfirmedAt": _iso_days_ago(2),                },
+                    "lastConfirmedAt": _iso_days_ago(2),
+                },
             ],
         },
         user_id="u1",
@@ -824,7 +825,8 @@ def test_hybrid_import_applies_same_capacity_policy(deermem_data_dir, recent_fac
                         "content": f"high {index}",
                         "category": "preference",
                         "confidence": 0.99,
-                        "createdAt": _iso_days_ago(2),                    }
+                        "createdAt": _iso_days_ago(2),
+                    }
                     for index in range(8)
                 ],
                 {
@@ -840,13 +842,15 @@ def test_hybrid_import_applies_same_capacity_policy(deermem_data_dir, recent_fac
                     "category": "preference",
                     "confidence": 0.7,
                     "createdAt": _iso_days_ago(400),
-                    "lastConfirmedAt": _iso_days_ago(2),                },
+                    "lastConfirmedAt": _iso_days_ago(2),
+                },
                 {
                     "id": "new_context",
                     "content": "new useful context",
                     "category": "context",
                     "confidence": 0.8,
-                    "createdAt": _iso_days_ago(2),                },
+                    "createdAt": _iso_days_ago(2),
+                },
             ],
         },
         user_id="u1",
@@ -877,7 +881,8 @@ def test_hybrid_capacity_reserves_correction_and_writes_audit(deermem_data_dir, 
                     "content": f"preference {index}",
                     "category": "preference",
                     "confidence": 0.99,
-                    "createdAt": _iso_days_ago(2),                }
+                    "createdAt": _iso_days_ago(2),
+                }
                 for index in range(10)
             ],
         },
@@ -915,7 +920,8 @@ def test_confidence_policy_shadow_does_not_change_actual_selection(deermem_data_
                 "content": f"high {index}",
                 "category": "preference",
                 "confidence": 0.99,
-                "createdAt": _iso_days_ago(2),            }
+                "createdAt": _iso_days_ago(2),
+            }
             for index in range(8)
         ],
         {
@@ -931,7 +937,8 @@ def test_confidence_policy_shadow_does_not_change_actual_selection(deermem_data_
             "category": "preference",
             "confidence": 0.7,
             "createdAt": _iso_days_ago(400),
-            "lastConfirmedAt": _iso_days_ago(2),        },
+            "lastConfirmedAt": _iso_days_ago(2),
+        },
     ]
     dm.import_memory({"user": {}, "history": {}, "facts": facts}, user_id="u1")
 

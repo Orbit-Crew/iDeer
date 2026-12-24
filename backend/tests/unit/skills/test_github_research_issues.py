@@ -16,10 +16,7 @@ import pytest
 def issue_client(request, monkeypatch):
     if request.param == "urllib":
         monkeypatch.setitem(sys.modules, "requests", None)
-    script = (
-        Path(__file__).resolve().parents[4]
-        / "skills/public/github-deep-research/scripts/github_api.py"
-    )
+    script = Path(__file__).resolve().parents[4] / "skills/public/github-deep-research/scripts/github_api.py"
     module = runpy.run_path(str(script))
     pages = []
     calls = []
@@ -55,10 +52,12 @@ def issue_client(request, monkeypatch):
 
 def test_issue_limit_counts_issues_instead_of_pull_requests(issue_client):
     client, pages, calls = issue_client
-    pages.extend([
-        ([{"number": 10, "pull_request": {}}, {"number": 9}], 200),
-        ([{"number": 8, "pull_request": {}}, {"number": 7}], 200),
-    ])
+    pages.extend(
+        [
+            ([{"number": 10, "pull_request": {}}, {"number": 9}], 200),
+            ([{"number": 8, "pull_request": {}}, {"number": 7}], 200),
+        ]
+    )
 
     assert client.get_issues("owner", "repo", state="open", limit=2, labels="bug,help wanted") == [{"number": 9}, {"number": 7}]
     assert len(calls) == 2
@@ -73,10 +72,12 @@ def test_issue_limit_counts_issues_instead_of_pull_requests(issue_client):
 
 def test_issue_search_continues_after_a_page_of_only_pull_requests(issue_client):
     client, pages, calls = issue_client
-    pages.extend([
-        ([{"number": 5, "pull_request": {}}, {"number": 4, "pull_request": {}}], 200),
-        ([{"number": 3}], 200),
-    ])
+    pages.extend(
+        [
+            ([{"number": 5, "pull_request": {}}, {"number": 4, "pull_request": {}}], 200),
+            ([{"number": 3}], 200),
+        ]
+    )
 
     assert client.get_issues("owner", "repo", limit=2) == [{"number": 3}]
     assert len(calls) == 2
@@ -100,10 +101,12 @@ def test_issue_search_does_not_fetch_an_unneeded_page(issue_client):
 
 def test_last_page_does_not_exceed_the_requested_issue_limit(issue_client):
     client, pages, calls = issue_client
-    pages.extend([
-        ([{"number": 4}, {"number": 3, "pull_request": {}}], 200),
-        ([{"number": 2}, {"number": 1}], 200),
-    ])
+    pages.extend(
+        [
+            ([{"number": 4}, {"number": 3, "pull_request": {}}], 200),
+            ([{"number": 2}, {"number": 1}], 200),
+        ]
+    )
 
     assert client.get_issues("owner", "repo", limit=2) == [{"number": 4}, {"number": 2}]
     assert len(calls) == 2

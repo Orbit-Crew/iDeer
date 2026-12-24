@@ -254,12 +254,14 @@ def test_blocking_io_ci_workflow_owns_dedicated_suite() -> None:
     assert "pytest tests/blocking_io" in command
     assert "scripts/run-test-lane.sh backend-blocking-io" in workflow
 
+
 def test_duration_baseline_target_replaces_stale_entries() -> None:
     command = _dry_run_make_target("test-shard-durations")
 
     assert "--store-durations" in command
     assert "--clean-durations" in command
     assert "--durations-path=.test_durations" in command
+
 
 def test_windows_workflow_collects_all_five_policy_checks() -> None:
     """Execute CI's selection so missing cases or accidental make tests fail."""

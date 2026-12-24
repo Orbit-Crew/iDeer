@@ -9,7 +9,6 @@ import pytest
 
 from deerflow.community.infoquest import tools
 from deerflow.community.infoquest.infoquest_client import InfoQuestClient
-from unittest.mock import MagicMock, patch
 
 
 def _mock_async_client(response: httpx.Response) -> MagicMock:
@@ -664,6 +663,7 @@ class TestInfoQuestMalformedSearchPayloads:
 
 # --- Local iDeer regressions merged from backend/tests/unit/models/test_infoquest_client.py (Decision 3 Wave 4-d) ---
 
+
 def _make_raw_search_results(
     organic: list | None = None,
     top_stories: dict | None = None,
@@ -679,6 +679,7 @@ def _make_raw_search_results(
         results["images_results"] = images_results
 
     return [{"content": {"results": results}}]
+
 
 class TestInit:
     """Tests for InfoQuestClient.__init__."""
@@ -737,6 +738,7 @@ class TestInit:
             InfoQuestClient(image_size="m")
         assert "Not set" in caplog.text
 
+
 class TestPrepareHeaders:
     """Tests for InfoQuestClient._prepare_headers (static)."""
 
@@ -751,6 +753,7 @@ class TestPrepareHeaders:
         headers = InfoQuestClient._prepare_headers()
         assert headers["Content-Type"] == "application/json"
         assert "Authorization" not in headers
+
 
 class TestPrepareCrawlRequestData:
     """Tests for InfoQuestClient._prepare_crawl_request_data."""
@@ -812,6 +815,7 @@ class TestPrepareCrawlRequestData:
         data = client._prepare_crawl_request_data("https://example.com", "")
         # empty string is falsy so the else branch runs
         assert data["format"] == ""
+
 
 class TestFetch:
     """Tests for InfoQuestClient.fetch."""
@@ -1013,6 +1017,7 @@ class TestFetch:
         assert result == short_text
         assert "Successfully received response" in caplog.text
 
+
 class TestWebSearchRawResults:
     """Tests for InfoQuestClient.web_search_raw_results."""
 
@@ -1092,6 +1097,7 @@ class TestWebSearchRawResults:
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.infoquest.infoquest_client"):
             client.web_search_raw_results("q", "")
         assert "response_sample=" in caplog.text
+
 
 class TestCleanResults:
     """Tests for InfoQuestClient.clean_results (static)."""
@@ -1222,6 +1228,7 @@ class TestCleanResults:
     def test_empty_raw_list(self):
         results = InfoQuestClient.clean_results([])
         assert results == []
+
 
 class TestWebSearch:
     """Tests for InfoQuestClient.web_search."""
@@ -1360,6 +1367,7 @@ class TestWebSearch:
             client.web_search("q")
         assert "results_count=" in caplog.text
 
+
 class TestCleanResultsWithImageSearch:
     """Tests for InfoQuestClient.clean_results_with_image_search (static)."""
 
@@ -1438,6 +1446,7 @@ class TestCleanResultsWithImageSearch:
     def test_empty_raw_list(self):
         results = InfoQuestClient.clean_results_with_image_search([])
         assert results == []
+
 
 class TestImageSearchRawResults:
     """Tests for InfoQuestClient.image_search_raw_results."""

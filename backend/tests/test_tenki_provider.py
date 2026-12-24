@@ -25,8 +25,8 @@ import pytest
 
 from deerflow.community.tenki.provider import _BOOTSTRAP_TIMEOUT, TenkiSandboxProvider, _import_client
 from deerflow.community.tenki.sandbox import TenkiSandbox
-from tests._eventual import wait_until
 from deerflow.config.app_config import AppConfig
+from tests._eventual import wait_until
 
 # ── Fake Tenki SDK ────────────────────────────────────────────────────
 

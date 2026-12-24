@@ -13,10 +13,7 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb")
 pytest.importorskip("openpyxl")
-SCRIPT = (
-    Path(__file__).resolve().parents[4]
-    / "skills/public/data-analysis/scripts/analyze.py"
-)
+SCRIPT = Path(__file__).resolve().parents[4] / "skills/public/data-analysis/scripts/analyze.py"
 
 
 @pytest.fixture
@@ -30,9 +27,7 @@ def cached_source(analysis, tmp_path):
     source = tmp_path / "input.csv"
     source.write_text("id\n1\n", encoding="utf-8")
     temp_root = tmp_path / "temp"
-    analysis["get_cache_db_path"].__globals__["CACHE_DIR"] = str(
-        temp_root / ".data-analysis-cache"
-    )
+    analysis["get_cache_db_path"].__globals__["CACHE_DIR"] = str(temp_root / ".data-analysis-cache")
     key = analysis["compute_files_hash"]([str(source)])
     table_map = {}
     with duckdb.connect(analysis["get_cache_db_path"](key)) as con:
@@ -50,9 +45,7 @@ def opened_connections(analysis, monkeypatch):
         connections.append(con)
         return con
 
-    monkeypatch.setitem(
-        analysis["main"].__globals__, "duckdb", SimpleNamespace(connect=connect)
-    )
+    monkeypatch.setitem(analysis["main"].__globals__, "duckdb", SimpleNamespace(connect=connect))
     yield connections
     for con in connections:
         con.close()
@@ -61,9 +54,7 @@ def opened_connections(analysis, monkeypatch):
 @pytest.mark.parametrize("columns", [["id", "id"], ["数量", "数量"]])
 @pytest.mark.parametrize("rows", [[(1, 2)], []])
 @pytest.mark.parametrize("existing", [False, True])
-def test_json_export_rejects_duplicate_keys_before_writing(
-    analysis, tmp_path, columns, rows, existing
-):
+def test_json_export_rejects_duplicate_keys_before_writing(analysis, tmp_path, columns, rows, existing):
     output = tmp_path / "result.json"
     original = b'[{"previous": "keep me"}]\n'
     if existing:
@@ -86,17 +77,11 @@ def test_json_export_rejects_duplicate_keys_before_writing(
         (["line\nbreak", "", "line\nbreak", ""], ["line\nbreak", ""]),
     ],
 )
-def test_json_error_names_exact_duplicates_once_in_column_order(
-    analysis, tmp_path, columns, duplicates
-):
+def test_json_error_names_exact_duplicates_once_in_column_order(analysis, tmp_path, columns, duplicates):
     with pytest.raises(ValueError) as error:
         analysis["_export_results"](columns, [], str(tmp_path / "result.json"))
 
-    assert str(error.value) == (
-        "JSON export requires unique column names; duplicates: "
-        + ", ".join(repr(name) for name in duplicates)
-        + ". Use SQL aliases (AS) to give each result column a distinct name."
-    )
+    assert str(error.value) == ("JSON export requires unique column names; duplicates: " + ", ".join(repr(name) for name in duplicates) + ". Use SQL aliases (AS) to give each result column a distinct name.")
     assert "\n" not in str(error.value)
 
 
@@ -120,12 +105,8 @@ def test_query_json_export_rejects_duplicate_result_columns(analysis, tmp_path, 
 def test_json_export_preserves_unique_and_case_distinct_keys(analysis, tmp_path):
     output = tmp_path / "result.json"
     with duckdb.connect() as con:
-        analysis["action_query"](
-            con, 'SELECT 1 AS id, 2 AS ID, 3 AS "数量"', {}, str(output)
-        )
-    assert json.loads(output.read_text(encoding="utf-8")) == [
-        {"id": 1, "ID": 2, "数量": 3}
-    ]
+        analysis["action_query"](con, 'SELECT 1 AS id, 2 AS ID, 3 AS "数量"', {}, str(output))
+    assert json.loads(output.read_text(encoding="utf-8")) == [{"id": 1, "ID": 2, "数量": 3}]
 
 
 @pytest.mark.parametrize(
@@ -139,9 +120,7 @@ def test_json_export_preserves_unique_and_case_distinct_keys(analysis, tmp_path)
     ],
 )
 @pytest.mark.parametrize("existing", [False, True])
-def test_json_export_rejects_nonfinite_values_before_writing(
-    analysis, tmp_path, expression, existing
-):
+def test_json_export_rejects_nonfinite_values_before_writing(analysis, tmp_path, expression, existing):
     output = tmp_path / "result.json"
     original = b'[{"previous": "keep me"}]\n'
     if existing:
@@ -149,9 +128,7 @@ def test_json_export_rejects_nonfinite_values_before_writing(
 
     with duckdb.connect() as con:
         with pytest.raises(ValueError, match="Out of range float values"):
-            analysis["action_query"](
-                con, f"SELECT {expression} AS value", {}, str(output)
-            )
+            analysis["action_query"](con, f"SELECT {expression} AS value", {}, str(output))
 
     if existing:
         assert output.read_bytes() == original
@@ -164,20 +141,15 @@ def test_json_export_keeps_finite_numbers_nulls_and_nonfinite_text(analysis, tmp
     with duckdb.connect() as con:
         analysis["action_query"](
             con,
-            "SELECT 1.25::DOUBLE AS amount, NULL AS missing, "
-            "['NaN', 'Infinity'] AS labels",
+            "SELECT 1.25::DOUBLE AS amount, NULL AS missing, ['NaN', 'Infinity'] AS labels",
             {},
             str(output),
         )
-    assert json.loads(output.read_text(encoding="utf-8")) == [
-        {"amount": 1.25, "missing": None, "labels": ["NaN", "Infinity"]}
-    ]
+    assert json.loads(output.read_text(encoding="utf-8")) == [{"amount": 1.25, "missing": None, "labels": ["NaN", "Infinity"]}]
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_cli_rejects_nonfinite_json_without_overwriting(
-    cached_source, tmp_path, existing
-):
+def test_cli_rejects_nonfinite_json_without_overwriting(cached_source, tmp_path, existing):
     source, temp_root = cached_source
     output = tmp_path / "result.json"
     original = b'[{"previous": "keep me"}]\n'
@@ -230,9 +202,7 @@ def test_non_json_exports_keep_duplicate_columns(analysis, tmp_path, extension):
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_cli_rejects_duplicate_json_columns_without_overwriting(
-    cached_source, tmp_path, existing
-):
+def test_cli_rejects_duplicate_json_columns_without_overwriting(cached_source, tmp_path, existing):
     source, temp_root = cached_source
     output = tmp_path / "result.json"
     original = b'[{"previous": "keep me"}]\n'
@@ -270,9 +240,7 @@ def test_cli_rejects_duplicate_json_columns_without_overwriting(
         assert not output.exists()
 
 
-def test_main_closes_connection_after_duplicate_export(
-    analysis, cached_source, opened_connections, tmp_path, monkeypatch
-):
+def test_main_closes_connection_after_duplicate_export(analysis, cached_source, opened_connections, tmp_path, monkeypatch):
     source, _ = cached_source
     monkeypatch.setattr(
         sys,
@@ -307,9 +275,7 @@ def test_main_closes_connection_after_duplicate_export(
         ("summary", ["--table", "input"]),
     ],
 )
-def test_main_closes_connection_after_success(
-    analysis, cached_source, opened_connections, monkeypatch, action, extra_args
-):
+def test_main_closes_connection_after_success(analysis, cached_source, opened_connections, monkeypatch, action, extra_args):
     source, _ = cached_source
     monkeypatch.setattr(
         sys,
@@ -322,9 +288,7 @@ def test_main_closes_connection_after_success(
         opened_connections[0].execute("SELECT 1")
 
 
-def test_main_closes_connection_without_swallowing_unexpected_errors(
-    analysis, cached_source, opened_connections, monkeypatch
-):
+def test_main_closes_connection_without_swallowing_unexpected_errors(analysis, cached_source, opened_connections, monkeypatch):
     source, _ = cached_source
     failure = RuntimeError("unexpected action failure")
 
@@ -332,9 +296,7 @@ def test_main_closes_connection_without_swallowing_unexpected_errors(
         raise failure
 
     monkeypatch.setitem(analysis["main"].__globals__, "action_inspect", fail_inspection)
-    monkeypatch.setattr(
-        sys, "argv", [str(SCRIPT), "--files", str(source), "--action", "inspect"]
-    )
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--files", str(source), "--action", "inspect"])
     with pytest.raises(RuntimeError) as error:
         analysis["main"]()
     assert error.value is failure
@@ -343,9 +305,7 @@ def test_main_closes_connection_without_swallowing_unexpected_errors(
         opened_connections[0].execute("SELECT 1")
 
 
-def test_empty_cache_is_closed_before_removal(
-    analysis, opened_connections, tmp_path, monkeypatch
-):
+def test_empty_cache_is_closed_before_removal(analysis, opened_connections, tmp_path, monkeypatch):
     namespace = analysis["main"].__globals__
     monkeypatch.setitem(namespace, "CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setitem(namespace, "load_files", lambda con, files: {})

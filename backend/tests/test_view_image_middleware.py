@@ -44,8 +44,7 @@ from deerflow.agents.middlewares.view_image_middleware import (
 from deerflow.agents.thread_state import merge_viewed_images
 from deerflow.config.paths import Paths
 from deerflow.storage import BlobRef
-from deerflow.tools.builtins.view_image_tool import view_image_tool
-from deerflow.tools.builtins.view_image_tool import _view_image_authorized
+from deerflow.tools.builtins.view_image_tool import _view_image_authorized, view_image_tool
 
 
 @pytest.fixture
@@ -1168,6 +1167,7 @@ class TestWrapModelCallInjection:
         assert isinstance(injected, HumanMessage)
         assert injected.additional_kwargs.get("hide_from_ui") is True
 
+
 def test_host_image_copy_is_scoped_to_current_user_and_thread(tmp_path, monkeypatch):
     """A stale viewed_images entry must not open another user's host copy."""
     from deerflow.authz import sandbox_authz
@@ -1202,10 +1202,10 @@ def test_host_image_copy_is_scoped_to_current_user_and_thread(tmp_path, monkeypa
     symlink_or_skip(alias_path, owner_path)
     assert model_payloads("user-a", "thread-a", alias_path) == []
 
+
 def _custom_base_view_request(tmp_path, monkeypatch):
     """Use the real tool to record a host copy under a non-global Paths base."""
     from deerflow.authz import sandbox_authz
-    from deerflow.tools.builtins.view_image_tool import _view_image_authorized
 
     monkeypatch.setattr(sandbox_authz, "authorize_sandbox_execution", lambda **kwargs: None)
     monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", lambda: SimpleNamespace(get=lambda sandbox_id: None))
@@ -1239,8 +1239,10 @@ def _custom_base_view_request(tmp_path, monkeypatch):
     expected = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
     return request, expected
 
+
 def _image_urls(request: ModelRequest) -> list[str]:
     return [block["image_url"]["url"] for message in _image_context_messages(request.messages) for block in message.content if isinstance(block, dict) and block.get("type") == "image_url"]
+
 
 def test_custom_base_host_copy_reaches_sync_model(tmp_path, monkeypatch):
     request, expected = _custom_base_view_request(tmp_path, monkeypatch)
@@ -1249,6 +1251,7 @@ def test_custom_base_host_copy_reaches_sync_model(tmp_path, monkeypatch):
     ViewImageMiddleware().wrap_model_call(request, lambda value: prepared.append(value) or AIMessage(content="ok"))
 
     assert _image_urls(prepared[0]) == [expected]
+
 
 @pytest.mark.anyio
 async def test_custom_base_host_copy_reaches_async_model(tmp_path, monkeypatch):
@@ -1263,6 +1266,7 @@ async def test_custom_base_host_copy_reaches_async_model(tmp_path, monkeypatch):
 
     assert _image_urls(prepared[0]) == [expected]
 
+
 def test_custom_base_host_copy_still_requires_matching_user_and_thread(tmp_path, monkeypatch):
     request, _ = _custom_base_view_request(tmp_path, monkeypatch)
     middleware = ViewImageMiddleware()
@@ -1270,6 +1274,7 @@ def test_custom_base_host_copy_still_requires_matching_user_and_thread(tmp_path,
     for user_id, thread_id in (("other-user", "thread-test"), ("user-test", "other-thread"), ("user-test", None)):
         request.runtime.context = {"user_id": user_id, "thread_id": thread_id}
         assert _image_urls(middleware._inject(request)) == []
+
 
 def test_custom_base_host_copy_rejects_unscoped_thread_data_root(tmp_path, monkeypatch):
     request, _ = _custom_base_view_request(tmp_path, monkeypatch)
@@ -1285,8 +1290,10 @@ def test_custom_base_host_copy_rejects_unscoped_thread_data_root(tmp_path, monke
 
     assert _image_urls(ViewImageMiddleware()._inject(request)) == []
 
+
 def _text_blocks(blocks: list) -> list[str]:
     return [block["text"] for block in blocks if isinstance(block, dict) and block.get("type") == "text"]
+
 
 def test_injection_budget_keeps_newest_images_and_omits_oldest(tmp_path):
     """The image cap admits newest-first; omitted entries keep a placeholder bullet (see #6825)."""
@@ -1318,6 +1325,7 @@ def test_injection_budget_keeps_newest_images_and_omits_oldest(tmp_path):
     assert base64.b64decode(image_urls[0].split(",", 1)[1]).startswith(bytes([2]))
     assert base64.b64decode(image_urls[1].split(",", 1)[1]).startswith(bytes([3]))
 
+
 def test_injection_byte_budget_drops_oldest_when_total_exceeded(tmp_path):
     """The byte cap evicts the oldest oversized entry while a newer small one still fits."""
     big = b"\x89PNG\r\n\x1a\n" + b"\x00" * (900_000 - 8)
@@ -1343,6 +1351,7 @@ def test_injection_byte_budget_drops_oldest_when_total_exceeded(tmp_path):
         if "small_2.png" in block["text"]:
             assert blocks[i + 1].get("type") == "image_url"
 
+
 def test_injection_budget_defaults_keep_small_threads_unbounded(tmp_path):
     """Defaults must not change threads whose image count and sizes stay small."""
     viewed_images = {}
@@ -1354,6 +1363,7 @@ def test_injection_budget_defaults_keep_small_threads_unbounded(tmp_path):
 
     assert len([b for b in blocks if isinstance(b, dict) and b.get("type") == "image_url"]) == 3
     assert not any("omitted" in t for t in _text_blocks(blocks))
+
 
 def test_injection_budget_skips_reads_for_omitted_entries(tmp_path):
     """Entries over budget are never read from disk or sandbox."""
@@ -1374,6 +1384,7 @@ def test_injection_budget_skips_reads_for_omitted_entries(tmp_path):
 
     assert len([b for b in blocks if isinstance(b, dict) and b.get("type") == "image_url"]) == 1
     assert len(calls) == 1
+
 
 def test_reviewing_omitted_image_rescues_it_from_budget(tmp_path):
     """Re-viewing an omitted image must move it to the newest slot so the

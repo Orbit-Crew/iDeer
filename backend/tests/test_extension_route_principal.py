@@ -141,12 +141,14 @@ def test_the_installed_resolver_suppresses_admin_for_pat_callers(_stub_app_confi
 
 # --- Local iDeer regressions merged from backend/tests/unit/extensions/test_extension_route_principal.py (Decision 3 Wave 4-d) ---
 
+
 def _session_request(user_id, system_role):
     from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
 
     return SimpleNamespace(
         state=SimpleNamespace(user=SimpleNamespace(id=user_id, system_role=system_role), auth_source=AUTH_SOURCE_SESSION),
     )
+
 
 def test_the_installed_resolver_projects_the_users_ext_platform_role(_stub_app_config):
     """users_ext is the only authorization source: the projection must read
@@ -175,6 +177,7 @@ def test_the_installed_resolver_projects_the_users_ext_platform_role(_stub_app_c
     assert unresolved_principal.is_admin is False
     assert unresolved_principal.roles == ()
 
+
 def test_legacy_system_role_cannot_elevate_the_extension_projection(_stub_app_config):
     """01-H2: a caller the platform downgraded (or never profiled) in
     users_ext must not be re-elevated because a stale legacy
@@ -200,6 +203,7 @@ def test_legacy_system_role_cannot_elevate_the_extension_projection(_stub_app_co
     assert unprofiled.is_admin is False
     assert unprofiled.roles == ()
 
+
 def test_the_installed_resolver_keeps_the_auth_disabled_admin_bypass(_stub_app_config):
     """The auth-disabled synthetic user is the documented local dev/E2E
     bypass (same contract as ``deps.is_admin_user``): it has no users_ext
@@ -216,6 +220,7 @@ def test_the_installed_resolver_keeps_the_auth_disabled_admin_bypass(_stub_app_c
     )
     principal = resolver(disabled_request)
     assert principal.is_admin is True
+
 
 def test_the_installed_resolver_projects_internal_callers_without_a_platform_role(_stub_app_config):
     """Internal callers project through the contract's ``is_internal`` signal;

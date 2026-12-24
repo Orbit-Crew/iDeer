@@ -2,17 +2,15 @@ from __future__ import annotations
 
 import copy
 import json
-
-import httpx
-import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
-
-from deerflow.models.vllm_provider import VllmChatModel
 from typing import Any
 from unittest.mock import MagicMock, patch
+
+import httpx
 import openai
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessageChunk, ChatMessageChunk, FunctionMessageChunk, HumanMessage, HumanMessageChunk, SystemMessageChunk, ToolMessageChunk
+import pytest
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessageChunk, ChatMessageChunk, FunctionMessageChunk, HumanMessage, HumanMessageChunk, SystemMessageChunk, ToolMessage, ToolMessageChunk
 from langchain_openai import ChatOpenAI
+
 from deerflow.models.vllm_provider import VllmChatModel, _convert_delta_to_message_chunk_with_reasoning, _normalize_vllm_chat_template_kwargs, _reasoning_to_text, _restore_reasoning_field
 
 
@@ -736,6 +734,7 @@ def test_vllm_provider_prefers_reasoning_over_reasoning_content_in_streaming_chu
 
 # --- Local iDeer regressions merged from backend/tests/unit/models/test_vllm_provider.py (Decision 3 Wave 4-d) ---
 
+
 class TestNormalizeVllmChatTemplateKwargs:
     """Tests for _normalize_vllm_chat_template_kwargs."""
 
@@ -799,6 +798,7 @@ class TestNormalizeVllmChatTemplateKwargs:
             "enable_thinking": True,
             "custom_key": 42,
         }
+
 
 class TestReasoningToText:
     """Tests for _reasoning_to_text."""
@@ -882,6 +882,7 @@ class TestReasoningToText:
 
     def test_bool_input(self):
         assert _reasoning_to_text(True) == "true"
+
 
 class TestConvertDeltaToMessageChunkWithReasoning:
     """Tests for _convert_delta_to_message_chunk_with_reasoning."""
@@ -1114,6 +1115,7 @@ class TestConvertDeltaToMessageChunkWithReasoning:
         )
         assert result.id == "custom-id"
 
+
 class TestRestoreReasoningField:
     """Tests for _restore_reasoning_field."""
 
@@ -1159,10 +1161,12 @@ class TestRestoreReasoningField:
         _restore_reasoning_field(payload_msg, orig_msg)
         assert payload_msg["reasoning"] == {"text": "complex"}
 
+
 class TestVllmChatModelLlmType:
     def test_llm_type(self):
         model = _make_model()
         assert model._llm_type == "vllm-openai-compatible"
+
 
 class TestVllmChatModelGetRequestPayload:
     """Tests for VllmChatModel._get_request_payload."""
@@ -1267,6 +1271,7 @@ class TestVllmChatModelGetRequestPayload:
         assistant_msgs = [m for m in payload["messages"] if m.get("role") == "assistant"]
         # At least one should have reasoning restored via the fallback matching path
         assert any("reasoning" in m for m in assistant_msgs)
+
 
 class TestVllmChatModelCreateChatResult:
     """Tests for VllmChatModel._create_chat_result."""
@@ -1438,6 +1443,7 @@ class TestVllmChatModelCreateChatResult:
             result = model._create_chat_result(response)
         # The non-AIMessage was skipped
         assert "reasoning" not in result.generations[0].message.additional_kwargs
+
 
 class TestVllmChatModelConvertChunkToGenerationChunk:
     """Tests for VllmChatModel._convert_chunk_to_generation_chunk."""

@@ -13,8 +13,6 @@ from support.symlinks import symlink_or_skip
 
 from app.channels.base import Channel
 from app.channels.message_bus import HUMAN_INPUT_REQUEST_METADATA_KEY, PENDING_CLARIFICATION_METADATA_KEY, InboundMessage, MessageBus, OutboundMessage, ResolvedAttachment
-from unittest.mock import MagicMock, patch
-from app.channels.message_bus import InboundMessage, MessageBus, OutboundMessage, ResolvedAttachment
 
 
 def _run(coro):
@@ -2163,6 +2161,7 @@ class TestMessageBusOutbound:
         _run(bus.publish_outbound(msg))
 
         assert len(received) == 1
+
 
 @pytest.mark.parametrize("channel_name", ["feishu", "dingtalk"])
 @pytest.mark.parametrize("mounted", [False, True])

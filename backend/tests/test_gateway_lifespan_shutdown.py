@@ -602,7 +602,7 @@ def test_lifespan_closes_oidc_service_on_shutdown():
     The hook existed in routers/auth.py (releasing the shared
     httpx.AsyncClient), but the lifespan never called it, and the tests only
     patched the attribute with ``create=True`` without awaiting it — the green
-    light masked the missing wiring.    """
+    light masked the missing wiring."""
     from app.gateway.app import lifespan
 
     async def scenario():
@@ -631,6 +631,7 @@ def test_lifespan_closes_oidc_service_on_shutdown():
         close_oidc_service.assert_awaited_once()
 
     asyncio.run(scenario())
+
 
 @pytest.mark.asyncio
 async def test_lifespan_pins_batch_service_to_app_extensions(monkeypatch):
@@ -674,6 +675,7 @@ async def test_lifespan_pins_batch_service_to_app_extensions(monkeypatch):
         async with lifespan(app):
             assert app.state.subagent_batch_service._extensions is snapshot
 
+
 def _gateway_lifespan_patches(startup_config, *, pool=None, browser_manager=None):
     """Common patch set for driving the Gateway lifespan in a unit test."""
     channel_service = MagicMock()
@@ -698,6 +700,7 @@ def _gateway_lifespan_patches(startup_config, *, pool=None, browser_manager=None
             )
         )
     return patches
+
 
 def test_lifespan_closes_pooled_mcp_sessions_on_shutdown():
     """Pooled MCP sessions must be closed while the worker is still shutting down.
@@ -729,6 +732,7 @@ def test_lifespan_closes_pooled_mcp_sessions_on_shutdown():
 
     asyncio.run(scenario())
 
+
 def test_lifespan_continues_when_mcp_close_fails():
     """A failing MCP close must not abort the remaining shutdown hooks.
 
@@ -758,6 +762,7 @@ def test_lifespan_continues_when_mcp_close_fails():
         browser_manager.close_all_sessions.assert_awaited_once()
 
     asyncio.run(scenario())
+
 
 def test_lifespan_closes_mcp_sessions_created_during_run_drain():
     """An active run can acquire a session after other shutdown hooks begin."""
@@ -829,11 +834,13 @@ def test_lifespan_closes_mcp_sessions_created_during_run_drain():
 
     asyncio.run(scenario())
 
+
 @asynccontextmanager
 async def _langgraph_with_scheduled_repos(app, _startup_config):
     app.state.scheduled_task_repo = MagicMock()
     app.state.scheduled_task_run_repo = MagicMock()
     yield
+
 
 def _notification_startup_config(*, channel_connections_enabled: bool = True):
     from deerflow.config.channel_connections_config import ChannelConnectionsConfig
@@ -853,6 +860,7 @@ def _notification_startup_config(*, channel_connections_enabled: bool = True):
         run_ownership=SimpleNamespace(grace_seconds=30),
         channel_connections=ChannelConnectionsConfig.model_validate({"enabled": channel_connections_enabled}),
     )
+
 
 async def _run_lifespan_with_notification_worker(*, channel_service_available: bool, visible_only_after_start: bool = False):
     from app.gateway.app import lifespan
@@ -917,6 +925,7 @@ async def _run_lifespan_with_notification_worker(*, channel_service_available: b
         worker_instance.factory_kwargs = worker_factory.call_args.kwargs if worker_factory.call_args else None
         return worker_start, worker_stop, stop_channel_service, worker_on_app, shutdown_events, scheduled_service
 
+
 def test_lifespan_skips_notification_worker_when_channel_service_missing(caplog) -> None:
     caplog.set_level(logging.WARNING, logger="app.gateway.app")
     worker_start, worker_stop, stop_channel_service, worker_on_app, _shutdown_events, scheduled_service = asyncio.run(_run_lifespan_with_notification_worker(channel_service_available=False))
@@ -927,6 +936,7 @@ def test_lifespan_skips_notification_worker_when_channel_service_missing(caplog)
     # The enqueue side was wired with the scheduler; without delivery it is switched off again.
     scheduled_service.detach_notification_outbox.assert_called_once_with()
     stop_channel_service.assert_awaited_once()
+
 
 def test_lifespan_starts_notification_worker_when_enqueue_and_channel_are_wired() -> None:
     worker_start, worker_stop, stop_channel_service, worker_on_app, shutdown_events, scheduled_service = asyncio.run(_run_lifespan_with_notification_worker(channel_service_available=True))
@@ -945,6 +955,7 @@ def test_lifespan_starts_notification_worker_when_enqueue_and_channel_are_wired(
     stop_channel_service.assert_awaited_once()
     assert shutdown_events.index("worker") < shutdown_events.index("channels")
 
+
 def test_lifespan_wires_notifications_after_the_channel_service_starts() -> None:
     # The lifespan starts the scheduler before the channel service (#5035), so the
     # outbox has to look the channel service up after that start.
@@ -954,6 +965,7 @@ def test_lifespan_wires_notifications_after_the_channel_service_starts() -> None
     assert worker_on_app is not None
     scheduled_service.detach_notification_outbox.assert_not_called()
     worker_stop.assert_awaited_once()
+
 
 def test_lifespan_detaches_the_outbox_when_the_delivery_worker_cannot_start() -> None:
     from app.gateway.app import lifespan

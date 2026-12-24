@@ -16,9 +16,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from support.postgres import asyncpg_test_url
 
 from deerflow.persistence import bootstrap
-from deerflow.persistence.migrations._chain_meta import version_locations
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_thread_bindings import ChannelThreadBindingRow
+from deerflow.persistence.migrations._chain_meta import version_locations
 from deerflow.persistence.postgres_schema import build_asyncpg_connect_args
 
 REVISION = "0038_channel_thread_bindings"

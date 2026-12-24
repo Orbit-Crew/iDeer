@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.agentplatform.utils.file_conversion import _do_convert as _do_convert_legacy
 from app.agentplatform.utils.file_conversion import _get_docx_converter
 from deerflow.utils.file_conversion import (
     _MIN_CHARS_PER_PAGE,
@@ -32,12 +31,14 @@ def _make_pymupdf_mock(page_count: int) -> ModuleType:
     fake_pymupdf.open = MagicMock(return_value=mock_doc)  # type: ignore[attr-defined]
     return fake_pymupdf
 
+
 def _run(coro):
     loop = asyncio.new_event_loop()
     try:
         return loop.run_until_complete(coro)
     finally:
         loop.close()
+
 
 class TestPymupdfOutputTooSparse:
     """Check the chars-per-page sparsity heuristic."""
@@ -85,6 +86,7 @@ class TestPymupdfOutputTooSparse:
         with patch.dict(sys.modules, {"pymupdf": _make_pymupdf_mock(page_count=2)}):
             result = _pymupdf_output_too_sparse("x" * (_MIN_CHARS_PER_PAGE * 2), pdf)
         assert result is False
+
 
 class TestDoConvert:
     """Verify that _do_convert routes to the right sub-converter."""
@@ -206,6 +208,7 @@ class TestDoConvert:
         mock_md.assert_called_once_with(pdf)
         assert result == "MarkItDown fallback"
 
+
 class TestGetPdfConverter:
     def test_reads_dict_backed_uploads_config(self):
         cfg = MagicMock()
@@ -227,6 +230,7 @@ class TestGetPdfConverter:
 
         with patch("deerflow.utils.file_conversion.get_app_config", return_value=cfg):
             assert _get_pdf_converter() == "auto"
+
 
 class TestConvertFileToMarkdown:
     @pytest.mark.parametrize("file_size", [100, 1024 * 1024, 1024 * 1024 + 1], ids=["small", "former-threshold", "large"])
@@ -300,6 +304,7 @@ class TestConvertFileToMarkdown:
 
         assert md_path is not None
         assert md_path.read_text(encoding="utf-8") == chinese_content
+
 
 class TestExtractOutline:
     """Tests for extract_outline()."""
@@ -464,6 +469,7 @@ class TestExtractOutline:
         # Title must be clean — no ** ** artefacts
         assert outline[0]["title"] == "UNITED STATES SECURITIES AND EXCHANGE COMMISSION"
 
+
 def test_cancelled_conversion_drains_write_and_removes_partial(tmp_path, monkeypatch):
     """Cancel must not abandon the in-flight write, and must clean the partial file.
 
@@ -528,6 +534,7 @@ def test_cancelled_conversion_drains_write_and_removes_partial(tmp_path, monkeyp
     assert done.wait(timeout=10), "the write worker never settled"
     assert not out.exists(), "partial output left behind after a cancelled conversion"
 
+
 def test_conversion_inside_file_io_worker_runs_nested_offload_inline(tmp_path, monkeypatch):
     """A conversion started inside a file-IO worker must not re-enter the pool.
 
@@ -555,6 +562,7 @@ def test_conversion_inside_file_io_worker_runs_nested_offload_inline(tmp_path, m
     assert asyncio.run(file_io.run_file_io(_worker_body)) == "ok"
     assert observed["nested_thread"] is observed["worker_thread"], "nested run_file_io from inside a file-io worker must run inline; submitting to the same bounded executor can deadlock conversion"
 
+
 class TestGetDocxConverter:
     def test_reads_dict_backed_uploads_config(self):
         cfg = MagicMock()
@@ -576,6 +584,7 @@ class TestGetDocxConverter:
 
         with patch("app.agentplatform.utils.file_conversion.get_app_config", return_value=cfg):
             assert _get_docx_converter() == "auto"
+
 
 class TestConvertWordWithRich:
     """Integration-style tests for the rich Word branch (real .docx fixtures)."""

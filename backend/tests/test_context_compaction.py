@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 from types import SimpleNamespace
 from typing import Annotated, NotRequired, TypedDict
-from unittest.mock import MagicMock
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest

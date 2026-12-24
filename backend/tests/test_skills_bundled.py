@@ -60,6 +60,7 @@ def test_runtime_registry_excludes_skill_reviewer_eval_fixtures() -> None:
 
 # --- Local iDeer regressions merged from backend/tests/unit/skills/test_skills_bundled.py (Decision 3 Wave 4-d) ---
 
+
 def test_runtime_registry_excludes_eval_fixture_skills(tmp_path: Path) -> None:
     """Nested ``evals/fixtures`` SKILL.md files must never register as skills.
 

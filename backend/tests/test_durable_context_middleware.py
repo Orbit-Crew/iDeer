@@ -25,7 +25,6 @@ from deerflow.config.sandbox_config import SandboxConfig
 from deerflow.runtime.context_keys import CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY
 from deerflow.runtime.goal import build_goal_state
 from deerflow.subagents.status_contract import make_subagent_additional_kwargs
-from tests._agent_e2e_helpers import FakeToolCallingModel
 
 
 def _make_app_config() -> AppConfig:

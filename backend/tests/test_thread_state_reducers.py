@@ -24,7 +24,6 @@ from deerflow.agents.thread_state import (
     merge_sandbox,
     merge_skill_context,
     merge_todos,
-    merge_tool_artifacts,
     merge_viewed_images,
 )
 from deerflow.subagents.status_contract import SUBAGENT_STATUS_VALUES
@@ -461,6 +460,7 @@ class TestThreadStateAnnotations:
         """
         hints = get_type_hints(ThreadState, include_extras=True)
         assert merge_read_marks in hints["read_marks"].__metadata__
+
     def test_public_reducer_field_names_match_thread_state_contract(self):
         assert THREAD_STATE_REDUCER_FIELDS == {
             "messages",

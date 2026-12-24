@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import FastAPI
 from _router_auth_helpers import call_unwrapped, make_authed_test_app
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.gateway.authz import get_current_rbac_user
@@ -908,6 +908,7 @@ def _setup_auth_override(app: FastAPI):
 
     app.dependency_overrides[get_current_rbac_user] = _stub
     return user
+
 
 def test_import_blank_fact_returns_400_without_replacing_saved_memory(tmp_path):
     manager = DeerMem(backend_config={"storage_path": str(tmp_path)})

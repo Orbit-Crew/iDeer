@@ -1916,6 +1916,7 @@ async def test_stop_cancels_pending_compensation_tasks():
     assert pending.done() and pending.cancelled()
     assert svc._compensation_tasks == set()
 
+
 @pytest.mark.asyncio
 async def test_stop_callers_share_deadline_and_log_one_timeout(monkeypatch, caplog):
     monkeypatch.setattr(service_module, "_CANCELLATION_DRAIN_TIMEOUT_SECONDS", 0.05)
@@ -1993,6 +1994,7 @@ async def test_stop_callers_share_deadline_and_log_one_timeout(monkeypatch, capl
             await second_stop
         finish.set()
         await poller
+
 
 @pytest.mark.asyncio
 async def test_poller_done_clears_stop_state_and_ignores_stale_callback(monkeypatch, caplog):
@@ -2102,6 +2104,7 @@ async def test_poller_done_clears_stop_state_and_ignores_stale_callback(monkeypa
     assert service._stop_timeout_logged is False
     assert sum("Timed out after" in record.getMessage() for record in caplog.records) == 2
 
+
 @pytest.mark.asyncio
 async def test_stop_returns_with_timed_out_poller_and_start_does_not_overlap(monkeypatch):
     monkeypatch.setattr(service_module, "_CANCELLATION_DRAIN_TIMEOUT_SECONDS", 0.01)
@@ -2154,6 +2157,7 @@ async def test_stop_returns_with_timed_out_poller_and_start_does_not_overlap(mon
         finish.set()
         if not poller.done():
             await asyncio.wait_for(poller, timeout=0.2)
+
 
 @pytest.mark.asyncio
 async def test_stop_caller_cancellation_is_bounded_and_does_not_recancel_poller(monkeypatch, caplog):
@@ -2227,6 +2231,7 @@ async def test_stop_caller_cancellation_is_bounded_and_does_not_recancel_poller(
             with pytest.raises(asyncio.CancelledError):
                 await caller
 
+
 @pytest.mark.asyncio
 async def test_finished_poller_failure_is_logged_and_clears_task(monkeypatch, caplog):
     poller_started = asyncio.Event()
@@ -2258,6 +2263,7 @@ async def test_finished_poller_failure_is_logged_and_clears_task(monkeypatch, ca
     assert service._task is None
     assert "MCP task poller failed" in caplog.text
     assert "poller cleanup failed" in caplog.text
+
 
 class CancellationBlockingApplyRepo(FakeRepository):
     """``apply_cancel_snapshot`` blocks so the caller can be cancelled mid-flight."""
@@ -2291,6 +2297,7 @@ class CancellationBlockingApplyRepo(FakeRepository):
             raise self.release_error
         self.release_completed = True
         return True
+
 
 class CancelAfterClaimRepository(FakeRepository):
     def __init__(self, *, phase: str):
@@ -2346,6 +2353,7 @@ class CancelAfterClaimRepository(FakeRepository):
         self.notification_lease_releases.append((task_id, kwargs))
         return True
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("phase", "released_attr"),
@@ -2375,6 +2383,7 @@ async def test_cancellation_immediately_after_claim_releases_every_record(phase,
         await service.run_once(now=datetime.now(UTC))
 
     assert [task_id for task_id, _kwargs in getattr(repo, released_attr)] == ["task-1"]
+
 
 class DurableClaimHandoffRepository(CancelAfterClaimRepository):
     def __init__(self, *, phase: str):
@@ -2419,6 +2428,7 @@ class DurableClaimHandoffRepository(CancelAfterClaimRepository):
             ]
         )
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("phase", "released_attr"),
@@ -2454,6 +2464,7 @@ async def test_cancellation_during_durable_claim_handoff_drains_and_releases(pha
 
     assert repo.claim_cancelled is False
     assert [task_id for task_id, _kwargs in getattr(repo, released_attr)] == ["task-1"]
+
 
 class NotificationFallbackCancellationRepo(FakeRepository):
     def __init__(self):
@@ -2494,6 +2505,7 @@ class NotificationFallbackCancellationRepo(FakeRepository):
         self.release_completed = True
         return True
 
+
 @pytest.mark.asyncio
 async def test_notification_batch_fallback_release_survives_caller_cancellation():
     repo = NotificationFallbackCancellationRepo()
@@ -2518,6 +2530,7 @@ async def test_notification_batch_fallback_release_survives_caller_cancellation(
     assert repo.release_interrupted is False
     assert repo.release_completed is True
     assert len(repo.release_calls) == 1
+
 
 class NotificationPersistenceRepo:
     def __init__(self, *, release_error: BaseException | None = None):
@@ -2565,6 +2578,7 @@ class NotificationPersistenceRepo:
             raise self.release_error
         return True
 
+
 @pytest.mark.asyncio
 async def test_stop_releases_notification_claim_during_dispatched_persistence():
     repo = NotificationPersistenceRepo()
@@ -2585,6 +2599,7 @@ async def test_stop_releases_notification_claim_during_dispatched_persistence():
     assert repo.release_calls
     assert {task_id for task_id, _kwargs in repo.release_calls} == {"task-1"}
 
+
 class NotificationFailureReleaseRepo(NotificationPersistenceRepo):
     async def claim_notification_work(self, **_kwargs):
         if self.claimed:
@@ -2598,6 +2613,7 @@ class NotificationFailureReleaseRepo(NotificationPersistenceRepo):
                 "dispatch_version": 2,
             }
         ]
+
 
 @pytest.mark.asyncio
 async def test_notification_failure_release_self_cancellation_does_not_kill_poller(caplog):
@@ -2630,6 +2646,7 @@ async def test_notification_failure_release_self_cancellation_does_not_kill_poll
     finally:
         await service.stop()
 
+
 class SameTickNotificationFailureReleaseRepo(NotificationFailureReleaseRepo):
     def __init__(self):
         super().__init__(release_error=asyncio.CancelledError("notification release cancelled itself"))
@@ -2641,6 +2658,7 @@ class SameTickNotificationFailureReleaseRepo(NotificationFailureReleaseRepo):
         self.caller_task.cancel("same tick notification cancellation")
         self.release_finished.set()
         raise asyncio.CancelledError("notification release cancelled itself")
+
 
 @pytest.mark.asyncio
 async def test_notification_failure_release_same_tick_outer_cancellation_wins(caplog):
@@ -2663,6 +2681,7 @@ async def test_notification_failure_release_same_tick_outer_cancellation_wins(ca
     assert caught.value.args == ("same tick notification cancellation",)
     assert repo.release_finished.is_set()
     assert [task_id for task_id, _kwargs in repo.release_calls] == ["task-1"]
+
 
 class PollPersistenceRepo(FakeRepository):
     def __init__(self, *, release_error: Exception | None = None):
@@ -2688,6 +2707,7 @@ class PollPersistenceRepo(FakeRepository):
             raise self.release_error
         return True
 
+
 @pytest.mark.asyncio
 async def test_stop_releases_poll_claim_during_snapshot_persistence():
     repo = PollPersistenceRepo()
@@ -2709,10 +2729,12 @@ async def test_stop_releases_poll_claim_during_snapshot_persistence():
     assert {task_id for task_id, _kwargs in repo.cancelled_releases} == {"task-1"}
     assert repo.released == []
 
+
 async def _wait_for_compensation_tasks_to_clear(service: McpTaskService) -> None:
     async with asyncio.timeout(1):
         while service._compensation_tasks:
             await asyncio.sleep(0)
+
 
 @pytest.mark.asyncio
 async def test_cancelled_hung_claim_returns_then_releases_delayed_result(monkeypatch):
@@ -2765,6 +2787,7 @@ async def test_cancelled_hung_claim_returns_then_releases_delayed_result(monkeyp
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(caller, timeout=0.2)
         await _wait_for_compensation_tasks_to_clear(service)
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["poll", "cancel", "notification"])
@@ -2861,6 +2884,7 @@ async def test_single_flight_claim_releases_late_uncancelled_claim(phase, monkey
         if handoffs:
             await asyncio.gather(*handoffs, return_exceptions=True)
 
+
 @pytest.mark.asyncio
 async def test_single_flight_claim_skip_logs_unresolved_owner(caplog):
     service = McpTaskService(
@@ -2886,6 +2910,7 @@ async def test_single_flight_claim_skip_logs_unresolved_owner(caplog):
         assert "previous claim/handoff is still unresolved" in caplog.text
     finally:
         claim_task.cancel()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["poll", "cancel", "notification"])
@@ -2987,6 +3012,7 @@ async def test_single_flight_claim_releases_owner_before_stuck_release(phase, mo
             await asyncio.gather(*handoffs, return_exceptions=True)
         await _wait_for_compensation_tasks_to_clear(service)
 
+
 @pytest.mark.asyncio
 async def test_routine_cancel_release_preserves_existing_diagnostic():
     release = AsyncMock(return_value=True)
@@ -3007,6 +3033,7 @@ async def test_routine_cancel_release_preserves_existing_diagnostic():
     )
 
     assert release.await_args.kwargs["error"] == "remote cancellation failed"
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("notification_status", ["pending", "dispatched"])
@@ -3036,6 +3063,7 @@ async def test_routine_notification_release_preserves_existing_diagnostic(notifi
     release = release_lease if notification_status == "dispatched" else release_claim
     assert release.await_args.kwargs["error"] == "notification launch failed"
     assert release.await_args.kwargs.get("count_failure", False) is False
+
 
 @pytest.mark.asyncio
 async def test_batch_release_starts_sibling_when_first_release_hangs():
@@ -3074,6 +3102,7 @@ async def test_batch_release_starts_sibling_when_first_release_hangs():
         first_release_gate.set()
         await asyncio.wait_for(batch, timeout=0.2)
 
+
 @pytest.mark.asyncio
 async def test_batch_release_logs_cancelled_record_and_finishes_sibling(caplog):
     sibling_completed = asyncio.Event()
@@ -3109,6 +3138,7 @@ async def test_batch_release_logs_cancelled_record_and_finishes_sibling(caplog):
     assert len(cancellations) == 1
     assert "task_id=cancelled" in cancellations[0].getMessage()
 
+
 @pytest.mark.asyncio
 async def test_duplicate_compensation_registration_logs_failure_once(caplog):
     service = McpTaskService(
@@ -3132,6 +3162,7 @@ async def test_duplicate_compensation_registration_logs_failure_once(caplog):
     assert len(failures) == 1
     assert "release remained unavailable" in failures[0].getMessage()
 
+
 class BatchCancellationRepository(FakeRepository):
     def __init__(self, rows, *, phase="cancel"):
         super().__init__(rows)
@@ -3153,6 +3184,7 @@ class BatchCancellationRepository(FakeRepository):
         self.cancel_releases.append((task_id, kwargs))
         return True
 
+
 class OuterCancellingDriver(FakeDriver):
     def __init__(self, *, caller_task, phase):
         super().__init__()
@@ -3172,6 +3204,7 @@ class OuterCancellingDriver(FakeDriver):
 
     async def cancel(self, task):
         return await self._run(task)
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["poll", "cancel"])
@@ -3201,12 +3234,14 @@ async def test_batch_outer_cancellation_releases_started_and_never_started_once(
     assert sorted(task_id for task_id, _kwargs in released) == ["task-1", "task-2"]
     assert driver.started == ["task-1"]
 
+
 class SelfCancellingDriver(FakeDriver):
     async def get_status(self, task):
         raise asyncio.CancelledError("child poll cancelled itself")
 
     async def cancel(self, task):
         raise asyncio.CancelledError("child cancel cancelled itself")
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["poll", "cancel"])
@@ -3228,6 +3263,7 @@ async def test_batch_child_self_cancellation_releases_once(phase):
     else:
         await service._run_cancellations(now=datetime.now(UTC))
         assert [task_id for task_id, _kwargs in repo.cancel_releases] == ["task-1"]
+
 
 @pytest.mark.asyncio
 async def test_batch_outer_cancellation_logs_unexpected_child_failure_once(caplog):
@@ -3281,6 +3317,7 @@ async def test_batch_outer_cancellation_logs_unexpected_child_failure_once(caplo
         assert len(matching_failures) == 1
         assert f"child failed during cancellation handoff ({task_id})" in caplog.text
 
+
 class SelfCancellingNotificationRepository(FakeRepository):
     def __init__(self):
         super().__init__()
@@ -3308,6 +3345,7 @@ class SelfCancellingNotificationRepository(FakeRepository):
         self.notification_releases.append((task_id, kwargs))
         return True
 
+
 @pytest.mark.asyncio
 async def test_notification_child_self_cancellation_releases_once():
     repo = SelfCancellingNotificationRepository()
@@ -3324,6 +3362,7 @@ async def test_notification_child_self_cancellation_releases_once():
     await service._run_notifications(now=datetime.now(UTC))
 
     assert [task_id for task_id, _kwargs in repo.notification_releases] == ["task-1"]
+
 
 class BatchNotificationRepository(FakeRepository):
     def __init__(self, rows):
@@ -3343,6 +3382,7 @@ class BatchNotificationRepository(FakeRepository):
     async def release_notification_lease(self, task_id, **kwargs):
         self.notification_releases.append((task_id, kwargs))
         return True
+
 
 @pytest.mark.asyncio
 async def test_notification_outer_cancellation_releases_started_and_never_started_once():
@@ -3395,6 +3435,7 @@ async def test_notification_outer_cancellation_releases_started_and_never_starte
     assert launch_calls == ["task-1"]
     release_gate.set()
 
+
 class SuppressingBatchDriver(FakeDriver):
     def __init__(self, *, release_gate):
         super().__init__()
@@ -3420,6 +3461,7 @@ class SuppressingBatchDriver(FakeDriver):
     async def cancel(self, task):
         return await self._run(task)
 
+
 def _batch_probe_rows(*, notification=False, count=2):
     rows = []
     for index in range(count):
@@ -3438,6 +3480,7 @@ def _batch_probe_rows(*, notification=False, count=2):
         rows.append(row)
     return rows
 
+
 async def _run_batch_probe(service, phase):
     now = datetime.now(UTC)
     if phase == "poll":
@@ -3446,6 +3489,7 @@ async def _run_batch_probe(service, phase):
         await service._run_cancellations(now=now)
     else:
         await service._run_notifications(now=now)
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["poll", "cancel", "notification"])
@@ -3514,6 +3558,7 @@ async def test_outer_cancel_returns_before_suppressing_child_and_releases_all_on
     await _wait_for_compensation_tasks_to_clear(service)
     assert len(released) == 2
 
+
 @pytest.mark.asyncio
 async def test_started_child_swallowing_cancel_then_returning_still_releases_once(monkeypatch):
     monkeypatch.setattr(service_module, "_CANCELLATION_DRAIN_TIMEOUT_SECONDS", 0.05)
@@ -3542,6 +3587,7 @@ async def test_started_child_swallowing_cancel_then_returning_still_releases_onc
     assert caught.value.args == ("first cancellation",)
     assert [task_id for task_id, _kwargs in repo.released] == ["task-1"]
     await _wait_for_compensation_tasks_to_clear(service)
+
 
 @pytest.mark.asyncio
 async def test_repeated_batch_cancel_preserves_first_cancel_args(monkeypatch):
@@ -3575,6 +3621,7 @@ async def test_repeated_batch_cancel_preserves_first_cancel_args(monkeypatch):
             with pytest.raises(asyncio.CancelledError):
                 await caller
 
+
 @pytest.mark.asyncio
 async def test_batch_outer_cancel_releases_duplicate_ids_by_position(monkeypatch):
     monkeypatch.setattr(service_module, "_CANCELLATION_DRAIN_TIMEOUT_SECONDS", 0.05)
@@ -3601,6 +3648,7 @@ async def test_batch_outer_cancel_releases_duplicate_ids_by_position(monkeypatch
     assert [task_id for task_id, _kwargs in repo.released] == ["task-1", "task-1"]
     release_gate.set()
     await _wait_for_compensation_tasks_to_clear(service)
+
 
 @pytest.mark.asyncio
 async def test_batch_completion_cancel_race_releases_once_for_100_rounds():
@@ -3635,6 +3683,7 @@ async def test_batch_completion_cancel_race_releases_once_for_100_rounds():
             await caller
 
     assert sorted(release_calls) == list(range(100))
+
 
 class OrdinaryReleaseBatchRepository:
     async def renew_control_claim(self, *_args, **_kwargs):
@@ -3715,6 +3764,7 @@ class OrdinaryReleaseBatchRepository:
     async def release_poll_claim_after_cancellation(self, task_id, **kwargs):
         return await self._release(task_id, **kwargs)
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["poll", "cancel", "notification"])
 @pytest.mark.parametrize("outcome", ["success", "failure", "self_cancel"])
@@ -3772,6 +3822,7 @@ async def test_ordinary_batch_release_is_handed_off_without_duplication(phase, o
                 await caller
         await _wait_for_compensation_tasks_to_clear(service)
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["poll", "cancel", "notification"])
 async def test_ordinary_batch_release_timeout_has_service_owned_strong_root(phase, monkeypatch):
@@ -3809,6 +3860,7 @@ async def test_ordinary_batch_release_timeout_has_service_owned_strong_root(phas
     await asyncio.sleep(0)
     assert not service._compensation_tasks
 
+
 @pytest.mark.asyncio
 async def test_ordinary_batch_release_completion_same_tick_is_terminal(monkeypatch):
     repo = OrdinaryReleaseBatchRepository(phase="poll", outcome="same_tick")
@@ -3831,6 +3883,7 @@ async def test_ordinary_batch_release_completion_same_tick_is_terminal(monkeypat
     assert repo.release_calls == ["task-1"]
     assert repo.release_completed is True
     assert not service._compensation_tasks
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["poll", "cancel", "notification"])
@@ -3870,6 +3923,7 @@ async def test_repeated_outer_cancellation_keeps_one_ordinary_release(phase, mon
     await _wait_for_compensation_tasks_to_clear(service)
     assert repo.release_completed is True
 
+
 @pytest.mark.asyncio
 async def test_inner_ordinary_release_cancellation_does_not_kill_poller(caplog):
     repo = OrdinaryReleaseBatchRepository(phase="poll", outcome="self_cancel")
@@ -3901,6 +3955,7 @@ async def test_inner_ordinary_release_cancellation_does_not_kill_poller(caplog):
     finally:
         await service.stop()
 
+
 @pytest.mark.asyncio
 async def test_terminal_ordinary_release_cancellation_is_consumed_once(caplog):
     service = McpTaskService(
@@ -3931,6 +3986,7 @@ async def test_terminal_ordinary_release_cancellation_is_consumed_once(caplog):
     assert "release poll retry" in release_logs[0].message
     assert "task_id=task-1" in release_logs[0].message
 
+
 @pytest.mark.asyncio
 async def test_same_tick_outer_cancellation_wins_over_inner_ordinary_release(caplog):
     repo = OrdinaryReleaseBatchRepository(phase="poll", outcome="same_tick_self_cancel")
@@ -3954,6 +4010,7 @@ async def test_same_tick_outer_cancellation_wins_over_inner_ordinary_release(cap
     assert repo.release_finished.is_set()
     assert not service._compensation_tasks
 
+
 class SelfCancellingClaimRepository:
     def __init__(self):
         self.claim_started = asyncio.Event()
@@ -3968,6 +4025,7 @@ class SelfCancellingClaimRepository:
     async def release_claim(self, task_id, **kwargs):
         self.release_calls.append((task_id, kwargs))
         return True
+
 
 @pytest.mark.asyncio
 async def test_inner_claim_cancellation_does_not_kill_poller_or_handoff(caplog):
@@ -4002,6 +4060,7 @@ async def test_inner_claim_cancellation_does_not_kill_poller_or_handoff(caplog):
     finally:
         await service.stop()
 
+
 @pytest.mark.asyncio
 async def test_same_tick_outer_claim_cancellation_wins_and_preserves_args():
     caller = None
@@ -4032,6 +4091,7 @@ async def test_same_tick_outer_claim_cancellation_wins_and_preserves_args():
 
     assert caught.value.args == ("same tick claim cancellation",)
     assert not service._compensation_tasks
+
 
 @pytest.mark.asyncio
 async def test_poll_retry_release_hang_does_not_block_run_once(monkeypatch):
@@ -4069,6 +4129,7 @@ async def test_poll_retry_release_hang_does_not_block_run_once(monkeypatch):
         await asyncio.sleep(0)
 
     assert repo.release_calls == 1
+
 
 @pytest.mark.asyncio
 async def test_notification_failure_release_hang_does_not_block(monkeypatch):
@@ -4116,6 +4177,7 @@ async def test_notification_failure_release_hang_does_not_block(monkeypatch):
 
     assert repo.release_calls == 1
 
+
 @pytest.mark.asyncio
 async def test_claim_hang_does_not_block_run_once(monkeypatch):
     import app.mcp_tasks.service as service_module
@@ -4149,6 +4211,7 @@ async def test_claim_hang_does_not_block_run_once(monkeypatch):
 
     assert repo.claim_started.is_set()
 
+
 class FailingReleaseRepository(FakeRepository):
     def __init__(self):
         super().__init__([_claimed_row()])
@@ -4157,6 +4220,7 @@ class FailingReleaseRepository(FakeRepository):
     async def release_claim(self, task_id, **kwargs):
         self.release_called = True
         raise RuntimeError("release db down")
+
 
 def test_failing_release_does_not_leak_unretrieved_shield_exception(tmp_path):
     import os
@@ -4231,6 +4295,7 @@ def test_failing_release_does_not_leak_unretrieved_shield_exception(tmp_path):
     )
     assert "UNRETRIEVED" not in result.stdout, result.stderr
 
+
 @pytest.mark.asyncio
 async def test_poll_cancellation_releases_only_the_current_poll_lease():
     repo = PollPersistenceRepo()
@@ -4265,6 +4330,7 @@ async def test_poll_cancellation_releases_only_the_current_poll_lease():
     # recorded separately in ``released``).
     assert repo.cancelled_releases == [("task-1", {"lease_owner": service._lease_owner, "lease_token": "lease-token-1"})]
     assert repo.released == []
+
 
 @pytest.mark.asyncio
 async def test_poll_cancellation_preserves_cancelled_error_when_release_fails(caplog):
@@ -4301,6 +4367,7 @@ async def test_poll_cancellation_preserves_cancelled_error_when_release_fails(ca
     assert repo.released == []
     assert "poll release unavailable" in caplog.text
 
+
 @pytest.mark.asyncio
 async def test_cancel_batch_releases_claim_when_cancelled():
     """A cancel that lands mid-batch-cancel must still release the cancel claim."""
@@ -4332,6 +4399,7 @@ async def test_cancel_batch_releases_claim_when_cancelled():
     assert repo.release_cancel_calls
     assert repo.release_cancel_calls[0][0] == record["id"]
 
+
 @pytest.mark.asyncio
 async def test_cancel_batch_preserves_cancellation_when_release_fails(caplog):
     repo = CancellationBlockingApplyRepo(release_error=RuntimeError("release unavailable"))
@@ -4360,6 +4428,7 @@ async def test_cancel_batch_preserves_cancellation_when_release_fails(caplog):
     assert caught.value.args == ("shutdown",)
     assert repo.release_cancel_calls
     assert "release unavailable" in caplog.text
+
 
 @pytest.mark.asyncio
 async def test_cancel_batch_repeated_cancellation_does_not_interrupt_release():
@@ -4392,6 +4461,7 @@ async def test_cancel_batch_repeated_cancellation_does_not_interrupt_release():
     assert repo.release_completed is True
     assert repo.release_interrupted is False
 
+
 @pytest.mark.asyncio
 async def test_cancel_failure_release_is_not_restarted_after_caller_cancellation():
     repo = CancellationBlockingApplyRepo(block_release=True)
@@ -4421,6 +4491,7 @@ async def test_cancel_failure_release_is_not_restarted_after_caller_cancellation
     assert repo.release_completed is True
     assert repo.release_interrupted is False
     assert len(repo.release_cancel_calls) == 1
+
 
 @pytest.mark.asyncio
 async def test_notification_cancellation_preserves_cancelled_error_when_release_fails(caplog):
@@ -4453,6 +4524,7 @@ async def test_notification_cancellation_preserves_cancelled_error_when_release_
     assert caught.value.args == ("shutdown",)
     assert repo.release_calls
     assert "notification release unavailable" in caplog.text
+
 
 @pytest.mark.asyncio
 async def test_notification_cancellation_during_source_run_lookup_releases_claim():
@@ -4499,6 +4571,7 @@ async def test_notification_cancellation_during_source_run_lookup_releases_claim
         await task
 
     repo.release_notification_claim.assert_awaited_once()
+
 
 @pytest.mark.asyncio
 async def test_notification_cancellation_during_launch_reservation_preserves_phase():
@@ -4548,6 +4621,7 @@ async def test_notification_cancellation_during_launch_reservation_preserves_pha
     repo.release_notification_lease.assert_awaited_once()
     repo.release_notification_claim.assert_not_awaited()
 
+
 @pytest.mark.asyncio
 async def test_notification_cancellation_after_launch_reservation_preserves_launching_phase():
     launch_started = asyncio.Event()
@@ -4595,6 +4669,7 @@ async def test_notification_cancellation_after_launch_reservation_preserves_laun
 
     repo.release_notification_lease.assert_awaited_once()
     repo.release_notification_claim.assert_not_awaited()
+
 
 @pytest.mark.asyncio
 async def test_reclaimed_launching_notification_cancellation_preserves_phase():
@@ -4644,6 +4719,7 @@ async def test_reclaimed_launching_notification_cancellation_preserves_phase():
     repo.release_notification_lease.assert_awaited_once()
     repo.release_notification_claim.assert_not_awaited()
 
+
 @pytest.mark.asyncio
 async def test_dispatched_notification_cancellation_preserves_phase_when_releasing_lease():
     lookup_started = asyncio.Event()
@@ -4689,6 +4765,7 @@ async def test_dispatched_notification_cancellation_preserves_phase_when_releasi
 
     repo.release_notification_lease.assert_awaited_once()
     repo.release_notification_claim.assert_not_awaited()
+
 
 @pytest.mark.asyncio
 async def test_hung_cancellation_compensation_transfers_to_background(monkeypatch):
@@ -4740,6 +4817,7 @@ async def test_hung_cancellation_compensation_transfers_to_background(monkeypatc
     await _wait_for_compensation_tasks_to_clear(service)
 
     assert not service._compensation_tasks
+
 
 @pytest.mark.asyncio
 async def test_background_compensation_failure_is_consumed(monkeypatch, caplog):
@@ -4793,6 +4871,7 @@ async def test_background_compensation_failure_is_consumed(monkeypatch, caplog):
     assert any("release remained unavailable" in failure.getMessage() for failure in failures)
     assert not service._compensation_tasks
 
+
 @pytest.mark.asyncio
 async def test_notification_busy_thread_replaces_claim_with_latest_event():
     repo = SimpleNamespace(
@@ -4823,6 +4902,7 @@ async def test_notification_busy_thread_replaces_claim_with_latest_event():
     released = repo.release_notification_claim.await_args.kwargs
     assert released["replace_with_latest"] is True
     assert released["next_notification_at"] == now + timedelta(seconds=5)
+
 
 @pytest.mark.asyncio
 async def test_notification_launch_failure_backs_off_and_replaces_with_latest_event():
@@ -4857,6 +4937,7 @@ async def test_notification_launch_failure_backs_off_and_replaces_with_latest_ev
     assert released["replace_with_latest"] is True
     assert released["count_failure"] is True
     assert released["next_notification_at"] == now + timedelta(seconds=40)
+
 
 @pytest.mark.asyncio
 async def test_dispatched_notification_retry_budget_dead_letters_before_hydrating_run():

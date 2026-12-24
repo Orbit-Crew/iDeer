@@ -9,10 +9,7 @@ import pytest
 # Real-engine regressions require explicitly prepared optional dependencies.
 duckdb = pytest.importorskip("duckdb")
 pytest.importorskip("openpyxl")
-SCRIPT = (
-    Path(__file__).resolve().parents[4]
-    / "skills/public/data-analysis/scripts/analyze.py"
-)
+SCRIPT = Path(__file__).resolve().parents[4] / "skills/public/data-analysis/scripts/analyze.py"
 
 
 @pytest.fixture
@@ -39,9 +36,7 @@ def csv_file(root, name, value):
         (["a-b.csv", "a b.csv", "a_b.csv"], ["a_b", "a_b_1", "a_b_2"]),
     ],
 )
-def test_each_input_keeps_a_distinct_queryable_table(
-    analysis, tmp_path, names, expected
-):
+def test_each_input_keeps_a_distinct_queryable_table(analysis, tmp_path, names, expected):
     table_map = {}
     with duckdb.connect() as con:
         for i, name in enumerate(names, 1):
@@ -51,9 +46,7 @@ def test_each_input_keeps_a_distinct_queryable_table(
         # Map-driven SQL queries and summaries must select the same data as the
         # canonical SQL name printed by inspect; no alias may redirect that name.
         for i, table in enumerate(expected, 1):
-            output = analysis["action_query"](
-                con, f'SELECT value FROM "{table}"', table_map
-            )
+            output = analysis["action_query"](con, f'SELECT value FROM "{table}"', table_map)
             assert output.splitlines()[2].strip() == str(i)
             summary = analysis["action_summary"](con, table, table_map)
             assert f"  mean    : {float(i)}" in summary
@@ -73,25 +66,19 @@ def test_cache_reopen_keeps_all_duplicate_inputs(analysis, tmp_path):
     restored = analysis["load_table_map"](key)
     assert restored == {"report": "report", "report_1": "report_1"}
     with duckdb.connect(str(db), read_only=True) as con:
-        output = analysis["action_query"](
-            con, "SELECT a.value, b.value FROM report a CROSS JOIN report_1 b", restored
-        )
+        output = analysis["action_query"](con, "SELECT a.value, b.value FROM report a CROSS JOIN report_1 b", restored)
         assert output.splitlines()[2].replace(" ", "") == "1|2"
 
 
 def test_cache_identity_changes_with_duplicate_input_order(analysis, tmp_path):
     files = [csv_file(tmp_path / str(i), "report.csv", i) for i in (1, 2)]
-    assert analysis["compute_files_hash"](files) != analysis["compute_files_hash"](
-        files[::-1]
-    )
+    assert analysis["compute_files_hash"](files) != analysis["compute_files_hash"](files[::-1])
 
 
 def test_cache_identity_changes_when_file_is_renamed(analysis, tmp_path):
     original = csv_file(tmp_path, "before.csv", 1)
     renamed = csv_file(tmp_path, "after.csv", 1)
-    assert analysis["compute_files_hash"]([original]) != analysis["compute_files_hash"](
-        [renamed]
-    )
+    assert analysis["compute_files_hash"]([original]) != analysis["compute_files_hash"]([renamed])
 
 
 def test_cache_identity_preserves_file_boundaries(analysis, tmp_path):
@@ -108,9 +95,7 @@ def test_cache_identity_preserves_file_boundaries(analysis, tmp_path):
 def test_relocating_the_same_named_inputs_reuses_cache(analysis, tmp_path):
     first = csv_file(tmp_path / "first", "report.csv", 1)
     relocated = csv_file(tmp_path / "other", "report.csv", 1)
-    assert analysis["compute_files_hash"]([first]) == analysis["compute_files_hash"](
-        [relocated]
-    )
+    assert analysis["compute_files_hash"]([first]) == analysis["compute_files_hash"]([relocated])
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX surrogateescaped filenames")
@@ -126,9 +111,7 @@ def test_excel_duplicate_sheet_names_keep_their_data(analysis, tmp_path):
     # Supply an already installed official extension directory to opt in.
     extension_dir = os.environ.get("DEERFLOW_TEST_SPATIAL_DIRECTORY")
     if not extension_dir:
-        pytest.skip(
-            "set DEERFLOW_TEST_SPATIAL_DIRECTORY for real Excel/spatial integration"
-        )
+        pytest.skip("set DEERFLOW_TEST_SPATIAL_DIRECTORY for real Excel/spatial integration")
     import openpyxl
 
     table_map = {}
@@ -153,14 +136,10 @@ def test_excel_duplicate_sheet_names_keep_their_data(analysis, tmp_path):
         assert output.splitlines()[2].replace(" ", "") == "1|2"
 
 
-def test_cli_cache_reopen_and_reorder_select_the_requested_sources(
-    analysis, tmp_path, monkeypatch, capsys, caplog
-):
+def test_cli_cache_reopen_and_reorder_select_the_requested_sources(analysis, tmp_path, monkeypatch, capsys, caplog):
     extension_dir = os.environ.get("DEERFLOW_TEST_SPATIAL_DIRECTORY")
     if not extension_dir:
-        pytest.skip(
-            "set DEERFLOW_TEST_SPATIAL_DIRECTORY for real CLI/spatial integration"
-        )
+        pytest.skip("set DEERFLOW_TEST_SPATIAL_DIRECTORY for real CLI/spatial integration")
     import logging
     import sys
 
@@ -170,15 +149,10 @@ def test_cli_cache_reopen_and_reorder_select_the_requested_sources(
     monkeypatch.setattr(
         duckdb,
         "connect",
-        lambda *a, **kw: connect(
-            *a, **kw, config={"extension_directory": extension_dir}
-        ),
+        lambda *a, **kw: connect(*a, **kw, config={"extension_directory": extension_dir}),
     )
     analysis["main"].__globals__["CACHE_DIR"] = str(tmp_path / "cache")
-    files = [
-        csv_file(tmp_path / "owner's uploads" / str(i), "sales-2026.csv", i)
-        for i in (1, 2)
-    ]
+    files = [csv_file(tmp_path / "owner's uploads" / str(i), "sales-2026.csv", i) for i in (1, 2)]
     sql = 'SELECT a.value, b.value FROM "sales-2026" a CROSS JOIN sales_2026_1 b'
 
     def query(paths):
@@ -241,19 +215,12 @@ def test_original_aliases_work_on_read_only_cache(analysis, tmp_path):
     with duckdb.connect(str(db), read_only=True) as con:
         for i in range(2):
             output = tmp_path / f"result{i}.json"
-            analysis["action_query"](
-                con, 'SELECT value FROM "sales-""2026"', table_map, str(output)
-            )
+            analysis["action_query"](con, 'SELECT value FROM "sales-""2026"', table_map, str(output))
             assert output.exists(), "original names must work on cache hits too"
             assert json.loads(output.read_text()) == [{"value": 7}]
     assert db.read_bytes() == before
     with duckdb.connect(str(db), read_only=True) as con:
-        assert (
-            con.execute(
-                "SELECT view_name FROM duckdb_views() WHERE NOT internal"
-            ).fetchall()
-            == []
-        )
+        assert con.execute("SELECT view_name FROM duckdb_views() WHERE NOT internal").fetchall() == []
 
 
 def test_csv_paths_are_bound_as_values(analysis, tmp_path):

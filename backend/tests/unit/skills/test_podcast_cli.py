@@ -10,10 +10,7 @@ from pathlib import Path
 import pytest
 import requests
 
-SCRIPT = (
-    Path(__file__).resolve().parents[4]
-    / "skills/public/podcast-generation/scripts/generate.py"
-)
+SCRIPT = Path(__file__).resolve().parents[4] / "skills/public/podcast-generation/scripts/generate.py"
 SCRIPT_DATA = {"lines": [{"speaker": "male", "paragraph": "Hello"}]}
 
 
@@ -44,9 +41,7 @@ def test_cli_failure_status(monkeypatch, tmp_path, case, error):
     script = tmp_path / "script.json"
     if case != "missing-file":
         data = {"lines": []} if case == "empty-script" else SCRIPT_DATA
-        script.write_text(
-            "{" if case == "invalid-json" else json.dumps(data), encoding="utf-8"
-        )
+        script.write_text("{" if case == "invalid-json" else json.dumps(data), encoding="utf-8")
     if case in ("volcengine", "minimax"):
         monkeypatch.setenv("PODCAST_GENERATION_PROVIDER", case)
     output = tmp_path / "episode.mp3"
@@ -74,9 +69,7 @@ def test_cli_failure_status(monkeypatch, tmp_path, case, error):
 
 
 @pytest.mark.parametrize("provider", ["volcengine", "minimax"])
-@pytest.mark.parametrize(
-    "outcome", ["success", "http-error", "connection-error", "empty-audio"]
-)
+@pytest.mark.parametrize("outcome", ["success", "http-error", "connection-error", "empty-audio"])
 def test_cli_provider_outcome(monkeypatch, tmp_path, capsys, provider, outcome):
     monkeypatch.setenv("PODCAST_GENERATION_PROVIDER", provider)
     monkeypatch.setenv("VOLCENGINE_TTS_APPID", "test-app")

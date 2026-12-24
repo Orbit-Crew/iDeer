@@ -11,8 +11,6 @@ import pytest
 from support.compose import DOCKER, requires_docker_compose
 from support.shell import find_script_bash
 
-from tests.support.shell import find_script_bash
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Only the two deploy.sh tests shell out; they need Git Bash on Windows (the

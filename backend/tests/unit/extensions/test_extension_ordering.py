@@ -98,8 +98,8 @@ def test_core_constraints_are_declared():
     from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
     from deerflow.agents.middlewares.tool_progress_middleware import ToolProgressMiddleware
     from deerflow.agents.middlewares.tool_receipt_middleware import ToolReceiptMiddleware
-    from deerflow.guardrails.middleware import GuardrailMiddleware
     from deerflow.extensions.ordering import core_ordering_constraints
+    from deerflow.guardrails.middleware import GuardrailMiddleware
 
     # ``core_ordering_constraints`` is deliberately uncached here (upstream
     # v2.2.0's ``functools.cache`` stays off: a cached first resolution would

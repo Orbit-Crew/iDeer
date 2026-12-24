@@ -121,6 +121,7 @@ def test_auth_config_requires_explicit_secret_in_production(tmp_path, env_name, 
     finally:
         cfg._auth_config = old
 
+
 def test_jwt_secret_creation_keeps_a_peer_replica_value(tmp_path, monkeypatch):
     """Two replicas cold-starting on a shared home volume must sign with one key.
 
@@ -142,6 +143,7 @@ def test_jwt_secret_creation_keeps_a_peer_replica_value(tmp_path, monkeypatch):
 
     assert secret == "peer-replica-secret-value-0123456789"
     assert secret_file.read_text(encoding="utf-8") == "peer-replica-secret-value-0123456789"
+
 
 def test_concurrent_jwt_secret_creators_converge(tmp_path):
     import threading
@@ -171,6 +173,7 @@ def test_concurrent_jwt_secret_creators_converge(tmp_path):
     assert (tmp_path / ".jwt_secret").read_text(encoding="utf-8") == results[0]
     if os.name == "posix":
         assert (tmp_path / ".jwt_secret").stat().st_mode & 0o777 == 0o600
+
 
 def test_unusable_jwt_secret_location_keeps_the_actionable_error(tmp_path):
     from deerflow.config.paths import Paths

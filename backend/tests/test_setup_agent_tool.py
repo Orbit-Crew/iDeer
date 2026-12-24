@@ -337,6 +337,7 @@ def _sub_make_runtime(agent_name: str | None = "test-agent", user_id: str = DEFA
         tool_call_id="call_1",
     )
 
+
 class TestSetupAgentGlobalSoulAtomicPublish:
     """The default agent's SOUL.md must never be observable half written."""
 
@@ -439,6 +440,7 @@ class TestSetupAgentGlobalSoulAtomicPublish:
         assert soul_path.read_text(encoding="utf-8") == "original global soul"
         assert list(tmp_path.glob("*.tmp")) == []
         assert "Error" in result.update["messages"][0].content
+
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits; Windows chmod only carries the read-only flag")
 class TestSetupAgentGlobalSoulPublishMode:

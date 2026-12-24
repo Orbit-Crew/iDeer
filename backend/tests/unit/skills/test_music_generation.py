@@ -91,9 +91,7 @@ def test_raises_on_base_resp_error(monkeypatch, tmp_path):
     monkeypatch.setenv("MINIMAX_API_KEY", "m")
 
     def fake_post(url, headers=None, json=None, **kw):
-        return FakeResp(
-            {"base_resp": {"status_code": 1008, "status_msg": "no balance"}}
-        )
+        return FakeResp({"base_resp": {"status_code": 1008, "status_msg": "no balance"}})
 
     monkeypatch.setattr(mus.requests, "post", fake_post)
     spec = tmp_path / "s.json"
@@ -131,9 +129,7 @@ def test_empty_prompt_raises(monkeypatch, tmp_path):
 
     monkeypatch.setattr(mus.requests, "post", fake_post)
     spec = tmp_path / "s.json"
-    spec.write_text(
-        '{"title":"X","lyrics":"[verse]\\nhi"}', encoding="utf-8"
-    )  # no prompt
+    spec.write_text('{"title":"X","lyrics":"[verse]\\nhi"}', encoding="utf-8")  # no prompt
     with pytest.raises(ValueError, match="prompt"):
         mus.generate_music(str(spec), str(tmp_path / "o.mp3"))
 
@@ -165,16 +161,12 @@ def test_empty_lyrics_falls_back_to_optimizer(monkeypatch, tmp_path):
     ],
 )
 @pytest.mark.parametrize("existing", [False, True])
-def test_invalid_audio_does_not_touch_output(
-    monkeypatch, tmp_path, audio_hex, existing
-):
+def test_invalid_audio_does_not_touch_output(monkeypatch, tmp_path, audio_hex, existing):
     monkeypatch.setenv("MINIMAX_API_KEY", "m")
     monkeypatch.setattr(
         mus.requests,
         "post",
-        lambda *args, **kwargs: FakeResp(
-            {"base_resp": {"status_code": 0}, "data": {"audio": audio_hex}}
-        ),
+        lambda *args, **kwargs: FakeResp({"base_resp": {"status_code": 0}, "data": {"audio": audio_hex}}),
     )
     spec = tmp_path / "s.json"
     spec.write_text('{"prompt":"jazz"}', encoding="utf-8")
@@ -232,9 +224,7 @@ def test_decoded_empty_audio_has_distinct_diagnostic(monkeypatch, tmp_path):
     monkeypatch.setattr(
         mus.requests,
         "post",
-        lambda *args, **kwargs: FakeResp(
-            {"base_resp": {"status_code": 0}, "data": {"audio": " \t\n"}}
-        ),
+        lambda *args, **kwargs: FakeResp({"base_resp": {"status_code": 0}, "data": {"audio": " \t\n"}}),
     )
     spec = tmp_path / "s.json"
     spec.write_text('{"prompt":"jazz"}', encoding="utf-8")

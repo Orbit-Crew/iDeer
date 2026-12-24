@@ -7,7 +7,7 @@ import json
 import logging
 import tempfile
 import threading
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,10 +25,8 @@ from app.channels.message_bus import (
     OutboundMessage,
     ResolvedAttachment,
 )
-from app.channels.store import JsonChannelStore
+from app.channels.store import ChannelStore, JsonChannelStore
 from deerflow.skills.types import Skill, SkillCategory
-from concurrent.futures import Future, ThreadPoolExecutor
-from app.channels.store import ChannelStore
 
 
 def test_known_channel_command_detection_only_matches_control_commands():
@@ -14371,6 +14369,7 @@ class TestTelegramPrivateChatThread:
 
         _run(go())
 
+
 class TestExtractHumanInputPayload:
     def test_returns_payload_from_ask_clarification_artifact(self):
         from app.channels.manager import _extract_human_input_payload
@@ -14422,6 +14421,7 @@ class TestExtractHumanInputPayload:
         }
         assert _extract_human_input_payload(result) is None
 
+
 class TestResponseMetadataClarificationPassthrough:
     def test_pending_clarification_carries_human_input_payload(self):
         from app.channels.manager import _response_metadata_with_clarification
@@ -14446,6 +14446,7 @@ class TestResponseMetadataClarificationPassthrough:
         result = {"messages": [{"type": "ai", "content": "done"}]}
         metadata = _response_metadata_with_clarification(result, {}, pending_clarification=False)
         assert HUMAN_INPUT_REQUEST_METADATA_KEY not in metadata
+
 
 class TestHumanInputResponseTranslation:
     """A channel-synthesized human-input answer must land on the run's human
@@ -14475,6 +14476,7 @@ class TestHumanInputResponseTranslation:
         message = _human_input_message_with_channel_response("hello", metadata={})
         assert message["content"] == "hello"
         assert "additional_kwargs" not in message
+
 
 class TestChannelStore:
     @pytest.fixture

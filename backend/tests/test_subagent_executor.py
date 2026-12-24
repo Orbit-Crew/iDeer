@@ -21,12 +21,11 @@ import inspect
 import logging
 import sys
 import threading
+import time
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FuturesTimeoutError
-from datetime import UTC, datetime
-import time
 from contextvars import Context
-from datetime import datetime
+from datetime import UTC, datetime
 from importlib.metadata import version as package_version
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -8524,6 +8523,7 @@ class TestExecuteAsyncIntegration:
         assert result.status == SubagentStatus.COMPLETED
         assert result.result == "R"
 
+
 @pytest.mark.anyio
 async def test_subagent_model_failure_drains_unclaimed_prewarm(classes, base_config, monkeypatch):
     from deerflow.sandbox.lease import discard_sandbox_lease_manager, get_sandbox_lease_manager
@@ -8561,6 +8561,7 @@ async def test_subagent_model_failure_drains_unclaimed_prewarm(classes, base_con
         assert get_sandbox_lease_manager(provider).binding_for(captured[0]["sandbox_lease_owner_id"]) is None
     finally:
         discard_sandbox_lease_manager(provider)
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("published_failure", [False, True])
@@ -8618,6 +8619,7 @@ async def test_execute_async_cancellation_unwind_child_failure_leaves_terminal_r
             future.set_result(None)
         executor_module.force_cleanup_background_task(execution_id)
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pinned", [False, True])
 async def test_deferred_cleanup_expiry_registers_removal_after_fence_opens(classes, monkeypatch, pinned):
@@ -8639,6 +8641,7 @@ async def test_deferred_cleanup_expiry_registers_removal_after_fence_opens(class
         assert executor_module.get_background_task_result(execution_id) is None
     finally:
         executor_module.force_cleanup_background_task(execution_id)
+
 
 class TestSubagentFinalizationCancellation:
     @pytest.mark.anyio
@@ -8830,6 +8833,7 @@ class TestSubagentFinalizationCancellation:
         assert entered.is_set() and exited.is_set()
         assert result.status is classes["SubagentStatus"].COMPLETED
         assert result.execution_done_event.is_set()
+
 
 class TestSubagentCancellationLifecycle:
     @pytest.fixture

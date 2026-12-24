@@ -584,6 +584,7 @@ def test_delete_thread_route_skips_run_skill_view_cleanup_for_legacy_id(tmp_path
     assert response.json()["success"] is True
     lifecycle.cleanup_thread.assert_not_awaited()
 
+
 def _persistence_cleanup_app(tmp_path, *, run_store, event_store, feedback_repo):
     app = make_authed_test_app()
     app.state.run_manager = _ThreadTestRunManager()
@@ -5397,6 +5398,7 @@ async def test_threads_lifecycle_uses_provider_guard_for_chat_canonical_scope(tm
     assert not view.exists()
     await engine.dispose()
 
+
 def test_delete_thread_route_closes_mcp_sessions(tmp_path):
     """Deleting a thread tears down its persistent MCP sessions so a later
     caller who reuses the id gets fresh MCP server state instead of a retained
@@ -5423,6 +5425,7 @@ def test_delete_thread_route_closes_mcp_sessions(tmp_path):
         thread_id="thread-mcp",
     )
 
+
 def test_delete_thread_route_isolates_failing_mcp_cleanup(tmp_path):
     """A failing MCP teardown must stay best-effort like every other cleanup step.
 
@@ -5448,11 +5451,13 @@ def test_delete_thread_route_isolates_failing_mcp_cleanup(tmp_path):
     assert response.json() == {"success": True, "message": "Deleted local thread data for thread-mcp-fail"}
     pool.close_thread_scope.assert_awaited_once()
 
+
 def test_strip_reserved_metadata_drops_client_origin():
     from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY
 
     assert DEERFLOW_ORIGIN_KEY in threads._SERVER_RESERVED_METADATA_KEYS
     assert threads._strip_reserved_metadata({DEERFLOW_ORIGIN_KEY: {"kind": "schedule"}, "keep": 1}) == {"keep": 1}
+
 
 def test_create_and_patch_strip_a_client_supplied_origin() -> None:
     from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY
@@ -5473,6 +5478,7 @@ def test_create_and_patch_strip_a_client_supplied_origin() -> None:
     checkpoint = asyncio.run(checkpointer.aget_tuple({"configurable": {"thread_id": "origin-forge", "checkpoint_ns": ""}}))
     assert DEERFLOW_ORIGIN_KEY not in checkpoint.metadata
 
+
 def test_create_thread_marks_a_host_origin_from_request_state() -> None:
     """Only server code can set request.state.run_origin (an extension handle)."""
     from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY
@@ -5488,6 +5494,7 @@ def test_create_thread_marks_a_host_origin_from_request_state() -> None:
         response = client.post("/api/threads", json={"thread_id": "ext-thread", "metadata": {"title": "t"}})
     assert response.status_code == 200, response.text
     assert response.json()["metadata"] == {"title": "t", DEERFLOW_ORIGIN_KEY: {"kind": "extension", "namespace": "community.teams"}}
+
 
 def _unread_app(tmp_path, *, owner_check_passes: bool = True):
     from uuid import UUID
@@ -5518,6 +5525,7 @@ def _unread_app(tmp_path, *, owner_check_passes: bool = True):
     app.include_router(threads.router)
     return app, store, RunRepository(sf), str(user.id), engine
 
+
 def test_search_items_carry_unread_until_the_thread_is_read(tmp_path) -> None:
     from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY
 
@@ -5544,11 +5552,13 @@ def test_search_items_carry_unread_until_the_thread_is_read(tmp_path) -> None:
     finally:
         asyncio.run(engine.dispose())
 
+
 def test_search_unread_is_null_without_sql_read_state() -> None:
     app, store, _checkpointer = _build_thread_app()
     asyncio.run(store.aput(THREADS_NS, "t", {"thread_id": "t", "status": "idle", "created_at": "2026-10-06T00:00:00+00:00", "updated_at": "2026-10-06T00:00:00+00:00", "metadata": {}}))
     with TestClient(app) as client:
         assert [item["unread"] for item in client.post("/api/threads/search", json={"limit": 10}).json()] == [None]
+
 
 def test_mark_read_on_another_users_thread_is_404(tmp_path) -> None:
     app, _store, _runs, user_id, engine = _unread_app(tmp_path, owner_check_passes=False)
@@ -5559,6 +5569,7 @@ def test_mark_read_on_another_users_thread_is_404(tmp_path) -> None:
         assert asyncio.run(app.state.thread_read_repo.read_version(user_id=user_id)) == 0
     finally:
         asyncio.run(engine.dispose())
+
 
 def test_delete_thread_route_removes_read_markers(tmp_path) -> None:
     app, store, runs, user_id, engine = _unread_app(tmp_path)

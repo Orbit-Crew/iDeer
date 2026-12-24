@@ -412,4 +412,6 @@ class TestDeleteByThread:
             assert await repo.delete_by_thread("t1", user_id="alice") == 0
         finally:
             await _cleanup()
+
+
 _TEST_USER_ID = "test-user-1"

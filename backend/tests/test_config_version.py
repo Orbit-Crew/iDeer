@@ -577,7 +577,8 @@ def test_config_upgrade_migrates_legacy_runtime_paths_at_current_schema_version(
                 "tools": [{"use": "deerflow.community.ddg_search.tools:web_search_tool"}],
                 # Product-only extensions stay explicit until DeerFlow provides
                 # an equivalent implementation.
-                "custom": {"use": "app.agentplatform.community.doc_reader.tools:read_document_tool"},            }
+                "custom": {"use": "app.agentplatform.community.doc_reader.tools:read_document_tool"},
+            }
         ),
         encoding="utf-8",
     )
@@ -663,7 +664,8 @@ def test_config_upgrade_registers_code_evidence_tool_in_existing_tool_lists(tmp_
 
     result = subprocess.run(
         ["bash", str(repo_root / "scripts" / "config-upgrade.sh")],
-        env={**os.environ, "DEER_FLOW_CONFIG_PATH": str(config_path)},        capture_output=True,
+        env={**os.environ, "DEER_FLOW_CONFIG_PATH": str(config_path)},
+        capture_output=True,
         text=True,
         timeout=120,
     )
@@ -674,6 +676,7 @@ def test_config_upgrade_registers_code_evidence_tool_in_existing_tool_lists(tmp_
     analyze = next(tool for tool in upgraded["tools"] if tool["name"] == "analyze_code_evidence")
     assert analyze["group"] == "code"
     assert analyze["use"] == "app.agentplatform.tools.analyze_code_evidence_tool:analyze_code_evidence_tool"
+
 
 def test_version_46_pii_enabled_config_reported_outdated_against_example(caplog):
     """token_secret became mandatory for enabled redaction in v47; a v46
@@ -693,6 +696,7 @@ def test_version_46_pii_enabled_config_reported_outdated_against_example(caplog)
         assert "outdated" in caplog.text
         assert "(version 46)" in caplog.text
         assert f"version is {example_version}" in caplog.text
+
 
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_version_46_pii_enabled_config_upgrade_generates_token_secret(tmp_path):
@@ -740,6 +744,7 @@ def test_version_46_pii_enabled_config_upgrade_generates_token_secret(tmp_path):
     app_config = AppConfig.model_validate(upgraded)
     assert app_config.pii_redaction.token_secret == secret
 
+
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_version_46_pii_disabled_config_upgrade_skips_token_secret(tmp_path):
     """The migration must not invent a secret when redaction is off."""
@@ -778,6 +783,7 @@ def test_version_46_pii_disabled_config_upgrade_skips_token_secret(tmp_path):
     assert "token_secret" not in upgraded["pii_redaction"]
     AppConfig.model_validate(upgraded)
 
+
 def _run_config_upgrade_in_checkout(checkout: Path, **env_overrides: str):
     """Run a copy of scripts/config-upgrade.sh from a throwaway checkout.
 
@@ -815,11 +821,13 @@ def _run_config_upgrade_in_checkout(checkout: Path, **env_overrides: str):
         timeout=120,
     )
 
+
 def _write_outdated_config(path: Path) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = yaml.dump({"config_version": 1, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     path.write_text(text, encoding="utf-8")
     return text
+
 
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_targets_checkout_config_over_legacy_backend_copy(tmp_path):
@@ -837,6 +845,7 @@ def test_config_upgrade_targets_checkout_config_over_legacy_backend_copy(tmp_pat
     assert (checkout / "backend" / "config.yaml").read_text(encoding="utf-8") == legacy_text
     assert not (checkout / "backend" / "config.yaml.bak").exists()
 
+
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_honors_deer_flow_project_root(tmp_path):
     """An exported DEER_FLOW_PROJECT_ROOT decides the file, as it does for the Gateway."""
@@ -852,6 +861,7 @@ def test_config_upgrade_honors_deer_flow_project_root(tmp_path):
     assert upgraded["config_version"] > 1
     assert (checkout / "config.yaml").read_text(encoding="utf-8") == checkout_text
 
+
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_fails_on_missing_deer_flow_config_path(tmp_path):
     """A missing explicit config stops the Gateway, so no fallback file is upgraded instead."""
@@ -866,6 +876,7 @@ def test_config_upgrade_fails_on_missing_deer_flow_config_path(tmp_path):
     assert (checkout / "config.yaml").read_text(encoding="utf-8") == checkout_text
     assert (checkout / "backend" / "config.yaml").read_text(encoding="utf-8") == legacy_text
 
+
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_reports_invalid_deer_flow_project_root(tmp_path):
     """A project root the Gateway rejects fails with its message, not a traceback."""
@@ -877,6 +888,7 @@ def test_config_upgrade_reports_invalid_deer_flow_project_root(tmp_path):
     assert "DEER_FLOW_PROJECT_ROOT is set to" in result.stderr
     assert "Traceback" not in result.stderr
     assert (checkout / "config.yaml").read_text(encoding="utf-8") == checkout_text
+
 
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_honors_deer_flow_config_path_from_dotenv(tmp_path):
@@ -893,6 +905,7 @@ def test_config_upgrade_honors_deer_flow_config_path_from_dotenv(tmp_path):
     assert yaml.safe_load(live.read_text(encoding="utf-8"))["config_version"] > 1
     assert (checkout / "config.yaml").read_text(encoding="utf-8") == checkout_text
 
+
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_resolves_relative_deer_flow_config_path_from_backend(tmp_path):
     """The Gateway runs from backend/, so a relative DEER_FLOW_CONFIG_PATH is relative to it."""
@@ -907,6 +920,7 @@ def test_config_upgrade_resolves_relative_deer_flow_config_path_from_backend(tmp
     assert upgraded["config_version"] > 1
     assert (checkout / "config.yaml").read_text(encoding="utf-8") == checkout_text
 
+
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_creates_checkout_config_when_none_exists(tmp_path):
     """With no config anywhere, the resolver miss is not an error: the example seeds <checkout>/config.yaml."""
@@ -919,6 +933,7 @@ def test_config_upgrade_creates_checkout_config_when_none_exists(tmp_path):
 
     assert "creating from example" in result.stdout
     assert (checkout / "config.yaml").read_bytes() == (checkout / "config.example.yaml").read_bytes()
+
 
 def test_config_upgrade_feeds_inline_python_on_stdin():
     """The upgrade script must not pass its inline Python via a `python -c` argv payload.
@@ -933,6 +948,7 @@ def test_config_upgrade_feeds_inline_python_on_stdin():
     script = (repo_root / "scripts" / "config-upgrade.sh").read_text(encoding="utf-8")
     assert 'python -c "' not in script
     assert script.count("<<'DEERFLOW_UPGRADE_PY'") == 2
+
 
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_honors_deer_flow_env_file_over_checkout_dotenv(tmp_path):
@@ -957,6 +973,7 @@ def test_config_upgrade_honors_deer_flow_env_file_over_checkout_dotenv(tmp_path)
 
     assert yaml.safe_load(live.read_text(encoding="utf-8"))["config_version"] > 1
     assert yaml.safe_load(other.read_text(encoding="utf-8"))["config_version"] == 1
+
 
 @pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
 def test_config_upgrade_checkout_helper_ignores_inherited_env_file(tmp_path, monkeypatch):

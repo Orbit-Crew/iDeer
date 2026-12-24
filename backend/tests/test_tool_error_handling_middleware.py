@@ -1416,6 +1416,7 @@ def test_build_lead_runtime_middlewares_passes_read_before_write_config():
     # Only the wired value is under test; the full policy identity is covered by the middleware's own tests.
     assert gates[0].release_policy_parameters()["config"]["elide_min_chars"] == 321
 
+
 def test_workflow_subagent_runtime_avoids_non_terminating_after_model_hooks() -> None:
     """Workflow tool graphs keep terminal routing with the bridge's guard mode."""
     token = workflow_subagent_runtime()

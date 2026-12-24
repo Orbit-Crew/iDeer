@@ -14,10 +14,7 @@ import pytest
 @pytest.fixture
 def fallback_client(monkeypatch):
     monkeypatch.setitem(sys.modules, "requests", None)
-    script = (
-        Path(__file__).resolve().parents[4]
-        / "skills/public/github-deep-research/scripts/github_api.py"
-    )
+    script = Path(__file__).resolve().parents[4] / "skills/public/github-deep-research/scripts/github_api.py"
     module = runpy.run_path(str(script))
     captured = {}
 
@@ -43,10 +40,7 @@ def file_content_client(request, monkeypatch):
         return request.getfixturevalue("fallback_client")
 
     requests = pytest.importorskip("requests")
-    script = (
-        Path(__file__).resolve().parents[4]
-        / "skills/public/github-deep-research/scripts/github_api.py"
-    )
+    script = Path(__file__).resolve().parents[4] / "skills/public/github-deep-research/scripts/github_api.py"
     module = runpy.run_path(str(script))
     captured = {}
 
@@ -72,9 +66,7 @@ def file_content_client(request, monkeypatch):
         ("src/nested/README.md", "src/nested/README.md"),
     ],
 )
-def test_file_content_preserves_repository_path(
-    file_content_client, path, encoded_path
-):
+def test_file_content_preserves_repository_path(file_content_client, path, encoded_path):
     client, captured = file_content_client
 
     assert client.get_file_content("owner", "repo", path) == '{"ok": true}'
@@ -104,9 +96,7 @@ def test_fallback_issues_preserves_filters(fallback_client):
     client, captured = fallback_client
     captured["body"] = b'[{"number": 1}]'
 
-    assert client.get_issues(
-        "owner", "repo", state="open", limit=10, labels="bug,help wanted"
-    ) == [{"number": 1}]
+    assert client.get_issues("owner", "repo", state="open", limit=10, labels="bug,help wanted") == [{"number": 1}]
 
     assert parse_qs(urlsplit(captured["url"]).query) == {
         "state": ["open"],
@@ -146,9 +136,7 @@ def test_tree_asks_for_the_repository_head(file_content_client):
 def test_tree_keeps_an_explicit_branch(file_content_client):
     client, captured = file_content_client
 
-    assert client.get_tree("owner", "repo", branch="dev", recursive=False) == {
-        "ok": True
-    }
+    assert client.get_tree("owner", "repo", branch="dev", recursive=False) == {"ok": True}
 
     url = urlsplit(captured["url"])
     assert url.path == "/repos/owner/repo/git/trees/dev"
@@ -180,10 +168,7 @@ def _client_returning_status(monkeypatch, transport, status, body=b'{"ok": true}
     only holds for ``requests`` would leave the fallback (the path taken when the dependency is
     missing) answering an error as content.
     """
-    script = (
-        Path(__file__).resolve().parents[4]
-        / "skills/public/github-deep-research/scripts/github_api.py"
-    )
+    script = Path(__file__).resolve().parents[4] / "skills/public/github-deep-research/scripts/github_api.py"
     if transport == "urllib":
         monkeypatch.setitem(sys.modules, "requests", None)
         module = runpy.run_path(str(script))
@@ -254,15 +239,11 @@ def test_a_failed_file_fetch_names_the_path(monkeypatch, transport):
 
 
 @pytest.mark.parametrize("transport", ["requests", "urllib"])
-def test_the_cli_reports_a_fetch_failure_on_stderr_and_exits_nonzero(
-    monkeypatch, capsys, transport
-):
+def test_the_cli_reports_a_fetch_failure_on_stderr_and_exits_nonzero(monkeypatch, capsys, transport):
     """The success channel stays empty: a caller reading stdout cannot mistake a failure for a
     README body, and the exit code says the run did not succeed."""
     _, module = _client_returning_status(monkeypatch, transport, 404)
-    monkeypatch.setattr(
-        sys, "argv", ["github_api.py", "owner", "repo", "readme"]
-    )
+    monkeypatch.setattr(sys, "argv", ["github_api.py", "owner", "repo", "readme"])
 
     with pytest.raises(SystemExit) as excinfo:
         module["main"]()

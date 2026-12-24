@@ -10,6 +10,7 @@ import logging
 import sys
 import threading
 import weakref
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,7 +20,6 @@ from app.channels.discord import DiscordChannel
 from app.channels.manager import CHANNEL_CAPABILITIES
 from app.channels.message_bus import InboundMessage, InboundMessageType, MessageBus, OutboundMessage, ResolvedAttachment
 from app.channels.service import _CHANNEL_REGISTRY
-from pathlib import Path
 
 
 def test_discord_channel_registered() -> None:
@@ -1073,6 +1073,7 @@ class TestDiscordDedupeClaimBeforeThreadCreation:
 
 # --- Local iDeer regressions merged from backend/tests/unit/channels/test_discord_channel.py (Decision 3 Wave 4-d) ---
 
+
 def _run(coro):
     """Run an async coroutine in a fresh event loop."""
     loop = asyncio.new_event_loop()
@@ -1081,14 +1082,17 @@ def _run(coro):
     finally:
         loop.close()
 
+
 def _make_bus() -> MessageBus:
     return MessageBus()
+
 
 def _make_channel(bus=None, config=None):
     """Create a DiscordChannel with sensible defaults."""
     bus = bus or _make_bus()
     config = config or {"bot_token": "test-token"}
     return DiscordChannel(bus, config)
+
 
 def _make_outbound(**overrides):
     defaults = {
@@ -1101,6 +1105,7 @@ def _make_outbound(**overrides):
     }
     defaults.update(overrides)
     return OutboundMessage(**defaults)
+
 
 def _mock_rcts_and_wf():
     """Return a context manager that patches asyncio.run_coroutine_threadsafe and wrap_future."""
@@ -1116,6 +1121,7 @@ def _mock_rcts_and_wf():
         patch("asyncio.wrap_future", side_effect=_resolved_future),
     )
 
+
 def _make_attachment(**overrides):
     defaults = {
         "virtual_path": "/mnt/user-data/outputs/test.txt",
@@ -1127,6 +1133,7 @@ def _make_attachment(**overrides):
     }
     defaults.update(overrides)
     return ResolvedAttachment(**defaults)
+
 
 def _make_mock_message(
     content="hello bot",
@@ -1160,6 +1167,7 @@ def _make_mock_message(
     msg.create_thread = AsyncMock()
 
     return msg
+
 
 class TestInit:
     def test_default_config(self):
@@ -1233,6 +1241,7 @@ class TestInit:
         ch = _make_channel(config=config)
         assert ch._bot_token == "token123"
 
+
 class TestSplitText:
     def test_empty_string(self):
         assert DiscordChannel._split_text("") == [""]
@@ -1277,6 +1286,7 @@ class TestSplitText:
         result = DiscordChannel._split_text(text)
         assert result[0] == "a" * 1500
         assert result[1] == "b" * 699
+
 
 class TestThreadPersistence:
     def test_load_active_threads_no_file(self, tmp_path):
@@ -1363,6 +1373,7 @@ class TestThreadPersistence:
         assert ch._active_threads == {"ch1": "t1"}
         assert ch._active_thread_ids == {"t1"}
 
+
 class TestPublishReserved:
     def test_publish_reserved_when_main_loop_running(self):
         ch = _make_channel()
@@ -1394,6 +1405,7 @@ class TestPublishReserved:
         reservation = MagicMock()
         assert ch._publish_reserved(MagicMock(), reservation) is False
         reservation.release.assert_called_once()
+
 
 class TestRunClient:
     def test_run_client_starts_event_loop(self):
@@ -1454,6 +1466,7 @@ class TestRunClient:
         t.start()
         t.join(timeout=5)
         assert not t.is_alive()
+
 
 class TestLifecycle:
     def test_start_imports_discord(self):
@@ -1617,6 +1630,7 @@ class TestLifecycle:
             discord_loop.call_soon_threadsafe(discord_loop.stop)
             loop_thread.join(timeout=2)
 
+
 class TestTyping:
     @pytest.mark.anyio
     async def test_start_typing_creates_task(self):
@@ -1703,6 +1717,7 @@ class TestTyping:
         await ch._stop_typing("chat1", "target1")
         task.cancel.assert_not_called()
 
+
 class TestAddReaction:
     @pytest.mark.anyio
     async def test_add_reaction_success(self):
@@ -1723,6 +1738,7 @@ class TestAddReaction:
 
         result = await ch._add_reaction(msg)
         assert result is None
+
 
 class TestCreateThread:
     @pytest.mark.anyio
@@ -1882,6 +1898,7 @@ class TestCreateThread:
         assert result is None
         assert "failed to create thread" in caplog.text
 
+
 class TestResolveChannel:
     @pytest.mark.anyio
     async def test_get_channel_or_thread_valid_id(self):
@@ -1943,6 +1960,7 @@ class TestResolveChannel:
         result = await ch._fetch_channel(200001)
         assert result is None
 
+
 class TestResolveTarget:
     @pytest.mark.anyio
     async def test_resolve_target_no_client(self):
@@ -1979,6 +1997,7 @@ class TestResolveTarget:
 
         result = await ch._fetch_channel(100001)
         assert result is expected
+
 
 class TestSend:
     @pytest.mark.anyio
@@ -2068,6 +2087,7 @@ class TestSend:
             await ch.send(msg)
         target.send.assert_called_once_with("")
 
+
 class TestSendFile:
     @pytest.mark.anyio
     async def test_send_file_success(self, tmp_path):
@@ -2143,6 +2163,7 @@ class TestSendFile:
             result = await ch.send_file(msg, attachment)
         assert result is False
         assert "failed to upload file" in caplog.text
+
 
 class TestOnMessage:
     def _setup_channel(self, config=None, **kwargs):
@@ -2713,6 +2734,7 @@ class TestOnMessage:
         inbound = ch._publish_reserved.call_args[0][0]
         # Falls back to channel.id when parent_id is None
         assert inbound.chat_id == "thread_123"
+
 
 class TestOnOutbound:
     @pytest.mark.anyio

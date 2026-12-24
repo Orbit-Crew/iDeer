@@ -11,12 +11,11 @@ import threading
 from pathlib import Path
 from typing import Any
 from unittest import mock
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from app.channels.message_bus import InboundMessageType, MessageBus, OutboundMessage
-from unittest.mock import AsyncMock, MagicMock, patch
 
 _POSIX_MODE_BITS_REASON = "Windows chmod only toggles the read-only bit, so the 0o600 mode asserted here is never observable"
 
@@ -2356,12 +2355,14 @@ def test_boundary_sized_inbound_image_survives_pkcs7_padding(tmp_path: Path):
 
 # --- Local iDeer regressions merged from backend/tests/unit/channels/test_wechat_channel.py (Decision 3 Wave 4-d) ---
 
+
 def _make_channel(config=None):
     """Create a WechatChannel with a bot token for testing."""
     from app.channels.wechat import WechatChannel
 
     cfg = {"bot_token": "test_token_123", **(config or {})}
     return WechatChannel(MessageBus(), cfg)
+
 
 class TestQrcodeExpiredAndCanceled:
     def test_qrcode_expired_raises(self, tmp_path: Path):
@@ -2586,6 +2587,7 @@ class TestQrcodeExpiredAndCanceled:
 
         _run(go())
 
+
 class TestPollLoopAdditional:
     def test_poll_loop_handles_nonzero_ret(self):
         from app.channels.wechat import WechatChannel
@@ -2606,6 +2608,7 @@ class TestPollLoopAdditional:
 
         channel = WechatChannel(bus=MessageBus(), config={"bot_token": "tok"})
         channel._ensure_success({"ret": None}, "test")  # Should not raise
+
 
 class TestSendTextMessageRetry:
     def test_send_retry_metadata(self):
@@ -2632,6 +2635,7 @@ class TestSendTextMessageRetry:
             await channel.send(msg)  # Should return without error
 
         _run(go())
+
 
 class TestHandleUpdateEdgeCases:
     def test_ilink_user_id_fallback(self):
@@ -2711,6 +2715,7 @@ class TestHandleUpdateEdgeCases:
 
         _run(go())
 
+
 class TestIsAllowedFileTypeExtended:
     def test_pdf_allowed(self):
         channel = _make_channel()
@@ -2735,6 +2740,7 @@ class TestIsAllowedFileTypeExtended:
     def test_blocked_mime_type(self):
         channel = _make_channel()
         assert channel._is_allowed_file_type("file.xyz", "application/xyz") is False
+
 
 class TestResolveMediaAesKeyExtended:
     def test_from_aesKey_field(self):
@@ -2799,6 +2805,7 @@ class TestResolveMediaAesKeyExtended:
         )
         assert result == key
 
+
 class TestDescribeMediaKeyStateExtended:
     def test_with_string_values(self):
         from app.channels.wechat import WechatChannel
@@ -2829,6 +2836,7 @@ class TestDescribeMediaKeyStateExtended:
             media={},
         )
         assert result["item"]["encrypt_type"] == "int"
+
 
 class TestCoerceHelpersExtended:
     def test_coerce_float_with_bool(self):
@@ -2861,6 +2869,7 @@ class TestCoerceHelpersExtended:
         assert ".pdf" in result
         assert ".txt" in result
 
+
 class TestStartStopExtended:
     def test_start_already_running_noop(self):
         from app.channels.wechat import WechatChannel
@@ -2892,6 +2901,7 @@ class TestStartStopExtended:
 
         _run(go())
 
+
 class TestSaveAuthStateExtended:
     def test_save_with_existing_ilink_bot_id(self, tmp_path: Path):
         from app.channels.wechat import WechatChannel
@@ -2919,6 +2929,7 @@ class TestSaveAuthStateExtended:
         channel._ilink_bot_id = None
         result = channel._save_auth_state(status="confirmed")
         assert "ilink_bot_id" not in result
+
 
 class TestLoadAuthStateExtended:
     def test_load_auth_state_preserves_existing_token(self, tmp_path: Path):
@@ -2953,6 +2964,7 @@ class TestLoadAuthStateExtended:
         channel._load_auth_state()
         assert channel._ilink_bot_id is None
 
+
 class TestDecodeBase64AesKeyExtended:
     def test_hex_encoded_in_base64_with_quotes(self):
         from app.channels.wechat import WechatChannel
@@ -2971,6 +2983,7 @@ class TestDecodeBase64AesKeyExtended:
         result = WechatChannel._decode_base64_aes_key(encoded)
         assert result is None
 
+
 class TestExtractRefMessageExtended:
     def test_multiple_items_finds_first_ref(self):
         from app.channels.wechat import WechatChannel
@@ -2985,6 +2998,7 @@ class TestExtractRefMessageExtended:
         result = WechatChannel._extract_ref_message(raw)
         assert result == {"title": "first_ref"}
 
+
 class TestBuildOutboundItemsExtended:
     def test_build_outbound_image_item_empty_upload_param(self):
         channel = _make_channel()
@@ -2997,6 +3011,7 @@ class TestBuildOutboundItemsExtended:
         aes_key = b"0123456789abcdef"
         item = channel._build_outbound_file_item({}, aes_key, "test.txt", b"content")
         assert "encrypt_query_param" not in item["media"]
+
 
 class TestUploadCdnBytesExtended:
     def test_upload_post_with_content_type(self):
@@ -3041,6 +3056,7 @@ class TestUploadCdnBytesExtended:
 
         _run(go())
 
+
 class TestBuildIlinkClientVersionEdgeCases:
     """Lines 54-55: ValueError path in _part(), index >= len(parts)."""
 
@@ -3069,6 +3085,7 @@ class TestBuildIlinkClientVersionEdgeCases:
         result = _build_ilink_client_version("999.999.999")
         assert result == str((255 << 16) | (255 << 8) | 255)
 
+
 class TestEncryptedSizeNegative:
     """Line 73: ValueError for negative plaintext_size."""
 
@@ -3077,6 +3094,7 @@ class TestEncryptedSizeNegative:
 
         with pytest.raises(ValueError, match="non-negative"):
             _encrypted_size_for_aes_128_ecb(-1)
+
 
 class TestDetectImageExtension:
     """Lines 119, 121, 123, 125: JPEG, GIF, WEBP, BMP detection."""
@@ -3124,6 +3142,7 @@ class TestDetectImageExtension:
         result = _detect_image_extension_and_mime(b"RIFF" + b"\x00" * 2)
         assert result is None
 
+
 class TestStartMethod:
     """Lines 261-273: start() full flow."""
 
@@ -3166,6 +3185,7 @@ class TestStartMethod:
             await channel.stop()
 
         _run(go())
+
 
 class TestEnsureAuthenticated:
     """Lines 643, 646, 650-652: _ensure_authenticated edge cases."""
@@ -3215,6 +3235,7 @@ class TestEnsureAuthenticated:
 
         _run(go())
 
+
 class TestPollLoopAuthFailure:
     """Line 549-550: poll loop when _ensure_authenticated returns False."""
 
@@ -3240,6 +3261,7 @@ class TestPollLoopAuthFailure:
             assert call_count >= 1
 
         _run(go())
+
 
 class TestPollLoopErrcodeExpired:
     """Lines 563-571: poll loop errcode -14 (token expired)."""
@@ -3270,6 +3292,7 @@ class TestPollLoopErrcodeExpired:
 
         _run(go())
 
+
 class TestPollLoopNonErrcode14:
     """Lines 572-579: poll loop non-zero ret but not -14."""
 
@@ -3295,6 +3318,7 @@ class TestPollLoopNonErrcode14:
             assert req_count >= 2
 
         _run(go())
+
 
 class TestPollLoopException:
     """Lines 590-594: poll loop exception handling."""
@@ -3322,6 +3346,7 @@ class TestPollLoopException:
 
         _run(go())
 
+
 class TestPollLoopNoMessages:
     """Lines 588-589: poll loop processes msgs list."""
 
@@ -3346,6 +3371,7 @@ class TestPollLoopNoMessages:
             assert req_count == 1
 
         _run(go())
+
 
 class TestHandleUpdateSkipConditions:
     """Lines 598, 600: skip non-dict and non-chat message_type."""
@@ -3378,6 +3404,7 @@ class TestHandleUpdateSkipConditions:
 
         _run(go())
 
+
 class TestHandleUpdateNoTextNoFiles:
     """Lines 608-609: skip when no text and no files."""
 
@@ -3400,6 +3427,7 @@ class TestHandleUpdateNoTextNoFiles:
             assert published == []
 
         _run(go())
+
 
 class TestResolveContextTokenThreadFallback:
     """Lines 755, 757: _resolve_context_token thread fallback."""
@@ -3436,6 +3464,7 @@ class TestResolveContextTokenThreadFallback:
         result = channel._resolve_context_token(msg)
         assert result == "ctx-meta"
 
+
 class TestCurrentLongpollTimeout:
     """Line 767: _current_longpoll_timeout_seconds when respect_server_longpoll_timeout is False."""
 
@@ -3466,6 +3495,7 @@ class TestCurrentLongpollTimeout:
         channel._server_longpoll_timeout_seconds = 30.0
         result = channel._current_longpoll_timeout_seconds()
         assert result == 30.0
+
 
 class TestUpdateLongpollTimeout:
     """Lines 772-781: _update_longpoll_timeout edge cases."""
@@ -3512,6 +3542,7 @@ class TestUpdateLongpollTimeout:
         channel._update_longpoll_timeout({"longpolling_timeout_ms": 30000})
         assert channel._server_longpoll_timeout_seconds == 30.0
 
+
 class TestCommonHeaders:
     """Lines 793, 795: _common_headers with ilink_app_id and route_tag."""
 
@@ -3540,6 +3571,7 @@ class TestCommonHeaders:
         assert headers["iLink-App-Id"] == "app-1"
         assert headers["SKRouteTag"] == "route-1"
 
+
 class TestExtractCdnFullUrl:
     """Line 816: _extract_cdn_full_url with non-Mapping."""
 
@@ -3555,6 +3587,7 @@ class TestExtractCdnFullUrl:
 
         assert WechatChannel._extract_cdn_full_url({"full_url": "  "}) is None
 
+
 class TestExtractUploadFullUrl:
     """Line 823: _extract_upload_full_url with non-Mapping."""
 
@@ -3569,6 +3602,7 @@ class TestExtractUploadFullUrl:
 
         assert WechatChannel._extract_upload_full_url({"upload_full_url": "  "}) is None
 
+
 class TestExtractUploadParam:
     """Line 830: _extract_upload_param with non-Mapping."""
 
@@ -3582,6 +3616,7 @@ class TestExtractUploadParam:
         from app.channels.wechat import WechatChannel
 
         assert WechatChannel._extract_upload_param({"upload_param": "  "}) is None
+
 
 class TestBuildUploadRequestThumb:
     """Line 856: _build_upload_request with thumb_plaintext."""
@@ -3602,6 +3637,7 @@ class TestBuildUploadRequestThumb:
         assert "thumb_rawfilemd5" in payload
         assert "thumb_filesize" in payload
         assert "no_need_thumb" not in payload
+
 
 class TestDownloadCdnBytes:
     """Lines 868-871: _download_cdn_bytes."""
@@ -3632,6 +3668,7 @@ class TestDownloadCdnBytes:
             assert result == b"downloaded-bytes"
 
         _run(go())
+
 
 class TestExtractInboundFilesEdgeCases:
     """Lines 939, 946, 952: _extract_inbound_files edge cases."""
@@ -3665,6 +3702,7 @@ class TestExtractInboundFilesEdgeCases:
             assert result == []
 
         _run(go())
+
 
 class TestExtractImageFileEdgeCases:
     """Lines 966, 970, 979-984, 989-990, 997: _extract_image_file edge cases."""
@@ -3803,6 +3841,7 @@ class TestExtractImageFileEdgeCases:
             assert result is None
 
         _run(go())
+
 
 class TestExtractFileItemEdgeCases:
     """Lines 1014, 1018, 1022-1023, 1027-1032, 1043-1044, 1048: _extract_file_item edge cases."""
@@ -3945,6 +3984,7 @@ class TestExtractFileItemEdgeCases:
 
         _run(go())
 
+
 class TestStageDownloadedFile:
     """Lines 966, 1064, 1070-1072: _stage_downloaded_file edge cases."""
 
@@ -3966,6 +4006,7 @@ class TestStageDownloadedFile:
         with patch.object(Path, "write_bytes", side_effect=OSError("disk full")):
             result = channel._stage_downloaded_file("test.bin", b"data")
             assert result is None
+
 
 class TestDecodeBase64AesKeyEdgeCases:
     """Lines 1078, 1093, 1099-1100, 1112-1113: _decode_base64_aes_key edge cases."""
@@ -4002,6 +4043,7 @@ class TestDecodeBase64AesKeyEdgeCases:
         result = WechatChannel._decode_base64_aes_key(encoded)
         # Should try hex fallback and also fail
         assert result is None
+
 
 class TestParseAesKeyCandidate:
     """Lines 1119-1123, 1126, 1143, 1147-1149: _parse_aes_key_candidate edge cases."""
@@ -4068,6 +4110,7 @@ class TestParseAesKeyCandidate:
         result = WechatChannel._parse_aes_key_candidate(hex_str, prefer_hex=False)
         assert result == key
 
+
 class TestResolveMediaAesKeyEmpty:
     """Line 1169: _resolve_media_aes_key with no payloads."""
 
@@ -4076,6 +4119,7 @@ class TestResolveMediaAesKeyEmpty:
 
         result = WechatChannel._resolve_media_aes_key()
         assert result is None
+
 
 class TestDescribeMediaKeyStateEdgeCases:
     """Lines 1180, 1215, 1218: _describe_media_key_state with non-mapping inputs."""
@@ -4095,6 +4139,7 @@ class TestDescribeMediaKeyStateEdgeCases:
         assert result["item"] == {}
         assert result["item_payload"] == {}
         assert result["media"] == {}
+
 
 class TestExtractRefMessageEdgeCases:
     """Lines 1215, 1218, 1238: _extract_ref_message edge cases."""
@@ -4123,6 +4168,7 @@ class TestExtractRefMessageEdgeCases:
         result = WechatChannel._extract_ref_message({"item_list": [{"type": 1, "text_item": {"text": "hi"}}]})
         assert result is None
 
+
 class TestLoadStateErrors:
     """Lines 1254-1256: _load_state file read errors."""
 
@@ -4150,6 +4196,7 @@ class TestLoadStateErrors:
             channel = WechatChannel(bus=MessageBus(), config={"bot_token": "tok", "state_dir": str(state_dir)})
             assert channel._get_updates_buf == ""
 
+
 class TestSaveStateErrors:
     """Lines 1264-1268: _save_state file write errors."""
 
@@ -4170,6 +4217,7 @@ class TestSaveStateErrors:
         channel._cursor_path = None
         # Should not raise
         channel._save_state()
+
 
 class TestLoadAuthStateErrors:
     """Lines 1275-1277, 1279: _load_auth_state file errors and non-dict data."""
@@ -4208,6 +4256,7 @@ class TestLoadAuthStateErrors:
         channel = WechatChannel(bus=MessageBus(), config={"bot_token": "tok", "state_dir": str(tmp_path)})
         # File doesn't exist, should not raise
         channel._load_auth_state()
+
 
 class TestSaveAuthStateEdgeCases:
     """Lines 1309, 1311, 1327-1328: _save_auth_state edge cases."""
@@ -4270,6 +4319,7 @@ class TestSaveAuthStateEdgeCases:
         result = channel._save_auth_state(status="pending", qrcode="qr-123")
         assert "qrcode_img_content" not in result
 
+
 class TestNormalizeInboundFilename:
     """Line 1339: _normalize_inbound_filename edge cases."""
 
@@ -4302,6 +4352,7 @@ class TestNormalizeInboundFilename:
 
         result = WechatChannel._normalize_inbound_filename("/path/to/report.pdf", default_prefix="wechat-file", message_id="m1", index=0)
         assert result == "report.pdf"
+
 
 class TestSendImageAttachmentErrorPaths:
     """Lines 371-372, 375-376, 380-381, 385-387, 415-416, 451-453: _send_image_attachment error paths."""
@@ -4471,6 +4522,7 @@ class TestSendImageAttachmentErrorPaths:
             assert ok is False
 
         _run(go())
+
 
 class TestSendFileAttachmentErrorPaths:
     """Lines 461-462, 465-466, 475-477, 505-506, 541-543: _send_file_attachment error paths."""
@@ -4665,6 +4717,7 @@ class TestSendFileAttachmentErrorPaths:
 
         _run(go())
 
+
 class TestSendTextMessageRetryFailure:
     """Lines 348-362: _send_text_message retry exhaustion."""
 
@@ -4694,6 +4747,7 @@ class TestSendTextMessageRetryFailure:
 
         _run(go())
 
+
 class TestSendNoBotTokenAndAuthFails:
     """Lines 299-300: send() with no bot_token and auth fails."""
 
@@ -4717,6 +4771,7 @@ class TestSendNoBotTokenAndAuthFails:
             await channel.send(msg)  # Should return without error
 
         _run(go())
+
 
 class TestPollLoopUpdatesBuf:
     """Lines 584-586: poll loop updates buf and saves state."""
@@ -4767,6 +4822,7 @@ class TestPollLoopUpdatesBuf:
 
         _run(go())
 
+
 class TestHandleUpdateNoContextToken:
     """Lines 612-613: handle_update with no context_token but has client_id."""
 
@@ -4812,6 +4868,7 @@ class TestHandleUpdateNoContextToken:
             assert published[0].thread_ts is None
 
         _run(go())
+
 
 class TestMultipleTextItems:
     """Lines 1332-1343: _extract_text with multiple text items."""
@@ -4886,6 +4943,7 @@ class TestMultipleTextItems:
         result = WechatChannel._extract_text(raw)
         assert result == ""
 
+
 class TestIsAllowedFileTypeEdgeCases:
     """Lines 1226-1230: _is_allowed_file_type edge cases."""
 
@@ -4903,6 +4961,7 @@ class TestIsAllowedFileTypeEdgeCases:
         channel = _make_channel()
         # .exe is blocked by extension even with text MIME
         assert channel._is_allowed_file_type("script.exe", "text/plain") is False
+
 
 class TestCoerceHelpersDefaults:
     """Lines 1352-1370: coerce helpers with edge cases."""
@@ -4948,6 +5007,7 @@ class TestCoerceHelpersDefaults:
         assert ".pdf" in result
         assert ".doc" in result
 
+
 class TestResolveStateDir:
     """Line 1346-1349: _resolve_state_dir edge cases."""
 
@@ -4972,6 +5032,7 @@ class TestResolveStateDir:
         result = WechatChannel._resolve_state_dir("/tmp/state")
         assert result == Path("/tmp/state")
 
+
 class TestEnsureClient:
     """Lines 746-750: _ensure_client creates client."""
 
@@ -4990,6 +5051,7 @@ class TestEnsureClient:
             await channel._client.aclose()
 
         _run(go())
+
 
 class TestSendFileNoUploadUrlAndNoParam:
     """Lines 505-506: send_file with no upload URL and no upload param."""
@@ -5030,6 +5092,7 @@ class TestSendFileNoUploadUrlAndNoParam:
 
         _run(go())
 
+
 class TestPollLoopErrcodeMinus14SavesState:
     """Lines 565-568: errcode -14 saves state and auth state."""
 
@@ -5061,6 +5124,7 @@ class TestPollLoopErrcodeMinus14SavesState:
             assert auth_data["status"] == "expired"
 
         _run(go())
+
 
 class TestSafeMediaFilenameEdgeCases:
     """Lines 100-104: _safe_media_filename edge cases."""
@@ -5101,6 +5165,7 @@ class TestSafeMediaFilenameEdgeCases:
         result = _safe_media_filename("prefix", ".bin", message_id="m1")
         assert result == "prefix-m1.bin"
 
+
 class TestBuildCdnUploadUrl:
     """Line 108: _build_cdn_upload_url."""
 
@@ -5111,6 +5176,7 @@ class TestBuildCdnUploadUrl:
         assert "encrypted_query_param=param123" in result
         assert "filekey=filekey456" in result
         assert result.startswith("https://cdn.example.com/c2c/upload?")
+
 
 class TestMd5Hex:
     """Line 68: _md5_hex."""
@@ -5124,6 +5190,7 @@ class TestMd5Hex:
         assert len(result) == 32
         assert result == hashlib.md5(b"hello").hexdigest()
 
+
 class TestEncodeOutboundMediaAesKey:
     """Line 112: _encode_outbound_media_aes_key."""
 
@@ -5135,6 +5202,7 @@ class TestEncodeOutboundMediaAesKey:
         # Should be base64 of hex-encoded key
         decoded = base64.b64decode(result).decode("utf-8")
         assert decoded == key.hex()
+
 
 class TestValidateAes128Key:
     """Line 78-79: _validate_aes_128_key."""
@@ -5150,6 +5218,7 @@ class TestValidateAes128Key:
         with pytest.raises(ValueError, match="16-byte"):
             _validate_aes_128_key(b"short")
 
+
 class TestCommonHeadersNoOptional:
     """Lines 787-796: _common_headers without optional fields."""
 
@@ -5163,6 +5232,7 @@ class TestCommonHeadersNoOptional:
         assert "iLink-App-ClientVersion" in headers
         assert "X-WECHAT-UIN" in headers
 
+
 class TestAuthHeaders:
     """Lines 804-811: _auth_headers."""
 
@@ -5173,6 +5243,7 @@ class TestAuthHeaders:
         headers = channel._auth_headers()
         assert headers["Authorization"] == "Bearer my-token"
         assert headers["AuthorizationType"] == "ilink_bot_token"
+
 
 class TestPublicHeaders:
     """Lines 798-802: _public_headers."""
@@ -5185,6 +5256,7 @@ class TestPublicHeaders:
         assert headers["Content-Type"] == "application/json"
         assert "Authorization" not in headers
 
+
 class TestBaseInfo:
     """Lines 784-785: _base_info."""
 
@@ -5194,6 +5266,7 @@ class TestBaseInfo:
         channel = WechatChannel(bus=MessageBus(), config={"bot_token": "tok"})
         info = channel._base_info()
         assert "channel_version" in info
+
 
 class TestEnsureSuccessEdgeCases:
     """Lines 1240-1246: _ensure_success edge cases."""
@@ -5212,6 +5285,7 @@ class TestEnsureSuccessEdgeCases:
         with pytest.raises(RuntimeError, match="unknown error"):
             channel._ensure_success({"ret": 1}, "test")
 
+
 class TestStartSubscribeOutbound:
     """Lines 271: start subscribes to outbound."""
 
@@ -5226,6 +5300,7 @@ class TestStartSubscribeOutbound:
             await channel.stop()
 
         _run(go())
+
 
 class TestStopUnsubscribesOutbound:
     """Lines 277: stop calls unsubscribe_outbound and cleans up."""
@@ -5245,6 +5320,7 @@ class TestStopUnsubscribesOutbound:
 
         _run(go())
 
+
 class TestStopNoClient:
     """Lines 287-289: stop when client is None."""
 
@@ -5260,6 +5336,7 @@ class TestStopNoClient:
 
         _run(go())
 
+
 class TestExtractTextNoItemList:
     """Lines 1333-1343: _extract_text with no item_list."""
 
@@ -5268,6 +5345,7 @@ class TestExtractTextNoItemList:
 
         result = WechatChannel._extract_text({})
         assert result == ""
+
 
 class TestLoadStateNoCursorPath:
     """Lines 1248-1251: _load_state when cursor_path is None."""
@@ -5280,6 +5358,7 @@ class TestLoadStateNoCursorPath:
         # Should not raise
         channel._load_state()
 
+
 class TestLoadStateNoCursorFile:
     """Lines 1250-1251: _load_state when cursor file doesn't exist."""
 
@@ -5291,6 +5370,7 @@ class TestLoadStateNoCursorFile:
         # Don't create the cursor file
         channel = WechatChannel(bus=MessageBus(), config={"bot_token": "tok", "state_dir": str(state_dir)})
         assert channel._get_updates_buf == ""
+
 
 class TestHandleUpdateThreadTs:
     """Lines 612-617: handle_update thread_ts construction."""
@@ -5365,6 +5445,7 @@ class TestHandleUpdateThreadTs:
 
         _run(go())
 
+
 class TestEnsureAuthenticatedTokenFromAuthState:
     """Line 643: _ensure_authenticated returns True after loading auth state."""
 
@@ -5384,6 +5465,7 @@ class TestEnsureAuthenticatedTokenFromAuthState:
 
         _run(go())
 
+
 class TestDecodeBase64AesKeyEmptyDecodedText:
     """Line 1093: _decode_base64_aes_key returns None when decoded text is empty."""
 
@@ -5395,6 +5477,7 @@ class TestDecodeBase64AesKeyEmptyDecodedText:
         encoded = base64.b64encode(key_bytes).decode()
         result = WechatChannel._decode_base64_aes_key(encoded)
         assert result is None
+
 
 class TestParseAesKeyCandidateValidatorFails:
     """Lines 1147-1149: _parse_aes_key_candidate validator raises ValueError."""
@@ -5410,6 +5493,7 @@ class TestParseAesKeyCandidateValidatorFails:
 
         result = WechatChannel._parse_aes_key_candidate("not-valid-base64!!!", prefer_hex=False)
         assert result is None
+
 
 class TestPollLoopCancelledError:
     """Line 591: poll loop re-raises asyncio.CancelledError."""
@@ -5438,6 +5522,7 @@ class TestPollLoopCancelledError:
                 await task
 
         _run(go())
+
 
 class TestQrcodeLoggingRedaction:
     """03-L1: the scannable QR payload never reaches the log."""
@@ -5482,6 +5567,7 @@ class TestQrcodeLoggingRedaction:
         assert "qrcode-secret-abcdef-123456" not in logged, "the scannable qrcode must not be logged (03-L1)"
         assert "qrco...3456(27 chars)" in logged
         assert "qrcode_img_content=" not in logged
+
 
 def test_context_token_maps_are_capped():
     """03-L5: cached context tokens grow per conversation; the insert path

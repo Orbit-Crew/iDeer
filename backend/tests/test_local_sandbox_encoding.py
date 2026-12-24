@@ -708,6 +708,7 @@ def test_execute_command_uses_posix_shell_command_mode_on_windows(monkeypatch):
     assert "MSYS_NO_PATHCONV" not in env
     assert env.get("MSYS2_ARG_CONV_EXCL") == "/mnt/user-data"
 
+
 def test_execute_command_cmd_branch_ignores_utf8_mode_for_console_encoding(monkeypatch):
     """Select the console page independently of Python UTF-8 mode and ANSI."""
     monkeypatch.setattr(local_sandbox.locale, "getpreferredencoding", lambda _: "utf-8")
@@ -728,6 +729,7 @@ def test_execute_command_cmd_branch_ignores_utf8_mode_for_console_encoding(monke
     LocalSandbox("t").execute_command("echo hello")
 
     assert kwargs["encoding"] == "cp936"
+
 
 @pytest.mark.parametrize(
     "console_cp,oem_cp,pipe_encoding,probe",
@@ -756,6 +758,7 @@ def test_execute_command_cmd_decodes_console_code_page(monkeypatch, console_cp, 
 
     assert output == f"{probe}\n\nStd Error:\n{probe}\n\nExit Code: 3"
 
+
 def test_execute_command_cmd_rechecks_console_page_between_commands(monkeypatch):
     pages = iter([437, 65001])
     kernel32 = SimpleNamespace(GetConsoleOutputCP=lambda: next(pages), GetOEMCP=lambda: 437)
@@ -776,6 +779,7 @@ def test_execute_command_cmd_rechecks_console_page_between_commands(monkeypatch)
     assert sandbox.execute_command("echo café") == "café"
     assert sandbox.execute_command("echo 你好") == "你好"
 
+
 def test_execute_command_cmd_falls_back_when_windows_api_is_unavailable(monkeypatch):
     def unavailable(*args, **kwargs):
         raise OSError("kernel32 unavailable")
@@ -794,6 +798,7 @@ def test_execute_command_cmd_falls_back_when_windows_api_is_unavailable(monkeypa
 
     assert LocalSandbox("t").execute_command("echo hello") == "ok"
     assert kwargs["encoding"] == "cp1252"
+
 
 @pytest.mark.skipif(os.name != "nt", reason="Requires real Windows cmd.exe")
 @pytest.mark.parametrize("code_page", [437, 850, 936, 65001])

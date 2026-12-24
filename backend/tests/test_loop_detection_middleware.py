@@ -16,13 +16,13 @@ from langchain_core.tools import tool as as_tool
 from pydantic import PrivateAttr
 
 from deerflow.agents.middlewares import loop_detection_middleware as loop_detection_module
-from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
 from deerflow.agents.middlewares.loop_detection_middleware import (
     _HARD_STOP_MSG,
     _MAX_PENDING_WARNINGS_PER_RUN,
     LoopDetectionMiddleware,
     _hash_tool_calls,
 )
+from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
 
 
 def _make_runtime(thread_id="test-thread", run_id="test-run"):
@@ -2677,6 +2677,7 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
         assert "FORCED STOP" in stopped["messages"][0].content
         assert mw.consume_stop_reason("test-run") == "loop_capped"
 
+
 class TestWarningLetsAgentSaveResultsFirst:
     """F67: a warn-level loop message must not make a subagent drop the
     file it was asked to write. The warning asks for one last save through a
@@ -2762,7 +2763,6 @@ class TestWarningLetsAgentSaveResultsFirst:
 
     @pytest.mark.asyncio
     async def test_warned_agent_can_recover_an_existing_file_save_through_the_real_gate(self, tmp_path):
-        from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
 
         output = tmp_path / "out.md"
         output.write_text("previous attempt", encoding="utf-8")

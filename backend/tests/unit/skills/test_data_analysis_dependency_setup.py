@@ -7,10 +7,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = (
-    Path(__file__).resolve().parents[4]
-    / "skills/public/data-analysis/scripts/analyze.py"
-)
+SCRIPT = Path(__file__).resolve().parents[4] / "skills/public/data-analysis/scripts/analyze.py"
 
 
 @pytest.mark.parametrize("dependency", ["duckdb", "openpyxl"])
@@ -29,7 +26,5 @@ def test_missing_dependency_reports_explicit_setup(monkeypatch, dependency):
 
     monkeypatch.setattr(builtins, "__import__", missing)
     monkeypatch.setattr(subprocess, "run", forbidden_install)
-    with pytest.raises(
-        SystemExit, match=f"Missing {dependency}.*pip install duckdb openpyxl"
-    ):
+    with pytest.raises(SystemExit, match=f"Missing {dependency}.*pip install duckdb openpyxl"):
         runpy.run_path(str(SCRIPT))

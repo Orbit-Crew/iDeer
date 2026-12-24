@@ -3179,6 +3179,7 @@ def test_start_container_binds_resolved_dood_sandbox_host(monkeypatch):
 
     assert captured_cmd[captured_cmd.index("-p") + 1] == "192.168.65.2:18080:8080"
 
+
 def test_docker_subprocess_calls_pin_utf8_decoding(monkeypatch):
     """Locale-default text decoding silently loses docker CLI output on hosts
     whose ANSI code page is not UTF-8 (e.g. cp936 Chinese Windows): the decode
@@ -3211,6 +3212,7 @@ def test_docker_subprocess_calls_pin_utf8_decoding(monkeypatch):
     for kwargs in seen:
         assert kwargs.get("encoding") == "utf-8", kwargs
         assert kwargs.get("errors") == "replace", kwargs
+
 
 def test_every_text_mode_subprocess_call_pins_utf8():
     """Check each text-mode subprocess call's encoding and error handling.

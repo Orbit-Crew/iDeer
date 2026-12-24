@@ -206,6 +206,12 @@ rs.mock("@/core/threads/hooks", () => ({
 }));
 
 beforeEach(() => {
+  rs.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
   pluginSearch.mockReset();
   pluginSearch.mockResolvedValue([]);
   skillCatalog.splice(1);

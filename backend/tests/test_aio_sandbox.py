@@ -749,6 +749,7 @@ class TestErrorObservationRetry:
         assert "id" in calls[1]
         assert len(calls[1]["id"]) == 36  # UUID format
 
+
 class TestScopedShellSessions:
     """Concurrent subagents use independent persistent shell sessions (#5128)."""
 
@@ -2502,6 +2503,7 @@ def test_read_file_unexpected_error_still_logged(sandbox, caplog):
     assert result == "Error: connection reset"
     assert any(record.levelno >= logging.ERROR for record in caplog.records)
 
+
 class TestShellSessionCreationOwnership:
     """Shell session creation must be bounded and ambiguous outcomes quarantined."""
 
@@ -2754,6 +2756,7 @@ class TestShellSessionCreationOwnership:
         assert "session creation outcome is unknown" in results[0]
         assert sandbox.has_pending_session_creates is False
         assert sandbox.requires_container_recycle is True
+
 
 class TestBashSessionCreationOwnership:
     """Bash env-session creation follows the same bounded ownership contract."""
