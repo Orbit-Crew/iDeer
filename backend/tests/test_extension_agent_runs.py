@@ -215,6 +215,7 @@ async def test_internal_launchers_work_with_installed_host_without_delegation(ru
 
     runs, state, request, _, handles = runtime
     monkeypatch.setattr("app.gateway.services.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=request.state.user)))
+    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", AsyncMock(return_value=SimpleNamespace(id=str(request.state.user.id), role="user", department_id=None, disabled=False)))
     thread = await runs.create_thread(thread_id="internal-launch")
     kwargs = dict(app=request.app, thread_id=thread, assistant_id="lead_agent", owner_user_id=str(request.state.user.id))
     if launcher == "scheduled":

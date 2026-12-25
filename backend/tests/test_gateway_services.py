@@ -6322,6 +6322,7 @@ async def test_start_run_external_session_does_not_requery_users_ext_when_cached
 @pytest.mark.asyncio
 async def test_start_run_internal_owner_with_cached_identity_does_not_requery_users_ext(_stub_app_config):
     """Standards-5: internal request already resolved by AuthMiddleware reuses cached _ideer_rbac_user."""
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, patch
 
     from app.gateway.internal_auth import INTERNAL_OWNER_USER_ID_HEADER_NAME, get_internal_user
@@ -6340,6 +6341,7 @@ async def test_start_run_internal_owner_with_cached_identity_does_not_requery_us
     request.state._ideer_rbac_user = {"user_id": "owner-cached", "department_id": None, "role": "user"}
 
     with (
+        patch("app.gateway.services.get_local_provider", return_value=SimpleNamespace(get_user=AsyncMock(return_value=None))),
         patch("deerflow.persistence.engine.get_session_factory", side_effect=AssertionError("must not requery users_ext")) as get_sf,
         patch("app.gateway.services.resolve_agent_factory", return_value=object()),
         patch("app.gateway.services.run_agent", new_callable=AsyncMock),

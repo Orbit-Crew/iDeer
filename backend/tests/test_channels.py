@@ -13907,6 +13907,13 @@ class TestHandleGoalCommand:
             "app.channels.manager.httpx.AsyncClient",
             lambda *a, **kw: real_async_client(*a, transport=httpx.ASGITransport(app=gateway), **kw),
         )
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        monkeypatch.setattr(
+            "app.gateway.authz.fetch_platform_user",
+            AsyncMock(return_value=SimpleNamespace(id="owner-1", role="user", department_id=None, disabled=False)),
+        )
 
         async def go():
             manager = self._make_manager(monkeypatch, thread_id="t-1")
