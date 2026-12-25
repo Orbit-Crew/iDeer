@@ -6240,6 +6240,7 @@ def test_strip_internal_context_keys_scrubs_config_smuggled_non_interactive():
 @pytest.mark.asyncio
 async def test_start_run_internal_owner_users_ext_db_failure_returns_503(_stub_app_config):
     """Spec-2: internal owner users_ext lookup error fails closed with 503."""
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock, patch
 
     from fastapi import HTTPException
@@ -6258,6 +6259,7 @@ async def test_start_run_internal_owner_users_ext_db_failure_returns_503(_stub_a
         headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: "owner-db-fail"},
     )
     with (
+        patch("app.gateway.services.get_local_provider", return_value=SimpleNamespace(get_user=AsyncMock(return_value=None))),
         patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock(side_effect=RuntimeError("DB down"))),
         patch("app.gateway.services.resolve_agent_factory", return_value=object()),
         patch("app.gateway.services.run_agent", new_callable=AsyncMock) as worker,
