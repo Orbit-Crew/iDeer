@@ -1,11 +1,20 @@
+import {
+  CompassIcon,
+  GraduationCapIcon,
+  ImageIcon,
+  MicroscopeIcon,
+  PenLineIcon,
+  ShapesIcon,
+  SparklesIcon,
+  VideoIcon,
+} from "lucide-react";
+
 import type { Translations } from "./types";
 
 export const zhCN: Translations = {
-  // Locale meta
   locale: {
     localName: "中文",
   },
-  // Common
   common: {
     home: "首页",
     settings: "设置",
@@ -52,7 +61,7 @@ export const zhCN: Translations = {
     showingOf: (loaded, total) => `已显示 ${loaded} / 共 ${total}`,
     error: "错误：",
     deleteTitle: "删除会话",
-    deleteThreadConfirm: (title: string) =>
+    deleteThreadConfirm: (title) =>
       `确定要删除「${title}」吗？删除后该会话及全部聊天记录将无法恢复。`,
     deleteFailed: "删除会话失败",
     showAll: "显示全部",
@@ -69,19 +78,23 @@ export const zhCN: Translations = {
     seconds: (value) => `${value} 秒`,
     separator: " ",
   },
-  // Home
   home: {
     docs: "文档",
     blog: "博客",
+    searchDocs: "搜索文档…",
+    searchDocsLabel: "搜索文档",
+    searchNoResults: "未找到结果，请尝试更少或不同的关键词。",
+    searchLoadFailed: "搜索暂时不可用。",
+    searchLoading: "加载中…",
   },
-  // Welcome
   welcome: {
     greeting: "iDeer，落地你的idea",
     createYourOwnSkill: "创建你自己的 Agent SKill",
     createYourOwnSkillDescription:
       "创建你的 Agent Skill 来释放 iDeer 的潜力。通过自定义技能，iDeer\n可以帮你搜索网络、分析数据，还能为你生成幻灯片、\n网页等作品，几乎可以做任何事情。",
+    description:
+      "欢迎使用 🦌 iDeer，一个完全开源的超级智能体。通过内置和自定义的 Skills，\niDeer 可以帮你搜索网络、分析数据，还能为你生成幻灯片、\n图片、视频、播客及网页等，几乎可以做任何事情。",
   },
-  // Clipboard
   clipboard: {
     copyToClipboard: "复制到剪贴板",
     copiedToClipboard: "已复制到剪贴板",
@@ -110,6 +123,9 @@ export const zhCN: Translations = {
     previewFailed: "无法预览此文件，但仍可下载原始文件。",
     viewSource: "查看原始文件",
     missingTarget: "该链接没有指明要展示哪个文件。",
+    loadingPreview: "正在准备预览...",
+    resourcesUnavailable:
+      "部分预览资源无法加载。可查看源代码或下载文件以获取完整内容。",
   },
   artifactArchive: {
     currentVersionNotice:
@@ -119,8 +135,8 @@ export const zhCN: Translations = {
     selectFile: (fileName) => `将 ${fileName} 加入压缩包`,
     selectionNotice: "选择要加入压缩包的文件。",
     selectionLimit: (count) => `最多选择 ${count} 个文件。`,
+    downloadCurrent: (count) => `下载当前版本（${count} 个文件）`,
   },
-  // Citations
   citations: {
     sourcesSummary: (count) => `使用了 ${count} 个来源`,
     citeCount: (count) => `${count} 次引用`,
@@ -139,8 +155,14 @@ export const zhCN: Translations = {
       retrievalScore: (score) => `检索得分：${score}`,
       loading: "正在加载证据…",
     },
+    viewKnowledgeSource: (title) => `查看来源：${title}`,
+    sourcePages: (pages) => `第 ${pages} 页`,
+    retrievedExcerpt:
+      "这是回答生成时检索到的证据片段，源文档此后可能已发生变化。",
+    excerptTruncated: "该片段已按检索长度限制截短。",
+    sourceUnavailable: "当前加载的对话中没有这条引用的来源记录。",
+    knowledgeSourcesSummary: (count) => `${count} 个知识库来源`,
   },
-  // Workspace Changes
   workspaceChanges: {
     title: "工作区变更",
     editedTitle: (count) => `已编辑 ${count} 个文件`,
@@ -161,7 +183,6 @@ export const zhCN: Translations = {
     symlinkUnavailable: "符号链接变更，无法展示 diff。",
     truncatedSummary: "部分变更已被截断。",
   },
-  // Input Box
   inputBox: {
     placeholder: "今天我能为你做些什么？ /调用技能",
     disclaimer: "内容由AI生成，重要信息请务必核查",
@@ -235,9 +256,8 @@ export const zhCN: Translations = {
     referenceConversations: "引用会话",
     referenceConversationsSearch: "搜索会话",
     referenceConversationsEmpty: "没有找到会话",
-    referenceConversationsLimit: (max: number) =>
-      `每条消息最多引用 ${max} 个会话`,
-    referenceConversationsRemove: (title: string) => `移除对「${title}」的引用`,
+    referenceConversationsLimit: (max) => `每条消息最多引用 ${max} 个会话`,
+    referenceConversationsRemove: (title) => `移除对「${title}」的引用`,
     referencedConversations: "引用的会话",
     removeProjectAttachment: "移除附加文档",
     stopStreamingUnavailable: "你的角色无权停止正在运行的回合。",
@@ -245,8 +265,130 @@ export const zhCN: Translations = {
     invokeSkill: "调用技能",
     skill: "技能",
     skillDialogDescription: "选择技能后，会将 /技能名 插入输入框。",
+    mentionPicker: "添加引用",
+    mentionSearch: "搜索技能、项目文件、对话和插件",
+    mentionSkills: "技能",
+    mentionFiles: "项目文件",
+    mentionExtensions: "插件",
+    mentionExtensionsLimit: "最多选择 16 个插件引用。",
+    mentionConversations: "对话",
+    mentionUpload: "上传文件",
+    mentionEmpty: "已加载的内容中没有匹配的引用",
+    mentionLoadMore: "加载更多",
+    mentionLoading: "正在加载引用…",
+    mentionFailed: "引用加载失败，请重试。",
+    mentionRetry: "重试",
+    mentionAttaching: "正在添加文件…",
+    mentionAttachFailed: "文件添加失败，请重试。",
+    mentionMultipleSkills:
+      "每条消息最多选择 16 个技能，再次选择已勾选技能可移除。",
+    mentionNoProject: "在项目对话中可引用该项目的文档。",
+    mentionUnavailable: "文件不可用",
+    mentionClose: "关闭引用面板",
+    reasoningEffortXhigh: "极高",
+    reasoningEffortXhighDescription: "在“高”之上继续推演，最慢但最充分",
+    reasoningEffortMax: "最大",
+    reasoningEffortMaxDescription: "使用提供商允许的最大推理预算",
+    surpriseMe: "小惊喜",
+    surpriseMePrompt: "给我一个小惊喜吧",
+    goalBar: {
+      regionLabel: "目标状态",
+      inProgress: "进行中",
+      stopped: "已停止",
+      waitingForYou: "等你回复",
+      waiting: "等待中",
+      paused: "已暂停",
+      autoContinuedOnce: "自动续跑了 1 次",
+      autoContinuedMany: "自动续跑了 {count} 次",
+      details: "详情",
+      hideDetails: "收起详情",
+      noteLabel: "目标检查说明（评估器原文）",
+      codeLabel: "停止代码",
+      assumptionTooltip:
+        "智能体补全了目标里没写明的内容，并在回复里做了说明，请核对上面的回复。",
+      announce: "{status}：{detail}",
+      editLocked: "设置了目标时不能编辑，先运行 /goal clear 清除目标。",
+      busy: "这个对话还有运行未结束，结束后再试。",
+      next: {
+        limit:
+          "已达到自动续跑上限 {count}/{max}，不会再自动续跑。回复即可继续；或用 /goal <完成条件> 重新设置目标，次数从零开始（同时会开始一次新的运行）。",
+        autoOff: "目标检查：尚未达成。这个目标没有开启自动续跑，回复即可继续。",
+        noProgress:
+          "连续几轮没有进展。回复说明还缺什么，或用 /goal 换个说法重新设置目标。",
+        tokenCapped:
+          "已达到 token 预算。发送消息即可继续，新的运行会重新计算预算。",
+        loopCapped:
+          "重复工具调用触发了安全停止。调整要求后发送新消息即可重试，目标会保留。",
+        recursionCapped:
+          "运行达到了步数上限，未能完成。发送新消息即可继续，目标会保留。",
+        missingEvidence:
+          "目标检查：缺少依据。可以让它展示结果或说明卡在哪里；如果目标已不适用，用 /goal clear 清除目标。",
+        runFailed:
+          "目标检查：这次运行没有完成任务。先看看回复里的错误，再发送消息重试。",
+        needsInputCard: "回答上面的问题即可继续。",
+        needsInputReply: "回复补充缺少的信息即可继续。",
+        external: "目标检查：正在等待外部条件，就绪后发送消息即可继续。",
+        unchecked: "{reason}。下次发消息后会重新检查。",
+        unknown: "发送消息即可继续。",
+        paused:
+          "已自动续跑 {count}/{max} 次，运行在确认达成前结束了。发送消息即可重新检查。",
+      },
+      uncheckedReasons: {
+        evaluatorFailed: "这次运行本身可能没问题",
+        noDurableEndOfTurn: "没有保存最终回复",
+        threadChanged: "检查期间对话发生了变化",
+      },
+    },
+    suggestions: [
+      {
+        suggestion: "写作",
+        prompt: "撰写一篇关于[主题]的博客文章",
+        icon: PenLineIcon,
+      },
+      {
+        suggestion: "研究",
+        prompt: "深入浅出的研究一下[主题]，并总结发现。",
+        icon: MicroscopeIcon,
+      },
+      {
+        suggestion: "收集",
+        prompt: "从[来源]收集数据并创建报告。",
+        icon: ShapesIcon,
+      },
+      {
+        suggestion: "学习",
+        prompt: "学习关于[主题]并创建教程。",
+        icon: GraduationCapIcon,
+      },
+    ],
+    suggestionsCreate: [
+      {
+        suggestion: "网页",
+        prompt: "生成一个关于[主题]的网页",
+        icon: CompassIcon,
+      },
+      {
+        suggestion: "图片",
+        prompt: "生成一个关于[主题]的图片",
+        icon: ImageIcon,
+      },
+      {
+        suggestion: "视频",
+        prompt: "生成一个关于[主题]的视频",
+        icon: VideoIcon,
+      },
+      {
+        type: "separator",
+      },
+      {
+        suggestion: "技能",
+        prompt:
+          "我们一起用 skill-creator 技能来创建一个技能吧。先问问我希望这个技能能做什么。",
+        icon: SparklesIcon,
+      },
+    ],
+    startTurnUnavailable: "你的角色无权开启新的回合。",
   },
-  // Sidebar
   sidebar: {
     newChat: "新对话",
     chats: "对话",
@@ -259,6 +401,8 @@ export const zhCN: Translations = {
     automations: "自动化",
     library: "资料库",
     workflows: "工作流",
+    agents: "智能体",
+    agentsDisabledTooltip: "功能未启用",
   },
   backgroundTasks: {
     label: "后台任务",
@@ -327,8 +471,19 @@ export const zhCN: Translations = {
       failed: "已失败",
       cancelled: "已取消",
     },
+    viewResult: "查看结果",
+    resultTitle: "批处理结果",
+    resultDescription: "查看该条目的持久化报告和已捕获证据。",
+    report: "报告",
+    evidence: "已捕获证据",
+    noEvidence: "没有已捕获证据",
+    acceptance: "验收结果",
+    noReport: "该条目还没有保存报告。",
+    loadResultFailed: "无法加载批处理结果",
+    truncated: "报告已截断",
+    omittedEvidence: (count) => `${count} 条证据未展示`,
+    pagesLabel: "页码",
   },
-  // 定时任务
   scheduledTasks: {
     threadSummary: {
       title: "关联定时任务",
@@ -365,6 +520,8 @@ export const zhCN: Translations = {
       intervalUnitMinutes: "分钟",
       intervalUnitHours: "小时",
       intervalMinHint: "最短 60 秒（默认服务端下限）。",
+      invalidRunAt: "所选时区中不存在这个本地时间，请选择其他时间。",
+      intervalUnit: "间隔单位",
     },
     weekdays: {
       mon: "周一",
@@ -384,7 +541,7 @@ export const zhCN: Translations = {
       submit: "创建",
       fillRequired: "请填写所有必填项",
       agent: "Agent",
-      leadAgent: "默认 Agent（lead_agent）",
+      leadAgent: "默认 Agent",
     },
     context: {
       fresh: "新线程",
@@ -421,6 +578,27 @@ export const zhCN: Translations = {
       filteredByThread: "按线程筛选：{id}",
       loadFailed: "加载定时任务失败",
       agent: "Agent",
+      runs: "运行时间",
+      stopsWhen: "何时停止",
+      does: "执行内容",
+      goal: "每次运行的目标",
+      notes: "对话中保存的备注",
+      history: "运行记录",
+      next: "下次：{time}",
+      firstRun: "首次运行：{time}",
+      notWhilePaused: "暂停期间不会运行",
+      ifResumed: "恢复后下次运行：{time}",
+      noMoreRuns: "已结束，不会再运行",
+      showAll: "展开全部",
+      showLess: "收起",
+      createdInChat: "在对话中创建",
+      openChat: "打开对话",
+      contextFresh: "每次运行都会新建对话",
+      contextReuse: "在已有对话中运行",
+      copyTaskId: "复制任务 ID",
+      copied: "已复制",
+      moreActions: "更多操作",
+      agentLine: "智能体：{name}",
     },
     actions: {
       edit: "编辑",
@@ -431,6 +609,15 @@ export const zhCN: Translations = {
       duplicate: "复制",
       duplicateTitleSuffix: "（副本）",
       delete: "删除",
+      runNow: "立即试运行",
+      openTask: "查看任务",
+      openChat: "打开对话",
+      busyRunning: "正在运行，结束后再试",
+      busyQueued: "有一次运行正在排队，暂停即可取消",
+      busyQueuedPaused: "有一次运行正在排队，请等它结束后再试",
+      alreadyQueued: "已有一次运行在排队等待开始",
+      deleteTitle: "删除“{title}”？",
+      deleteBody: "已有的运行对话会保留在对话列表中。此操作不可撤销。",
     },
     deleteConfirm: "确定要删除该定时任务吗？此操作不可撤销。",
     errors: {
@@ -440,6 +627,7 @@ export const zhCN: Translations = {
       resume: "恢复定时任务失败",
       trigger: "触发定时任务失败",
       delete: "删除定时任务失败",
+      withReason: "{action}：{reason}",
     },
     edit: {
       titlePlaceholder: "编辑标题",
@@ -453,6 +641,9 @@ export const zhCN: Translations = {
       completed: "已完成",
       failed: "已失败",
       cancelled: "已取消",
+      pausedByAgent: "已由智能体暂停",
+      autoPaused: "已自动暂停",
+      deleted: "已删除",
     },
     runTrigger: {
       scheduled: "定时",
@@ -466,24 +657,33 @@ export const zhCN: Translations = {
       failed: "失败",
       skipped: "跳过",
       interrupted: "已中断",
+      unmet: "目标未达成",
     },
     recipes: {
       label: "快速创建",
       trending: {
         title: "GitHub Trending 日榜",
         desc: "总结今日 Trending 前十仓库",
+        prompt:
+          "用 web_search 打开今天的 GitHub Trending 页面，总结排名前 10 的仓库。每个仓库写出名称、主要语言、今日新增 star 数，以及一句话说明它是做什么的、为什么上榜。用 Markdown 列表输出。",
       },
       news: {
         title: "每日科技新闻摘要",
         desc: "收集并总结当日科技要闻",
+        prompt:
+          "用 web_search 收集今天 AI、开发者工具、基础设施和安全领域的科技新闻，挑出最重要的 5 条，每条写出标题、来源和一句话要点。用 Markdown 列表输出。",
       },
       issues: {
         title: "GitHub Issue 分诊",
         desc: "分诊某仓库的 open issues（填入 {{repo}}）",
+        prompt:
+          "整理 {{repo}} 中未关闭的 issue：列出最新的 10 个，把每个标为 bug、新功能或提问，指出看起来已搁置或优先级高的，并推荐 2 个适合新人的 issue。请把 {{repo}} 换成目标仓库（owner/name）。用 Markdown 表格输出。",
       },
       weekly: {
         title: "每周周报",
         desc: "每周一汇总一周工作",
+        prompt:
+          "整理一份周报：本周完成了什么、目前卡在哪里、下周最重要的 3 件事。简洁，便于快速浏览。",
       },
     },
     history: {
@@ -496,9 +696,315 @@ export const zhCN: Translations = {
       loading: "正在加载执行记录…",
       loadFailed: "无法加载执行记录。",
       retry: "重试加载",
+      runNumber: "第 {n} 次运行",
+      tokens: "{count} tokens",
+      continuations: "为达成目标额外继续了 {n} 轮",
+      details: "详细信息",
+      listLabel: "此任务的运行记录",
+      waitingForSlot: "正在等待空闲位置",
+    },
+    search: {
+      clear: "清除搜索",
+      noResults: "没有符合搜索内容和筛选条件的任务。",
+    },
+    page: {
+      description:
+        "iDeer 按计划替你运行的任务。也可以直接在任意对话里让它创建。",
+      descriptionNoChat: "iDeer 按计划替你运行的任务。",
+      newTask: "新建任务",
+      tabs: {
+        all: "全部",
+        active: "已启用",
+        paused: "已暂停",
+        finished: "已结束",
+      },
+      tabsLabel: "按状态筛选",
+      search: "搜索任务",
+      emptyTitle: "还没有定时任务",
+      emptyBody:
+        "可以直接在对话里说，例如“每个工作日 9 点汇总我的 GitHub 通知”，也可以在这里新建。",
+      emptyBodyNoChat: "新建一个任务，iDeer 会按计划运行它。",
+      threadFilter: "仅显示此对话的任务",
+      showAll: "显示全部",
+      schedulerOffTitle: "此服务器未开启自动运行",
+      schedulerOffBody:
+        "管理员开启调度功能之前，任务不会按计划运行。你仍可查看任务和运行记录，也可以立即试运行。",
+      createBlocked: "自动运行关闭期间无法新建任务。",
+      unavailableTitle: "此服务器未提供定时任务功能",
+      unavailableBody: "请联系管理员开启。",
+      selectHint: "选择一个任务查看详情。",
+      tabCount: "{tab}，{count}",
+      loading: "正在加载任务…",
+      taskNotInChat: "这个任务不属于当前对话。",
+    },
+    time: {
+      today: "今天 {time}",
+      tomorrow: "明天 {time}",
+      yesterday: "昨天 {time}",
+      yourTime: "你的时间 {time}",
+    },
+    timeInline: {
+      today: "今天 {time}",
+      tomorrow: "明天 {time}",
+      yesterday: "昨天 {time}",
+      yourTime: "你的时间 {time}",
+    },
+    list: {
+      next: "下次：{time}",
+      pausedByAgentOn: "已由智能体暂停 · {time}",
+      autoPausedLine: "已暂停：连续 3 次未达成目标",
+      finishedLimit: "已结束 · {max} 次运行已用完",
+      finishedEnd: "已结束 · 已过结束时间",
+      runningNow: "正在运行",
+    },
+    stop: {
+      pausesItself: "{condition}，满足后自动暂停",
+      reached: "已于{time} 满足",
+      noRule: "会一直运行，直到你暂停",
+      afterRuns: "自动运行 {max} 次后结束",
+      atTime: "{time} 结束",
+      capRuns: "保险上限：{max} 次",
+      capRunsUsed: "保险上限：已用 {used}/{max} 次",
+      capEnd: "保险上限：{time} 结束",
+      capBoth: "保险上限：{max} 次或到 {time}，以先到者为准",
+      trialsDontCount: "试运行不计入。",
+      autoPauseRule: "连续 3 次未达成目标会自动暂停",
+      goalTooltip:
+        "每次运行结束后，iDeer 会对照这个目标检查结果；没达成时，智能体会在这次运行里继续处理。达成目标不会结束定时任务。",
+    },
+    notice: {
+      pausedByAgentTitle: "已由智能体暂停",
+      pausedByAgentBody:
+        "在{time} 的运行中，智能体判断停止条件已满足，暂停了任务。如需继续运行，可以恢复。",
+      seeThatRun: "查看那次运行",
+      autoPausedTitle: "已暂停：连续 3 次未达成目标",
+      autoPausedBody:
+        "最近一次的原因：{reason}。恢复后计数不会清零，再有一次未达成就会再次暂停；修改目标或任务指令会重新计数。",
+      editGoal: "修改目标",
+      openLatestRun: "查看最近一次运行",
+      resumeAnyway: "仍然恢复",
+      limitTitle: "已结束：{max} 次运行已全部用完",
+      limitBodyRuns: "如需继续，请提高运行次数上限或取消这项上限，然后恢复。",
+      limitBodyEnd: "如需继续，请设置更晚的结束时间或取消这项上限，然后恢复。",
+      endTitle: "已结束：已过结束时间 {time}",
+      extendLimit: "延长上限",
+      onceFinished: "已结束：这个单次任务已经运行过。",
+      onceFailed: "这个单次任务没有成功完成。修改时间即可再次运行。",
+    },
+    renew: {
+      title: "延长保险上限",
+      bodyRuns:
+        "已用 {used}/{max} 次自动运行。提高上限或取消这项上限后即可恢复。",
+      bodyEnd: "结束时间 {time} 已过，设置更晚的时间后即可恢复。",
+      removeCap: "取消这项上限",
+      removeCapBlocked:
+        "在对话中创建、且比每小时更频繁的任务需要设置保险上限。",
+      submit: "恢复",
+    },
+    notificationGroup: {
+      savedUnavailable: "已有群通知配置，当前服务未启用群通知。",
+      clearSaved: "清除群通知",
+      bind: "绑定飞书群",
+      bindWecom: "绑定企业微信群",
+      bindQq: "绑定 QQ 群",
+      name: "群名称",
+      nameHint:
+        "为这个群取一个容易识别的名称，便于选择通知目标。重新绑定可修改群名称。",
+      refresh: "刷新群列表",
+      bindInstructions:
+        "先把机器人加入群聊，再在群里 @机器人 并发送这条命令。完成绑定后刷新群列表。",
+      generating: "正在生成绑定码…",
+      bindFailed: "无法生成绑定码，请重试。",
+      command: "群绑定命令",
+      expiresAt: "有效期至 {time}。",
+      copy: "复制命令",
+      copied: "已复制",
+      copyFailed: "复制失败，请选中上方命令手动复制。",
+      newCode: "生成新绑定码",
+      close: "关闭绑定说明",
+      label: "额外通知到群聊（可选）",
+      detailLabel: "额外通知到群聊",
+      none: "仅通知本人",
+      personalHint: "你现有的个人通知保持不变，所选群也会收到任务更新。",
+      emptyHint: "先在下方绑定群聊，再刷新群列表。",
+      loading: "正在加载群列表…",
+      unavailable: "已选群暂不可用",
+      unavailableHint: "已选群当前不可用。可以保留、移除或选择其他群。",
+      unnamed: "群名称不可用",
+      unnamedHint: "请重新绑定该群并设置容易识别的名称，再选择通知目标。",
+      loadFailed:
+        "无法加载群列表，已保留当前选择。仍可保存其他修改或移除所选群。",
+    },
+    form: {
+      createTitle: "新建定时任务",
+      editTitle: "编辑任务",
+      title: "标题",
+      instructions: "任务指令",
+      instructionsHint: "每次运行要做的事。",
+      stopCondition: "何时停止（可选）",
+      stopConditionHint:
+        "每次运行都会检查这一条，满足时自动暂停任务，例如“清单上的事项都已勾选”。",
+      goal: "每次运行的目标（可选）",
+      goalHint: "单次运行要达成的结果，每次运行后检查。",
+      goalNeedsFresh: "设置目标时，每次运行都必须新建对话。",
+      maxRuns: "保险上限：运行次数",
+      maxRunsHint: "任务累计的自动运行次数，不含试运行。目前已用 {used} 次。",
+      endAt: "保险上限：结束时间",
+      invalidEndAt: "所选时区中不存在这个结束时间，请选择其他时间。",
+      labelWithZone: "{label}（{tz}）",
+      contextLabel: "运行位置",
+      clear: "清除",
+      frequentNeedsCap:
+        "在对话中创建、且比每小时更频繁的任务需要设置保险上限。",
+      schedule: "运行时间",
+      agent: "智能体",
+      advanced: "高级选项",
+      contextFresh: "每次运行新建对话",
+      contextReuse: "在已有对话中运行",
+      chatId: "对话 ID",
+      reuseNoticeTitle: "会使用这个对话的历史记录",
+      reuseNoticeDescription:
+        "如果到时间时该对话正忙，这次运行会排队，等对话空闲后再开始；等待超过设定上限则记为失败。",
+      create: "创建",
+      save: "保存修改",
+      required: "请填写标题、任务指令和运行时间。",
+      endAtPassed: "原来的结束时间已过，请重新设置。",
+      copySuffix: "（副本）",
+    },
+    feedback: {
+      created: "任务已创建",
+      saved: "已保存修改",
+      paused: "已暂停",
+      resumed: "已恢复 · 下次运行：{time}",
+      resumedNoTime: "已恢复",
+      deleted: "任务已删除",
+      trialStarted: "试运行已开始",
+      trialQueued: "试运行已排队，有空闲时会开始",
+      alreadyQueued: "已有一次运行在排队，因此没有再添加试运行",
+    },
+    goal: {
+      met: "目标已达成",
+      stopRequested: "这次运行暂停了任务",
+      assumptionBadge: "含假设",
+      assumptionTooltip:
+        "智能体补全了任务指令里没写明的内容，并在回复中做了说明。打开这次运行即可核对。",
+      unchecked: "未能检查目标",
+      reasons: {
+        missingEvidence: "目标检查：缺少依据",
+        needsUserInput: "需要你补充信息",
+        externalWait: "目标检查：正在等待外部条件",
+        runFailed: "目标检查：这次运行没有完成任务",
+        goalNotMetYet: "目标检查：尚未达成",
+        maxContinuations: "已达到继续处理的次数上限",
+        noProgress: "连续多轮没有进展",
+        tokenCapped: "已达到 token 预算",
+        loopCapped: "重复工具调用触发了安全停止",
+        recursionCapped: "运行达到了步数上限",
+        evaluatorFailed: "未能检查目标，这次运行本身可能没问题",
+        noDurableEndOfTurn: "未能检查目标：没有保存最终回复",
+        threadChanged: "未能检查目标：检查期间对话发生了变化",
+        noVerdict: "没有得到目标检查结果",
+      },
+    },
+    runErrors: {
+      restarted: "已中断：运行期间 iDeer 重启了",
+      leaseLost: "已中断：负责运行的服务器失去响应",
+      queueTimeout: "已跳过：等待空闲位置的时间过长",
+      pausedWhileQueued: "因任务暂停而取消",
+      deletedWhileQueued: "因任务删除而取消",
+      endReached: "已跳过：已达到保险上限",
+      interrupted: "运行未完成就被停止了",
+      launchFailed: "这次运行未能启动",
+      failed: "运行中出错。打开对话可查看停在了哪一步。",
+    },
+    apiErrors: {
+      generic: "出了点问题。",
+      invalidRequest: "部分内容填写有误。",
+      invalidSchedule: "运行时间设置无效。",
+      invalidScheduleType: "不支持这种运行方式。",
+      invalidTimezone: "无法识别这个时区。",
+      intervalTooShort: "间隔至少要 {min_seconds} 秒。",
+      intervalTooLong: "间隔不能超过 30 天。",
+      onceInPast: "请选择一个未来的时间。",
+      onceTooSoon: "请选择至少 {min_seconds} 秒之后的时间。",
+      onceTimePassed: "这个单次任务的时间已过，修改时间后才能恢复。",
+      invalidContextMode: "不支持这种对话方式。",
+      reuseThreadRequiresThread: "请选择要在哪个对话中运行。",
+      threadNotFound: "找不到这个对话。",
+      invalidAssistant: "智能体名称无效。",
+      unknownAssistant: "找不到这个智能体。",
+      invalidGoal: "目标为空，或超过了 {max_chars} 个字符。",
+      goalRequiresFreshThread: "设置目标时，每次运行都必须新建对话。",
+      invalidStopCondition: "停止条件不能超过 {max_chars} 个字符。",
+      invalidNotificationGroup:
+        "此飞书群当前不可用，请选择其他群或移除额外群通知。",
+      invalidMaxRuns: "运行次数上限必须是不小于 1 的整数。",
+      endAtInPast: "请选择一个未来的结束时间。",
+      endAtBeforeFirstRun: "结束时间至少要留出一次运行。",
+      frequentRequiresLimit:
+        "比每小时更频繁的任务需要设置保险上限：运行次数或结束时间。",
+      maxRunsNotAboveUsed: "运行次数上限必须大于已用的 {used} 次。",
+      limitsExhaustedRuns:
+        "{max_runs} 次自动运行已全部用完，提高上限后才能恢复。",
+      limitsExhaustedEnd:
+        "结束时间 {end_at} 已过，设置更晚的结束时间后才能恢复。",
+      taskNotFound: "这个任务已不存在。",
+      taskRunning: "这个任务正在运行，请在本次运行结束后再试。",
+      runQueued: "有一次运行正在排队。先暂停任务即可取消排队，然后再试。",
+      taskChanged: "任务刚刚被修改过，请刷新后再试。",
+      taskFinished: "这个任务已经结束，无法暂停。",
+      taskQuotaExceeded:
+        "你已有 {limit} 个在对话中创建的任务（含已暂停的），删除一些后才能继续创建。",
+      schedulerNotRunning: "此服务器未开启自动运行，暂时无法新建任务。",
+      schedulerUnavailable: "此服务器上的定时任务暂时不可用。",
+      triggerFailed: "无法启动这次运行。",
+      permissionDenied: "你没有执行此操作的权限。",
+    },
+    events: {
+      stoppedWithCondition:
+        "{title}已由智能体暂停。停止条件已满足：{condition}",
+      stopped: "{title}已由智能体暂停：停止条件已满足。",
+      autoPaused: "{title}已自动暂停：连续 3 次未达成目标。",
+      finishedRuns: "{title}已结束：{max} 次运行已全部完成。",
+      finishedOneRun: "{title}已结束：唯一一次运行已完成。",
+      finishedEnd: "{title}已结束：已过结束时间。",
+      finished: "{title}已结束。",
+      onceDone: "{title}已运行。",
+      onceFailed: "{title}没有成功完成。",
+      label: "定时任务通知",
+      suffixLastFailed: "最后一次运行出错了。",
+      suffixLastUnmet: "最后一次运行未达成目标。",
+      suffixLastInterrupted: "最后一次运行被中断了。",
+      untitledTask: "未命名任务",
+    },
+    card: {
+      runs: "运行时间",
+      stopsWhen: "何时停止",
+      results: "结果",
+      resultsFresh: "每次运行都会新建一个对话",
+      resultsReuse: "发在本对话中",
+      footer: "试运行不计入上限。想改时间或停止条件，直接在这里说就行。",
+      deleted: "这个任务已删除。",
+      trialStarted: "试运行已开始",
+      schedulerOff: "此服务器未开启自动运行，这个任务不会按计划运行。",
+      refreshFailed: "无法刷新任务状态。",
+      label: "定时任务 {title}",
+    },
+    runThread: {
+      scheduledRun: "定时运行",
+      trialRun: "试运行",
+      runNumber: "第 {n} 次",
+      instructions: "任务指令（自动发送）",
+      stopsWhen: "何时停止：{condition}",
+      notes: "对话中保存的备注",
+      openTask: "查看任务",
+    },
+    header: {
+      countLabel: "本对话有 {count} 个定时任务",
+      countLabelOne: "本对话有 1 个定时任务",
+      runTask: "所属定时任务",
     },
   },
-  // Agents
   agents: {
     title: "专家",
     description: "创建和管理你的专属专家，为它设定职责和能力。",
@@ -632,8 +1138,35 @@ export const zhCN: Translations = {
       "上方列出的不可用引用将从该 Agent 中移除，其他设置不受影响。",
     clearMissingSkillReferencesConfirmAction: "全部移除",
     skillsCatalogLoadError: "技能目录加载失败，无法列出不可用的技能引用。",
+    importAgent: "导入智能体",
+    importTitle: "导入自定义智能体",
+    importDescription: "为该智能体选择本地名称。已有智能体不会被覆盖。",
+    importName: "智能体名称",
+    importInvalidFile: "该文件不是有效的 JSON",
+    exportAgent: "导出智能体",
+    featureDisabledTitle: "智能体功能未启用",
+    featureDisabledDescription: "该功能未在此服务器上启用，请联系管理员。",
+    nameStepApiDisabledError:
+      "服务器未开启自定义智能体管理功能，请联系管理员。",
+    agentSaveFailed: "iDeer 未能保存这个智能体。请查看工具错误后重试。",
+    settingsToolGroups: "工具权限",
+    settingsToolGroupsHint: "限制该智能体及其委派任务可以使用的已配置工具组。",
+    settingsToolGroupsAll: "使用全部已配置工具组",
+    settingsToolGroupsLoadFailed: "无法加载工具组。",
+    settingsToolGroupUnavailable: "不可用",
+    settingsKnowledge: "默认知识库",
+    settingsKnowledgeHint:
+      "新对话默认使用此知识库范围，单条消息可以临时覆盖。选择全部知识库可解除绑定。",
+    settingsKnowledgeReset: "使用全部知识库",
+    settingsKnowledgeSaveToolAccess: "请先保存工具权限，再选择默认知识库。",
+    settingsModelSwitchNeedsCatalog:
+      "请先加载所选模型，再保存模型切换。你可以重试加载，或恢复原模型后保存其他修改。",
+    settingsReasoningUnsupported: "不支持",
+    settingsThinkingRequiredHint:
+      "此模型必须开启思考，已保存的关闭设置可能导致运行无法开始。请选择继承或开启以替换该值。",
+    settingsReasoningUnsupportedHint:
+      "所选模型不支持此已保存值。请选择继承或支持的值以替换它。",
   },
-  // Breadcrumb
   breadcrumb: {
     workspace: "工作区",
     chats: "对话",
@@ -641,7 +1174,6 @@ export const zhCN: Translations = {
     edit: "编辑",
     runs: "运行记录",
   },
-  // Workspace
   workspace: {
     officialWebsite: "访问 iDeer 官方网站",
     githubTooltip: "访问 iDeer 的 Github 仓库",
@@ -665,7 +1197,6 @@ export const zhCN: Translations = {
     applicationManagement: "审批管理",
     auditLogManagement: "审计日志",
   },
-  // Conversation
   conversation: {
     noMessages: "还没有消息",
     startConversation: "开始新的对话以查看消息",
@@ -675,7 +1206,6 @@ export const zhCN: Translations = {
     outlineLabel: "对话章节",
     outlineAttachmentFallback: "图片或文件消息",
   },
-  // Chats
   chats: {
     searchChats: "搜索对话",
     branchLabel: (title, parentTitle) => `${title}，分叉自 ${parentTitle}`,
@@ -705,7 +1235,6 @@ export const zhCN: Translations = {
     loadChatsFailed: "加载会话失败",
     retryLoadChats: "重试",
   },
-  // Task workbench (chat page welcome module)
   workbench: {
     recentTasks: "最近任务",
     reviewQuestion: "工作复盘？",
@@ -717,7 +1246,6 @@ export const zhCN: Translations = {
     focusQuestion: "目标明确？",
     focusAnswer: "iDeer帮你落地实现",
   },
-  // Sidecar
   sidecar: {
     title: "侧边对话",
     open: "打开侧边对话",
@@ -743,7 +1271,6 @@ export const zhCN: Translations = {
     selectionCrossesMessages:
       "选区跨越了多条消息，请在同一条回复内选择要引用的文本。",
   },
-  // Channels
   channels: {
     title: "渠道",
     connect: "连接",
@@ -758,8 +1285,8 @@ export const zhCN: Translations = {
     unconfigured: "未配置",
     unavailable: "当前无法使用渠道连接。",
     unavailableShort: "不可用",
-    setupTitle: (name: string) => `连接 ${name}`,
-    setupEditTitle: (name: string) => `修改 ${name}`,
+    setupTitle: (name) => `连接 ${name}`,
+    setupEditTitle: (name) => `修改 ${name}`,
     setupDescription:
       "填写当前服务进程需要的配置值。这些内容不会写入 config.yaml。",
     saveAndConnect: "保存并连接",
@@ -773,29 +1300,113 @@ export const zhCN: Translations = {
       dingtalk: "通过 iDeer Bot 接收钉钉 Stream Push 消息。",
       wechat: "通过 iDeer Bot 接收微信 iLink 消息。",
       wecom: "通过 iDeer AI Bot 接收企业微信消息。",
+      qq: "通过 WebSocket 接收 QQ 私聊和群聊 @机器人消息。",
     },
-    connectedAs: (name: string) => `已连接为 ${name}。`,
+    connectedAs: (name) => `已连接为 ${name}。`,
+    wechatQr: {
+      restart: "重新扫码",
+      restartHint: "离开了微信中的机器人页面？可以重新扫码继续连接。",
+      restartKeepCommand: "已复制的绑定指令在有效期内仍可使用。",
+      autoSave: "确认后将自动保存 Token，无需手动复制。",
+      verifyTitle: "输入微信显示的配对码",
+      verifyDescription: "填写手机微信页面显示的数字，继续连接。",
+      verifyLabel: "配对码",
+      verifySubmit: "继续连接",
+      verifying: "正在验证…",
+      network: "暂时无法连接微信，正在自动重试…",
+      invalid_response: "微信返回了异常状态，请刷新二维码重试。",
+      verification_rejected: "配对码不匹配，请检查手机上的数字后重试。",
+      verification_blocked: "配对码错误次数过多，请稍候再刷新二维码。",
+      already_bound:
+        "微信提示此机器人已连接。请关闭弹窗检查连接状态，或在手机上选择其他机器人。",
+      saved: "Token 已安全保存",
+      savedDescription: "iDeer 已在服务器保存 Token 并启动微信渠道。",
+      bindTitle: "最后一步：绑定你的账号",
+      bindDescription:
+        "将下方指令发送给微信中的机器人，即可绑定到你的 iDeer 账号。",
+      bindWaiting: "正在等待微信中的绑定消息…",
+      bindLoading: "正在准备账号绑定…",
+      bindFailed: "Token 已保存，但账号绑定暂时不可用，请重试。",
+      bindExpired: "绑定码已过期，请重新生成，无需再次扫码。",
+      bindRetry: "生成绑定码",
+      copyCommand: "复制指令",
+      copied: "已复制",
+      copyFailed: "复制失败，请选中上方指令手动复制。",
+      connectedTitle: "微信已连接",
+      connectedDescription: "现在可以在微信中向机器人发送消息了。",
+      done: "完成",
+      login: "扫码连接",
+      manual: "使用 Token",
+      description: "将微信连接到你的 iDeer 工作空间。",
+      loading: "正在生成二维码…",
+      imageTitle: "微信登录二维码",
+      scan: "请使用微信扫描二维码，并在手机上确认登录。",
+      scanned: "已扫码，请在手机上确认登录。",
+      expired: "二维码已过期，请重新生成。",
+      failed: "微信登录失败或已取消，请重试。",
+      confirmed: "微信登录已确认。",
+      retry: "刷新二维码",
+      methodLabel: "连接方式",
+      tokenTitle: "使用已有的机器人 Token",
+      tokenDescription: "粘贴微信 iLink 机器人的 Token 即可连接。",
+      tokenPlaceholder: "粘贴你的 Bot token",
+      tokenHint: "还没有 Token？选择「扫码连接」，用手机即可完成。",
+      privacy: "凭据仅保存在你的服务器上",
+      waiting: "等待微信扫码",
+      scannedTitle: "已扫码",
+      expiredTitle: "二维码已过期",
+      failedTitle: "连接未完成",
+    },
+    bindingCode: {
+      description: (provider) =>
+        /^[A-Za-z0-9]/.test(provider)
+          ? `把下面这条命令发给 ${provider} 机器人，即可绑定到你的 iDeer 账号。`
+          : `把下面这条命令发给${provider}机器人，即可绑定到你的 iDeer 账号。`,
+      loading: "正在生成绑定码…",
+      copy: "复制命令",
+      copied: "已复制",
+      copyFailed: "复制失败，请选中上方命令手动复制。",
+      expiresAt: (time) => `${time} 过期`,
+      waiting: (provider) =>
+        /^[A-Za-z0-9]/.test(provider)
+          ? `正在等待 ${provider} 中的绑定消息…`
+          : `正在等待${provider}中的绑定消息…`,
+      connected: (provider) =>
+        /^[A-Za-z0-9]/.test(provider)
+          ? `${provider} 已连接`
+          : `${provider}已连接`,
+      done: "完成",
+      expired: "绑定码已过期。",
+      newCode: "重新生成绑定码",
+      failed: "无法生成绑定码。",
+      tooManyCodes:
+        "未使用的绑定码太多。请先用已有的绑定码，或等它们过期（约 10 分钟）后再试。",
+      retry: "重试",
+    },
+    scheduledUpdates: {
+      supported: "定时任务通知：已支持，可在通知设置中管理",
+      supportedAfterConnect: "定时任务通知：已支持，连接后可管理通知",
+      unsupported: "定时任务通知：此应用暂不支持",
+    },
   },
-  // Page titles (document title)
   pages: {
     appName: "iDeer",
     chats: "对话",
     newChat: "新对话",
     untitled: "未命名",
   },
-  // Tool calls
   toolCalls: {
-    moreSteps: (count: number) => `查看其他 ${count} 个步骤`,
+    moreSteps: (count) => `查看其他 ${count} 个步骤`,
     lessSteps: "隐藏步骤",
     executeCommand: "执行命令",
     presentFiles: "展示文件",
     needYourHelp: "需要你的协助",
-    useTool: (toolName: string) => `使用 “${toolName}” 工具`,
-    searchFor: (query: string) => `搜索 “${query}”`,
+    useTool: (toolName) => `使用 “${toolName}” 工具`,
+    searchFor: (query) => `搜索 “${query}”`,
     searchForRelatedInfo: "搜索相关信息",
     searchForRelatedImages: "搜索相关图片",
-    searchForRelatedImagesFor: (query: string) => `搜索相关图片 “${query}”`,
-    searchOnWebFor: (query: string) => `在网络上搜索 “${query}”`,
+    searchForRelatedImagesFor: (query) => `搜索相关图片 “${query}”`,
+    searchOnWebFor: (query) => `在网络上搜索 “${query}”`,
     viewWebPage: "查看网页",
     listFolder: "列出文件夹",
     readFile: "读取文件",
@@ -803,7 +1414,7 @@ export const zhCN: Translations = {
     clickToViewContent: "点击查看文件内容",
     writeTodos: "更新 To-do 列表",
     skillInstallTooltip: "安装技能并使其可在 iDeer 中使用",
-    browserNavigate: (url: string) => `在浏览器中打开 ${url}`,
+    browserNavigate: (url) => `在浏览器中打开 ${url}`,
     browserNavigateGeneric: "在浏览器中打开页面",
     browserClick: "在浏览器中点击元素",
     browserType: "在浏览器中输入内容",
@@ -821,6 +1432,20 @@ export const zhCN: Translations = {
     noResult: "尚未收到结果",
     emptyResult: "空结果",
     truncated: "预览已截断；复制仅包含当前显示的内容。",
+    failed: "执行失败",
+    scheduleTaskPending: "定时任务操作",
+    stopScheduledTaskPending: "暂停此定时任务",
+    scheduleTaskCreate: "已创建定时任务",
+    scheduleTaskUpdate: "已修改定时任务",
+    scheduleTaskList: "查看了定时任务",
+    scheduleTaskPause: "已暂停定时任务",
+    scheduleTaskResume: "已恢复定时任务",
+    scheduleTaskDelete: "已删除定时任务",
+    scheduleTaskNote: "已为定时任务保存备注",
+    scheduleTaskTrial: "已开始试运行",
+    scheduleTaskGeneric: "处理了定时任务",
+    scheduleTaskFailed: "定时任务操作没有成功",
+    stopScheduledTask: "已暂停此定时任务（本次运行结束后生效）",
   },
   humanInput: {
     answered: "已回答",
@@ -833,29 +1458,27 @@ export const zhCN: Translations = {
     requiredError: "请填写所有必填字段后再提交。",
     requiredA11yLabel: "必填",
     selectPlaceholder: "请选择...",
-    answeredValue: (value: string) => `已回答：${value}`,
+    answeredValue: (value) => `已回答：${value}`,
   },
   uploads: {
     uploading: "上传中...",
     uploadingFiles: "文件上传中，请稍候...",
-    limitsHint: (maxFiles: number, maxFileSize: string, maxTotalSize: string) =>
+    limitsHint: (maxFiles, maxFileSize, maxTotalSize) =>
       `添加附件（最多 ${maxFiles} 个，单文件不超过 ${maxFileSize}，总计不超过 ${maxTotalSize}）。支持常规文件类型；macOS .app 应先压缩。`,
-    filesTooLarge: (files: string, maxFileSize: string) =>
+    filesTooLarge: (files, maxFileSize) =>
       `${files} 超过单文件 ${maxFileSize} 的限制，未被添加。`,
-    tooManyFiles: (count: number, maxFiles: number) =>
+    tooManyFiles: (count, maxFiles) =>
       `有 ${count} 个文件未被添加；一次最多添加 ${maxFiles} 个文件。`,
-    totalSizeTooLarge: (count: number, maxTotalSize: string) =>
+    totalSizeTooLarge: (count, maxTotalSize) =>
       `有 ${count} 个文件未被添加；附件总大小不能超过 ${maxTotalSize}。`,
   },
   subtasks: {
     subtask: "子任务",
-    executing: (count: number) =>
-      `${count > 1 ? "并行" : ""}执行 ${count} 个子任务`,
+    executing: (count) => `${count > 1 ? "并行" : ""}执行 ${count} 个子任务`,
     in_progress: "子任务运行中",
     completed: "子任务已完成",
     failed: "子任务失败",
   },
-  // Token Usage
   tokenUsage: {
     title: "Token 用量",
     label: "Tokens",
@@ -884,18 +1507,17 @@ export const zhCN: Translations = {
     finalAnswer: "最终回复",
     stepTotal: "步骤总计",
     sharedAttribution: "该 token 由此步骤中的多个动作共同消耗",
-    subagent: (description: string) => `子任务：${description}`,
-    startTodo: (content: string) => `开始 To-do：${content}`,
-    completeTodo: (content: string) => `完成 To-do：${content}`,
-    updateTodo: (content: string) => `更新 To-do：${content}`,
-    removeTodo: (content: string) => `移除 To-do：${content}`,
+    subagent: (description) => `子任务：${description}`,
+    startTodo: (content) => `开始 To-do：${content}`,
+    completeTodo: (content) => `完成 To-do：${content}`,
+    updateTodo: (content) => `更新 To-do：${content}`,
+    removeTodo: (content) => `移除 To-do：${content}`,
   },
   contextUsage: {
     label: "上下文",
     title: "上下文窗口",
-    badgeAriaLabel: (percentage: string) => `上下文窗口已使用 ${percentage}%`,
+    badgeAriaLabel: (percentage) => `上下文窗口已使用 ${percentage}%`,
   },
-  // Shortcuts
   shortcuts: {
     searchActions: "搜索操作...",
     noResults: "未找到结果。",
@@ -905,7 +1527,6 @@ export const zhCN: Translations = {
     openCommandPalette: "打开命令面板",
     toggleSidebar: "切换侧边栏",
   },
-  // Settings
   settings: {
     title: "设置",
     description: "根据你的偏好调整 iDeer 的界面和行为。",
@@ -920,6 +1541,8 @@ export const zhCN: Translations = {
       skills: "技能",
       notification: "通知",
       about: "关于",
+      models: "模型",
+      users: "用户",
     },
     memory: {
       title: "记忆",
@@ -995,7 +1618,9 @@ export const zhCN: Translations = {
           source: "来源",
           createdAt: "创建时间",
           view: "查看",
+          unknown: "未知",
         },
+        cognitiveStyle: "思维习惯",
       },
     },
     appearance: {
@@ -1018,14 +1643,8 @@ export const zhCN: Translations = {
       addServer: "添加服务器",
       addServerDescription:
         "粘贴 MCP 服务器提供的 JSON 定义。直接的服务器映射和带 `mcpServers` 外层的写法都可以。已有名称请通过“编辑”修改。",
-      addServerPlaceholder: `{
-        "mcpServers": {
-          "my-server": {
-            "command": "npx",
-            "args": ["-y", "@my-org/my-mcp-server"]
-          }
-        }
-      }`,
+      addServerPlaceholder:
+        '{\n        "mcpServers": {\n          "my-server": {\n            "command": "npx",\n            "args": ["-y", "@my-org/my-mcp-server"]\n          }\n        }\n      }',
       serverDefinitionLabel: "MCP 服务器 JSON 定义",
       definitionEmpty: "请粘贴 MCP 服务器定义。",
       definitionInvalidJson: "请输入有效的 JSON。",
@@ -1430,6 +2049,16 @@ export const zhCN: Translations = {
       output: "输出结果",
       inputDescription: "按照技能说明准备文件或任务描述。",
       outputDescription: "技能会根据输入生成对应结果。",
+      diagnosticsTitle: "无法加载",
+      diagnosticsScope:
+        "仅报告你自己的自定义技能的 YAML 语法错误。修正 SKILL.md 文件后请重新加载。不报告缺少头部、元数据校验错误、无法读取或非 UTF-8 编码的文件，不包含共享目录和外部链接包。",
+      diagnosticsInvalid: "YAML 头部格式错误。",
+      diagnosticsQuote: "包含“冒号加空格”的值需要用引号包裹。",
+      diagnosticsRefresh: "重新加载技能",
+      diagnosticsRefreshing: "正在重新加载…",
+      diagnosticsFailed: "无法检查自定义技能的 YAML 错误，请重新加载后重试。",
+      diagnosticsReloadFailed: "重新加载技能失败，请重试。",
+      exportNone: "无",
     },
     notification: {
       title: "通知",
@@ -1443,6 +2072,34 @@ export const zhCN: Translations = {
       testBody: "这是一条测试通知。",
       notSupported: "当前浏览器不支持通知功能。",
       disableNotification: "关闭通知",
+      channels: {
+        title: "定时任务通知",
+        description:
+          "选择哪些已连接的应用接收定时任务更新。关闭通知不影响聊天。待发和重试中的通知会取消，重新开启不会补发旧通知。已经开始投递的通知仍可能送达。",
+        providers: {
+          feishu: "飞书 / Lark",
+          wecom: "企业微信",
+          wechat: "微信",
+          qq: "QQ",
+        },
+        toggleLabel: (provider) => `${provider}定时任务通知`,
+        eventsTitle: "普通任务与目标提醒",
+        eventsDescription:
+          "可选：通过上方已开启的应用接收普通网页或后台任务、目标的运行提醒（默认关闭）。",
+        events: {
+          run_completed: "任务或目标已完成",
+          run_failed: "任务或目标运行失败",
+          human_input_requested: "需要你参与确认",
+        },
+        eventToggleLabel: (event) => `${event}通知`,
+        loading: "正在加载通知偏好…",
+        saving: "正在保存…",
+        loadFailed: "无法加载通知偏好，请重试。",
+        saveFailed: "未能保存此更改，当前仍显示之前的设置，请重试。",
+        unavailable: "当前服务尚不支持通知偏好设置。",
+        empty: "请在设置 → 频道中连接支持定时任务通知的应用。",
+        retry: "重试",
+      },
     },
     account: {
       profileTitle: "个人信息",
@@ -1469,6 +2126,80 @@ export const zhCN: Translations = {
       emptyTitle: "致谢",
       emptyDescription: "相关的致谢信息会展示在这里。",
     },
+    models: {
+      title: "模型",
+      description: "管理供用户选择的共享模型。服务器配置中的模型为只读。",
+      adminOnly: "只有管理员可以管理共享模型，演示模式不支持此功能。",
+      add: "添加模型",
+      loading: "正在加载模型…",
+      failed: "请求未能完成。",
+      reload: "重新加载",
+      empty: "尚未配置模型。",
+      yaml: "服务器配置 · 只读",
+      enabled: "已启用",
+      disabled: "已停用",
+      conflict: "此名称已被服务器配置占用。",
+      edit: "编辑模型",
+      enable: "启用",
+      disable: "停用",
+      formDescription:
+        "选择厂商并填写 API Key 和模型 ID。测试将发送简短的流式工具调用请求，可能产生模型调用费用。",
+      provider: "模型厂商",
+      name: "唯一名称",
+      displayName: "显示名称",
+      endpoint: "接口基础地址",
+      modelId: "模型 ID",
+      keepKey: "留空以保留已保存的密钥",
+      optionalKey: "无认证接口可以留空",
+      clearKey: "移除已保存的 API Key",
+      contextWindow: "上下文窗口（可选）",
+      maxTokens: "最大输出 Token 数（可选）",
+      vision: "支持图片输入",
+      cancel: "取消",
+      test: "测试连接",
+      working: "处理中…",
+      save: "保存",
+      saved: "模型已保存",
+      success: "流式输出和工具调用测试通过。",
+      tool_call_missing:
+        "接口已响应，但未返回工具调用，请检查模型的工具调用能力。",
+      connection_failed:
+        "连接测试失败，请检查接口地址、凭据、模型 ID 以及流式输出和工具调用支持。",
+      customProvider: "自定义 OpenAI-compatible",
+      apiKey: "API Key",
+      advanced: "高级设置",
+      providerDefault: "厂商默认值",
+      requiredKey: "填写此厂商的 API Key",
+      providerChanged: "已切换连接，请重新填写 API Key；不会复用原连接的密钥。",
+      missing_api_key:
+        "此厂商需要 API Key。请填写密钥，或先停用模型再清除密钥。",
+      authentication_failed:
+        "认证失败，请检查 API Key 是否属于所选厂商、地域或套餐。",
+      response_limit: "测试响应超出输出限制。",
+      revisionConflict:
+        "模型已变更或名称已被占用。请重新加载列表并打开编辑器；当前草稿已保留。",
+      keyOrCapabilities:
+        "请检查 API Key 和能力覆盖配置。清除预设模型密钥前须先停用模型。",
+      invalidModel: "模型配置无效，请检查厂商、模型 ID 和高级设置。",
+    },
+    users: {
+      title: "用户管理",
+      description:
+        "停用或恢复本部署中的账号登录。被停用的账号在所有认证入口都会被拒绝，其现有会话立即失效。",
+      adminOnly: "只有管理员可以管理用户，演示模式不支持此功能。",
+      loading: "正在加载用户…",
+      failed: "用户列表加载失败。",
+      reload: "重新加载",
+      empty: "暂无用户。",
+      email: "邮箱",
+      role: "角色",
+      status: "状态",
+      active: "正常",
+      disabled: "已停用",
+      disable: "停用",
+      enable: "启用",
+      updateFailed: "账号更新失败。",
+    },
   },
   login: {
     signInTitle: "登录你的账号",
@@ -1489,7 +2220,7 @@ export const zhCN: Translations = {
       "iDeer 需要先创建管理员账号，然后才能创建新的普通账号。",
     orContinueWith: "或使用以下方式登录",
     ssoHint: "如果你的账号使用单点登录（SSO），请改用下方的选项登录。",
-    continueWith: (provider: string) => `使用 ${provider} 登录`,
+    continueWith: (provider) => `使用 ${provider} 登录`,
     noAccountSignUp: "还没有账号？立即注册",
     haveAccountSignIn: "已有账号？立即登录",
     backToHome: "← 返回首页",
@@ -1505,6 +2236,10 @@ export const zhCN: Translations = {
       sso_account_exists:
         "该邮箱对应的账号已存在。请使用密码登录或联系管理员。",
       sso_not_allowed: "你的账号不允许使用 SSO 登录。请联系管理员。",
+      account_disabled: "账号已停用，请联系管理员。",
+      invalid_email: "请输入有效的邮箱地址。",
+      password_too_short: "密码至少需要 6 个字符。",
+      registration_password_too_short: "密码至少需要 8 个字符。",
     },
   },
   capabilities: {
@@ -1545,6 +2280,52 @@ export const zhCN: Translations = {
       "导入你找到的 .skill 文件，即可在「我的技能」中管理和使用。",
     skillEnabled: "启用技能",
     manage: "管理",
+    toolsAndIntegrations: "工具与集成",
+    icon: {
+      title: "插件图标",
+      upload: "上传插件图标",
+      change: "选择图片",
+      reset: "恢复默认",
+      hint: "支持 PNG、JPG、WebP，最大 2 MB。点击保存后生效。",
+      singleServer: "上传图标时，请每次只添加一个插件。",
+      errors: {
+        type: "请选择 PNG、JPG 或 WebP 图片。",
+        size: "图片不能超过 2 MB。",
+        invalid: "无法读取图片，请选择有效且不超过 1600 万像素的图片。",
+      },
+    },
+    directory: {
+      categories: {
+        office: "办公协作",
+        knowledge: "文档与知识",
+        research: "搜索与研究",
+        business: "业务与数据",
+        development: "研发与运维",
+        custom: "自定义插件",
+      },
+      hints: {
+        office: "让信息流转，让团队协同",
+        knowledge: "连接分散资料，沉淀团队知识",
+        research: "从信息搜索到研究洞察",
+        business: "用业务数据支持决策",
+        development: "贯通需求、代码与交付",
+        custom: "管理你添加的 MCP 服务",
+      },
+      connected: "已连接",
+      native: "内置支持",
+      guide: "接入指南",
+      candidate: "推荐接入",
+      view: "查看",
+      allCategories: "全部分类",
+      source: "查看接入文档",
+      setup: "接入方式",
+      notice: "按工作场景发现插件，需要时再连接账号、配置权限。",
+      configured: "已配置",
+      nativeHint: "iDeer 已支持 · 需按部署配置",
+      guideHint: "接入参考 · 尚未连接",
+      unknownStatus: "状态不可用",
+      notConnected: "未连接",
+    },
   },
   artifactTable: {
     title: "表格预览",
@@ -1768,9 +2549,10 @@ export const zhCN: Translations = {
     errorLoginBlocked: "登录请求被服务端安全策略拦截，请刷新页面后重试。",
     errorRegistrationDisabled: "此部署已关闭自助注册，请联系管理员开通账户。",
     orContinueWith: "或使用以下方式登录",
-    continueWith: (provider: string) => `使用 ${provider} 登录`,
+    continueWith: (provider) => `使用 ${provider} 登录`,
     authFailed: "身份验证失败。",
     errors: {
+      account_disabled: "账号已被禁用",
       sso_failed: "SSO 登录失败，请重试或使用邮箱登录。",
       sso_cancelled: "SSO 登录已取消。",
       sso_account_exists:
@@ -1781,14 +2563,13 @@ export const zhCN: Translations = {
   workflows: {
     knowledgeSnapshot: {
       title: "本次运行使用的知识",
-      entry: (kb: string, no: number | string, hash: string) =>
-        `知识库 ${kb} · v${no} · manifest ${hash}`,
+      entry: (kb, no, hash) => `知识库 ${kb} · v${no} · manifest ${hash}`,
       scopeMissing: "该历史 Run 未记录知识范围，检索能力已收起",
     },
     retrievalReceipt: {
       title: "检索证据",
       loading: "正在加载检索证据…",
-      receiptLine: (kb: string, no: number | string) => `知识库 ${kb} · v${no}`,
+      receiptLine: (kb, no) => `知识库 ${kb} · v${no}`,
       engineDevice: "本机检索",
       engineServer: "服务端检索",
       statusUnknown: "未知",
@@ -1796,33 +2577,29 @@ export const zhCN: Translations = {
       pausedLocalRequired: "检索已暂停——此任务需要当前不可用的本地知识。",
       truncated: "结果已截断",
       unnamedDocument: "未命名文档",
-      page: (page: string | number) => `第 ${page} 页`,
-      retrievalScore: (score: number) => `检索得分 ${score}`,
+      page: (page) => `第 ${page} 页`,
+      retrievalScore: (score) => `检索得分 ${score}`,
       snippetUnavailable: "暂无内容片段",
       noMatches: "没有匹配内容。",
     },
-    // Gallery
     title: "工作流",
     description: "把固定流程交给 iDeer 自动执行，适合可重复的任务。",
     newWorkflow: "新建工作流",
     emptyTitle: "还没有工作流",
     emptyDescription: "创建你的第一个工作流，让重复性任务自动跑起来。",
-    // Card
     view: "查看",
     deleteTitle: "删除工作流",
-    deleteConfirm: (name: string) =>
-      `确定要删除「${name}」吗？此操作不可撤销。`,
+    deleteConfirm: (name) => `确定要删除「${name}」吗？此操作不可撤销。`,
     deleteSuccess: "工作流已删除",
     deleting: "删除中...",
     unknown: "未知",
-    steps: (count: number) => `${count} 个步骤`,
-    inputs: (count: number) => `${count} 个输入`,
-    // Detail
+    steps: (count) => `${count} 个步骤`,
+    inputs: (count) => `${count} 个输入`,
     notFound: "工作流未找到",
     backToWorkflows: "返回工作流",
     edit: "编辑",
     run: "运行",
-    stepsTitle: (count: number) => `步骤 (${count})`,
+    stepsTitle: (count) => `步骤 (${count})`,
     stepsDescription: "工作流执行步骤",
     noSteps: "未定义步骤",
     inputsTitle: "输入参数",
@@ -1852,13 +2629,12 @@ export const zhCN: Translations = {
     actionOutput: "执行输出",
     runNotFound: "运行未找到",
     yamlDefinition: "YAML 定义",
-    // Run Dialog
     runDialog: "运行工作流",
     runDialogDescription: "为工作流执行提供输入值。",
     model: "运行模型",
     modelPlaceholder: "选择模型",
     defaultPrefix: "默认值：",
-    enterInput: (key: string) => `输入 ${key}...`,
+    enterInput: (key) => `输入 ${key}...`,
     noInputs: "此工作流没有输入参数。",
     modelLabel: "模型",
     followSystemModel: "跟随系统默认",
@@ -1867,22 +2643,20 @@ export const zhCN: Translations = {
     fileSelectionHint: "可多次选择，后续选择会追加到清单",
     selectedFiles: "已选资料",
     noSelectedFiles: "暂无已选文件",
-    fileCount: (count: number) => `${count} 个文件`,
-    removeFile: (name: string) => `删除 ${name}`,
+    fileCount: (count) => `${count} 个文件`,
+    removeFile: (name) => `删除 ${name}`,
     singleSourceZip: "一次运行只能选择一个源码 ZIP",
-    // Create/Edit
     createSubtitle: "用 YAML 定义新的工作流",
     yamlEditor: "YAML 编辑器",
     creating: "创建中...",
     saving: "保存中...",
     created: "工作流已创建",
     updated: "工作流已更新",
-    requiredMissing: (key: string) => `缺少必填输入「${key}」`,
+    requiredMissing: (key) => `缺少必填输入「${key}」`,
     started: "工作流已启动",
     saveChanges: "保存更改",
     knowledgeBasesLoadError: "知识库加载失败，可重试。",
     retry: "重试",
-    // Visibility
     visibility: "可见性",
     export: "导出",
     exportSuccess: "导出成功",
@@ -1958,7 +2732,7 @@ export const zhCN: Translations = {
     upload: "上传文档",
     search: "搜索文档...",
     documents: "文档",
-    documentCount: (count: number) => `${count} 个文档`,
+    documentCount: (count) => `${count} 个文档`,
     knowledgeBases: "知识库",
     revisions: "版本",
     evalCases: "评测用例",
@@ -1982,30 +2756,30 @@ export const zhCN: Translations = {
       prepareFailed: "无法准备该版本索引。",
       viewDetails: "查看详情",
       hideDetails: "收起详情",
-      documentsAndManifest: (count: number, hash: string) =>
+      documentsAndManifest: (count, hash) =>
         `${count} 个文档 · manifest ${hash}`,
       publishingStatus: "发布中",
-      integrityFlagged: (status: string) => `对账已将该版本标记为 ${status}`,
+      integrityFlagged: (status) => `对账已将该版本标记为 ${status}`,
       publish: "发布",
       publishingAction: "发布中...",
-      publishAria: (no: number) => `发布 v${no}`,
+      publishAria: (no) => `发布 v${no}`,
       prepare: "准备索引",
       preparing: "准备中...",
-      prepareAria: (no: number) => `准备 v${no} 索引`,
+      prepareAria: (no) => `准备 v${no} 索引`,
       localPublication: {
         title: "服务端发布",
         checking: "正在查询发布状态...",
         checkFailed: "无法加载发布状态。",
         notPublished:
           "尚未发布到服务端。该设备本地版本保持私有；发布必须由所有者在桌面端显式操作。",
-        awaitingContent: (missing: number) =>
+        awaitingContent: (missing) =>
           `发布等待内容中：还有 ${missing} 个文件未上传。`,
         readyToComplete: "全部内容已上传并通过校验，等待完成发布。",
         publishing: "正在构建服务端副本...",
-        failed: (code: string) =>
+        failed: (code) =>
           `发布失败（${code}）。可在桌面端重试，失败状态保持可见。`,
-        published: (name: string) => `已发布为服务端副本「${name}」。`,
-        copyVisibility: (visibility: string) => `副本可见性：${visibility}`,
+        published: (name) => `已发布为服务端副本「${name}」。`,
+        copyVisibility: (visibility) => `副本可见性：${visibility}`,
         governanceNote:
           "团队访问经由平台可见性申请流程授予；原设备知识库保持私有。",
       },
@@ -2029,8 +2803,8 @@ export const zhCN: Translations = {
       viewDetails: "查看详情",
       hideDetails: "收起详情",
       versionsTitle: "版本记录",
-      versionAndHash: (no: number, hash: string) => `v${no} · hash ${hash}`,
-      expectedDocsCount: (count: number) => `${count} 个预期文档`,
+      versionAndHash: (no, hash) => `v${no} · hash ${hash}`,
+      expectedDocsCount: (count) => `${count} 个预期文档`,
       edit: "编辑",
       cancel: "取消",
       save: "保存",
@@ -2042,11 +2816,11 @@ export const zhCN: Translations = {
       deleteConfirm: "确定删除该评测用例及其版本记录吗？",
       applicabilityTitle: "目标版本适用性",
       applicabilityPlaceholder: "选择目标版本",
-      revisionOption: (no: number, status: string) => `v${no}（${status}）`,
+      revisionOption: (no, status) => `v${no}（${status}）`,
       applicabilityLoading: "适用性检查中...",
       applicabilityLoadFailed: "无法加载适用性结果。",
       applicable: "适用",
-      notApplicable: (count: number) =>
+      notApplicable: (count) =>
         `有 ${count} 个预期文档不在该版本中（标注保留，不会静默删除）`,
     },
     retrievalTest: {
@@ -2066,9 +2840,9 @@ export const zhCN: Translations = {
       runFailed: "无法运行检索测试。",
       restricted: "你已无权访问该知识库。",
       emptyResult: "该问题没有命中。",
-      providerFailed: (code: string) => `检索失败（${code}）。`,
-      hitsTitle: (count: number) => `${count} 条命中`,
-      manifest: (hash: string) => `manifest ${hash}`,
+      providerFailed: (code) => `检索失败（${code}）。`,
+      hitsTitle: (count) => `${count} 条命中`,
+      manifest: (hash) => `manifest ${hash}`,
       archivedTitle: "历史测试记录",
       archivedEmpty: "还没有归档的检索测试",
       archivedLoadFailed: "无法加载历史测试记录。",
@@ -2083,8 +2857,8 @@ export const zhCN: Translations = {
       selectRevision: "选择已发布版本",
       revisionsUnavailable: "版本不可用",
       noPublishedRevisions: "暂无已发布版本",
-      modeAria: (slug: string) => `${slug} 依赖模式`,
-      revisionAria: (slug: string) => `${slug} 已发布版本`,
+      modeAria: (slug) => `${slug} 依赖模式`,
+      revisionAria: (slug) => `${slug} 已发布版本`,
     },
     knowledgeScopeSelector: {
       title: "本次对话使用的知识",
@@ -2093,8 +2867,8 @@ export const zhCN: Translations = {
       deviceSource: "本机设备",
       serverSource: "服务端知识",
       deviceOffline: "设备离线",
-      revision: (no: number) => `v${no}`,
-      checkboxAria: (name: string) => `在本次对话中检索 ${name}`,
+      revision: (no) => `v${no}`,
+      checkboxAria: (name) => `在本次对话中检索 ${name}`,
     },
   },
   landing: {
@@ -2118,10 +2892,10 @@ export const zhCN: Translations = {
       running: "执行中...",
       loading: "加载中...",
       loadFailed: "无法加载对账状态",
-      emptyHint: (kb: string) => `执行对账以查看知识库 ${kb} 的最新漂移结论。`,
+      emptyHint: (kb) => `执行对账以查看知识库 ${kb} 的最新漂移结论。`,
       noPublished: "没有可检查的已发布版本",
-      recorded: (n: number) => `对账已记录 ${n} 条检查`,
-      lastChecked: (at: string) => `上次检查：${at}`,
+      recorded: (n) => `对账已记录 ${n} 条检查`,
+      lastChecked: (at) => `上次检查：${at}`,
       checkHistory: "检查历史",
       noChecks: "尚未记录任何对账检查",
       unknown: "未知",
@@ -2180,8 +2954,8 @@ export const zhCN: Translations = {
       noDepartment: "未分配部门",
       currentUserBadge: "当前用户",
       disabledBadge: "已禁用",
-      createdAt: (date: string) => "创建于 {date}",
-      lastLogin: (date: string) => "最后登录 {date}",
+      createdAt: (date) => "创建于 {date}",
+      lastLogin: (date) => "最后登录 {date}",
       roleUser: "普通用户",
       roleDepartmentAdmin: "部门管理员",
       roleSuperAdmin: "超级管理员",
@@ -2192,7 +2966,7 @@ export const zhCN: Translations = {
       disableUser: "禁用用户",
       cannotChangeOwnRole: "不能修改自己的角色",
       cannotChangeOwnStatus: "不能修改自己的状态",
-      roleChangeConfirm: (username, fromRole, toRole: string) =>
+      roleChangeConfirm: (username, fromRole, toRole) =>
         '确定要将用户 "{username}" 的角色从 {fromRole} 变更为 {toRole} 吗？',
       roleUpdated: "用户角色已更新",
       enableUserConfirm: "确定要启用该用户吗？",
@@ -2220,8 +2994,7 @@ export const zhCN: Translations = {
       editUserDesc: "修改用户信息",
       saving: "保存中...",
       save: "保存",
-      deleteConfirm: (name: string) =>
-        "确定要删除用户「{name}」吗？此操作不可撤销。",
+      deleteConfirm: (name) => "确定要删除用户「{name}」吗？此操作不可撤销。",
       resourceStrategy: "资源处理方式",
       softDelete: "仅标记删除",
       softDeleteDesc: "保留磁盘文件，可恢复",
@@ -2245,10 +3018,10 @@ export const zhCN: Translations = {
       noDescription: "暂无描述",
       edit: "编辑",
       delete: "删除",
-      memberCount: (count: number | null) => `${count} 成员`,
-      agentCount: (count: number) => `${count} 智能体`,
-      skillCount: (count: number) => `${count} 技能`,
-      createdAt: (date: string) => "创建于 {date}",
+      memberCount: (count) => `${count} 成员`,
+      agentCount: (count) => `${count} 智能体`,
+      skillCount: (count) => `${count} 技能`,
+      createdAt: (date) => "创建于 {date}",
       createDescription: "创建一个新的组织部门",
       nameLabel: "部门名称",
       enterDepartmentName: "请输入部门名称",
@@ -2266,7 +3039,7 @@ export const zhCN: Translations = {
       deleteConfirm: "确定要删除该部门吗？此操作不可撤销。",
       deletedSuccess: "部门已删除",
       reallocTitle: "删除部门 - 资源重分配",
-      reallocDescription: (name, count: number) =>
+      reallocDescription: (name, count) =>
         `部门 "${name}" 包含 ${count} 个资源，请选择如何处理这些资源。`,
       loadingResources: "加载资源列表中...",
       affectedResources: "受影响的资源",
@@ -2282,7 +3055,7 @@ export const zhCN: Translations = {
     },
     resources: {
       pageTitle: "资源管理",
-      totalCount: (total: number) => `共 ${total} 个资源`,
+      totalCount: (total) => `共 ${total} 个资源`,
       allTypesLabel: "全部类型",
       agentLabel: "智能体",
       toolLabel: "工具",
@@ -2324,7 +3097,7 @@ export const zhCN: Translations = {
       testResultLabel: "测试结果",
       closeButton: "关闭",
       invalidJsonError: "错误：无效的 JSON 输入",
-      errorWithMessage: (message: string) => `错误：${message}`,
+      errorWithMessage: (message) => `错误：${message}`,
       loading: "加载中...",
       empty: "暂无工具",
     },
@@ -2340,7 +3113,7 @@ export const zhCN: Translations = {
       startTimeLabel: "开始时间",
       endTimeLabel: "结束时间",
       reset: "重置",
-      totalCount: (total: number) => `共 ${total} 条`,
+      totalCount: (total) => `共 ${total} 条`,
       emptyState: "没有找到审计日志",
       system: "系统",
       resourceLabel: "资源",
@@ -2394,7 +3167,7 @@ export const zhCN: Translations = {
       allTypes: "全部类型",
       allVisibilities: "全部可见性",
       allApplicants: "全部申请人",
-      totalCount: (total: number) => `共 ${total} 条`,
+      totalCount: (total) => `共 ${total} 条`,
       emptyPending: "没有待审批的申请",
       emptyNotFound: "没有找到申请记录",
       applicationId: "申请编号",
@@ -2422,6 +3195,178 @@ export const zhCN: Translations = {
     },
     skillApplications: {
       redirecting: "正在跳转到统一审批中心...",
+    },
+  },
+  extensions: {
+    title: "扩展插件",
+    navigation: "扩展",
+    search: "按名称或用途搜索扩展",
+    loading: "正在加载扩展…",
+    pageLoading: "正在加载扩展…",
+    unavailable: "扩展暂不可用。",
+    retry: "重试",
+    reload: "重新加载",
+    reloadAll: "重新加载扩展（刷新页面）",
+    all: "全部扩展",
+    notInstalled: "此扩展未安装或已移除。",
+    enabledManaged: "已启用 · 由管理员管理",
+    disabledManaged: "已停用 · 由管理员管理",
+    deploymentHint:
+      "界面和浏览器功能在手动刷新后更新；安装、启停和配置由部署管理员通过配置文件或 CLI 管理。",
+    moduleUnavailable: "当前页面加载失败",
+    noResults: "没有匹配的扩展。",
+    catalogEntry: "扩展目录",
+    catalogHint:
+      "此条目来自仓库扩展目录；实际安装和启用状态请由部署管理员确认。",
+    installationGuide: "查看安装说明",
+    catalog: {
+      workflows: {
+        title: "脚本工作流",
+        description:
+          "保存版本化 Agent 工作流，在同一 Gateway 进程内恢复，并确认确切的保留输出版本。不支持重启回放或硬金额预算。",
+      },
+      reportSections: {
+        title: "分段长文写作",
+        description: "逐段撰写长报告，并将各章节汇总为可下载的 Markdown 文档。",
+      },
+      agentTeams: {
+        title: "Agent 团队",
+        description: "让完整 Custom Agent 通过 @成员、共享记录与任务交接协作。",
+      },
+      bookmarks: {
+        title: "会话书签",
+        description: "收藏有用的回答，在独立页面查找与整理自己的书签。",
+      },
+      context: {
+        title: "上下文裁剪",
+        description: "按需缩短旧的只读工具结果，保留近期消息与原生摘要。",
+      },
+      classify: {
+        title: "文本分类",
+        description: "按给定类别为文本列表打标签，使用部署方配置的分类服务。",
+      },
+      screening: {
+        title: "内容风险提示",
+        description:
+          "检查获取的外部内容，为可疑工具结果添加提示，不阻断工具执行。",
+      },
+      example: {
+        title: "扩展开发示例",
+        description:
+          "演示中间件、任务生命周期、模型观察器、服务和 HTTP 路由的扩展方式。",
+      },
+      retrieval: {
+        title: "本地检索示例",
+        description:
+          "使用固定示例文档演示只读检索与结构化工具结果，不连接外部知识库。",
+      },
+      lightrag: {
+        title: "LightRAG",
+        description: "从 LightRAG 检索文档与实体关系，并使用统一的来源引用。",
+      },
+      knowledgePlatform: {
+        title: "知识空间与连接",
+        description:
+          "在管理员明确授权后管理多层级空间、资源共享与继承策略。需要安装和配置，不包含管理页面，也不改变全局检索权限。",
+      },
+      knowledgeManagement: {
+        title: "知识入库与处理",
+        description:
+          "通过 WeKnora 导入文件、网址和文本，并在管理员明确授权后管理处理任务。需要安装和配置，不包含管理页面。",
+      },
+      weknora: {
+        title: "WeKnora 知识检索",
+        description:
+          "检索 WeKnora 知识库和所选文档，并展示来源引用。需要管理员安装并配置访问权限。",
+      },
+      knowledge: {
+        title: "知识范围选择示例",
+        description: "用示例文档演示知识库和文件范围选择、检索及来源引用。",
+      },
+    },
+    pageUnavailable: "扩展页面不可用",
+    pageUnavailableHint: "此页面未注册，或插件已停用、未能加载。",
+    viewAll: "查看扩展",
+    viewFailed: "扩展界面加载失败，请刷新重试。",
+    actionFailed: "暂时无法执行扩展操作，请重试。",
+    view: (name) => `查看 ${name}`,
+    open: (name) => `打开 ${name}`,
+  },
+  browserStream: {
+    connecting: "正在连接…",
+    disconnected: "连接已断开",
+    handshakeTimeout:
+      "实时浏览器连接超时。请检查网络或代理设置，然后关闭并重新开启 Live 以重试。",
+    connectionFailed:
+      "实时浏览器连接失败或已关闭。请检查网络连接和访问权限，然后关闭并重新开启 Live 以重试。",
+  },
+  skillUsage: {
+    used: "使用的技能",
+    title: "技能",
+    name: "名称",
+    description: "描述",
+    builtIn: "内置",
+    custom: "自定义",
+    integration: "集成",
+    legacy: "旧版",
+    copy: "复制技能快照",
+    partial: "此快照仅包含本次运行加载的部分技能内容。",
+  },
+  knowledge: {
+    scope: {
+      title: "知识库范围",
+      description: "选择该智能体本轮可以检索的知识库和文件。",
+      buttonAll: "知识库 · 全部",
+      buttonDisabled: "知识库 · 关闭",
+      buttonDatasets: (datasets) => `知识库 · ${datasets}库`,
+      buttonDatasetsAndDocuments: (datasets, documents) =>
+        `知识库 · ${datasets}库 · ${documents}文件`,
+      allDatasets: "全部允许知识库",
+      selectedDatasets: "指定知识库",
+      disabled: "关闭",
+      allDocuments: "全部可检索文件",
+      selectedDocuments: "指定文件",
+      searchDatasets: "搜索知识库",
+      searchDocuments: "搜索文件",
+      selectedCount: (count) => `已选择 ${count} 个知识库`,
+      files: "文件",
+      notSearchable: "不可检索",
+      loadFailed: "目录加载失败，当前选择未改变。",
+      selectionInvalid: "当前选择超出支持的数量或大小限制。",
+      previous: "上一页",
+      next: "下一页",
+      agentUnavailable: "当前智能体未允许 knowledge 工具组。",
+      apply: "应用",
+      historyAll: "知识库：全部允许库",
+      historyDisabled: "知识库：关闭",
+      historySelected: (datasets, documents) =>
+        documents > 0
+          ? `知识库：${datasets}库 · ${documents}文件`
+          : `知识库：${datasets}库`,
+    },
+  },
+  threads: {
+    unread: "未读",
+    unreadLabel: "{title}，未读",
+    unreadLabelWithOrigin: "{origin}，{title}，未读",
+    origin: {
+      schedule: "定时运行",
+      fromProvider: (provider) =>
+        /^[A-Za-z0-9]/.test(provider) ? `来自 ${provider}` : `来自${provider}`,
+      github: "来自 GitHub",
+      extension: "来自扩展",
+      providers: {
+        buzz: "Buzz",
+        dingtalk: "钉钉",
+        discord: "Discord",
+        feishu: "飞书",
+        github: "GitHub",
+        qq: "QQ",
+        slack: "Slack",
+        telegram: "Telegram",
+        wechat: "微信",
+        wecom: "企业微信",
+      },
     },
   },
 };

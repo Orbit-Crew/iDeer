@@ -304,6 +304,13 @@ class TestGetMe:
         with (
             patch("app.gateway.routers.auth.get_current_user_from_request", new_callable=AsyncMock, return_value=user),
             patch("app.gateway.routers.auth._platform_identity_for_user", new_callable=AsyncMock, return_value=("user", None)),
+            # The middleware-less permissions path also resolves the platform
+            # identity (fail-closed DB lookup); stub it to the same role.
+            patch(
+                "app.gateway.authz.resolve_platform_identity",
+                new_callable=AsyncMock,
+                return_value={"user_id": str(user.id), "department_id": None, "role": "user"},
+            ),
         ):
             app = _make_app()
             with TestClient(app) as client:

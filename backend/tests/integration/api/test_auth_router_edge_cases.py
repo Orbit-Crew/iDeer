@@ -370,38 +370,45 @@ class TestOAuthUnsupportedProvider:
 class TestTrustedProxies:
     def test_empty_env(self, monkeypatch):
         monkeypatch.delenv("AUTH_TRUSTED_PROXIES", raising=False)
-        assert _trusted_proxies() == []
+        nets, invalid = _trusted_proxies()
+        assert nets == []
+        assert invalid == []
 
     def test_single_ip(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.1")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 1
+        assert invalid == []
 
     def test_cidr_range(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 1
+        assert invalid == []
 
     def test_multiple_entries(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8,192.168.1.0/24")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 2
+        assert invalid == []
 
-    def test_invalid_entry_skipped(self, monkeypatch, caplog):
+    def test_invalid_entry_skipped(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "not-an-ip,10.0.0.0/8")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 1
-        assert "ignoring invalid entry" in caplog.text
+        assert invalid == ["not-an-ip"]
 
     def test_empty_entries_ignored(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", ",,,")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 0
+        assert invalid == []
 
     def test_whitespace_entries_stripped(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", " 10.0.0.0/8 , 192.168.1.1 ")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 2
+        assert invalid == []
 
 
 # ---------------------------------------------------------------------------
@@ -410,29 +417,32 @@ class TestTrustedProxies:
 
 
 class TestGetClientIp:
-    def test_trusted_proxy_with_invalid_peer_host(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_trusted_proxy_with_invalid_peer_host(self, monkeypatch):
         """Non-parseable peer_host should fall through to return peer_host."""
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "unknown"
         req.headers = {"x-real-ip": "1.2.3.4"}
-        assert _get_client_ip(req) == "unknown"
+        assert await _get_client_ip(req) == "unknown"
 
-    def test_empty_x_real_ip_with_trusted_proxy(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_empty_x_real_ip_with_trusted_proxy(self, monkeypatch):
         """Empty X-Real-IP should fall through to peer host."""
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": ""}
-        assert _get_client_ip(req) == "10.5.6.7"
+        assert await _get_client_ip(req) == "10.5.6.7"
 
-    def test_whitespace_x_real_ip_with_trusted_proxy(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_whitespace_x_real_ip_with_trusted_proxy(self, monkeypatch):
         """Whitespace-only X-Real-IP should fall through to peer host."""
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": "   "}
-        assert _get_client_ip(req) == "10.5.6.7"
+        assert await _get_client_ip(req) == "10.5.6.7"
 
 
 # ---------------------------------------------------------------------------
@@ -444,82 +454,104 @@ class TestCheckRateLimit:
     @pytest.mark.asyncio
     async def test_expired_lockout_allows(self):
         """After the committed sentence is served, the IP is released."""
-        from app.gateway.routers.auth import _login_attempts
+        from app.gateway.auth.login_throttle import install_login_throttle_store, reset_login_throttle_store
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+        from deerflow.persistence.login_throttle.base import LoginThrottleRecord
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         ip = "10.99.99.99"
-        _login_attempts[ip] = (5, time.time() - 3600, 1800.0)
-        await _check_rate_limit(ip)
-        assert ip not in _login_attempts
+        store._records[ip] = LoginThrottleRecord(fail_count=5, locked_at=time.time() - 3600, lock_duration=1800.0)
+        install_login_throttle_store(store)
+        try:
+            await _check_rate_limit(ip)
+            assert await store.get(ip) is None
+        finally:
+            reset_login_throttle_store()
 
     @pytest.mark.asyncio
     async def test_lockout_not_yet_expired(self):
-        from app.gateway.routers.auth import _login_attempts
+        from app.gateway.auth.login_throttle import install_login_throttle_store, reset_login_throttle_store
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+        from deerflow.persistence.login_throttle.base import LoginThrottleRecord
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         ip = "10.99.99.98"
-        _login_attempts[ip] = (5, time.time(), 1800.0)
-        with pytest.raises(HTTPException) as exc_info:
-            await _check_rate_limit(ip)
-        assert exc_info.value.status_code == 429
+        store._records[ip] = LoginThrottleRecord(fail_count=5, locked_at=time.time(), lock_duration=1800.0)
+        install_login_throttle_store(store)
+        try:
+            with pytest.raises(HTTPException) as exc_info:
+                await _check_rate_limit(ip)
+            assert exc_info.value.status_code == 429
+        finally:
+            reset_login_throttle_store()
 
 
 # ---------------------------------------------------------------------------
-# _record_login_failure — eviction
+# MemoryLoginThrottleStore.record_failure — eviction
 # ---------------------------------------------------------------------------
 
 
 class TestRecordLoginFailure:
-    def test_eviction_when_dict_full(self):
-        from app.gateway.routers.auth import _MAX_TRACKED_IPS, _login_attempts, _record_failure_under_policy
+    @pytest.mark.asyncio
+    async def test_eviction_when_dict_full(self):
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+        from deerflow.persistence.login_throttle.base import LoginThrottleRecord
+        from deerflow.persistence.login_throttle.memory import MAX_TRACKED_IPS
 
-        _login_attempts.clear()
-        # Fill dict to capacity with served sentences
+        store = MemoryLoginThrottleStore()
         now = time.time()
-        for i in range(_MAX_TRACKED_IPS):
-            _login_attempts[f"ip-{i}"] = (5, now - 100, 50.0)
-        # This should trigger eviction
-        _record_failure_under_policy("new-ip", 5, 1800.0)
-        assert "new-ip" in _login_attempts
+        for i in range(MAX_TRACKED_IPS):
+            ip = f"ip-{i}"
+            store._records[ip] = LoginThrottleRecord(fail_count=5, locked_at=now - 100, lock_duration=50.0)
+        await store.record_failure("new-ip", max_attempts=5, lockout_seconds=1800.0, now=now)
+        assert await store.get("new-ip") is not None
 
-    def test_eviction_when_still_full(self):
-        from app.gateway.routers.auth import _MAX_TRACKED_IPS, _login_attempts, _record_failure_under_policy
+    @pytest.mark.asyncio
+    async def test_eviction_when_still_full(self):
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+        from deerflow.persistence.login_throttle.base import LoginThrottleRecord
+        from deerflow.persistence.login_throttle.memory import MAX_TRACKED_IPS
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         now = time.time()
-        # Fill with live lockouts (not served yet)
-        for i in range(_MAX_TRACKED_IPS):
-            _login_attempts[f"ip-{i}"] = (5, now, 1800.0)
-        # Trigger eviction — should evict cheapest-to-lose half
-        _record_failure_under_policy("new-ip", 5, 1800.0)
-        assert "new-ip" in _login_attempts
-        assert len(_login_attempts) <= _MAX_TRACKED_IPS
+        for i in range(MAX_TRACKED_IPS):
+            ip = f"ip-{i}"
+            store._records[ip] = LoginThrottleRecord(fail_count=5, locked_at=now, lock_duration=1800.0)
+        await store.record_failure("new-ip", max_attempts=5, lockout_seconds=1800.0, now=now)
+        assert await store.get("new-ip") is not None
+        assert len(store._records) <= MAX_TRACKED_IPS
 
-    def test_lockout_triggered_at_max(self):
-        from app.gateway.routers.auth import _login_attempts, _login_throttle_policy, _record_failure_under_policy
+    @pytest.mark.asyncio
+    async def test_lockout_triggered_at_max(self):
+        from app.gateway.routers.auth import _login_throttle_policy
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         ip = "test-ip"
         max_attempts, lockout_seconds = _login_throttle_policy()
         for _ in range(max_attempts):
-            _record_failure_under_policy(ip, max_attempts, lockout_seconds)
-        fail_count, locked_at, locked_duration = _login_attempts[ip]
-        assert fail_count == max_attempts
-        assert locked_at > time.time() - 5
-        assert locked_duration == lockout_seconds
+            await store.record_failure(ip, max_attempts=max_attempts, lockout_seconds=lockout_seconds)
+        record = await store.get(ip)
+        assert record is not None
+        assert record.fail_count == max_attempts
+        assert record.locked_at > time.time() - 5
+        assert record.lock_duration == lockout_seconds
 
-    def test_below_max_no_lockout(self):
-        from app.gateway.routers.auth import _login_attempts, _login_throttle_policy, _record_failure_under_policy
+    @pytest.mark.asyncio
+    async def test_below_max_no_lockout(self):
+        from app.gateway.routers.auth import _login_throttle_policy
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         ip = "test-ip2"
         max_attempts, lockout_seconds = _login_throttle_policy()
         for _ in range(max_attempts - 1):
-            _record_failure_under_policy(ip, max_attempts, lockout_seconds)
-        fail_count, locked_at, locked_duration = _login_attempts[ip]
-        assert fail_count == max_attempts - 1
-        assert locked_at == 0.0
-        assert locked_duration == 0.0
+            await store.record_failure(ip, max_attempts=max_attempts, lockout_seconds=lockout_seconds)
+        record = await store.get(ip)
+        assert record is not None
+        assert record.fail_count == max_attempts - 1
+        assert record.locked_at == 0.0
+        assert record.lock_duration == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -555,23 +587,30 @@ class TestLoginDisabledUser:
     authorization (users_ext), never by consulting RBAC during login."""
 
     def test_login_does_not_consult_rbac_profile(self):
+        from app.gateway.auth.login_throttle import install_login_throttle_store, reset_login_throttle_store
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+
         user = _fake_user()
         provider = _patch_provider(authenticate_return=user)
 
         def _no_db(*args, **kwargs):
             raise AssertionError("login must not read the RBAC profile")
 
-        with (
-            patch("app.gateway.routers.auth.get_local_provider", return_value=provider),
-            patch("deerflow.persistence.engine.get_session_factory", side_effect=_no_db),
-            patch("app.gateway.routers.auth._get_client_ip", return_value="127.0.0.1"),
-        ):
-            app = _make_app()
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/v1/auth/login/local",
-                    data={"username": "disabled@example.com", "password": "AnyPass123!"},
-                )
+        install_login_throttle_store(MemoryLoginThrottleStore())
+        try:
+            with (
+                patch("app.gateway.routers.auth.get_local_provider", return_value=provider),
+                patch("deerflow.persistence.engine.get_session_factory", side_effect=_no_db),
+                patch("app.gateway.routers.auth._get_client_ip", return_value="127.0.0.1"),
+            ):
+                app = _make_app()
+                with TestClient(app) as client:
+                    resp = client.post(
+                        "/api/v1/auth/login/local",
+                        data={"username": "disabled@example.com", "password": "AnyPass123!"},
+                    )
+        finally:
+            reset_login_throttle_store()
 
         assert resp.status_code == 200
         assert resp.json()["needs_setup"] is False
@@ -587,7 +626,12 @@ class TestMeProfileResolution:
 
     def _me_patches(self, user, scalar_return):
         session = AsyncMock()
-        session.scalar = AsyncMock(side_effect=scalar_return) if isinstance(scalar_return, list) else AsyncMock(return_value=scalar_return)
+        if isinstance(scalar_return, list):
+            session.scalar = AsyncMock(side_effect=scalar_return)
+            session.execute = AsyncMock(side_effect=[MagicMock(scalar_one_or_none=MagicMock(return_value=v)) for v in scalar_return])
+        else:
+            session.scalar = AsyncMock(return_value=scalar_return)
+            session.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=scalar_return)))
         context = AsyncMock()
         context.__aenter__ = AsyncMock(return_value=session)
         context.__aexit__ = AsyncMock(return_value=False)
@@ -695,25 +739,37 @@ class TestLoginRateLimit:
 
     @pytest.mark.asyncio
     async def test_served_lockout_is_cleared(self):
-        from app.gateway.routers.auth import _check_rate_limit, _login_attempts
+        from app.gateway.auth.login_throttle import install_login_throttle_store, reset_login_throttle_store
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+        from deerflow.persistence.login_throttle.base import LoginThrottleRecord
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         ip = "10.0.0.99"
-        _login_attempts[ip] = (99, time.time() - 7200, 3600.0)
-        await _check_rate_limit(ip)
-        assert ip not in _login_attempts
+        store._records[ip] = LoginThrottleRecord(fail_count=99, locked_at=time.time() - 7200, lock_duration=3600.0)
+        install_login_throttle_store(store)
+        try:
+            await _check_rate_limit(ip)
+            assert await store.get(ip) is None
+        finally:
+            reset_login_throttle_store()
 
     @pytest.mark.asyncio
     async def test_rate_limit_raised_while_locked(self):
-        from app.gateway.routers.auth import _check_rate_limit, _login_attempts
+        from app.gateway.auth.login_throttle import install_login_throttle_store, reset_login_throttle_store
+        from deerflow.persistence.login_throttle import MemoryLoginThrottleStore
+        from deerflow.persistence.login_throttle.base import LoginThrottleRecord
 
-        _login_attempts.clear()
+        store = MemoryLoginThrottleStore()
         ip = "10.0.0.100"
-        _login_attempts[ip] = (99, time.time(), 3600.0)
-        with pytest.raises(HTTPException) as exc_info:
-            await _check_rate_limit(ip)
-        assert exc_info.value.status_code == 429
-        assert "Too many login" in str(exc_info.value.detail)
+        store._records[ip] = LoginThrottleRecord(fail_count=99, locked_at=time.time(), lock_duration=3600.0)
+        install_login_throttle_store(store)
+        try:
+            with pytest.raises(HTTPException) as exc_info:
+                await _check_rate_limit(ip)
+            assert exc_info.value.status_code == 429
+            assert "Too many login" in str(exc_info.value.detail)
+        finally:
+            reset_login_throttle_store()
 
 
 # ---------------------------------------------------------------------------

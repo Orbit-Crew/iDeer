@@ -140,7 +140,7 @@ class TestInit:
         assert ch._thread is None
         assert ch._tg_loop is None
         assert ch._main_loop is None
-        assert ch._allowed_users == set()
+        assert ch._allowed_users is None
         assert ch._last_bot_message == {}
         assert ch._running is False
 
@@ -158,7 +158,7 @@ class TestInit:
 
     def test_allowed_users_missing_key(self):
         ch = _make_channel({"bot_token": "t"})
-        assert ch._allowed_users == set()
+        assert ch._allowed_users is None
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +211,7 @@ class TestStart:
         # Verify the current handler set: /start, /bootstrap, /new, /status,
         # /models, /memory, /agent, /goal, /help, command text, plain text, files.
         # v2.1.0 registers the /agent command handler alongside the others.
-        assert mock_app.add_handler.call_count == 12
+        assert mock_app.add_handler.call_count == 13
 
 
 # ---------------------------------------------------------------------------
@@ -222,23 +222,26 @@ class TestStart:
 class TestStop:
     @pytest.mark.asyncio
     async def test_stop_clears_state(self):
+        from concurrent.futures import Future
+
         ch = _make_channel(running=True)
         mock_loop = MagicMock(spec=asyncio.AbstractEventLoop)
         mock_loop.is_running.return_value = True
         ch._tg_loop = mock_loop
         ch._thread = MagicMock()
+        ch._thread.is_alive.return_value = False
         ch._application = MagicMock()
         ch.bus.subscribe_outbound(ch._on_outbound)
 
-        await ch.stop()
+        done_future: Future[None] = Future()
+        done_future.set_result(None)
+        with patch.object(ch, "_request_telegram_cleanup", return_value=done_future):
+            await ch.stop()
 
         assert ch._running is False
         assert ch._application is None
         assert ch._thread is None
-        # Shutdown first schedules bridge-task cancellation and then stops the
-        # polling loop; both calls are expected for the production contract.
-        assert len(mock_loop.call_soon_threadsafe.call_args_list) == 2
-        assert any(call.args == (mock_loop.stop,) for call in mock_loop.call_soon_threadsafe.call_args_list)
+        mock_loop.call_soon_threadsafe.assert_called_once_with(ch._stop_telegram_loop, mock_loop)
 
     @pytest.mark.asyncio
     async def test_stop_when_loop_not_running(self):
@@ -247,6 +250,7 @@ class TestStop:
         mock_loop.is_running.return_value = False
         ch._tg_loop = mock_loop
         ch._thread = MagicMock()
+        ch._thread.is_alive.return_value = False
         ch._application = MagicMock()
 
         await ch.stop()
@@ -327,7 +331,7 @@ class TestSend:
 
         await ch.send(msg)
 
-        bot.send_message.assert_awaited_once_with(chat_id=12345, text="reply", reply_to_message_id=10)
+        bot.send_message.assert_awaited_once_with(chat_id=12345, text="reply", reply_to_message_id=10, allow_sending_without_reply=True)
 
     @pytest.mark.asyncio
     async def test_send_retry_then_success(self):
@@ -667,7 +671,7 @@ class TestSendRunningReply:
 
         await ch._send_running_reply("12345", 42)
 
-        bot.send_message.assert_awaited_once_with(chat_id=12345, text="Working on it...", reply_to_message_id=42)
+        bot.send_message.assert_awaited_once_with(chat_id=12345, text="Working on it...", reply_to_message_id=42, allow_sending_without_reply=True)
 
     @pytest.mark.asyncio
     async def test_exception_caught(self):
@@ -739,10 +743,9 @@ class TestRunPolling:
         ch = _make_channel(running=True)
         mock_loop, mock_set = self._run_with_mocks(ch)
 
-        mock_set.assert_called_once_with(mock_loop)
-        mock_loop.run_until_complete.assert_any_call(ch._application.initialize())
-        mock_loop.run_until_complete.assert_any_call(ch._application.start())
-        mock_loop.run_until_complete.assert_any_call(ch._application.updater.start_polling())
+        mock_set.assert_has_calls([call(mock_loop), call(None)])
+        mock_loop.create_task.assert_called_once()
+        mock_loop.run_until_complete.assert_any_call(mock_loop.create_task.return_value)
         mock_loop.run_forever.assert_called_once()
 
     def test_run_polling_exception_while_running(self):
@@ -769,9 +772,8 @@ class TestRunPolling:
     def test_run_polling_shutdown_updater_running(self):
         ch = _make_channel(running=True)
         mock_loop, _ = self._run_with_mocks(ch, updater_running=True)
-        # Shutdown sequence: stop updater, stop app, shutdown app (3 calls)
-        # Plus 3 calls from the startup sequence = at least 6
-        assert mock_loop.run_until_complete.call_count >= 6
+        # Bootstrap task + shutdown_asyncgens (cleanup wrapped future runs inside finally)
+        assert mock_loop.run_until_complete.call_count >= 2
 
     def test_run_polling_shutdown_exception(self):
         ch = _make_channel(running=True)
@@ -787,7 +789,9 @@ class TestRunPolling:
     def test_run_polling_sets_event_loop(self):
         ch = _make_channel(running=True)
         _, mock_set = self._run_with_mocks(ch)
-        mock_set.assert_called_once()
+        assert mock_set.call_count == 2
+        assert mock_set.call_args_list[0].args == (ch._tg_loop,)
+        assert mock_set.call_args_list[1].args == (None,)
 
 
 # ---------------------------------------------------------------------------
@@ -1155,7 +1159,7 @@ class TestOnOutbound:
         with patch("app.channels.telegram._load_telegram_input_file", MagicMock(return_value=MagicMock())):
             result = await ch._on_outbound(msg)
         assert result is None
-        bot.send_message.assert_awaited_once()
+        assert bot.send_message.await_count == 2
 
     @pytest.mark.asyncio
     async def test_attachment_returns_false_logged(self):

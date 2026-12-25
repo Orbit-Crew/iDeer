@@ -18,9 +18,11 @@ vi.mock("@/core/config", () => ({
   getBackendBaseURL: vi.fn(() => ""),
 }));
 
-vi.mock("@/core/artifacts/preview", () => ({
-  buildWriteFileDraftContent: vi.fn(),
-}));
+vi.mock("@/core/artifacts/preview", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/core/artifacts/preview")>();
+  return { ...actual, buildWriteFileDraftContent: vi.fn() };
+});
 
 vi.mock("@/components/workspace/messages/context", () => ({
   useThread: vi.fn(),

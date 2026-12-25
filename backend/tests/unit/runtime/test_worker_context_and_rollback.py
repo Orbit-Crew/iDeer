@@ -331,6 +331,7 @@ class TestAgentFactoryWithoutAppConfig:
         record.abort_event = MagicMock()
         record.abort_event.is_set.return_value = False
         record.status = RunStatus.success
+        record.goal_verdict = None
 
         mock_app_config = MagicMock()
         ctx = RunContext(checkpointer=None, store=None, app_config=mock_app_config)
@@ -363,7 +364,7 @@ class TestAgentFactoryWithoutAppConfig:
                         )
 
         # Agent should still be created successfully
-        run_manager.set_status_if_not_cancelled.assert_any_call("run_noapp", RunStatus.success, error=None, stop_reason=None)
+        run_manager.set_status_if_not_cancelled.assert_any_call("run_noapp", RunStatus.success, error=None, stop_reason=None, goal_verdict=None)
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +455,7 @@ class TestMultiModeStreamNoneModeExtra:
         record.abort_event = MagicMock()
         record.abort_event.is_set.return_value = False
         record.status = RunStatus.success
+        record.goal_verdict = None
 
         ctx = RunContext(checkpointer=None, store=None)
 
@@ -486,4 +488,4 @@ class TestMultiModeStreamNoneModeExtra:
                         )
 
         # Should complete successfully
-        run_manager.set_status_if_not_cancelled.assert_any_call("run_mm_none", RunStatus.success, error=None, stop_reason=None)
+        run_manager.set_status_if_not_cancelled.assert_any_call("run_mm_none", RunStatus.success, error=None, stop_reason=None, goal_verdict=None)

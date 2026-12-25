@@ -46,17 +46,28 @@ def test_prompt_template_hash_is_stable_for_task_history() -> None:
 
 
 class TestNormalizeInputPassthrough:
-    """Cover the else branch at line 110 where message is not dict and not BaseMessage."""
+    """Verify normalize_input coerces valid messages and rejects invalid types."""
 
     def test_non_dict_non_basemessage_passthrough(self):
+        from fastapi import HTTPException
+        from langchain_core.messages import HumanMessage
+
         from app.gateway.services import normalize_input
 
-        # A plain string is neither a dict nor a BaseMessage → else branch
-        result = normalize_input({"messages": ["just a string", 42]})
-        assert result["messages"][0] == "just a string"
-        assert result["messages"][1] == 42
+        result = normalize_input({"messages": ["just a string"]})
+        assert len(result["messages"]) == 1
+        assert isinstance(result["messages"][0], HumanMessage)
+        assert result["messages"][0].content == "just a string"
+
+        with pytest.raises(HTTPException) as exc_info:
+            normalize_input({"messages": ["just a string", 42]})
+        assert exc_info.value.status_code == 400
+        assert "input.messages[1]" in exc_info.value.detail
 
     def test_mixed_message_types(self):
+        from fastapi import HTTPException
+        from langchain_core.messages import HumanMessage
+
         from app.gateway.services import normalize_input
 
         result = normalize_input(
@@ -64,15 +75,26 @@ class TestNormalizeInputPassthrough:
                 "messages": [
                     {"role": "user", "content": "dict msg"},
                     "plain string",
-                    12345,
                 ]
             }
         )
-        assert len(result["messages"]) == 3
-        # first converted, rest passed through
+        assert len(result["messages"]) == 2
         assert result["messages"][0].content == "dict msg"
-        assert result["messages"][1] == "plain string"
-        assert result["messages"][2] == 12345
+        assert isinstance(result["messages"][1], HumanMessage)
+        assert result["messages"][1].content == "plain string"
+
+        with pytest.raises(HTTPException) as exc_info:
+            normalize_input(
+                {
+                    "messages": [
+                        {"role": "user", "content": "dict msg"},
+                        "plain string",
+                        12345,
+                    ]
+                }
+            )
+        assert exc_info.value.status_code == 400
+        assert "input.messages[2]" in exc_info.value.detail
 
     def test_basemessage_instance_passthrough(self):
         """Line 100: BaseMessage instances are appended directly."""
@@ -177,8 +199,10 @@ class TestStartRun:
     """Test the start_run lifecycle function with mocked dependencies."""
 
     @pytest.fixture()
-    def mock_deps(self):
+    def mock_deps(self, monkeypatch):
         """Create mock dependencies for start_run."""
+        monkeypatch.setattr("app.gateway.services._recover_run_knowledge_scope", AsyncMock(return_value=None))
+        monkeypatch.setattr("app.gateway.services._load_scope_agent_config", AsyncMock(return_value=None))
         bridge = MagicMock()
         bridge.subscribe = MagicMock()
 
@@ -208,6 +232,8 @@ class TestStartRun:
         request = MagicMock()
         request.state = SimpleNamespace(user=SimpleNamespace(id="user-1"))
         request.headers = {}
+        request.app.state.run_context = run_ctx
+        request.app.state.thread_store = run_ctx.thread_store
 
         return bridge, run_mgr, run_ctx, request
 
@@ -582,9 +608,9 @@ class TestStartRun:
         finally:
             reset_default_extension_seams()
 
-        assert [tool.name for tool in observed["lead"]] == ["knowledge_search", "write_file"]
+        assert [tool.name for tool in observed["lead"]] == ["knowledge_search", "write_file", "inspect_run_status"]
         assert observed["lead"][0] is not knowledge_tool
-        assert [tool.name for tool in observed["subagent"]] == ["write_file"]
+        assert [tool.name for tool in observed["subagent"]] == ["write_file", "inspect_run_status"]
 
     @pytest.mark.asyncio
     async def test_start_run_non_canonical_does_not_bind_fail_closed_scope(self, mock_deps, monkeypatch):
@@ -1065,11 +1091,12 @@ class TestSSEConsumer:
 
     @pytest.mark.asyncio
     async def test_sse_consumer_yields_heartbeat(self):
-        from app.gateway.services import HEARTBEAT_SENTINEL, sse_consumer
+        from app.gateway.services import END_SENTINEL, HEARTBEAT_SENTINEL, sse_consumer
 
         bridge = MagicMock()
         record = MagicMock()
         record.run_id = "run-hb"
+        record.user_id = "user-1"
         record.status = MagicMock()
         record.on_disconnect = MagicMock()
 
@@ -1078,9 +1105,11 @@ class TestSSEConsumer:
         request.is_disconnected = AsyncMock(return_value=False)
 
         run_mgr = MagicMock()
+        run_mgr.get = AsyncMock(return_value=record)
 
         async def mock_subscribe(*args, **kwargs):
             yield HEARTBEAT_SENTINEL
+            yield END_SENTINEL
 
         bridge.subscribe = mock_subscribe
 
@@ -1088,8 +1117,9 @@ class TestSSEConsumer:
         async for frame in sse_consumer(bridge, record, request, run_mgr):
             frames.append(frame)
 
-        assert len(frames) == 1
+        assert len(frames) == 2
         assert frames[0] == ": heartbeat\n\n"
+        assert "event: end" in frames[1]
 
     @pytest.mark.asyncio
     async def test_sse_consumer_yields_end(self):
@@ -1124,7 +1154,7 @@ class TestSSEConsumer:
 
     @pytest.mark.asyncio
     async def test_sse_consumer_yields_data_frame(self):
-        from app.gateway.services import sse_consumer
+        from app.gateway.services import END_SENTINEL, sse_consumer
 
         bridge = MagicMock()
         record = MagicMock()
@@ -1143,11 +1173,9 @@ class TestSSEConsumer:
         entry.data = {"messages": [{"content": "hello"}]}
         entry.id = "evt-1"
 
-        end_sentinel = MagicMock()
-        end_sentinel.id = "evt-end"
-
         async def mock_subscribe(*args, **kwargs):
             yield entry
+            yield END_SENTINEL
 
         bridge.subscribe = mock_subscribe
 
@@ -1155,9 +1183,10 @@ class TestSSEConsumer:
         async for frame in sse_consumer(bridge, record, request, run_mgr):
             frames.append(frame)
 
-        assert len(frames) == 1
+        assert len(frames) == 2
         assert "event: values" in frames[0]
         assert "hello" in frames[0]
+        assert "event: end" in frames[1]
 
     @pytest.mark.asyncio
     async def test_sse_consumer_breaks_on_disconnect(self):
@@ -1220,9 +1249,11 @@ class TestSSEConsumer:
         run_mgr.cancel = AsyncMock()
 
         async def mock_subscribe(*args, **kwargs):
-            # yield nothing - disconnected immediately
-            return
-            yield  # make it an async generator
+            entry = MagicMock()
+            entry.event = "values"
+            entry.data = {"x": 1}
+            entry.id = "evt-1"
+            yield entry
 
         bridge.subscribe = mock_subscribe
 
@@ -1251,8 +1282,11 @@ class TestSSEConsumer:
         run_mgr.cancel = AsyncMock()
 
         async def mock_subscribe(*args, **kwargs):
-            return
-            yield
+            entry = MagicMock()
+            entry.event = "values"
+            entry.data = {"x": 1}
+            entry.id = "evt-1"
+            yield entry
 
         bridge.subscribe = mock_subscribe
 
@@ -1281,8 +1315,11 @@ class TestSSEConsumer:
         run_mgr.cancel = AsyncMock()
 
         async def mock_subscribe(*args, **kwargs):
-            return
-            yield
+            entry = MagicMock()
+            entry.event = "values"
+            entry.data = {"x": 1}
+            entry.id = "evt-1"
+            yield entry
 
         bridge.subscribe = mock_subscribe
 
@@ -1295,7 +1332,7 @@ class TestSSEConsumer:
     @pytest.mark.asyncio
     async def test_sse_consumer_with_last_event_id(self):
         """Cover the Last-Event-ID header being passed to subscribe."""
-        from app.gateway.services import sse_consumer
+        from app.gateway.services import END_SENTINEL, sse_consumer
 
         bridge = MagicMock()
         record = MagicMock()
@@ -1313,8 +1350,7 @@ class TestSSEConsumer:
 
         async def mock_subscribe(*args, **kwargs):
             subscribe_calls.append(kwargs)
-            return
-            yield
+            yield END_SENTINEL
 
         bridge.subscribe = mock_subscribe
 

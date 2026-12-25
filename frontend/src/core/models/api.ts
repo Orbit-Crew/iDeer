@@ -1,6 +1,6 @@
 import { fetch } from "@/core/api/fetcher";
 
-import { extractError } from "../api/errors";
+import { throwGatewayApiError } from "../api/errors";
 import { getBackendBaseURL } from "../config";
 import { isStaticWebsiteOnly } from "../static-mode";
 
@@ -18,7 +18,10 @@ export async function loadModels(): Promise<ModelsResponse> {
 
   const res = await fetch(`${getBackendBaseURL()}/api/models`);
   if (!res.ok) {
-    await extractError(res, "Failed to load models");
+    await throwGatewayApiError(
+      res,
+      `Failed to load models: ${res.status} ${res.statusText}`.trim(),
+    );
   }
   const data = (await res.json()) as Partial<ModelsResponse>;
   return {

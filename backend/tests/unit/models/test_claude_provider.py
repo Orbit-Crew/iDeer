@@ -493,8 +493,6 @@ class TestApplyPromptCaching:
                 for block in c:
                     if isinstance(block, dict) and "cache_control" in block:
                         count += 1
-            elif isinstance(c, str) and c:
-                count += 1  # would have been converted
         for t in payload["tools"]:
             if "cache_control" in t:
                 count += 1
@@ -620,14 +618,14 @@ class TestApplyThinkingBudget:
         assert payload["thinking"]["budget_tokens"] == int(8192 * 0.8)
 
     def test_budget_ratio_applied_correctly(self):
-        model = _make_model(max_tokens=1000)
+        model = _make_model(max_tokens=2000)
         payload: dict[str, Any] = {
             "thinking": {"type": "enabled"},
-            "max_tokens": 1000,
+            "max_tokens": 2000,
         }
         model._apply_thinking_budget(payload)
 
-        assert payload["thinking"]["budget_tokens"] == 800
+        assert payload["thinking"]["budget_tokens"] == 1600
 
 
 # ===================================================================

@@ -1,3 +1,5 @@
+import type { ReasoningEffortValue } from "@/core/models/reasoning";
+
 import type { TokenUsageInlineMode } from "../messages/usage-model";
 import type { AgentThreadContext } from "../threads";
 
@@ -33,12 +35,23 @@ export const safeLocalStorage = {
       return null;
     }
   },
-  setItem(key: string, value: string): void {
-    if (typeof window === "undefined") return;
+  setItem(key: string, value: string): boolean {
+    if (typeof window === "undefined") return false;
     try {
       window.localStorage.setItem(key, value);
+      return true;
     } catch {
       // Storage can be full or blocked; the hint is best-effort.
+      return false;
+    }
+  },
+  removeItem(key: string): boolean {
+    if (typeof window === "undefined") return false;
+    try {
+      window.localStorage.removeItem(key);
+      return true;
+    } catch {
+      return false;
     }
   },
 };
@@ -71,7 +84,7 @@ export interface LocalSettings {
   > & {
     model_name?: string | undefined;
     mode: "flash" | "thinking" | "pro" | "ultra" | undefined;
-    reasoning_effort?: "minimal" | "low" | "medium" | "high";
+    reasoning_effort?: ReasoningEffortValue;
   };
 }
 

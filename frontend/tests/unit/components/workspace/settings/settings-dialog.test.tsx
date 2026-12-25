@@ -4,7 +4,16 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const push = vi.fn();
 const router = { push };
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/workspace/chats/new",
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: { id: "u-admin", system_role: "super_admin" },
+  }),
+}));
 
 // Capability probes behind the Channels/Integrations entries. State objects
 // are hoisted so the mock factories can read them and tests can flip them.
@@ -250,7 +259,7 @@ describe("SettingsDialog", () => {
     expect(screen.queryByTestId("account-page")).not.toBeInTheDocument();
   });
 
-  test("opens to the specified defaultSection", () => {
+  test("opens to the specified defaultSection", async () => {
     render(
       <SettingsDialog
         open={true}
@@ -258,11 +267,11 @@ describe("SettingsDialog", () => {
         defaultSection="about"
       />,
     );
-    expect(screen.getByTestId("about-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("about-page")).toBeInTheDocument();
     expect(screen.queryByTestId("appearance-page")).not.toBeInTheDocument();
   });
 
-  test("opens to account section when specified", () => {
+  test("opens to account section when specified", async () => {
     render(
       <SettingsDialog
         open={true}
@@ -270,10 +279,10 @@ describe("SettingsDialog", () => {
         defaultSection="account"
       />,
     );
-    expect(screen.getByTestId("account-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("account-page")).toBeInTheDocument();
   });
 
-  test("opens to memory section when specified", () => {
+  test("opens to memory section when specified", async () => {
     render(
       <SettingsDialog
         open={true}
@@ -281,10 +290,10 @@ describe("SettingsDialog", () => {
         defaultSection="memory"
       />,
     );
-    expect(screen.getByTestId("memory-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("memory-page")).toBeInTheDocument();
   });
 
-  test("opens to notification section when specified", () => {
+  test("opens to notification section when specified", async () => {
     render(
       <SettingsDialog
         open={true}
@@ -292,10 +301,10 @@ describe("SettingsDialog", () => {
         defaultSection="notification"
       />,
     );
-    expect(screen.getByTestId("notification-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("notification-page")).toBeInTheDocument();
   });
 
-  test("opens to channels section when specified", () => {
+  test("opens to channels section when specified", async () => {
     render(
       <SettingsDialog
         open={true}
@@ -303,7 +312,7 @@ describe("SettingsDialog", () => {
         defaultSection="channels"
       />,
     );
-    expect(screen.getByTestId("channels-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("channels-page")).toBeInTheDocument();
   });
 
   // The merged settings dialog no longer has a standalone "integrations"

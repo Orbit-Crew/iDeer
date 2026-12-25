@@ -2,16 +2,19 @@
 
 import {
   BellIcon,
+  BotIcon,
+  BrainIcon,
   CableIcon,
   InfoIcon,
-  BrainIcon,
   PaletteIcon,
   PlugZapIcon,
   SparklesIcon,
-  UsersRoundIcon,
+  UserCogIcon,
   UserIcon,
+  UsersRoundIcon,
   WrenchIcon,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
@@ -22,14 +25,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { AboutSettingsPage } from "@/components/workspace/settings/about-settings-page";
-import { AccountSettingsPage } from "@/components/workspace/settings/account-settings-page";
-import { AppearanceSettingsPage } from "@/components/workspace/settings/appearance-settings-page";
-import { ChannelsSettingsPage } from "@/components/workspace/settings/channels-settings-page";
-import { IntegrationsSettingsPage } from "@/components/workspace/settings/integrations-settings-page";
-import { MemorySettingsPage } from "@/components/workspace/settings/memory-settings-page";
-import { NotificationSettingsPage } from "@/components/workspace/settings/notification-settings-page";
-import { SubagentSettingsPage } from "@/components/workspace/settings/subagent-settings-page";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useChannelProviders } from "@/core/channels/hooks";
 import { hasUsableChannelProvider } from "@/core/channels/provider-state";
 import { useI18n } from "@/core/i18n/hooks";
@@ -42,6 +38,8 @@ import { cn } from "@/lib/utils";
 import { legacySettingsDestination } from "./legacy-settings-destination";
 
 export type SettingsSection =
+  | "models"
+  | "users"
   | "account"
   | "appearance"
   | "channels"
@@ -61,9 +59,88 @@ type SettingsDialogProps = Omit<
   onOpenChange?: (open: boolean) => void;
 };
 
+function SettingsPageLoading() {
+  return (
+    <p
+      role="status"
+      className="text-muted-foreground type-supporting py-8 text-center"
+    >
+      Loading…
+    </p>
+  );
+}
+
+const AccountSettingsPage = dynamic(
+  () =>
+    import("./account-settings-page").then(
+      (module) => module.AccountSettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
+const AppearanceSettingsPage = dynamic(
+  () =>
+    import("./appearance-settings-page").then(
+      (module) => module.AppearanceSettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
+const ChannelsSettingsPage = dynamic(
+  () =>
+    import("./channels-settings-page").then(
+      (module) => module.ChannelsSettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
+const IntegrationsSettingsPage = dynamic(
+  () =>
+    import("./integrations-settings-page").then(
+      (module) => module.IntegrationsSettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
+const MemorySettingsPage = dynamic(
+  () =>
+    import("./memory-settings-page").then(
+      (module) => module.MemorySettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
+const NotificationSettingsPage = dynamic(
+  () =>
+    import("./notification-settings-page").then(
+      (module) => module.NotificationSettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
+const SubagentSettingsPage = dynamic(
+  () =>
+    import("./subagent-settings-page").then(
+      (module) => module.SubagentSettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
+const ModelSettingsPage = dynamic(
+  () =>
+    import("./model-settings-page").then((module) => module.ModelSettingsPage),
+  { loading: SettingsPageLoading },
+);
+const UserSettingsPage = dynamic(
+  () =>
+    import("./user-settings-page").then((module) => module.UserSettingsPage),
+  { loading: SettingsPageLoading },
+);
+const AboutSettingsPage = dynamic(
+  () =>
+    import("./about-settings-page").then((module) => module.AboutSettingsPage),
+  { loading: SettingsPageLoading },
+);
+
 export function SettingsDialog(props: SettingsDialogProps) {
   const { defaultSection = "appearance", onOpenChange, ...dialogProps } = props;
   const { t } = useI18n();
+  const { user } = useAuth();
+  // Local RBAC: administrators normalize to `super_admin`.
+  const isAdmin = user?.system_role === "super_admin";
   const router = useRouter();
   const [activeSection, setActiveSection] =
     useState<SettingsSection>(defaultSection);
@@ -100,13 +177,14 @@ export function SettingsDialog(props: SettingsDialogProps) {
       () => ({
         channels: channelsAvailable,
         integrations: integrationsAvailable,
+        users: false,
       }),
       [channelsAvailable, integrationsAvailable],
     );
 
   // A deep link (or stale trigger) onto a capability section that the
-  // deployment lacks falls back to the familiar default instead of rendering
-  // a page for a capability that does not exist.
+  // deployment lacks—or user management for a non-admin—falls back to the
+  // familiar default instead of rendering a page that does not exist.
   const effectiveSection: SettingsSection =
     sectionAvailability[activeSection] === false ? "appearance" : activeSection;
 
@@ -124,8 +202,13 @@ export function SettingsDialog(props: SettingsDialogProps) {
     }
   }, [defaultSection, dialogProps.open, onOpenChange, router]);
 
-  const sections = useMemo(
-    () => [
+  const sections = useMemo(() => {
+    const items: {
+      id: SettingsSection;
+      label: string;
+      icon: typeof BotIcon;
+    }[] = [
+      { id: "models", label: t.settings.sections.models, icon: BotIcon },
       {
         id: "account",
         label: t.settings.sections.account,
@@ -164,20 +247,24 @@ export function SettingsDialog(props: SettingsDialogProps) {
       { id: "skills", label: t.settings.sections.skills, icon: SparklesIcon },
       { id: "tools", label: t.settings.sections.tools, icon: WrenchIcon },
       { id: "about", label: t.settings.sections.about, icon: InfoIcon },
-    ],
-    [
-      t.settings.sections.account,
-      t.settings.sections.appearance,
-      t.settings.sections.channels,
-      t.settings.sections.integrations,
-      t.settings.sections.memory,
-      t.settings.sections.subagents,
-      t.settings.sections.notification,
-      t.settings.sections.skills,
-      t.settings.sections.tools,
-      t.settings.sections.about,
-    ],
-  );
+    ];
+    // Legacy /api/v1/admin/users is unmounted; iDeer manages users via the
+    // users_ext-backed /admin surface instead of Settings → Users.
+    return items;
+  }, [
+    t.settings.sections.models,
+    t.settings.sections.account,
+    t.settings.sections.appearance,
+    t.settings.sections.channels,
+    t.settings.sections.integrations,
+    t.settings.sections.memory,
+    t.settings.sections.subagents,
+    t.settings.sections.notification,
+    t.settings.sections.skills,
+    t.settings.sections.tools,
+    t.settings.sections.about,
+  ]);
+
   return (
     <Dialog
       {...dialogProps}
@@ -215,7 +302,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
                             onOpenChange?.(false);
                             router.push(destination);
                           } else {
-                            setActiveSection(id as SettingsSection);
+                            setActiveSection(id);
                           }
                         }}
                         data-testid={`settings-tab-${id}`}
@@ -236,6 +323,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
           </nav>
           <ScrollArea className="h-full min-h-0 rounded-lg border">
             <div className="space-y-8 p-6">
+              {effectiveSection === "models" && <ModelSettingsPage />}
+              {/* Users tab hidden: iDeer manages users via users_ext-backed /admin surface, not legacy /api/v1/admin/users. */}
               {effectiveSection === "account" && <AccountSettingsPage />}
               {effectiveSection === "appearance" && <AppearanceSettingsPage />}
               {effectiveSection === "memory" && <MemorySettingsPage />}

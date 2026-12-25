@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { SUPPORTED_LOCALES } from "@/core/i18n/locale";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
-import { translations } from "@/core/i18n/translations";
+import { loadTranslations, translations } from "@/core/i18n/translations";
 
 describe("translations record", () => {
   it("exports an object", () => {
@@ -134,5 +134,27 @@ describe("translations record", () => {
         );
       }
     });
+  });
+});
+
+describe("core copy loading", () => {
+  it("loads only the requested overseas and domestic copy", async () => {
+    const [english, chinese] = await Promise.all([
+      loadTranslations("en-US"),
+      loadTranslations("zh-CN"),
+    ]);
+    expect(english.inputBox.disclaimer).toBe(
+      "iDeer is AI and can make mistakes",
+    );
+    expect(chinese.inputBox.disclaimer).toBe(
+      "内容由AI生成，重要信息请务必核查",
+    );
+    expect(english.channels.descriptions.buzz).toBe(
+      "Buzz channels and direct messages through your iDeer agent.",
+    );
+    expect(chinese.channels.descriptions.buzz).toBe(
+      "通过 iDeer 智能体接收 Buzz 频道消息和私聊。",
+    );
+    expect(chinese.knowledge.scope.title).toBe("知识库范围");
   });
 });

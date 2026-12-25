@@ -1,17 +1,30 @@
 """Query validation for thread message and run event read endpoints."""
 
 from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.gateway.auth.models import User
 from app.gateway.routers import thread_runs
 from deerflow.runtime.runs.manager import EditReplayVisibility
 from tests._router_auth_helpers import make_authed_test_app
 
+_TEST_USER_ID = "11111111-1111-1111-1111-111111111111"
+
+
+def _stable_test_user() -> User:
+    return User(
+        id=UUID(_TEST_USER_ID),
+        email="router-test@example.com",
+        password_hash="x",
+        system_role="user",
+    )
+
 
 def _make_app():
-    app = make_authed_test_app()
+    app = make_authed_test_app(user_factory=_stable_test_user)
     app.include_router(thread_runs.router)
 
     event_store = MagicMock()
@@ -79,13 +92,14 @@ def test_read_endpoints_accept_positive_limits_and_hit_store():
     assert run_messages.status_code == 200
     assert run_events.status_code == 200
     assert len(thread_messages.json()) == 1
-    app.state.run_event_store.list_messages.assert_awaited_once_with("thread-1", limit=thread_runs.THREAD_MESSAGE_LEGACY_SCAN_BATCH, before_seq=None, user_id=None)
+    app.state.run_event_store.list_messages.assert_awaited_once_with("thread-1", limit=thread_runs.THREAD_MESSAGE_LEGACY_SCAN_BATCH, before_seq=None, user_id=_TEST_USER_ID)
     app.state.run_event_store.list_messages_by_run.assert_awaited_once_with(
         "thread-1",
         "run-1",
         limit=2,
         before_seq=None,
         after_seq=None,
+        user_id=_TEST_USER_ID,
     )
     app.state.run_event_store.list_events.assert_awaited_once_with(
         "thread-1",
@@ -94,6 +108,7 @@ def test_read_endpoints_accept_positive_limits_and_hit_store():
         task_id=None,
         limit=1,
         after_seq=None,
+        user_id=_TEST_USER_ID,
     )
 
 

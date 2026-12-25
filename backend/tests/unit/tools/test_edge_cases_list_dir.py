@@ -100,8 +100,10 @@ class TestListDir:
         # Remove read permission
         os.chmod(no_access, 0o000)
         try:
-            list_dir(str(tmp_path))
-            # Should not crash, may or may not include the dir
+            # Permission failures propagate: callers must not treat a
+            # failed listing as an empty one.
+            with pytest.raises(PermissionError):
+                list_dir(str(tmp_path))
         finally:
             os.chmod(no_access, 0o755)
 

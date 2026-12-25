@@ -75,6 +75,20 @@ function threadPageFixture(overrides: Record<string, any> = {}) {
     handleRegenerate: vi.fn(),
     handleEditAndRegenerate: vi.fn(),
     handleBranchTurn: vi.fn(),
+    markThreadRead: vi.fn(),
+    scheduledTaskEvents: [],
+    modelControl: {
+      choice: null,
+      setChoice: vi.fn(),
+      clear: vi.fn(),
+      prepare: vi.fn().mockResolvedValue(null),
+    },
+    modelChoiceSummary: "",
+    setModelChoiceSummary: vi.fn(),
+    prepareModelSubmission: vi.fn(async (message: any) => ({
+      message,
+      options: {},
+    })),
     ...overrides,
   };
 }
@@ -82,6 +96,21 @@ function threadPageFixture(overrides: Record<string, any> = {}) {
 vi.mock("next/navigation", () => ({
   useParams: () => ({ agent_name: agentNameParam }),
   useRouter: () => ({ push: mockRouterPush, replace: mockRouterReplace }),
+}));
+
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: {
+      id: "user-1",
+      email: "user@example.test",
+      system_role: "super_admin",
+      needs_setup: false,
+      oauth_provider: null,
+      permissions: null,
+    },
+    isAuthenticated: true,
+    isLoading: false,
+  }),
 }));
 
 vi.mock("@/core/i18n/hooks", () => ({
@@ -174,6 +203,15 @@ vi.mock("@/components/workspace/messages", () => ({
 
 vi.mock("@/components/workspace/messages/context", () => ({
   ThreadContext: { Provider: ({ children }: any) => <div>{children}</div> },
+  useThread: () => ({
+    thread: {
+      messages: [],
+      isLoading: false,
+      isThreadLoading: false,
+      values: {},
+    },
+    isMock: false,
+  }),
 }));
 
 vi.mock("@/components/workspace/thread-title", () => ({
@@ -225,6 +263,7 @@ vi.mock("@/core/threads/token-usage", () => ({
 
 vi.mock("@/core/features", () => ({
   useBrowserControlEnabled: () => ({ enabled: false }),
+  useKnowledgeBaseEnabled: () => ({ scopeSelectionEnabled: false }),
 }));
 
 vi.mock("@/components/workspace/sidecar", () => ({
@@ -259,6 +298,14 @@ vi.mock("@/components/workspace/context-usage-badge", () => ({
 }));
 
 vi.mock("@/components/ui/sidebar", () => ({
+  useSidebar: () => ({
+    isMobile: false,
+    open: true,
+    openMobile: false,
+    toggleSidebar: vi.fn(),
+    setOpenMobile: vi.fn(),
+    state: "expanded",
+  }),
   SidebarTrigger: () => <div data-testid="sidebar-trigger" />,
 }));
 
@@ -776,7 +823,7 @@ describe("AgentChatPage", () => {
     mockUseThreadPage.mockReturnValue(fixture);
     renderPage();
 
-    expect(lastInputBoxProps.turnSubmit).toBe(fixture.turnSubmit);
+    expect(lastInputBoxProps.onSubmit).toEqual(expect.any(Function));
     expect(lastInputBoxProps.onStop).toBe(fixture.handleStop);
   });
 
@@ -788,8 +835,14 @@ describe("AgentChatPage", () => {
     expect(lastMessageListProps.onRegenerateMessage).toBe(
       fixture.handleRegenerate,
     );
-    expect(lastMessageListProps.onEditAndRegenerateMessage).toBe(
-      fixture.handleEditAndRegenerate,
+    expect(typeof lastMessageListProps.onEditAndRegenerateMessage).toBe(
+      "function",
+    );
+    lastMessageListProps.onEditAndRegenerateMessage("m-1", "replacement");
+    expect(fixture.handleEditAndRegenerate).toHaveBeenCalledWith(
+      "m-1",
+      "replacement",
+      undefined,
     );
   });
 

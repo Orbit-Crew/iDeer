@@ -26,7 +26,7 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-function createRequest(method = "GET") {
+function createRequest(method = "GET", search = "") {
   const headers = new Headers({
     host: "localhost:3000",
     connection: "keep-alive",
@@ -35,6 +35,7 @@ function createRequest(method = "GET") {
   return {
     method,
     headers,
+    nextUrl: { search },
     arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
   } as unknown as import("next/server").NextRequest;
 }
@@ -106,6 +107,18 @@ describe("memory API route", () => {
     const [, options] = mockFetch.mock.calls[0]!;
     expect(options.headers.get("host")).toBeNull();
     expect(options.headers.get("connection")).toBeNull();
+  });
+
+  test("forwards query parameters to the backend memory endpoint", async () => {
+    const mockResponse = new Response("", { status: 200 });
+    mockFetch.mockResolvedValueOnce(mockResponse);
+
+    await GET(createRequest("GET", "?q=hello&limit=10"));
+
+    const [url] = mockFetch.mock.calls[0]!;
+    expect(url.toString()).toBe(
+      "http://internal-gateway.test:9123/api/memory?q=hello&limit=10",
+    );
   });
 
   test("GET forwards non-GET method without body", async () => {

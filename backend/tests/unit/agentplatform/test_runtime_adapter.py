@@ -324,9 +324,9 @@ def test_canonical_factory_adds_executable_local_tools(monkeypatch) -> None:
         )
         factory({"configurable": {}})
 
-        # Stock assembly yields only the plain builtin; the local tool is
-        # appended at the end.
-        assert observed and [tool.name for tool in observed[0]] == ["write_file", "local.files.read"]
+        # Stock assembly yields only the plain builtin plus the upstream
+        # unconditional inspect_run_status; the local tool is appended last.
+        assert observed and [tool.name for tool in observed[0]] == ["write_file", "inspect_run_status", "local.files.read"]
         assert isinstance(observed[0][-1], BaseTool)
     finally:
         reset_default_extension_seams()

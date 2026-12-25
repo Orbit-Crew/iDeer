@@ -65,12 +65,14 @@ def run_single_query(
             f"# {skill_name}\n\n"
             f"This skill handles: {skill_description}\n"
         )
-        command_file.write_text(command_content)
+        command_file.write_text(command_content, encoding="utf-8")
 
         cmd = [
             "claude",
-            "-p", query,
-            "--output-format", "stream-json",
+            "-p",
+            query,
+            "--output-format",
+            "stream-json",
             "--verbose",
             "--include-partial-messages",
         ]
@@ -82,6 +84,11 @@ def run_single_query(
         # programmatic subprocess usage is safe.
         env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 
+        # Keep this reviewed CLI invocation as a fixed executable plus argv.
+        # Query/model values must never be interpolated into a shell command.
+        # Capture stdout for evaluation rather than inheriting a terminal.
+        # The surrounding finally block owns termination after early exits.
+        # Environment filtering above permits nested CLI evaluation.
         process = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -99,20 +106,20 @@ def run_single_query(
 
         try:
             while time.time() - start_time < timeout:
-                if process.poll() is not None:
-                    remaining = process.stdout.read()
-                    if remaining:
-                        buffer += remaining.decode("utf-8", errors="replace")
-                    break
-
+                # Process exit does not imply its stdout pipe has been drained.
+                # Read through EOF so completed CLI responses still reach the parser.
                 ready, _, _ = select.select([process.stdout], [], [], 1.0)
                 if not ready:
                     continue
 
                 chunk = os.read(process.stdout.fileno(), 8192)
-                if not chunk:
+                if chunk:
+                    buffer += chunk.decode("utf-8", errors="replace")
+                elif buffer:
+                    # Accept a final JSON event without a terminal newline.
+                    buffer += "\n"
+                else:
                     break
-                buffer += chunk.decode("utf-8", errors="replace")
 
                 while "\n" in buffer:
                     line, buffer = buffer.split("\n", 1)
@@ -169,6 +176,9 @@ def run_single_query(
 
                     elif event.get("type") == "result":
                         return triggered
+
+                if not chunk:
+                    break
         finally:
             # Clean up process on any exit path (return, exception, timeout)
             if process.poll() is None:
@@ -232,14 +242,16 @@ def run_eval(
             did_pass = trigger_rate >= trigger_threshold
         else:
             did_pass = trigger_rate < trigger_threshold
-        results.append({
-            "query": query,
-            "should_trigger": should_trigger,
-            "trigger_rate": trigger_rate,
-            "triggers": sum(triggers),
-            "runs": len(triggers),
-            "pass": did_pass,
-        })
+        results.append(
+            {
+                "query": query,
+                "should_trigger": should_trigger,
+                "trigger_rate": trigger_rate,
+                "triggers": sum(triggers),
+                "runs": len(triggers),
+                "pass": did_pass,
+            }
+        )
 
     passed = sum(1 for r in results if r["pass"])
     total = len(results)
@@ -269,14 +281,18 @@ def main():
     parser.add_argument("--verbose", action="store_true", help="Print progress to stderr")
     args = parser.parse_args()
 
-    eval_set = json.loads(Path(args.eval_set).read_text())
+    eval_set = json.loads(Path(args.eval_set).read_text(encoding="utf-8-sig"))
     skill_path = Path(args.skill_path)
 
     if not (skill_path / "SKILL.md").exists():
         print(f"Error: No SKILL.md found at {skill_path}", file=sys.stderr)
         sys.exit(1)
 
-    name, original_description, content = parse_skill_md(skill_path)
+    try:
+        name, original_description, content = parse_skill_md(skill_path)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
     description = args.description or original_description
     project_root = find_project_root()
 

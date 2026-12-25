@@ -29,8 +29,15 @@ from app.gateway.deps import (
 )
 from app.gateway.pagination import trim_run_message_page
 from app.gateway.run_models import RunCreateRequest
-from app.gateway.services import abuild_checkpoint_state_accessor, sse_consumer, start_run, wait_for_run_completion
-from deerflow.runtime import serialize_channel_values_for_api
+from app.gateway.services import (
+    abuild_checkpoint_state_accessor,
+    serialize_wait_run_status,
+    sse_consumer,
+    start_run,
+    wait_for_run_completion,
+)
+from app.gateway.sse_headers import sse_response_headers
+from deerflow.runtime import RunStatus, serialize_channel_values_for_api
 from deerflow.utils.thread_id import resolve_thread_id
 
 logger = logging.getLogger(__name__)
@@ -130,12 +137,7 @@ async def stateless_stream(body: RunCreateRequest, request: Request) -> Streamin
     return StreamingResponse(
         sse_consumer(bridge, record, request, run_mgr),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-            "Content-Location": f"/api/threads/{thread_id}/runs/{record.run_id}",
-        },
+        headers=sse_response_headers(content_location=f"/api/threads/{thread_id}/runs/{record.run_id}"),
     )
 
 
@@ -156,6 +158,9 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     completed = True
     if record.task is not None:
         completed = await wait_for_run_completion(bridge, record, request, run_mgr)
+
+    if completed and record.status == RunStatus.error:
+        return serialize_wait_run_status(record)
 
     if completed:
         try:

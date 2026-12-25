@@ -25,12 +25,31 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
+    locale: "en-US",
     t: {
       conversation: {
         branchCreated: "Branch created",
         branchFailed: "Branch failed",
       },
     },
+  }),
+}));
+
+vi.mock("@/components/workspace/chats/use-mark-open-thread-read", () => ({
+  useMarkOpenThreadRead: () => vi.fn(),
+}));
+
+vi.mock("@/core/scheduled-tasks/events", () => ({
+  useThreadScheduledTaskEvents: () => [],
+}));
+
+vi.mock("@/core/scheduled-tasks/hooks", () => ({
+  useScheduleToolResultRefresh: () => undefined,
+}));
+
+vi.mock("@/core/models/use-model-control", () => ({
+  useModelControl: () => ({
+    prepare: vi.fn().mockResolvedValue(null),
   }),
 }));
 
@@ -417,6 +436,7 @@ describe("useThreadPage stop and regenerate", () => {
       "current-thread",
       "msg-1",
       "fixed text",
+      undefined,
     );
   });
 });

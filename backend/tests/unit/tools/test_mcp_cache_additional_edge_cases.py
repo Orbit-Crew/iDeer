@@ -74,7 +74,9 @@ class TestGetCachedMcpToolsStaleCheck:
         self._cache_mod._config_path = "/cfg/extensions.json"
         self._cache_mod._config_signature = (100.0, 10, "a" * 64)
 
-        with patch("deerflow.mcp.cache._is_cache_stale", return_value=False):
+        # The reconciliation plan is the staleness seam now; a None plan
+        # means the published cache is current.
+        with patch("deerflow.mcp.cache._plan_mcp_reconciliation_locked", return_value=None):
             result = self._cache_mod.get_cached_mcp_tools()
 
         assert result == mock_tools
@@ -111,9 +113,10 @@ class TestGetCachedMcpToolsRunningLoop:
         # Simulate running loop scenario
         mock_loop = MagicMock()
         mock_loop.is_running.return_value = True
+        mock_loop.is_closed.return_value = False
 
         with (
-            patch("deerflow.mcp.cache._is_cache_stale", return_value=False),
+            patch("deerflow.mcp.cache._plan_mcp_reconciliation_locked", return_value=None),
             patch("asyncio.get_event_loop", return_value=mock_loop),
             patch("concurrent.futures.ThreadPoolExecutor") as MockExecutor,
         ):
@@ -149,6 +152,7 @@ class TestGetCachedMcpToolsRunningLoop:
         mock_tools = [MagicMock()]
         mock_loop = MagicMock()
         mock_loop.is_running.return_value = False
+        mock_loop.is_closed.return_value = False
 
         def set_initialized():
             self._cache_mod._cache_initialized = True
@@ -161,7 +165,7 @@ class TestGetCachedMcpToolsRunningLoop:
         mock_loop.run_until_complete.side_effect = run_until_complete
 
         with (
-            patch("deerflow.mcp.cache._is_cache_stale", return_value=False),
+            patch("deerflow.mcp.cache._plan_mcp_reconciliation_locked", return_value=None),
             patch("asyncio.get_event_loop", return_value=mock_loop),
         ):
             result = self._cache_mod.get_cached_mcp_tools()

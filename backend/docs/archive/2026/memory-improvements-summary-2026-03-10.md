@@ -48,6 +48,6 @@ No `current_context` argument is currently available in `main`.
 
 > Historical paths as of 2026-03-10; the current memory implementation is `backend/packages/harness/deerflow/agents/memory/manager.py`.
 
-- Implementation: `packages/harness/ideer/agents/memory/prompt.py`
-- Prompt assembly: `packages/harness/ideer/agents/lead_agent/prompt.py`
+- Implementation: `packages/harness/deerflow/agents/memory/prompt.py`
+- Prompt assembly: `packages/harness/deerflow/agents/lead_agent/prompt.py`
 - Regression tests: `backend/tests/test_memory_prompt_injection.py`

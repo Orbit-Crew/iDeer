@@ -1,10 +1,27 @@
-import { describe, expect, test, vi } from "vitest";
+import type { Message } from "@langchain/langgraph-sdk";
+import { describe, expect, test } from "vitest";
 
+import type { AgentThread } from "@/core/threads/types";
 import {
+  channelSourceOfThread,
+  isThreadPinned,
   pathOfThread,
+  sortPinnedThreads,
   textOfMessage,
+  THREAD_PINNED_METADATA_KEY,
   titleOfThread,
 } from "@/core/threads/utils";
+
+function makeThread(
+  threadId: string,
+  metadata: Record<string, unknown> = {},
+): AgentThread {
+  return {
+    thread_id: threadId,
+    metadata,
+    values: { title: threadId },
+  } as unknown as AgentThread;
+}
 
 // ---------------------------------------------------------------------------
 // pathOfThread
@@ -127,14 +144,14 @@ describe("textOfMessage", () => {
     expect(textOfMessage(message)).toBeNull();
   });
 
-  test("message with multiple text parts returns first text part", () => {
+  test("message with multiple text parts concatenates them flat", () => {
     const message = {
       content: [
         { type: "text", text: "first" },
         { type: "text", text: "second" },
       ],
     } as any;
-    expect(textOfMessage(message)).toBe("first");
+    expect(textOfMessage(message)).toBe("firstsecond");
   });
 
   test("message with empty array content returns null", () => {
@@ -167,4 +184,162 @@ describe("titleOfThread", () => {
     const thread = {} as any;
     expect(titleOfThread(thread)).toBe("Untitled");
   });
+});
+
+test("encodes thread ids in standard chat routes", () => {
+  expect(pathOfThread("thread#1?draft")).toBe(
+    "/workspace/chats/thread%231%3Fdraft",
+  );
+});
+
+test("encodes thread ids in agent chat routes", () => {
+  expect(pathOfThread("thread#1?draft", { agent_name: "researcher" })).toBe(
+    "/workspace/agents/researcher/chats/thread%231%3Fdraft",
+  );
+});
+
+test("reads pinned thread metadata strictly from the pinned metadata key", () => {
+  expect(
+    isThreadPinned(
+      makeThread("pinned", { [THREAD_PINNED_METADATA_KEY]: true }),
+    ),
+  ).toBe(true);
+  expect(
+    isThreadPinned(
+      makeThread("false", { [THREAD_PINNED_METADATA_KEY]: false }),
+    ),
+  ).toBe(false);
+  expect(
+    isThreadPinned(
+      makeThread("truthy", { [THREAD_PINNED_METADATA_KEY]: "true" }),
+    ),
+  ).toBe(false);
+  expect(isThreadPinned(makeThread("legacy-bare-key", { pinned: true }))).toBe(
+    false,
+  );
+  expect(isThreadPinned(makeThread("missing"))).toBe(false);
+});
+
+test("sortPinnedThreads keeps pinned threads first without reordering groups", () => {
+  const threads = [
+    makeThread("recent-1"),
+    makeThread("pinned-1", { [THREAD_PINNED_METADATA_KEY]: true }),
+    makeThread("recent-2"),
+    makeThread("pinned-2", { [THREAD_PINNED_METADATA_KEY]: true }),
+  ];
+
+  expect(sortPinnedThreads(threads).map((thread) => thread.thread_id)).toEqual([
+    "pinned-1",
+    "pinned-2",
+    "recent-1",
+    "recent-2",
+  ]);
+});
+
+test("reads IM channel source metadata", () => {
+  expect(
+    channelSourceOfThread({
+      metadata: {
+        channel_source: {
+          type: "im_channel",
+          provider: "feishu",
+          chat_id: "oc_123",
+        },
+      },
+    }),
+  ).toEqual({
+    type: "im_channel",
+    provider: "feishu",
+    label: "Feishu",
+  });
+});
+
+test("formats the Buzz channel source label", () => {
+  expect(
+    channelSourceOfThread({
+      metadata: {
+        channel_source: {
+          type: "im_channel",
+          provider: "buzz",
+        },
+      },
+    }),
+  ).toEqual({
+    type: "im_channel",
+    provider: "buzz",
+    label: "Buzz",
+  });
+});
+
+test("formats the QQ channel source label", () => {
+  expect(
+    channelSourceOfThread({
+      metadata: { channel_source: { type: "im_channel", provider: "qq" } },
+    }),
+  ).toMatchObject({ provider: "qq", label: "QQ" });
+});
+
+test("ignores threads without valid IM channel source metadata", () => {
+  expect(channelSourceOfThread({ metadata: {} })).toBeNull();
+  expect(
+    channelSourceOfThread({
+      metadata: { channel_source: { provider: "" } },
+    }),
+  ).toBeNull();
+  expect(
+    channelSourceOfThread({
+      metadata: {
+        channel_source: {
+          type: "other",
+          provider: "feishu",
+        },
+      },
+    }),
+  ).toBeNull();
+});
+
+test("textOfMessage concatenates object and bare-string content parts", () => {
+  // Gemini's finalized shape: first signed {type:text} block + bare-string
+  // continuation. textOfMessage joins flat ("") for single-line consumers.
+  const message = {
+    id: "ai-1",
+    type: "ai",
+    content: [
+      {
+        type: "text",
+        text: "First block.",
+        extras: { signature: "abc123" },
+        index: 0,
+      },
+      " Continuation as a bare string.",
+    ],
+  } as unknown as Message;
+
+  expect(textOfMessage(message)).toBe(
+    "First block. Continuation as a bare string.",
+  );
+});
+
+test("textOfMessage returns null when array content has no text", () => {
+  const message = {
+    id: "ai-1",
+    type: "ai",
+    content: [{ type: "image_url", image_url: "https://example.com/x.png" }],
+  } as unknown as Message;
+
+  expect(textOfMessage(message)).toBeNull();
+});
+
+test("titleOfThread falls back to the given label for an untitled thread", () => {
+  const untitled = {
+    thread_id: "t",
+    metadata: {},
+    values: {},
+  } as unknown as AgentThread;
+  expect(titleOfThread(untitled, "未命名")).toBe("未命名");
+  // Export filenames keep the English default.
+  expect(titleOfThread(untitled)).toBe("Untitled");
+  expect(titleOfThread(makeThread("Weekly report"), "未命名")).toBe(
+    "Weekly report",
+  );
 });

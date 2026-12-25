@@ -3,10 +3,24 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
+vi.mock("@/core/threads/activity", () => ({
+  useThreadActivity: () => undefined,
+}));
+vi.mock("@/components/workspace/plugin-navigation", () => ({
+  PluginNavigation: () => <div data-testid="plugin-navigation" />,
+}));
+
 // Sidebar context
 let mockSidebarOpen = true;
 vi.mock("@/components/ui/sidebar", () => ({
-  useSidebar: () => ({ open: mockSidebarOpen }),
+  useSidebar: () => ({
+    open: mockSidebarOpen,
+    state: mockSidebarOpen ? "expanded" : "collapsed",
+    isMobile: false,
+    openMobile: false,
+    setOpenMobile: vi.fn(),
+    toggleSidebar: vi.fn(),
+  }),
   Sidebar: ({
     children,
     ...props
@@ -166,9 +180,14 @@ describe("WorkspaceSidebar", () => {
   test("renders children in correct order: header, content, footer, rail", () => {
     render(<WorkspaceSidebar />);
     const sidebar = screen.getByTestId("sidebar");
-    const children = Array.from(sidebar.children);
+    const children = Array.from(
+      sidebar.querySelectorAll(
+        '[data-testid="sidebar-header"], [data-testid="sidebar-content"], [data-testid="sidebar-footer"], [data-testid="sidebar-rail"]',
+      ),
+    );
 
-    // Should have: header, content, footer, rail
+    // The frame may wrap contents in a presentation element; document order
+    // still runs header → content → footer → rail.
     expect(children).toHaveLength(4);
     expect(children[0]).toHaveAttribute("data-testid", "sidebar-header");
     expect(children[1]).toHaveAttribute("data-testid", "sidebar-content");

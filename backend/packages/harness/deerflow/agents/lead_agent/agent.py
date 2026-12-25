@@ -34,11 +34,13 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.runnables import RunnableConfig
 
-from deerflow.agents.lead_agent.prompt import apply_prompt_template, render_agent_soul_block
+from deerflow.agents.interaction_policy import resolve_run_interaction_policy
+from deerflow.agents.lead_agent.prompt import apply_prompt_template, has_bash_tool, render_agent_soul_block
 from deerflow.agents.middlewares.clarification_middleware import ClarificationMiddleware
 from deerflow.agents.middlewares.configured_extensions import load_configured_extension_middlewares
 from deerflow.agents.middlewares.loop_detection_middleware import LoopDetectionMiddleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
+from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware
 from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
 from deerflow.agents.middlewares.safety_finish_reason_middleware import SafetyFinishReasonMiddleware
 from deerflow.agents.middlewares.subagent_limit_middleware import SubagentLimitMiddleware
@@ -46,7 +48,8 @@ from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummari
 from deerflow.agents.middlewares.terminal_response_middleware import TerminalResponseMiddleware
 from deerflow.agents.middlewares.title_middleware import TitleMiddleware
 from deerflow.agents.middlewares.todo_middleware import TodoMiddleware
-from deerflow.agents.middlewares.token_usage_middleware import TokenUsageMiddleware
+from deerflow.agents.middlewares.token_usage_middleware import CompletedSubagentUsageMiddleware, TokenUsageMiddleware
+from deerflow.agents.middlewares.tool_declarations import layer_one_outcome, narrow_declared_tools, verify_declared_tool_view
 from deerflow.agents.middlewares.tool_error_handling_middleware import build_lead_runtime_middlewares
 from deerflow.agents.middlewares.view_image_middleware import ViewImageMiddleware
 from deerflow.agents.task_continuity.tools import append_task_continuity_tools
@@ -59,10 +62,11 @@ from deerflow.config.agents_config import load_agent_config, validate_agent_name
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.memory_config import should_use_memory_tools
 from deerflow.config.subagents_config import (
-    DEFAULT_MAX_TOTAL_SUBAGENTS_PER_RUN,
     effective_subagent_concurrency,
+    effective_total_subagents_per_run,
 )
 from deerflow.models import create_chat_model
+from deerflow.models.reasoning import resolve_reasoning_contract, resolve_reasoning_request
 from deerflow.runtime.checkpoint_mode import (
     INTERNAL_CHECKPOINT_MODE_KEY,
     freeze_checkpoint_channel_mode,
@@ -70,6 +74,7 @@ from deerflow.runtime.checkpoint_mode import (
     frozen_checkpoint_channel_mode,
     inject_checkpoint_mode,
 )
+from deerflow.scheduler.runtime import SCHEDULER_CAPABILITY_CONTEXT_KEY, is_scheduler_capability
 from deerflow.skills.types import Skill
 from deerflow.subagents.capacity import configured_subagent_max_running
 from deerflow.tracing import build_tracing_callbacks
@@ -77,7 +82,6 @@ from deerflow.tracing import build_tracing_callbacks
 logger = logging.getLogger(__name__)
 
 _BOOTSTRAP_SKILL_NAMES = {"bootstrap"}
-_NON_INTERACTIVE_DISABLED_TOOL_NAMES = frozenset({"ask_clarification"})
 
 # Channels whose inbound messages originate from untrusted external
 # commenters (anyone on a GitHub repo, etc.) and whose run context is
@@ -99,6 +103,7 @@ class LeadAgentAssembly:
 
     graph: Any
     descriptor: Any
+    effective_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,11 +145,6 @@ def unwrap_agent_graph(agent_result: Any) -> Any:
     unchanged.
     """
     return agent_result.graph if isinstance(agent_result, LeadAgentAssembly) else agent_result
-
-
-def _default_max_total_subagents(app_config: object) -> int:
-    subagents_config = getattr(app_config, "subagents", None)
-    return getattr(subagents_config, "max_total_per_run", DEFAULT_MAX_TOTAL_SUBAGENTS_PER_RUN)
 
 
 def _subagent_release_policy(
@@ -504,6 +504,7 @@ Being proactive with task management demonstrates thoroughness and ensures all r
 # MemoryMiddleware queues conversation for memory update (after TitleMiddleware)
 # ViewImageMiddleware should be before ClarificationMiddleware to inject image details before LLM
 # ToolErrorHandlingMiddleware should be before ClarificationMiddleware to convert tool exceptions to ToolMessages
+# ModelContentCompatibilityMiddleware sanitizes model-incompatible URL content blocks in the request view; register near the end so it sees the near-final message list
 # ClarificationMiddleware should be last to intercept clarification requests after model calls
 def build_middlewares(
     config: RunnableConfig,
@@ -519,6 +520,7 @@ def build_middlewares(
     mcp_routing_middleware: AgentMiddleware | None = None,
     user_id: str | None = None,
     authorization_provider=None,
+    skill_authorization=None,
     extensions=None,
     subagent_execution_capacity: int | None = None,
     skills_override: list[Any] | None = None,
@@ -549,6 +551,11 @@ def build_middlewares(
             to ``SkillActivationMiddleware`` so it can resolve per-user custom skills.
         authorization_provider: Provider already resolved for assembly-time
             filtering. Reused by the execution-time authorization middleware.
+        skill_authorization: Provider + principal already resolved for the
+            skill visibility filter. Passed through to
+            ``SkillActivationMiddleware`` so explicit slash activation also
+            enforces the action-scoped ``skill:activate`` decision (custom
+            providers may distinguish visibility from activation).
         subagent_execution_capacity: Startup-frozen process capacity used to
             keep advertised and enforced task concurrency aligned after reloads.
         extensions: Loaded extensions whose middleware contributions are merged
@@ -574,6 +581,15 @@ def build_middlewares(
         runtime_middleware_kwargs["owns_agent_skill_projection"] = False
     if authorization_provider is not None:
         runtime_middleware_kwargs["authorization_provider"] = authorization_provider
+    if skill_authorization is not None:
+        # Shared with the runtime chain (ToolErrorHandlingMiddleware gates the
+        # skill-file-load stamp on the same skill:activate decision the
+        # activation middleware enforces for slash commands).
+        runtime_middleware_kwargs["skill_authorization"] = skill_authorization
+    if user_id is not None:
+        # ToolErrorHandlingMiddleware canonicalizes skill-read paths through
+        # the same user-scoped registry the activation/policy middlewares use.
+        runtime_middleware_kwargs["user_id"] = user_id
     if authorization_provider is not None and deferred_setup is not None:
         runtime_middleware_kwargs["deferred_setup"] = deferred_setup
     middlewares = build_lead_runtime_middlewares(**runtime_middleware_kwargs)
@@ -602,31 +618,18 @@ def build_middlewares(
             app_config=resolved_app_config,
             user_id=user_id,
             slash_source_owner_token=slash_source_owner_token,
+            skill_authorization=skill_authorization,
             skills_override=skills_override,
         )
     )
 
-    # Observe the final tool_search Command after every inner policy/result
+    # Observe the final tool_search Command after every inner result
     # transformer has run. Tool wrappers are first-in-list outermost, so this
-    # must be registered before SkillToolPolicyMiddleware.
+    # must be registered before the deferred filter below.
     if deferred_setup is not None and deferred_setup.deferred_names:
         from deerflow.agents.middlewares.tool_promotion_audit_middleware import DeferredToolPromotionAuditMiddleware
 
         middlewares.append(DeferredToolPromotionAuditMiddleware(deferred_setup.deferred_names, deferred_setup.catalog_hash))
-
-    # Enabled skills are only discoverable metadata. Apply allowed-tools at
-    # runtime after explicit slash activation or an actual skill-file load.
-    from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
-
-    middlewares.append(
-        SkillToolPolicyMiddleware(
-            available_skills=available_skills,
-            app_config=resolved_app_config,
-            user_id=user_id,
-            slash_source_owner_token=slash_source_owner_token,
-            skills_override=skills_override,
-        )
-    )
 
     # Capture completed task delegations and loaded skill files before
     # summarization can compact them, then inject durable context channels
@@ -637,7 +640,14 @@ def build_middlewares(
         DurableContextMiddleware(
             skills_container_path=resolved_app_config.skills.container_path,
             skill_file_read_tool_names=resolved_app_config.summarization.skill_file_read_tool_names,
+            inject_tool_artifacts=resolved_app_config.tool_artifacts.enabled and resolved_app_config.tool_artifacts.inject_model_context,
             task_continuity_enabled=getattr(getattr(resolved_app_config, "task_continuity", None), "enabled", False) is True,
+            pii_redaction_config=getattr(resolved_app_config, "pii_redaction", None),
+            # The rendered "Active skills" reminder hides entries the provider
+            # denies; decisions are published per step by the activation
+            # middleware under the shared chain token.
+            skill_authorization=skill_authorization,
+            entry_decisions_owner_token=slash_source_owner_token,
         )
     )
 
@@ -677,11 +687,23 @@ def build_middlewares(
             from deerflow.agents.memory.manager import backend_requires_passive_writes_in_tool_mode
 
             if backend_requires_passive_writes_in_tool_mode(resolved_app_config.memory.manager_class):
-                middlewares.append(MemoryMiddleware(agent_name=agent_name, memory_config=resolved_app_config.memory))
+                middlewares.append(
+                    MemoryMiddleware(
+                        agent_name=agent_name,
+                        memory_config=resolved_app_config.memory,
+                        pii_redaction_config=getattr(resolved_app_config, "pii_redaction", None),
+                    )
+                )
         else:
             if resolved_app_config.memory.mode == "tool" and not resolved_app_config.memory.enabled:
                 logger.warning("memory.mode is 'tool' but memory.enabled is false; memory tools will not be registered.")
-            middlewares.append(MemoryMiddleware(agent_name=agent_name, memory_config=resolved_app_config.memory))
+            middlewares.append(
+                MemoryMiddleware(
+                    agent_name=agent_name,
+                    memory_config=resolved_app_config.memory,
+                    pii_redaction_config=getattr(resolved_app_config, "pii_redaction", None),
+                )
+            )
 
     # Add ViewImageMiddleware only if the current model supports vision.
     # Use the resolved runtime model_name from make_lead_agent to avoid stale config values.
@@ -696,8 +718,8 @@ def build_middlewares(
 
     # Hide deferred tool schemas from model binding until tool_search promotes them.
     # The lead deferred set + catalog hash come from the full build-time MCP
-    # catalog; SkillToolPolicyMiddleware separately filters model visibility,
-    # tool_search results, and execution for the active skill at runtime.
+    # catalog. Skill `allowed-tools` is compatibility metadata only; agent
+    # assembly/execution authorization owns the permission ceiling.
     if deferred_setup is not None and deferred_setup.deferred_names:
         from deerflow.agents.middlewares.deferred_tool_filter_middleware import DeferredToolFilterMiddleware
 
@@ -722,7 +744,7 @@ def build_middlewares(
             resolved_app_config,
             execution_capacity=subagent_execution_capacity,
         )
-        max_total_subagents = cfg.get("max_total_subagents", _default_max_total_subagents(resolved_app_config))
+        max_total_subagents = effective_total_subagents_per_run(cfg.get("max_total_subagents"), resolved_app_config)
         effective_max_subagents_per_run = max_total_subagents
         middlewares.append(SubagentLimitMiddleware(max_concurrent=max_concurrent_subagents, max_total=max_total_subagents))
 
@@ -738,6 +760,21 @@ def build_middlewares(
 
         middlewares.append(TokenBudgetMiddleware.from_config(token_budget_config))
 
+    # https://docs.langchain.com/oss/python/langchain/middleware/custom#execution-order
+    # Backfill only completed child usage before budget enforcement. Keep
+    # current-step attribution after the guards that can change tool calls.
+    if token_budget_config.enabled and resolved_app_config.token_usage.enabled:
+        middlewares.append(CompletedSubagentUsageMiddleware())
+
+    # Downgrade persisted URL-sourced file/image blocks (pre-fix MCP
+    # ResourceLink results) that the Chat Completions serializer rejects, so
+    # threads bricked before the conversion-layer fix heal at read time.
+    # Request view only: state and checkpoints are never written. Appended
+    # after every built-in content transform so it sanitizes the near-final
+    # message list, and outer of the MODEL_PHYSICAL extension anchor so
+    # extensions placed there keep their final-request guarantee.
+    middlewares.append(ModelContentCompatibilityMiddleware())
+
     # Inject custom middlewares before ClarificationMiddleware
     if custom_middlewares:
         middlewares.extend(custom_middlewares)
@@ -746,15 +783,15 @@ def build_middlewares(
     if configured_middlewares:
         middlewares.extend(configured_middlewares)
 
-    # A provider may return an empty AIMessage after tool execution. Retry the
-    # final response once, then persist a visible error fallback rather than
-    # allowing LangChain's no-tool-call router to end a silent successful run.
+    # LLMErrorHandlingMiddleware gives a run one model-boundary retry for a true
+    # empty stop. Keep a terminal fallback for post-tool responses that still have
+    # no user-visible text, without adding a graph-level recovery turn.
     middlewares.append(TerminalResponseMiddleware())
 
     # A provider may also cap the final assistant response at the model output
-    # limit. Preserve the assistant content unchanged, but stamp a run-level
-    # stop_reason so Gateway consumers can tell a length-capped completion from
-    # a clean one.
+    # limit. Detector-matched caps stamp stop_reason=model_length_capped,
+    # suppress that response's tool calls, and append a length notice when no
+    # visible text was produced.
     middlewares.append(ModelLengthFinishReasonMiddleware())
 
     # SafetyFinishReasonMiddleware — suppress tool execution when the provider
@@ -933,8 +970,10 @@ def _complete_assembly(
     from deerflow.extensions import get_agent_build_extensions
 
     resolved_extensions = get_agent_build_extensions()
-    if not resolved_extensions.has_agent_assembly_observers:
-        return LeadAgentAssembly(graph=graph, descriptor=None)
+    from deerflow.runtime.assembly_evidence import capture_requested
+
+    if not resolved_extensions.has_agent_assembly_observers and not capture_requested():
+        return LeadAgentAssembly(graph=graph, descriptor=None, effective_model=effective_model)
 
     from deerflow.agents.assembly_descriptor import build_assembly_descriptor
     from deerflow.extensions.notify import notify_agent_assembled
@@ -961,7 +1000,7 @@ def _complete_assembly(
         effective_policies=resolved_policies,
     )
     notify_agent_assembled(descriptor, resolved_extensions)
-    return LeadAgentAssembly(graph=graph, descriptor=descriptor)
+    return LeadAgentAssembly(graph=graph, descriptor=descriptor, effective_model=effective_model)
 
 
 def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, frozen: FrozenAgentInputs | None = None) -> LeadAgentAssembly:
@@ -1002,9 +1041,15 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         resolved_app_config,
         execution_capacity=subagent_execution_capacity,
     )
-    max_total_subagents = cfg.get("max_total_subagents", _default_max_total_subagents(resolved_app_config))
+    max_total_subagents = effective_total_subagents_per_run(cfg.get("max_total_subagents"), resolved_app_config)
     is_bootstrap = cfg.get("is_bootstrap", False)
-    non_interactive = bool(cfg.get("non_interactive", False))
+    interaction_policy = resolve_run_interaction_policy(config)
+    non_interactive = not interaction_policy.allows_clarification
+    # The live host capability never comes from checkpoint-configurable data.
+    runtime_context = config.get("context")
+    scheduler_capability = runtime_context.get(SCHEDULER_CAPABILITY_CONTEXT_KEY) if isinstance(runtime_context, Mapping) else None
+    if is_bootstrap or cfg.get("is_subagent") or not is_scheduler_capability(scheduler_capability) or scheduler_capability.mode != interaction_policy.mode.value:
+        scheduler_capability = None
     if frozen is not None and is_bootstrap:
         raise ValueError("Frozen Agent inputs cannot run in bootstrap mode")
     if frozen is not None:
@@ -1033,6 +1078,45 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         effective_tool_groups = _intersect_tool_groups(agent_config.tool_groups if agent_config else None, frozen.runner_tool_groups)
     else:
         effective_tool_groups = agent_config.tool_groups if agent_config else None
+    # Phase 3: enforce skill authorization (Layer 1). Filter the skill
+    # allowlist by the provider's "skill" policy so denied skills never
+    # appear in <skill_index>, can never be describe_skill'd, and cannot be
+    # slash-activated (SkillActivationMiddleware checks this set). When
+    # authorization is disabled, this is a no-op. ``available_skills=None``
+    # means "no agent-level allowlist" (all enabled skills); authorization
+    # still constrains via filter_resources in that case. The resolved
+    # provider/principal are threaded into ``SkillActivationMiddleware`` so
+    # explicit activation additionally enforces the action-scoped
+    # ``skill:activate`` decision (visibility != activation for custom
+    # providers).
+    from deerflow.authz.skill_filter import filter_available_skills_by_authorization, resolve_skill_authorization
+
+    skill_authorization = resolve_skill_authorization(cfg, resolved_app_config)
+    # Resolve the filter's candidate names through the cached catalog loader
+    # instead of letting the filter rescan storage: the enabled-skills load
+    # below (``_load_enabled_available_skills``) uses the same
+    # config-identity cache, so a build pays one skill-tree walk when the
+    # cache is cold and none when warm — the filter's own uncached fallback
+    # double-pays it on every build (notably costly on NFS/CSI roots).
+    candidate_skill_names = None
+    if available_skills is None and skill_authorization is not None:
+        try:
+            from deerflow.agents.lead_agent.prompt import get_enabled_skills_for_config
+
+            candidate_skill_names = [s.name for s in get_enabled_skills_for_config(resolved_app_config, user_id=resolved_user_id)]
+        except Exception:
+            logger.warning("Failed to pre-load enabled skills for authorization candidates", exc_info=True)
+            # Leave None: the filter resolves candidates itself and applies
+            # its fail-closed semantics when that resolution also fails.
+
+    available_skills = filter_available_skills_by_authorization(
+        available_skills,
+        context=cfg,
+        app_config=resolved_app_config,
+        user_id=resolved_user_id,
+        candidate_skill_names=candidate_skill_names,
+        authorization=skill_authorization,
+    )
     # Custom agent model from agent config (if any), or None to let _resolve_model_name pick the default
     agent_model_name = agent_config.model if agent_config and agent_config.model else None
 
@@ -1054,15 +1138,39 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
 
     # Phase 3: enforce model:use authorization. On deny, fall back to the first
     # allowed model (graceful) rather than crashing the run (RFC §9).
-    model_name = _authorize_model_name(model_name, context=cfg, app_config=resolved_app_config)
+    explicit_selection = cfg.get("model_selection_requested")
+    if explicit_selection is not None:
+        from deerflow.models.selection import authorize_selected_model
+
+        if not isinstance(explicit_selection, str) or explicit_selection != requested_model_name:
+            raise ValueError("An explicit model selection must carry the same model_name.")
+        if explicit_selection != model_name:
+            raise ValueError("The explicitly selected model is not configured.")
+        authorize_selected_model(model_name, context=cfg, app_config=resolved_app_config)
+    else:
+        model_name = _authorize_model_name(model_name, context=cfg, app_config=resolved_app_config)
 
     model_config = resolved_app_config.get_model_config(model_name)
 
     if model_config is None:
         raise ValueError("No chat model could be resolved. Please configure at least one model in config.yaml or provide a valid 'model_name'/'model' in the request.")
-    if thinking_enabled and not model_config.supports_thinking:
+    # Normalize the request against the model's reasoning contract (issue #5073)
+    # so the run metadata, the assembly descriptor and the factory agree on the
+    # effective policy: required-thinking models turn the flag back on, an
+    # unsupported model turns it off, and a restricted effort vocabulary maps
+    # the generic value onto the provider's own.
+    reasoning_contract = resolve_reasoning_contract(model_config)
+    resolved_reasoning = resolve_reasoning_request(reasoning_contract, thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort)
+    if "thinking_unsupported" in resolved_reasoning.adjustments:
         logger.warning(f"Thinking mode is enabled but model '{model_name}' does not support it; fallback to non-thinking mode.")
-        thinking_enabled = False
+    elif resolved_reasoning.adjustments:
+        logger.info("Model '%s': reasoning request adjusted by its capability contract (%s)", model_name, ", ".join(resolved_reasoning.adjustments))
+    thinking_enabled = resolved_reasoning.thinking_enabled
+    if reasoning_contract.source == "contract":
+        # Legacy profiles keep forwarding the raw request (the factory strips
+        # what the profile cannot honor, exactly as before); declared
+        # contracts hand the factory the provider value they resolved to.
+        reasoning_effort = resolved_reasoning.reasoning_effort
 
     logger.info(
         "Create Agent(%s) -> thinking_enabled: %s, reasoning_effort: %s, model_name: %s, is_plan_mode: %s, subagent_enabled: %s, max_concurrent_subagents: %s, max_total_subagents: %s",
@@ -1095,6 +1203,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             "is_plan_mode": is_plan_mode,
             "subagent_enabled": subagent_enabled,
             "tool_groups": effective_tool_groups,
+            "mcp_plugins": getattr(agent_config, "mcp_plugins", None),
             "available_skills": sorted(available_skills) if available_skills is not None else None,
             "allowed_subagents": list(allowed_subagents) if allowed_subagents is not None else None,
             "memory_enabled": memory_enabled,
@@ -1133,11 +1242,12 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             bootstrap_skills,
             enabled=skill_search_enabled,
             container_base_path=container_base_path,
+            skill_authorization=skill_authorization,
         )
-        raw_tools = get_available_tools(model_name=model_name, subagent_enabled=subagent_enabled, app_config=resolved_app_config) + [setup_agent]
+        chat_model = create_chat_model(name=model_name, thinking_enabled=thinking_enabled, app_config=resolved_app_config, attach_tracing=False)
+        raw_tools = get_available_tools(model_name=model_name, subagent_enabled=subagent_enabled, app_config=resolved_app_config, chat_model=chat_model) + [setup_agent]
         configured_tools = raw_tools
-        if non_interactive:
-            configured_tools = [tool for tool in configured_tools if tool.name not in _NON_INTERACTIVE_DISABLED_TOOL_NAMES]
+        configured_tools = [tool for tool in configured_tools if tool.name not in interaction_policy.disabled_tool_names]
         authorization_candidates = [*configured_tools]
         if skill_setup.describe_skill_tool:
             authorization_candidates.append(skill_setup.describe_skill_tool)
@@ -1151,6 +1261,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             context=cfg,
             app_config=resolved_app_config,
         )
+        layer_one = layer_one_outcome(authorization_candidates, authorized_tools)
         configured_tools = [tool for tool in authorized_tools if id(tool) in configured_tool_ids]
         late_tools = [tool for tool in authorized_tools if id(tool) not in configured_tool_ids]
         final_tools, setup = assemble_deferred_tools(configured_tools, enabled=resolved_app_config.tool_search.enabled)
@@ -1164,7 +1275,12 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             config,
             model_name=model_name,
             agent_name=agent_name,
-            available_skills=set(_BOOTSTRAP_SKILL_NAMES),
+            # The authorization-filtered bootstrap set, not the raw
+            # _BOOTSTRAP_SKILL_NAMES: when policy denies "bootstrap" this is an
+            # empty set, which the activation middleware's membership gate
+            # treats as "no skills activatable" (a raw {"bootstrap"} would
+            # re-admit the denied skill to slash activation).
+            available_skills=available_skills,
             memory_enabled=memory_enabled,
             owns_agent_skill_projection=False,
             app_config=resolved_app_config,
@@ -1172,27 +1288,50 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             mcp_routing_middleware=mcp_routing_middleware,
             user_id=resolved_user_id,
             authorization_provider=_authz_provider,
+            skill_authorization=skill_authorization,
             subagent_execution_capacity=subagent_execution_capacity,
+        )
+        middlewares, declared_authorized = narrow_declared_tools(
+            middlewares,
+            outcome=layer_one,
+            context=cfg,
+            app_config=resolved_app_config,
+            authorization_provider=_authz_provider,
         )
         system_prompt = apply_prompt_template(
             subagent_enabled=subagent_enabled,
             max_concurrent_subagents=max_concurrent_subagents,
             max_total_subagents=max_total_subagents,
-            available_skills=set(_BOOTSTRAP_SKILL_NAMES),
+            # Same filtered set as build_middlewares above; the legacy prompt
+            # path also consults it, and an unfiltered {"bootstrap"} would let
+            # the full-metadata rendering advertise a policy-denied skill.
+            available_skills=available_skills,
             app_config=resolved_app_config,
             deferred_names=setup.deferred_names,
             user_id=resolved_user_id,
-            skill_names=skill_setup.skill_names or None,
+            # Preserve the (possibly empty) index when deferred discovery is
+            # on: converting an empty set back to None would fall through to
+            # the legacy full-metadata prompt, which reloads every enabled
+            # skill from storage and re-advertises the denied one. When
+            # deferred discovery is off, None keeps the legacy rendering and
+            # the filtered available_skills above already blanks it for a
+            # denial.
+            skill_names=skill_setup.skill_names if skill_search_enabled else None,
             allowed_subagents=allowed_subagents,
             subagent_execution_capacity=subagent_execution_capacity,
+            interaction_policy=interaction_policy,
             memory_enabled=memory_enabled,
+            bash_available=has_bash_tool(authorized_tools),
         )
+        bound_middlewares = normalize_middleware_state_schemas(middlewares, mode)
+        verify_declared_tool_view(bound_middlewares, authorized_names=declared_authorized)
         graph = create_agent(
-            model=create_chat_model(name=model_name, thinking_enabled=thinking_enabled, app_config=resolved_app_config, attach_tracing=False),
+            model=chat_model,
             tools=final_tools,
-            middleware=normalize_middleware_state_schemas(middlewares, mode),
+            middleware=bound_middlewares,
             system_prompt=system_prompt,
             state_schema=get_thread_state_schema(mode),
+            context_schema=dict,
         )
         return _complete_assembly(
             config=config,
@@ -1237,6 +1376,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         enabled_skills,
         enabled=skill_search_enabled,
         container_base_path=container_base_path,
+        skill_authorization=skill_authorization,
     )
     #
     # Withhold ``update_agent`` from runs triggered by webhook channels
@@ -1256,13 +1396,17 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
     # Frozen (canonical resource) runs are read-only for the runner: the
     # enterprise resource lifecycle owns every mutation of the definition.
     extra_tools = [update_agent] if agent_name and not is_webhook_channel and frozen is None else []
-    # Default lead agent (unchanged behavior)
+    # Resolve the model once so tool guidance uses the same effective settings.
+    chat_model = create_chat_model(name=model_name, thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort, app_config=resolved_app_config, attach_tracing=False, model_overrides=agent_model_overrides)
     raw_tools = get_available_tools(
         model_name=model_name,
         groups=effective_tool_groups,
+        mcp_plugins=getattr(agent_config, "mcp_plugins", None),
         subagent_enabled=subagent_enabled,
         include_conversation_reader=callable(cfg.get(CONVERSATION_READER_CONTEXT_KEY)) and not bool(cfg.get("is_subagent")),
+        **({"scheduler_capability": scheduler_capability} if scheduler_capability is not None else {}),
         app_config=resolved_app_config,
+        chat_model=chat_model,
     )
     if frozen is not None and frozen.skills:
         # Frozen skills carry their own allowed-tool policy; a tool may be
@@ -1270,9 +1414,16 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         from deerflow.skills.tool_policy import filter_tools_by_skill_allowed_tools
 
         raw_tools = filter_tools_by_skill_allowed_tools(raw_tools, frozen.skills)
+    selected_child_model = cfg.get("subagent_model_name")
+    if selected_child_model is not None:
+        from deerflow.models.selection import authorize_selected_model, bind_selected_task_model
+
+        if not subagent_enabled or not isinstance(selected_child_model, str):
+            raise ValueError("A child model selection requires enabled subagents and a configured model name.")
+        authorize_selected_model(selected_child_model, context=cfg, app_config=resolved_app_config)
+        raw_tools = bind_selected_task_model(raw_tools, selected_child_model)
     configured_tools = raw_tools + extra_tools
-    if non_interactive:
-        configured_tools = [tool for tool in configured_tools if tool.name not in _NON_INTERACTIVE_DISABLED_TOOL_NAMES]
+    configured_tools = [tool for tool in configured_tools if tool.name not in interaction_policy.disabled_tool_names]
     authorization_candidates = [*configured_tools]
     if skill_setup.describe_skill_tool:
         authorization_candidates.append(skill_setup.describe_skill_tool)
@@ -1286,6 +1437,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         context=cfg,
         app_config=resolved_app_config,
     )
+    layer_one = layer_one_outcome(authorization_candidates, authorized_tools)
     configured_tools = [tool for tool in authorized_tools if id(tool) in configured_tool_ids]
     late_tools = [tool for tool in authorized_tools if id(tool) not in configured_tool_ids]
     final_tools, setup = assemble_deferred_tools(configured_tools, enabled=resolved_app_config.tool_search.enabled)
@@ -1307,8 +1459,16 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         mcp_routing_middleware=mcp_routing_middleware,
         user_id=resolved_user_id,
         authorization_provider=_authz_provider,
+        skill_authorization=skill_authorization,
         subagent_execution_capacity=subagent_execution_capacity,
         skills_override=frozen_skills,
+    )
+    middlewares, declared_authorized = narrow_declared_tools(
+        middlewares,
+        outcome=layer_one,
+        context=cfg,
+        app_config=resolved_app_config,
+        authorization_provider=_authz_provider,
     )
     system_prompt = apply_prompt_template(
         subagent_enabled=subagent_enabled,
@@ -1328,15 +1488,20 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         # path (get_agent_soul) so frozen and mutable agents share one trust zone.
         soul_override=render_agent_soul_block(frozen.soul) if frozen is not None and frozen.soul else None,
         requested_skill_name=frozen.requested_skill_name if frozen is not None else None,
+        interaction_policy=interaction_policy,
         memory_enabled=memory_enabled,
+        bash_available=has_bash_tool(authorized_tools),
         skills_override=frozen_skills,
     )
+    bound_middlewares = normalize_middleware_state_schemas(middlewares, mode)
+    verify_declared_tool_view(bound_middlewares, authorized_names=declared_authorized)
     graph = create_agent(
-        model=create_chat_model(name=model_name, thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort, app_config=resolved_app_config, attach_tracing=False, model_overrides=agent_model_overrides),
+        model=chat_model,
         tools=final_tools,
-        middleware=normalize_middleware_state_schemas(middlewares, mode),
+        middleware=bound_middlewares,
         system_prompt=system_prompt,
         state_schema=get_thread_state_schema(mode),
+        context_schema=dict,
     )
     return _complete_assembly(
         config=config,

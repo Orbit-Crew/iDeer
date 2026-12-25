@@ -17,7 +17,9 @@ const shared = {
   output: {
     // Streamdown imports KaTeX CSS as a side effect. Bundle these packages so
     // Rsbuild processes that CSS import instead of Node trying to load it.
-    bundleDependencies: ["streamdown", "katex", "@xyflow/react"],
+    // Nextra's client icons also use extensionless imports that need bundling;
+    // `@xyflow/react` is used by the workspace workflow/fault-tree graphs.
+    bundleDependencies: ["streamdown", "katex", "@xyflow/react", "nextra"],
   },
 };
 

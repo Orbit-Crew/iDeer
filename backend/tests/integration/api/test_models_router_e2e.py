@@ -483,7 +483,7 @@ class TestResponseShape:
         with TestClient(app) as client:
             resp = client.get("/api/models")
         assert resp.status_code == 200
-        expected_keys = {"name", "model", "display_name", "description", "supports_thinking", "supports_reasoning_effort"}
+        expected_keys = {"name", "model", "display_name", "description", "supports_thinking", "supports_reasoning_effort", "reasoning"}
         for m in resp.json()["models"]:
             assert set(m.keys()) == expected_keys
 
@@ -495,7 +495,7 @@ class TestResponseShape:
         with TestClient(app) as client:
             resp = client.get(f"/api/models/{model.name}")
         assert resp.status_code == 200
-        expected_keys = {"name", "model", "display_name", "description", "supports_thinking", "supports_reasoning_effort"}
+        expected_keys = {"name", "model", "display_name", "description", "supports_thinking", "supports_reasoning_effort", "reasoning"}
         assert set(resp.json().keys()) == expected_keys
 
     def test_token_usage_shape(self):

@@ -126,6 +126,7 @@ afterEach(() => {
 
 describe("LoginPage", () => {
   beforeEach(() => {
+    localStorage.clear();
     mockUseAuth.mockReturnValue({ isAuthenticated: false });
     mockGetParam.mockReturnValue(null);
     mockPush.mockReset();
@@ -291,8 +292,12 @@ describe("LoginPage", () => {
       expect(mockFetch).toHaveBeenCalledWith(
         "/api/v1/auth/login/local",
         expect.objectContaining({
-          body: "username=user%40test.com&password=password123&remember_me=false",
+          body: expect.any(URLSearchParams),
         }),
+      );
+      const body = mockFetch.mock.calls.at(-1)![1].body as URLSearchParams;
+      expect(body.toString()).toBe(
+        "username=user%40test.com&password=password123&remember_me=false",
       );
     });
 
@@ -301,11 +306,11 @@ describe("LoginPage", () => {
     fireEvent.submit(screen.getByLabelText("Email").closest("form")!);
 
     await waitFor(() => {
-      expect(mockFetch).toHaveBeenCalledWith(
-        "/api/v1/auth/login/local",
-        expect.objectContaining({
-          body: "username=user%40test.com&password=password123&remember_me=true",
-        }),
+      const calls = mockFetch.mock.calls.filter(
+        ([, init]) => init?.body instanceof URLSearchParams,
+      );
+      expect((calls.at(-1)![1].body as URLSearchParams).toString()).toBe(
+        "username=user%40test.com&password=password123&remember_me=true",
       );
     });
   });
@@ -616,12 +621,20 @@ describe("LoginPage", () => {
         expect.objectContaining({
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: "username=user%40test.com&password=password123&remember_me=false",
+          body: expect.any(URLSearchParams),
           credentials: "include",
           signal: expect.any(AbortSignal),
         }),
       );
     });
+    const loginCall = mockFetch.mock.calls.find(
+      ([url, init]) =>
+        url === "/api/v1/auth/login/local" &&
+        init?.body instanceof URLSearchParams,
+    );
+    expect((loginCall![1].body as URLSearchParams).toString()).toBe(
+      "username=user%40test.com&password=password123&remember_me=false",
+    );
   });
 
   test("login shows error on API failure", async () => {
@@ -905,7 +918,7 @@ describe("LoginPage", () => {
     fireEvent.submit(form);
 
     await waitFor(() => {
-      expect(screen.getByText("Invalid credentials")).toBeInTheDocument();
+      expect(screen.getByText("Email already registered")).toBeInTheDocument();
     });
   });
 

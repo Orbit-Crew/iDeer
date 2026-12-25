@@ -110,7 +110,8 @@ class TestIsBinaryFile:
 
     def test_nonexistent_file(self, tmp_path):
         f = tmp_path / "nonexistent.txt"
-        assert is_binary_file(f) is True
+        with pytest.raises(FileNotFoundError):
+            is_binary_file(f)
 
 
 # ===========================================================================

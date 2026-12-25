@@ -69,6 +69,8 @@ for (const agent of [false, true]) {
         mode: "pro",
         reasoning_effort: "medium",
         notification_enabled: true,
+        // The account already has the UI language, so only the edits below are sent.
+        locale: "en-US",
       };
       await page.route("**/api/v1/auth/preferences", async (route) => {
         const expectedUserId = route.request().headers()["x-expected-user-id"];
@@ -279,6 +281,7 @@ test("custom agent automatic default does not become an account preference", asy
           mode: null,
           reasoning_effort: null,
           notification_enabled: true,
+          locale: "en-US",
         },
       });
     }
@@ -408,6 +411,7 @@ test("automatic model fallback cannot overwrite a slowly loaded account preferen
         mode: "pro",
         reasoning_effort: "high",
         notification_enabled: true,
+        locale: "en-US",
       },
     });
   });

@@ -4,23 +4,36 @@ from __future__ import annotations
 
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
 from _router_auth_helpers import make_authed_test_app
 from _run_message_pagination_helpers import assert_run_message_page
 from fastapi.testclient import TestClient
 
+from app.gateway.auth.models import User
 from app.gateway.routers import thread_runs
 from deerflow.runtime import END_SENTINEL, MemoryStreamBridge, RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+
+def _fixed_user_factory():
+    """Deterministic stub user so _run_scope_user_id resolves to a known id."""
+    return User(
+        email="router-test@example.com",
+        password_hash="x",
+        system_role="user",
+        id=UUID(_ROUTER_USER_ID),
+    )
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _make_app(event_store=None, run_manager=None, stream_bridge=None):
+def _make_app(event_store=None, run_manager=None, stream_bridge=None, user_factory=None):
     """Build a test FastAPI app with stub auth and mocked state."""
-    app = make_authed_test_app()
+    app = make_authed_test_app(user_factory=user_factory) if user_factory is not None else make_authed_test_app()
     app.include_router(thread_runs.router)
 
     app.state.stream_bridge = stream_bridge or MemoryStreamBridge()
@@ -64,13 +77,14 @@ def _make_message(seq: int) -> dict:
     return {"seq": seq, "event_type": "ai_message", "category": "message", "content": f"msg-{seq}"}
 
 
-def _make_store_only_run_manager() -> RunManager:
+def _make_store_only_run_manager(user_id: str | None = None) -> RunManager:
     store = MemoryRunStore()
     asyncio.run(
         store.put(
             "store-only-run",
             thread_id="thread-store",
             assistant_id="lead_agent",
+            user_id=user_id,
             status="running",
             multitask_strategy="reject",
             metadata={},
@@ -154,7 +168,7 @@ def test_after_seq_forwarded_to_event_store():
     """after_seq query param is forwarded to event_store.list_messages_by_run."""
     rows = [_make_message(10)]
     event_store = _make_event_store(rows)
-    app = _make_app(event_store=event_store)
+    app = _make_app(event_store=event_store, user_factory=_fixed_user_factory)
     with TestClient(app) as client:
         response = client.get("/api/threads/thread-3/runs/run-3/messages?after_seq=5")
     assert response.status_code == 200
@@ -164,6 +178,7 @@ def test_after_seq_forwarded_to_event_store():
         limit=51,  # default limit(50) + 1
         before_seq=None,
         after_seq=5,
+        user_id=_ROUTER_USER_ID,
     )
 
 
@@ -171,7 +186,7 @@ def test_before_seq_forwarded_to_event_store():
     """before_seq query param is forwarded to event_store.list_messages_by_run."""
     rows = [_make_message(3)]
     event_store = _make_event_store(rows)
-    app = _make_app(event_store=event_store)
+    app = _make_app(event_store=event_store, user_factory=_fixed_user_factory)
     with TestClient(app) as client:
         response = client.get("/api/threads/thread-4/runs/run-4/messages?before_seq=10")
     assert response.status_code == 200
@@ -181,6 +196,7 @@ def test_before_seq_forwarded_to_event_store():
         limit=51,
         before_seq=10,
         after_seq=None,
+        user_id=_ROUTER_USER_ID,
     )
 
 
@@ -188,7 +204,7 @@ def test_custom_limit_forwarded_to_event_store():
     """Custom limit is forwarded as limit+1 to the event store."""
     rows = [_make_message(i) for i in range(1, 6)]
     event_store = _make_event_store(rows)
-    app = _make_app(event_store=event_store)
+    app = _make_app(event_store=event_store, user_factory=_fixed_user_factory)
     with TestClient(app) as client:
         response = client.get("/api/threads/thread-5/runs/run-5/messages?limit=10")
     assert response.status_code == 200
@@ -198,6 +214,7 @@ def test_custom_limit_forwarded_to_event_store():
         limit=11,  # 10 + 1
         before_seq=None,
         after_seq=None,
+        user_id=_ROUTER_USER_ID,
     )
 
 
@@ -214,7 +231,7 @@ def test_empty_data_when_no_messages():
 
 def test_get_run_hydrates_store_only_run():
     """GET /api/threads/{tid}/runs/{rid} should read historical store rows."""
-    app = _make_app(run_manager=_make_store_only_run_manager())
+    app = _make_app(run_manager=_make_store_only_run_manager(user_id=_ROUTER_USER_ID), user_factory=_fixed_user_factory)
     with TestClient(app) as client:
         response = client.get("/api/threads/thread-store/runs/store-only-run")
 

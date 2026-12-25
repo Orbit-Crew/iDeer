@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from deerflow.community.image_search.tools import _search_images
 
 # ---------------------------------------------------------------------------
@@ -108,17 +110,20 @@ class TestSearchImages:
         assert results == []
 
     def test_search_ddgs_import_error(self):
+        # Upstream v2.2.0 raises RuntimeError for a missing ddgs instead of
+        # returning []; the async tool boundary renders it as a JSON error.
         with patch.dict("sys.modules", {"ddgs": None}):
-            results = _search_images("query")
-        assert results == []
+            with pytest.raises(RuntimeError, match="ddgs library not installed"):
+                _search_images("query")
 
     def test_search_exception(self):
         mock_module, mock_ddgs = _make_mock_ddgs(side_effect=RuntimeError("network error"))
 
+        # Search exceptions propagate to the async error boundary; only a
+        # returned empty collection means "no images".
         with patch.dict("sys.modules", {"ddgs": mock_module}):
-            results = _search_images("query")
-
-        assert results == []
+            with pytest.raises(RuntimeError, match="network error"):
+                _search_images("query")
 
     def test_search_with_partial_filters(self):
         mock_module, mock_ddgs = _make_mock_ddgs([])

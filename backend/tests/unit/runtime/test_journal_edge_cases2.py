@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from deerflow.runtime.events.store.base import RunEventStoreNotCommittedError
 from deerflow.runtime.journal import RunJournal
 
 # ---------------------------------------------------------------------------
@@ -96,18 +97,18 @@ def test_flush_sync_empty_buffer():
 
 
 # ---------------------------------------------------------------------------
-# Line 370: _flush_sync early return when pending flush tasks exist
+# _flush_sync early return when an owned write is in flight
 # ---------------------------------------------------------------------------
 
 
 def test_flush_sync_skips_when_pending_tasks():
-    """_flush_sync returns early if there are pending flush tasks."""
+    """_flush_sync returns early if there is an owned write in flight."""
     journal = _make_journal()
     journal._buffer = [{"event_type": "test"}]
 
-    # Simulate a pending task
+    # Simulate an owned write still in flight.
     dummy_task = MagicMock()
-    journal._pending_flush_tasks.add(dummy_task)
+    journal._owned_writes[dummy_task] = [{"event_type": "in-flight"}]
 
     journal._flush_sync()
     # Buffer should NOT be cleared because we skipped
@@ -115,60 +116,67 @@ def test_flush_sync_skips_when_pending_tasks():
 
 
 # ---------------------------------------------------------------------------
-# Lines 385-393: _flush_async exception handling
+# _reap_settled_write re-buffers a proven-not-committed batch
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_flush_async_returns_events_to_buffer_on_failure():
-    """_flush_async puts failed events back into buffer."""
+def test_flush_async_returns_events_to_buffer_on_failure():
+    """A not-committed write puts its events back into the buffer."""
     journal = _make_journal()
-    journal._store.put_batch = AsyncMock(side_effect=RuntimeError("db down"))
     journal._buffer = []
 
     batch = [{"event_type": "test1"}]
-    await journal._flush_async(batch)
+    task = MagicMock()
+    task.cancelled.return_value = False
+    task.exception.return_value = RunEventStoreNotCommittedError("db down")
+    journal._owned_writes[task] = batch
+
+    journal._reap_settled_write(task)
 
     # Failed batch should be prepended to buffer
     assert len(journal._buffer) == 1
     assert journal._buffer[0]["event_type"] == "test1"
+    assert task not in journal._owned_writes
 
 
 # ---------------------------------------------------------------------------
-# Line 398: _on_flush_done with cancelled task
+# _reap_settled_write with cancelled task
 # ---------------------------------------------------------------------------
 
 
 def test_on_flush_done_cancelled_task():
-    """_on_flush_done handles cancelled tasks gracefully."""
+    """_reap_settled_write quarantines a cancelled write and drops its task."""
     journal = _make_journal()
     task = MagicMock()
     task.cancelled.return_value = True
-    journal._pending_flush_tasks.add(task)
+    journal._owned_writes[task] = [{"event_type": "test"}]
 
-    journal._on_flush_done(task)
+    journal._reap_settled_write(task)
 
-    # Task should be discarded from the set
-    assert task not in journal._pending_flush_tasks
+    # Task should be removed from the owned-write registry
+    assert task not in journal._owned_writes
+    assert len(journal._quarantined_batches) == 1
 
 
 # ---------------------------------------------------------------------------
-# Line 401: _on_flush_done with task exception
+# _reap_settled_write with task exception
 # ---------------------------------------------------------------------------
 
 
 def test_on_flush_done_task_with_exception(caplog):
-    """_on_flush_done logs a warning when the task raised an exception."""
+    """_reap_settled_write logs a warning when the task raised an exception."""
     journal = _make_journal()
     task = MagicMock()
     task.cancelled.return_value = False
     task.exception.return_value = RuntimeError("flush failed")
-    journal._pending_flush_tasks.add(task)
+    journal._owned_writes[task] = [{"event_type": "test"}]
 
     with caplog.at_level(logging.WARNING):
-        journal._on_flush_done(task)
+        journal._reap_settled_write(task)
 
-    assert "Journal flush task failed" in caplog.text
+    assert "Journal write for run" in caplog.text
+    assert "unknown outcome" in caplog.text
+    assert len(journal._quarantined_batches) == 1
 
 
 # ---------------------------------------------------------------------------

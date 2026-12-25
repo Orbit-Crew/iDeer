@@ -731,4 +731,7 @@ def test_cancel_rollback_restores_pre_run_checkpoint(isolated_app):
         after = client.get(f"/api/threads/{thread_id}/state")
         assert after.status_code == 200, after.text
         assert after.json()["values"]["title"] == "Before rollback"
-        assert after.json()["values"]["messages"] == [{"type": "human", "content": "before"}]
+        # The restored pre-run checkpoint carries the seeded human message;
+        # compare type/content only, not the serializer's envelope fields.
+        restored = after.json()["values"]["messages"]
+        assert [(m["type"], m["content"]) for m in restored] == [("human", "before")]

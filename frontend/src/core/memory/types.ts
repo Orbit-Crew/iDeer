@@ -6,6 +6,7 @@ export interface MemoryFact {
   createdAt: string;
   source: string;
   sourceError?: string | null;
+  [key: string]: unknown;
 }
 
 export interface MemoryFactInput {
@@ -22,6 +23,7 @@ export interface MemoryFactPatchInput {
 
 export interface UserMemory {
   version: string;
+  revision?: number;
   lastUpdated: string;
   user: {
     workContext: {
@@ -33,6 +35,10 @@ export interface UserMemory {
       updatedAt: string;
     };
     topOfMind: {
+      summary: string;
+      updatedAt: string;
+    };
+    cognitiveStyle: {
       summary: string;
       updatedAt: string;
     };

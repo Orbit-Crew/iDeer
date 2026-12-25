@@ -115,6 +115,7 @@ async def test_preload_failure_does_not_fail_start_run():
     run_ctx.thread_store = MagicMock()
     run_ctx.thread_store.get = AsyncMock(return_value=None)
     run_ctx.thread_store.create = AsyncMock()
+    run_ctx.thread_store.check_access = AsyncMock(return_value=True)
     run_ctx.thread_store.update_status = AsyncMock()
     request = MagicMock()
     request.state = SimpleNamespace(user=SimpleNamespace(id="user-1"))
@@ -189,6 +190,7 @@ async def test_start_run_binds_dynamic_evidence_to_background_worker():
     run_ctx.thread_store = MagicMock()
     run_ctx.thread_store.get = AsyncMock(return_value=None)
     run_ctx.thread_store.create = AsyncMock()
+    run_ctx.thread_store.check_access = AsyncMock(return_value=True)
     request = MagicMock()
     request.state = SimpleNamespace(user=SimpleNamespace(id="caller-1"))
     request.headers = {}

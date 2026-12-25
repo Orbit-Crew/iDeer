@@ -184,7 +184,7 @@ class TestConvertCallToolResult:
         )
         content, artifact = self._call(result)
         assert len(content) == 1
-        assert content[0]["type"] == "file"
+        assert content[0]["type"] == "text"
 
     def test_resource_link_no_mime(self):
         from mcp.types import CallToolResult, ResourceLink
@@ -195,8 +195,8 @@ class TestConvertCallToolResult:
         )
         content, artifact = self._call(result)
         assert len(content) == 1
-        # None mimeType -> falls to file block
-        assert content[0]["type"] == "file"
+        # None mimeType -> falls to text block
+        assert content[0]["type"] == "text"
 
     def test_embedded_resource_text(self):
         from mcp.types import CallToolResult, EmbeddedResource, TextResourceContents
@@ -430,6 +430,7 @@ class TestMakeSessionPoolTool:
 
         pool = AsyncMock()
         pool.get_session = AsyncMock(return_value=mock_session)
+        pool._session_call = MagicMock(return_value=__import__("contextlib").nullcontext())
 
         mock_tool = self._make_mock_tool(name="srv_tool1")
         workspace = tmp_path / "workspace"
@@ -469,6 +470,7 @@ class TestMakeSessionPoolTool:
 
         pool = AsyncMock()
         pool.get_session = AsyncMock(return_value=mock_session)
+        pool._session_call = MagicMock(return_value=__import__("contextlib").nullcontext())
 
         interceptor_called = []
 
@@ -498,6 +500,7 @@ class TestMakeSessionPoolTool:
 
         pool = AsyncMock()
         pool.get_session = AsyncMock(return_value=mock_session)
+        pool._session_call = MagicMock(return_value=__import__("contextlib").nullcontext())
 
         order = []
 
@@ -549,6 +552,8 @@ class TestGetMcpTools:
 
         mock_ext_config = MagicMock()
         mock_ext_config.model_extra = model_extra
+        mock_ext_config.get_enabled_mcp_servers.return_value = {name: MagicMock() for name in servers_config}
+        mock_ext_config.model_copy.return_value = mock_ext_config
 
         return {
             "from_file": patch(
@@ -720,6 +725,7 @@ class TestGetMcpTools:
             p["oauth_headers"],
             p["oauth_interceptor"],
             patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client),
+            patch("deerflow.mcp.tools.get_session_pool", return_value=MagicMock()),
             patch("deerflow.mcp.tools._make_session_pool_tool") as mock_wrap,
         ):
             mock_wrap.return_value = MagicMock(name="wrapped_tool")
@@ -750,6 +756,7 @@ class TestGetMcpTools:
             p["oauth_headers"],
             p["oauth_interceptor"],
             patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client),
+            patch("deerflow.mcp.tools.get_session_pool", return_value=MagicMock()),
             patch("deerflow.mcp.tools._make_session_pool_tool") as mock_wrap,
         ):
             from deerflow.mcp.tools import get_mcp_tools
@@ -896,6 +903,7 @@ class TestGetMcpTools:
             p["build_servers"],
             p["oauth_headers"],
             p["oauth_interceptor"],
+            patch("deerflow.mcp.tools.get_session_pool", return_value=MagicMock()),
             patch("langchain_mcp_adapters.client.MultiServerMCPClient", side_effect=RuntimeError("boom")),
         ):
             from deerflow.mcp.tools import get_mcp_tools
@@ -952,12 +960,19 @@ class TestGetMcpTools:
         wrapped_stdio.func = None
         wrapped_stdio.coroutine = AsyncMock()
 
+        # Use a fresh session pool: the global singleton retains bindings
+        # installed by earlier tests on the same xdist worker, and a stale
+        # 'srv1' binding with a different fingerprint makes ensure_binding
+        # raise StaleMCPBindingError.
+        from deerflow.mcp.session_pool import MCPSessionPool
+
         with (
             p["from_file"],
             p["build_servers"],
             p["oauth_headers"],
             p["oauth_interceptor"],
             patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client),
+            patch("deerflow.mcp.tools.get_session_pool", return_value=MCPSessionPool()),
             patch("deerflow.mcp.tools._make_session_pool_tool", return_value=wrapped_stdio) as mock_wrap,
             patch("deerflow.mcp.tools.make_sync_tool_wrapper", return_value=lambda: "sync"),
         ):

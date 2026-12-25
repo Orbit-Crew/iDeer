@@ -608,10 +608,12 @@ export function createHumanInputSubmitter({
   sendMessage,
   threadId,
   agentName,
+  additionalKwargs,
 }: {
   sendMessage: HumanInputSendMessage;
   threadId: string;
   agentName: string | null | undefined;
+  additionalKwargs?: Record<string, unknown>;
 }): (
   request: HumanInputRequest,
   response: HumanInputResponse,
@@ -633,6 +635,7 @@ export function createHumanInputSubmitter({
         additionalKwargs: {
           hide_from_ui: true,
           human_input_response: response,
+          ...(additionalKwargs ?? {}),
         },
         onSent: () => {
           sent = true;

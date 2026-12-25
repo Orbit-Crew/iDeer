@@ -434,6 +434,8 @@ test.describe("Thread message ordering", () => {
     ]);
     // DOM relative order, not viewport coordinates: stick-to-bottom smooth
     // scrolling makes two separate boundingBox reads race each other.
+    // Compaction and the finishing history refetch can briefly replace
+    // these nodes. Re-read both in one DOM snapshot until they settle.
     await expect
       .poll(() =>
         page.evaluate(() => {

@@ -69,6 +69,7 @@ from app.gateway.authz import get_current_rbac_user
 from app.gateway.knowledge_seam import knowledge_facade, translate_resource_errors
 from app.gateway.knowledge_seam import persistence_factory as _factory
 from app.gateway.skill_script import SkillScriptAuthorizationRepository
+from app.gateway.sse_headers import sse_response_headers
 from deerflow.config.app_config import get_app_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.models.workflow_v2 import WorkflowV2RunRow
@@ -2680,6 +2681,7 @@ async def stream_canonical_workflow_events(
     return StreamingResponse(
         workflow_event_stream(WorkflowV2Store(_factory()), run_id, after_seq),
         media_type="text/event-stream",
+        headers=sse_response_headers(),
     )
 
 

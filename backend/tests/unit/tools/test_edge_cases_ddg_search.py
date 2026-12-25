@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
-from deerflow.community.ddg_search.tools import _search_text, web_search_tool
+import pytest
+
+from deerflow.community.ddg_search.tools import DDGSearchError, _search_text, web_search_tool
 
 # ===========================================================================
 # _search_text — core search function
@@ -38,16 +40,14 @@ class TestSearchText:
         assert results == []
 
     def test_import_error(self):
-        with patch.dict("sys.modules", {"ddgs": None}):
-            results = _search_text("query")
-        assert results == []
+        with patch.dict("sys.modules", {"ddgs": None}), pytest.raises(DDGSearchError, match="not installed"):
+            _search_text("query")
 
     def test_exception(self):
         mock_ddgs = MagicMock()
         mock_ddgs.text.side_effect = RuntimeError("network error")
-        with patch.dict("sys.modules", {"ddgs": MagicMock(DDGS=MagicMock(return_value=mock_ddgs))}):
-            results = _search_text("query")
-        assert results == []
+        with patch.dict("sys.modules", {"ddgs": MagicMock(DDGS=MagicMock(return_value=mock_ddgs))}), pytest.raises(DDGSearchError, match="RuntimeError: network error"):
+            _search_text("query")
 
     def test_search_with_region(self):
         mock_ddgs = MagicMock()

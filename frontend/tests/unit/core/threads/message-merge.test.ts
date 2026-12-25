@@ -116,11 +116,12 @@ test("mergeMessages lets live thread messages replace overlapping history", () =
 });
 
 test("mergeMessages preserves historical run metadata on a live checkpoint replacement", () => {
+  const skillUsages = [{ name: "report", content: "Original snapshot" }];
   const persistedAi = {
     id: "ai-1",
     type: "ai",
     content: "persisted",
-    additional_kwargs: { turn_duration: 114 },
+    additional_kwargs: { turn_duration: 114, skill_usages: skillUsages },
   } as Message;
   const history = buildVisibleHistoryMessages(
     [
@@ -146,7 +147,11 @@ test("mergeMessages preserves historical run metadata on a live checkpoint repla
       run_id: "run-1",
       // The replacement keeps the trusted feed position alongside the run
       // metadata: dropping deerflow_seq here was defect R3.
-      additional_kwargs: { turn_duration: 114, deerflow_seq: 1 },
+      additional_kwargs: {
+        turn_duration: 114,
+        deerflow_seq: 1,
+        skill_usages: skillUsages,
+      },
     },
   ]);
 });
@@ -2496,6 +2501,43 @@ test("reconnected turn order treats a content-only streaming text as a boundary"
       laterStep,
     ]),
   ).toEqual([streamingText, human, toolStep, laterStep]);
+});
+
+test("reconnected turn order does not treat Anthropic thinking blocks as a completed answer", () => {
+  const thinkingStep = {
+    id: "thinking-step",
+    type: "ai",
+    content: [{ type: "thinking", thinking: "Still analyzing" }],
+    run_id: "run-r",
+  } as unknown as Message;
+  const toolStep = {
+    id: "tool-step",
+    type: "ai",
+    content: "",
+    tool_calls: [{ id: "tc-1", name: "read_file", args: {} }],
+    run_id: "run-r",
+  } as unknown as Message;
+  const human = {
+    id: "human-r",
+    type: "human",
+    content: "Question",
+  } as Message;
+  const laterStep = {
+    id: "later",
+    type: "ai",
+    content: "",
+    tool_calls: [{ id: "tc-2", name: "write_file", args: {} }],
+    run_id: "run-r",
+  } as unknown as Message;
+
+  expect(
+    restoreReconnectedTurnMessageOrder([
+      thinkingStep,
+      toolStep,
+      human,
+      laterStep,
+    ]),
+  ).toEqual([human, thinkingStep, toolStep, laterStep]);
 });
 
 test("rendered message ledger does not retain explicitly superseded messages", () => {

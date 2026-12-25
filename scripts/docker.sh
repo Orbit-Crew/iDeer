@@ -19,7 +19,10 @@ COMPOSE_FILE="docker-compose-dev.yaml"
 # Selected by require_compose_version: prefer the V2 plugin, else hyphenated binary.
 # Kept as an array so "docker compose" stays two words under set -u / quoting.
 COMPOSE_BIN=(docker compose)
-# Allow concurrent docker.sh stacks on one Docker host to isolate Compose projects.
+# Dev stack project name. `logs --prod` swaps this and COMPOSE_FILE for the
+# production stack started by `make up` (scripts/deploy.sh: project `deer-flow`).
+# A COMPOSE_PROJECT_NAME override lets concurrent docker.sh stacks on one host
+# isolate Compose resources (08-L6).
 COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-deer-flow-dev}"
 
 _refresh_compose_cmd() {
@@ -29,7 +32,7 @@ _refresh_compose_cmd() {
 }
 _refresh_compose_cmd
 
-# docker-compose-dev.yaml marks its env_file entries optional with the long-form
+# Both compose files mark their env_file entries optional with the long-form
 # `- path: ... / required: false` syntax, understood by Compose v2.24.0 and up.
 # Older clients abort while parsing the file, before any preflight below can run.
 COMPOSE_MIN_VERSION="2.24.0"
@@ -148,6 +151,13 @@ ensure_env_files() {
     ensure_from_example "$PROJECT_ROOT/frontend/.env" "$PROJECT_ROOT/frontend/.env.example" "frontend/.env"
 }
 
+# start runs Compose from docker/ without --env-file, so ${VAR} interpolation in
+# docker-compose-dev.yaml sees the shell only, never the checkout .env. Export
+# the .env values that interpolation consumes; a value already set in the shell
+# (even empty) wins, as it does for Compose. AUTH_TRUSTED_PROXIES and
+# DEER_FLOW_CREDENTIALS_KEY belong here because the Gateway's `environment:`
+# entries (defaulting to nginx and to empty) outrank the same keys loaded through
+# env_file and would replace the operator's values.
 load_proxy_env_from_dotenv() {
     local env_file="$PROJECT_ROOT/.env"
     local var
@@ -158,26 +168,32 @@ load_proxy_env_from_dotenv() {
         return
     fi
 
-    for var in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
+    for var in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy AUTH_TRUSTED_PROXIES DEER_FLOW_CREDENTIALS_KEY; do
         if [ -z "${!var+x}" ]; then
             line="$(grep -E "^[[:space:]]*${var}=" "$env_file" | tail -n 1 || true)"
             if [ -n "$line" ]; then
                 value="${line#*=}"
+                value="${value%$'\r'}"
                 value="${value%\"}"
                 value="${value#\"}"
                 value="${value%\'}"
                 value="${value#\'}"
-                value="${value%$'\r'}"
                 export "${var}=${value}"
             fi
         fi
     done
 }
 
+# Sandbox mode detection: the shared sandbox-mode.sh (Bash/awk only; scalar
+# semantics pinned by backend/tests/test_docker_sandbox_mode_detection.py).
+# The dev launcher always reads PROJECT_ROOT/config.yaml; deploy.sh passes its
+# DEER_FLOW_CONFIG_PATH selector.
 detect_sandbox_mode() {
-    bash "$SCRIPT_DIR/_sandbox_config.sh" mode "$PROJECT_ROOT/config.yaml"
+    bash "$SCRIPT_DIR/sandbox-mode.sh" "$PROJECT_ROOT/config.yaml"
 }
 
+# container_prefix parsing stays in _sandbox_config.sh (BOM/quote/comment
+# tolerant), matching serve.sh's cleanup-prefix lookup.
 detect_sandbox_prefix() {
     bash "$SCRIPT_DIR/_sandbox_config.sh" prefix "$PROJECT_ROOT/config.yaml"
 }
@@ -322,6 +338,7 @@ start() {
     services="redis frontend gateway nginx"
     if [ "$sandbox_mode" = "provisioner" ]; then
         services="redis frontend gateway provisioner nginx"
+        COMPOSE_CMD+=("--profile" "provisioner")
     fi
 
     # Only aio mode (AioSandboxProvider without provisioner_url) needs the host
@@ -423,43 +440,81 @@ start() {
     echo ""
 }
 
-# View Docker development logs
+# View Docker logs. The dev stack (make docker-start) is the default;
+# `--prod` tails the production stack started by `make up` (scripts/deploy.sh).
 logs() {
     local service=""
+    local is_prod=0
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --prod)
+                is_prod=1
+                ;;
+            --frontend|--gateway|--nginx|--redis|--provisioner)
+                if [ -n "$service" ]; then
+                    echo -e "${YELLOW}Only one service option is allowed (got --$service and $1).${NC}"
+                    exit 1
+                fi
+                service="${1#--}"
+                ;;
+            *)
+                echo -e "${YELLOW}Unknown option: $1${NC}"
+                echo "Usage: $0 logs [--prod] [--frontend|--gateway|--nginx|--redis|--provisioner]"
+                exit 1
+                ;;
+        esac
+        shift
+    done
+
+    if [ "$is_prod" = 1 ]; then
+        # Target the same project deploy.sh started. Relative paths: this
+        # runs with cwd=$DOCKER_DIR.
+        COMPOSE_FILE="docker-compose.yaml"
+        COMPOSE_PROJECT_NAME="deer-flow"
+        # deploy.sh exports these before every compose invocation so the
+        # volume specs in docker-compose.yaml interpolate; without them even
+        # `logs` fails to parse the file on checkouts without a .env.
+        export DEER_FLOW_HOME="${DEER_FLOW_HOME:-$PROJECT_ROOT/backend/.deer-flow}"
+        export DEER_FLOW_CONFIG_PATH="${DEER_FLOW_CONFIG_PATH:-$DEER_FLOW_HOME/config.yaml}"
+        export DEER_FLOW_EXTENSIONS_CONFIG_PATH="${DEER_FLOW_EXTENSIONS_CONFIG_PATH:-$DEER_FLOW_HOME/extensions_config.json}"
+        export DEER_FLOW_REPO_ROOT="${DEER_FLOW_REPO_ROOT:-$PROJECT_ROOT}"
+        export BETTER_AUTH_SECRET="${BETTER_AUTH_SECRET:-placeholder}"
+        export DEER_FLOW_INTERNAL_AUTH_TOKEN="${DEER_FLOW_INTERNAL_AUTH_TOKEN:-placeholder}"
+    elif [ -z "$service" ]; then
+        # The dev and production stacks use different compose projects, so
+        # `make docker-logs` after `make up` would exit with empty output;
+        # point at the production entry point instead of staying silent.
+        if [ -z "$(cd "$DOCKER_DIR" && "${COMPOSE_CMD[@]}" ps -q 2>/dev/null)" ]; then
+            echo -e "${YELLOW}No dev containers are running.${NC}"
+            echo "Started the production stack with 'make up'? View its logs with 'make prod-logs'."
+        fi
+    fi
 
     compose_preflight
 
-    case "$1" in
-        --frontend)
-            service="frontend"
-            echo -e "${BLUE}Viewing frontend logs...${NC}"
-            ;;
-        --gateway)
-            service="gateway"
-            echo -e "${BLUE}Viewing gateway logs...${NC}"
-            ;;
-        --nginx)
-            service="nginx"
-            echo -e "${BLUE}Viewing nginx logs...${NC}"
-            ;;
-        --redis)
-            service="redis"
-            echo -e "${BLUE}Viewing redis logs...${NC}"
-            ;;
-        --provisioner)
-            service="provisioner"
-            echo -e "${BLUE}Viewing provisioner logs...${NC}"
-            ;;
-        "")
-            echo -e "${BLUE}Viewing all logs...${NC}"
-            ;;
-        *)
-            echo -e "${YELLOW}Unknown option: $1${NC}"
-            echo "Usage: $0 logs [--frontend|--gateway|--nginx|--redis|--provisioner]"
-            exit 1
-            ;;
-    esac
-    
+    # The provisioner is profile-gated in docker-compose-dev.yaml. Enable the
+    # profile for dev logs that need to include it; --prod uses a different file.
+    if [ "$is_prod" = 0 ]; then
+        if [ "$service" = "provisioner" ] || { [ -z "$service" ] && [ "$(detect_sandbox_mode)" = "provisioner" ]; }; then
+            COMPOSE_CMD+=("--profile" "provisioner")
+        fi
+    fi
+
+    # Append --env-file only after compose_preflight(): its Compose detection
+    # may rebuild COMPOSE_CMD, which would drop anything appended before it.
+    if [ "$is_prod" = 1 ] && [ -f "$PROJECT_ROOT/.env" ]; then
+        COMPOSE_CMD+=("--env-file" "../.env")
+    fi
+
+    if [ -n "$service" ]; then
+        echo -e "${BLUE}Viewing $service logs...${NC}"
+    elif [ "$is_prod" = 1 ]; then
+        echo -e "${BLUE}Viewing production stack logs...${NC}"
+    else
+        echo -e "${BLUE}Viewing all logs...${NC}"
+    fi
+
     cd "$DOCKER_DIR" && "${COMPOSE_CMD[@]}" logs -f $service
 }
 
@@ -467,14 +522,21 @@ logs() {
 stop() {
     compose_preflight
     echo "Stopping Docker development services..."
-    cd "$DOCKER_DIR" && "${COMPOSE_CMD[@]}" down
+    # Include profile-gated services so a running provisioner is removed too.
+    cd "$DOCKER_DIR" && "${COMPOSE_CMD[@]}" --profile provisioner down
     cleanup_sandbox_containers
     echo -e "${GREEN}✓ Docker services stopped${NC}"
 }
 
 # Restart Docker development environment
 restart() {
+    local sandbox_mode
+
     compose_preflight
+    sandbox_mode="$(detect_sandbox_mode)"
+    if [ "$sandbox_mode" = "provisioner" ]; then
+        COMPOSE_CMD+=("--profile" "provisioner")
+    fi
     echo "========================================"
     echo "  Restarting DeerFlow Docker Services"
     echo "========================================"
@@ -499,7 +561,8 @@ help() {
     echo "  init              - Pull the sandbox image (speeds up first Pod startup)"
     echo "  start             - Start Docker services (auto-detects sandbox mode from config.yaml)"
     echo "  restart           - Restart all running Docker services"
-    echo "  logs [option] - View Docker development logs"
+    echo "  logs [option] - View Docker logs (dev stack by default, production with --prod)"
+    echo "                  --prod       View production stack logs (containers from 'make up')"
     echo "                  --frontend   View frontend logs only"
     echo "                  --gateway    View gateway logs only"
     echo "                  --nginx      View nginx logs only"
@@ -524,7 +587,8 @@ main() {
             restart
             ;;
         logs)
-            logs "$2"
+            shift
+            logs "$@"
             ;;
         stop)
             stop

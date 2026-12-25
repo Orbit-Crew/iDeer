@@ -55,5 +55,6 @@ if kill -0 "$PID" 2>/dev/null; then
   fi
 fi
 
+chmod -R u+w "$STATE_DIR" 2>/dev/null || :
 rm -rf "$STATE_DIR"
 echo "Stopped and cleaned $STATE_DIR"

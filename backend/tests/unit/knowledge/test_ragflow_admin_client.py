@@ -42,11 +42,14 @@ def test_harness_client_stays_read_only() -> None:
 
 
 def test_retrieve_document_ids_contract() -> None:
-    """The upstream harness `retrieve` stays parameter-free; the app-side and
-    extension-side clients keep the `document_ids` callers depend on."""
-    harness_parameters = inspect.signature(RAGFlowClient.retrieve).parameters
-    assert "document_ids" not in harness_parameters
-    for client in (RAGFlowAdminClient, RAGFlowDocumentScopedClient):
+    """Every retrieve entry point accepts `document_ids` (default None).
+
+    Upstream v2.2.0 added the parameter to the harness `retrieve` itself
+    (the scoped provider path passes it through), so the harness, app-side
+    and extension-side clients all accept it; None keeps the request body
+    identical to the unscoped form.
+    """
+    for client in (RAGFlowClient, RAGFlowAdminClient, RAGFlowDocumentScopedClient):
         parameters = inspect.signature(client.retrieve).parameters
         assert "document_ids" in parameters, f"{client.__name__} must accept document_ids"
         assert parameters["document_ids"].default is None

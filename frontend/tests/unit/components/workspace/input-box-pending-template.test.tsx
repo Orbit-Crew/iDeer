@@ -40,54 +40,73 @@ const render = (ui: React.ReactElement, options?: any) =>
 const mockSetInput = vi.fn();
 const mockTextInputValue = { current: "" };
 
-vi.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({
-    locale: "en-US",
-    changeLocale: vi.fn(),
-    t: {
-      common: { close: "Close", cancel: "Cancel", create: "Create" },
-      uploads: { limitsHint: () => "" },
-      inputBox: {
-        placeholder: "How can I assist you today?",
-        addAttachments: "Add attachments",
-        mode: "Mode",
-        flashMode: "Flash",
-        flashModeDescription: "Fast and efficient",
-        reasoningMode: "Reasoning",
-        reasoningModeDescription: "Reasoning before action",
-        proMode: "Pro",
-        proModeDescription: "Reasoning, planning and executing",
-        ultraMode: "Ultra",
-        ultraModeDescription: "Pro mode with subagents",
-        reasoningEffort: "Reasoning Effort",
-        reasoningEffortMinimal: "Minimal",
-        reasoningEffortMinimalDescription: "Retrieval + Direct Output",
-        reasoningEffortLow: "Low",
-        reasoningEffortLowDescription: "Simple Logic Check",
-        reasoningEffortMedium: "Medium",
-        reasoningEffortMediumDescription: "Multi-layer Logic Analysis",
-        reasoningEffortHigh: "High",
-        reasoningEffortHighDescription: "Full-dimensional Logic Deduction",
-        searchModels: "Search models...",
-        followupLoading: "Generating follow-up questions...",
-        followupConfirmTitle: "Send suggestion?",
-        followupConfirmDescription: "You already have text in the input.",
-        followupConfirmAppend: "Append & send",
-        followupConfirmReplace: "Replace & send",
-      },
-      // 合并后模型选择收敛进 ModelPickerContent（上游组件），需要 modelPicker 键。
-      modelPicker: {
-        title: "Choose a model",
-        favorites: "Favorites",
-        otherModels: "Other models",
-        noModels: "No models available",
-        favoriteModel: (displayName: string, name: string) =>
-          `Favorite ${displayName} (${name})`,
-        sessionOnly: "Favorites are stored for this session only.",
-      },
-    },
-  }),
-}));
+vi.mock("@/core/i18n/hooks", async () => {
+  const { enUS } = await import("@/core/i18n/locales/en-US");
+  const merge = (base: any, extra: any): any => {
+    if (
+      base &&
+      extra &&
+      typeof base === "object" &&
+      typeof extra === "object" &&
+      !Array.isArray(base) &&
+      !Array.isArray(extra)
+    ) {
+      const out: Record<string, unknown> = { ...base };
+      for (const [key, value] of Object.entries(extra))
+        out[key] = merge(base[key], value);
+      return out;
+    }
+    return extra;
+  };
+  return {
+    useI18n: () => ({
+      locale: "en-US",
+      changeLocale: vi.fn(),
+      t: merge(enUS, {
+        common: { close: "Close", cancel: "Cancel", create: "Create" },
+        uploads: { limitsHint: () => "" },
+        inputBox: {
+          placeholder: "How can I assist you today?",
+          addAttachments: "Add attachments",
+          mode: "Mode",
+          flashMode: "Flash",
+          flashModeDescription: "Fast and efficient",
+          reasoningMode: "Reasoning",
+          reasoningModeDescription: "Reasoning before action",
+          proMode: "Pro",
+          proModeDescription: "Reasoning, planning and executing",
+          ultraMode: "Ultra",
+          ultraModeDescription: "Pro mode with subagents",
+          reasoningEffort: "Reasoning Effort",
+          reasoningEffortMinimal: "Minimal",
+          reasoningEffortMinimalDescription: "Retrieval + Direct Output",
+          reasoningEffortLow: "Low",
+          reasoningEffortLowDescription: "Simple Logic Check",
+          reasoningEffortMedium: "Medium",
+          reasoningEffortMediumDescription: "Multi-layer Logic Analysis",
+          reasoningEffortHigh: "High",
+          reasoningEffortHighDescription: "Full-dimensional Logic Deduction",
+          searchModels: "Search models...",
+          followupLoading: "Generating follow-up questions...",
+          followupConfirmTitle: "Send suggestion?",
+          followupConfirmDescription: "You already have text in the input.",
+          followupConfirmAppend: "Append & send",
+          followupConfirmReplace: "Replace & send",
+        },
+        // 合并后模型选择收敛进 ModelPickerContent（上游组件），需要 modelPicker 键。
+        modelPicker: {
+          title: "Choose a model",
+          favorites: "Favorites",
+          otherModels: "Other models",
+          noModels: "No models available",
+          favoriteModel: (displayName: string, name: string) =>
+            `Favorite ${displayName} (${name})`,
+          sessionOnly: "Favorites are stored for this session only.",
+        },
+      }),
+    }),
+  };
+});
 
 vi.mock("@/core/models/hooks", () => ({
   useModels: vi.fn(),
@@ -107,6 +126,17 @@ vi.mock("@/core/api/fetcher", () => ({
 
 vi.mock("@/core/config", () => ({
   getBackendBaseURL: () => "http://localhost:8000",
+  getLangGraphBaseURL: () => "http://localhost:8000/api/langgraph",
+}));
+
+vi.mock("@/core/threads/hooks", () => ({
+  useInfiniteThreads: () => ({
+    data: { pages: [] },
+    isLoading: false,
+    error: null,
+    fetchNextPage: vi.fn(),
+    hasNextPage: false,
+  }),
 }));
 
 vi.mock("@/core/threads/utils", () => ({

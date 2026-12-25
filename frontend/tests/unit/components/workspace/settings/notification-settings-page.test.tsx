@@ -1,3 +1,18 @@
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: {
+      id: "user-1",
+      email: "user@example.test",
+      system_role: "super_admin",
+      needs_setup: false,
+      oauth_provider: null,
+      permissions: null,
+    },
+    isAuthenticated: true,
+    isLoading: false,
+  }),
+}));
+
 import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -45,6 +60,13 @@ vi.mock("@/core/i18n/hooks", () => ({
     },
   }),
 }));
+
+vi.mock(
+  "@/components/workspace/settings/channel-notification-settings",
+  () => ({
+    ChannelNotificationSettings: () => null,
+  }),
+);
 
 vi.mock("@/components/workspace/settings/settings-section", () => ({
   SettingsSection: ({

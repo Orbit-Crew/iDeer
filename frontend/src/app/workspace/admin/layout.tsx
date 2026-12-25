@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { getServerSideUser } from "@/core/auth/server";
-import { assertNever } from "@/core/auth/types";
+import { ACCOUNT_DISABLED_LOGIN_URL, assertNever } from "@/core/auth/types";
 
 export default async function AdminLayout({
   children,
@@ -22,6 +22,8 @@ export default async function AdminLayout({
       redirect("/setup");
     case "unauthenticated":
       redirect("/login");
+    case "account_disabled":
+      redirect(ACCOUNT_DISABLED_LOGIN_URL);
     case "gateway_unavailable":
       redirect("/workspace");
     case "config_error":

@@ -37,6 +37,12 @@ vi.mock("@/core/auth/types", () => ({
   },
 }));
 
+vi.mock("@/components/workspace/workspace-login-redirect", () => ({
+  WorkspaceLoginRedirect: () => (
+    <div data-testid="workspace-login-redirect">Redirecting to login…</div>
+  ),
+}));
+
 vi.mock("@/app/workspace/workspace-content", () => ({
   WorkspaceContent: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="workspace-content">{children}</div>
@@ -193,11 +199,13 @@ describe("WorkspaceLayout", () => {
       });
     });
 
-    test("redirects to /login", async () => {
-      await expect(
-        WorkspaceLayout({ children: <div>content</div> }),
-      ).rejects.toThrow("NEXT_REDIRECT");
-      expect(mockRedirect).toHaveBeenCalledWith("/login");
+    test("renders the client login redirect instead of workspace children", async () => {
+      render(await WorkspaceLayout({ children: <div>content</div> }));
+      expect(
+        screen.getByTestId("workspace-login-redirect"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("content")).not.toBeInTheDocument();
+      expect(mockRedirect).not.toHaveBeenCalled();
     });
   });
 

@@ -17,11 +17,7 @@ from fastapi.testclient import TestClient
 from app.gateway.auth.errors import AuthErrorCode
 from app.gateway.auth.models import User
 from app.gateway.routers.auth import (
-    _check_rate_limit,
     _get_client_ip,
-    _login_attempts,
-    _record_login_failure,
-    _record_login_success,
     _trusted_proxies,
     _validate_strong_password,
 )
@@ -105,45 +101,57 @@ class TestValidateStrongPassword:
 
 class TestGetClientIp:
     def test_trusted_proxy_returns_real_ip(self, monkeypatch):
+        import asyncio
+
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": "203.0.113.42"}
-        assert _get_client_ip(req) == "203.0.113.42"
+        assert asyncio.run(_get_client_ip(req)) == "203.0.113.42"
 
     def test_peer_not_in_trusted(self, monkeypatch):
+        import asyncio
+
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "192.168.1.1"
         req.headers = {"x-real-ip": "5.6.7.8"}
-        assert _get_client_ip(req) == "192.168.1.1"
+        assert asyncio.run(_get_client_ip(req)) == "192.168.1.1"
 
     def test_no_trusted_proxies(self, monkeypatch):
+        import asyncio
+
         monkeypatch.delenv("AUTH_TRUSTED_PROXIES", raising=False)
         req = MagicMock()
         req.client.host = "127.0.0.1"
         req.headers = {"x-real-ip": "203.0.113.42"}
-        assert _get_client_ip(req) == "127.0.0.1"
+        assert asyncio.run(_get_client_ip(req)) == "127.0.0.1"
 
     def test_no_client(self):
+        import asyncio
+
         req = MagicMock()
         req.client = None
         req.headers = {}
-        assert _get_client_ip(req) == "unknown"
+        assert asyncio.run(_get_client_ip(req)) == "unknown"
 
     def test_peer_host_not_parseable(self, monkeypatch):
+        import asyncio
+
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "not-an-ip"
         req.headers = {"x-real-ip": "1.2.3.4"}
-        assert _get_client_ip(req) == "not-an-ip"
+        assert asyncio.run(_get_client_ip(req)) == "not-an-ip"
 
     def test_empty_real_ip_with_trusted_proxy(self, monkeypatch):
+        import asyncio
+
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.0/8")
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": ""}
-        assert _get_client_ip(req) == "10.5.6.7"
+        assert asyncio.run(_get_client_ip(req)) == "10.5.6.7"
 
 
 # ---------------------------------------------------------------------------
@@ -154,110 +162,28 @@ class TestGetClientIp:
 class TestTrustedProxies:
     def test_empty_env(self, monkeypatch):
         monkeypatch.delenv("AUTH_TRUSTED_PROXIES", raising=False)
-        assert _trusted_proxies() == []
+        assert _trusted_proxies() == ([], [])
 
     def test_single_ip(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "10.0.0.1")
-        assert len(_trusted_proxies()) == 1
+        nets, invalid = _trusted_proxies()
+        assert len(nets) == 1
+        assert invalid == []
 
     def test_invalid_entry_skipped(self, monkeypatch, caplog):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", "not-an-ip,10.0.0.0/8")
-        nets = _trusted_proxies()
+        nets, invalid = _trusted_proxies()
         assert len(nets) == 1
+        assert invalid == ["not-an-ip"]
 
     def test_empty_entries_ignored(self, monkeypatch):
         monkeypatch.setenv("AUTH_TRUSTED_PROXIES", ",,,")
-        assert _trusted_proxies() == []
-
-
-class TestCheckRateLimit:
-    @pytest.mark.asyncio
-    async def test_no_record(self):
-        _login_attempts.clear()
-        await _check_rate_limit("10.99.99.99")  # Should not raise
-
-    @pytest.mark.asyncio
-    async def test_expired_lockout_allows(self):
-        _login_attempts.clear()
-        ip = "10.99.99.98"
-        _login_attempts[ip] = (5, time.time() - 3600, 1800.0)
-        await _check_rate_limit(ip)
-        assert ip not in _login_attempts
-
-    @pytest.mark.asyncio
-    async def test_lockout_not_expired(self):
-        _login_attempts.clear()
-        ip = "10.99.99.97"
-        _login_attempts[ip] = (5, time.time(), 1800.0)
-        with pytest.raises(Exception) as exc_info:
-            await _check_rate_limit(ip)
-        assert exc_info.value.status_code == 429
+        assert _trusted_proxies() == ([], [])
 
 
 # ---------------------------------------------------------------------------
-# Lines 248-257, 263-265: _record_login_failure eviction
+# Rate limiting moved to LoginThrottleStore; legacy _login_attempts dict removed.
 # ---------------------------------------------------------------------------
-
-
-class TestRecordLoginFailure:
-    @pytest.mark.asyncio
-    async def test_new_ip(self):
-        _login_attempts.clear()
-        await _record_login_failure("new-ip")
-        assert "new-ip" in _login_attempts
-
-    @pytest.mark.asyncio
-    async def test_existing_ip_increments(self):
-        _login_attempts.clear()
-        ip = "test-ip"
-        await _record_login_failure(ip)
-        await _record_login_failure(ip)
-        assert _login_attempts[ip][0] == 2
-
-    @pytest.mark.asyncio
-    async def test_lockout_at_max(self):
-        from app.gateway.routers.auth import _login_throttle_policy
-
-        _login_attempts.clear()
-        ip = "lockout-ip"
-        max_attempts, lockout_seconds = _login_throttle_policy()
-        for _ in range(max_attempts):
-            await _record_login_failure(ip)
-        fail_count, locked_at, locked_duration = _login_attempts[ip]
-        assert fail_count == max_attempts
-        assert locked_at > time.time() - 5
-        assert locked_duration == lockout_seconds
-
-    @pytest.mark.asyncio
-    async def test_eviction_when_dict_full(self):
-        from app.gateway.routers.auth import _MAX_TRACKED_IPS, _record_failure_under_policy
-
-        _login_attempts.clear()
-        now = time.time()
-        for i in range(_MAX_TRACKED_IPS):
-            _login_attempts[f"ip-{i}"] = (5, now - 100, 50.0)
-        _record_failure_under_policy("new-ip", 5, 1800.0)
-        assert "new-ip" in _login_attempts
-
-    @pytest.mark.asyncio
-    async def test_eviction_when_still_full(self):
-        from app.gateway.routers.auth import _MAX_TRACKED_IPS, _record_failure_under_policy
-
-        _login_attempts.clear()
-        now = time.time()
-        for i in range(_MAX_TRACKED_IPS):
-            _login_attempts[f"ip-{i}"] = (5, now, 1800.0)
-        _record_failure_under_policy("new-ip", 5, 1800.0)
-        assert "new-ip" in _login_attempts
-        assert len(_login_attempts) <= _MAX_TRACKED_IPS
-
-
-class TestRecordLoginSuccess:
-    def test_clears_counter(self):
-        _login_attempts.clear()
-        _login_attempts["ip"] = (3, 0.0)
-        _record_login_success("ip")
-        assert "ip" not in _login_attempts
 
 
 # ---------------------------------------------------------------------------
@@ -524,6 +450,9 @@ class TestGetMe:
 
         session = AsyncMock()
         session.scalar = AsyncMock(return_value=profile)
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = profile
+        session.execute = AsyncMock(return_value=result)
         context = AsyncMock()
         context.__aenter__ = AsyncMock(return_value=session)
         context.__aexit__ = AsyncMock(return_value=False)

@@ -21,7 +21,10 @@ function isSafeMemoryPathSegment(segment: string): boolean {
   );
 }
 
-function buildBackendUrl(pathSegments: string[]): URL | null {
+function buildBackendUrl(
+  request: NextRequest,
+  pathSegments: string[],
+): URL | null {
   if (!pathSegments.every(isSafeMemoryPathSegment)) {
     return null;
   }
@@ -30,6 +33,9 @@ function buildBackendUrl(pathSegments: string[]): URL | null {
     `${MEMORY_PROXY_PREFIX}${pathSegments.map(encodeURIComponent).join("/")}`,
     BACKEND_BASE_URL,
   );
+  // Query parameters are forwarded like upstream's proxy; the path prefix
+  // guard above stays in force for the pathname only.
+  url.search = request.nextUrl.search;
 
   // Defense in depth: URL normalization must never escape the memory prefix.
   if (!url.pathname.startsWith(MEMORY_PROXY_PREFIX)) {
@@ -40,7 +46,7 @@ function buildBackendUrl(pathSegments: string[]): URL | null {
 }
 
 async function proxyRequest(request: NextRequest, pathSegments: string[]) {
-  const backendUrl = buildBackendUrl(pathSegments);
+  const backendUrl = buildBackendUrl(request, pathSegments);
   if (!backendUrl) {
     return new Response(null, { status: 404 });
   }

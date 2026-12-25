@@ -42,6 +42,16 @@ vi.mock("@/core/rehype", () => ({
 }));
 
 vi.mock("@/core/messages/utils", () => ({
+  INTERNAL_MARKER_TAGS: [
+    "current_uploads",
+    "uploaded_files",
+    "slash_skill_activation",
+    "system-reminder",
+    "memory",
+    "current_date",
+    "project",
+    "documents",
+  ],
   extractContentFromMessage: (msg: any) =>
     typeof msg?.content === "string" ? msg.content : "",
   extractTextFromMessage: (msg: any) =>

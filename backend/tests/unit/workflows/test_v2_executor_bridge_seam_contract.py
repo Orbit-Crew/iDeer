@@ -188,9 +188,11 @@ def test_registry_seam_scoping_matrix(monkeypatch: pytest.MonkeyPatch, stock_sea
     # A2: a workflow binding with a missing scope fails closed for both
     # subagent and non-subagent assembly, exactly like the empty scope.
     if scope is None or subagent_enabled is False:
-        assert _names(registry_result) == ["write_file"], "missing/native-delegation scope must fail closed"
+        # Upstream v2.2.0 appends inspect_run_status unconditionally; the
+        # fail-closed drop applies only to knowledge_search.
+        assert _names(registry_result) == ["write_file", "inspect_run_status"], "missing/native-delegation scope must fail closed"
     else:
-        assert _names(registry_result) == ["knowledge_search", "write_file"]
+        assert _names(registry_result) == ["knowledge_search", "write_file", "inspect_run_status"]
         assert getattr(registry_result[0], "args_schema", None) is not None, "scoped loading must rebind the knowledge tool"
     assert registry_result[_names(registry_result).index("write_file")] is deerflow.tools.tools.BUILTIN_TOOLS[0]
 
@@ -211,7 +213,7 @@ def test_registry_matrix_is_hermetic_under_ambient_acp_agents(monkeypatch: pytes
         with bind_workflow_tool_scope(_SCOPE):
             install_tool_scopes()
             registry_result = deerflow.tools.tools.get_available_tools(subagent_enabled=True, include_mcp=False, include_upload_tool=False)
-        assert _names(registry_result) == ["knowledge_search", "write_file"], "ambient ACP state must not widen the scoped matrix"
+        assert _names(registry_result) == ["knowledge_search", "write_file", "inspect_run_status"], "ambient ACP state must not widen the scoped matrix"
     finally:
         reset_default_extension_seams()
         acp_config.load_acp_config_from_dict({})
@@ -223,7 +225,7 @@ def test_stock_behavior_without_provider(monkeypatch: pytest.MonkeyPatch, stock_
     _scoped_loader(monkeypatch)
     with bind_workflow_tool_scope(_SCOPE):
         result = deerflow.tools.tools.get_available_tools(subagent_enabled=False, include_mcp=False, include_upload_tool=False)
-    assert _names(result) == ["knowledge_search", "write_file"]
+    assert _names(result) == ["knowledge_search", "write_file", "inspect_run_status"]
 
 
 # --- Subagent middleware seam -------------------------------------------------

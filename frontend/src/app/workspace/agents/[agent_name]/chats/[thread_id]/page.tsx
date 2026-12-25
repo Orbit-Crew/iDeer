@@ -2,10 +2,11 @@
 
 import { BotIcon, PlusSquare } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { AgentWelcome } from "@/components/workspace/agent-welcome";
 import { ArtifactTrigger } from "@/components/workspace/artifacts";
 import { BrowserTrigger } from "@/components/workspace/browser-view";
 import {
@@ -16,18 +17,24 @@ import {
 import { ContextUsageBadge } from "@/components/workspace/context-usage-badge";
 import { ExportTrigger } from "@/components/workspace/export-trigger";
 import { GoalStatus } from "@/components/workspace/goal-status";
-import { InputBox } from "@/components/workspace/input-box";
+import {
+  InputBox,
+  type InputBoxSubmitOptions,
+} from "@/components/workspace/input-box";
+import { KnowledgeScopeSelector } from "@/components/workspace/knowledge-scope-selector";
 import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
 } from "@/components/workspace/messages";
 import { ThreadContext } from "@/components/workspace/messages/context";
+import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
 import {
   SidecarProvider,
   SidecarTrigger,
 } from "@/components/workspace/sidecar";
 import { ThreadArchiveStatus } from "@/components/workspace/thread-archive-status";
 import { ThreadBackgroundTasks } from "@/components/workspace/thread-background-tasks";
+import { ThreadExtensionActions } from "@/components/workspace/thread-extension-actions";
 import { ThreadScheduledTasksLink } from "@/components/workspace/thread-scheduled-tasks-link";
 import { ThreadSubagentBatches } from "@/components/workspace/thread-subagent-batches";
 import { ThreadTitle } from "@/components/workspace/thread-title";
@@ -35,11 +42,23 @@ import { TodoList } from "@/components/workspace/todo-list";
 import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicator";
 import { Tooltip } from "@/components/workspace/tooltip";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
+import { WorkspaceSidebarTrigger } from "@/components/workspace/workspace-sidebar-trigger";
 import { useAgent } from "@/core/agents";
 import { getAPIClient } from "@/core/api";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
 import { presentAgent, presentSkill } from "@/core/capabilities/presentation";
-import { useBrowserControlEnabled } from "@/core/features";
+import {
+  useBrowserControlEnabled,
+  useKnowledgeBaseEnabled,
+} from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import {
+  buildKnowledgeScopeSnapshot,
+  KNOWLEDGE_SCOPE_KEY,
+  knowledgeScopeToSelection,
+  type KnowledgeScopeSelection,
+} from "@/core/knowledge";
 import {
   createHumanInputSubmitter,
   hasOpenHumanInputRequest,
@@ -56,12 +75,15 @@ import {
   threadTokenUsageToTokenUsage,
 } from "@/core/threads/token-usage";
 import { useThreadPage } from "@/core/threads/use-thread-page";
-import { pathOfThread } from "@/core/threads/utils";
+import { pathOfThread, projectIdOfThread } from "@/core/threads/utils";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
 export default function AgentChatPage() {
   const { locale, t } = useI18n();
+  const { user } = useAuth();
+  const canStopStreaming = hasPermission(user, PERMISSIONS.RUNS_CANCEL);
+  const canCreateRuns = hasPermission(user, PERMISSIONS.RUNS_CREATE);
   const router = useRouter();
 
   const { agent_name } = useParams<{
@@ -87,6 +109,7 @@ export default function AgentChatPage() {
   const [settings, setSettings] = useThreadSettings(threadId);
   const [localSettings, setLocalSettings] = useLocalSettings();
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
+  const { scopeSelectionEnabled } = useKnowledgeBaseEnabled();
   const { tokenUsageEnabled } = useModels();
   const threadTokenUsage = useThreadTokenUsage(
     isNewThread || isMock ? undefined : threadId,
@@ -110,6 +133,10 @@ export default function AgentChatPage() {
     isWelcomeMode,
     threadMetadata,
     turnSubmit,
+    modelControl,
+    modelChoiceSummary,
+    prepareModelSubmission,
+    scheduledTaskEvents,
     handleStop,
     handleRegenerate,
     handleEditAndRegenerate,
@@ -131,7 +158,80 @@ export default function AgentChatPage() {
       return { threadId: created.thread_id };
     },
     extraContext: () => ({ agent_name }),
+    userId: user?.id ?? null,
+    modelControlScope: agent_name,
   });
+
+  const selectorVisible =
+    scopeSelectionEnabled && env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true";
+  const agentKnowledgeEnabled =
+    agent !== null &&
+    (agent.tool_groups == null || agent.tool_groups.includes("knowledge"));
+  const [knowledgeScopeOverride, setKnowledgeScopeOverride] =
+    useState<KnowledgeScopeSelection | null>(null);
+  const previousConversationRef = useRef({
+    agentName: agent_name,
+    threadId,
+    isNewThread,
+  });
+  const knowledgeScope = useMemo(
+    () =>
+      knowledgeScopeOverride ??
+      knowledgeScopeToSelection(agent?.knowledge_scope),
+    [knowledgeScopeOverride, agent?.knowledge_scope],
+  );
+  useEffect(() => {
+    const previous = previousConversationRef.current;
+    if (previous.agentName !== agent_name || previous.threadId !== threadId) {
+      const isNewThreadRouteReplacement =
+        previous.agentName === agent_name &&
+        previous.isNewThread &&
+        !isNewThread;
+      if (!isNewThreadRouteReplacement) {
+        setKnowledgeScopeOverride(null);
+      }
+    }
+    previousConversationRef.current = {
+      agentName: agent_name,
+      threadId,
+      isNewThread,
+    };
+  }, [agent_name, isNewThread, selectorVisible, threadId]);
+  const currentKnowledgeScopeSnapshot = useMemo(
+    () =>
+      selectorVisible && agentKnowledgeEnabled && knowledgeScope
+        ? buildKnowledgeScopeSnapshot(knowledgeScope)
+        : null,
+    [agentKnowledgeEnabled, knowledgeScope, selectorVisible],
+  );
+
+  const handleSubmit = useCallback(
+    async (
+      message: PromptInputMessage,
+      options?: InputBoxSubmitOptions,
+    ): Promise<void> => {
+      const prepared = await prepareModelSubmission(message, options, {
+        knowledgeScopeSnapshot: currentKnowledgeScopeSnapshot,
+        extraContext: { agent_name },
+      });
+      if (!prepared) return;
+      const { onSent, ...dispatchOptions } = prepared.options ?? {};
+      await turnSubmit.submit({
+        threadId,
+        message: prepared.message,
+        extraContext: prepared.extraContext,
+        options: dispatchOptions,
+        lifecycle: { onSent },
+      });
+    },
+    [
+      agent_name,
+      currentKnowledgeScopeSnapshot,
+      prepareModelSubmission,
+      threadId,
+      turnSubmit,
+    ],
+  );
 
   const handleSubmitHumanInput = useMemo(
     () =>
@@ -139,8 +239,11 @@ export default function AgentChatPage() {
         sendMessage,
         threadId,
         agentName: agent_name,
+        additionalKwargs: currentKnowledgeScopeSnapshot
+          ? { [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot }
+          : undefined,
       }),
-    [agent_name, sendMessage, threadId],
+    [agent_name, currentKnowledgeScopeSnapshot, sendMessage, threadId],
   );
 
   const tokenUsageInlineMode = tokenUsageEnabled
@@ -152,9 +255,11 @@ export default function AgentChatPage() {
     (agent.tool_groups == null || agent.tool_groups.includes("browser"));
   const browserEnabled =
     !isNewThread && !isMock && browserControlEnabled && agentBrowserEnabled;
-  const { activeGoal, hasGoal, setLocalGoal } = useActiveGoal(
+  const { activeGoal, hasGoal, goalOutcome, setLocalGoal } = useActiveGoal(
     threadId,
     thread.values.goal,
+    thread.values.goal_outcome,
+    thread.messages,
   );
   const hasOpenHumanInputCard = useMemo(
     () =>
@@ -164,6 +269,14 @@ export default function AgentChatPage() {
       ),
     [thread.messages],
   );
+  // A goal blocks edit-and-rerun server-side; show the pencil locked.
+  const editBase =
+    !isNewThread &&
+    !isMock &&
+    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+    !isUploading &&
+    !thread.isLoading &&
+    !hasOpenHumanInputCard;
 
   return (
     <ThreadContext.Provider value={{ thread, isMock }}>
@@ -182,7 +295,7 @@ export default function AgentChatPage() {
                   : "bg-background/80 shadow-xs backdrop-blur",
               )}
             >
-              <SidebarTrigger className="md:hidden" />
+              <WorkspaceSidebarTrigger className="md:hidden" />
               {/* Agent badge */}
               <div className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1">
                 <BotIcon className="text-primary h-3.5 w-3.5" />
@@ -252,6 +365,7 @@ export default function AgentChatPage() {
                 <SidecarTrigger />
                 {browserEnabled && <BrowserTrigger />}
                 <ExportTrigger threadId={threadId} />
+                <ThreadExtensionActions threadId={threadId} />
                 <ArtifactTrigger />
               </div>
             </header>
@@ -266,6 +380,7 @@ export default function AgentChatPage() {
                   testId="main-message-list"
                   threadId={threadId}
                   thread={thread}
+                  scheduledTaskEvents={scheduledTaskEvents.data}
                   enableConversationOutline
                   paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
                   hasMoreHistory={hasMoreHistory}
@@ -280,16 +395,20 @@ export default function AgentChatPage() {
                     !thread.isLoading
                   }
                   onRegenerateMessage={handleRegenerate}
-                  canEdit={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading &&
-                    !hasGoal &&
-                    !hasOpenHumanInputCard
+                  canEdit={editBase && !hasGoal}
+                  editLockedByGoal={editBase && hasGoal}
+                  onEditAndRegenerateMessage={(messageId, replacementText) =>
+                    handleEditAndRegenerate(
+                      messageId,
+                      replacementText,
+                      currentKnowledgeScopeSnapshot
+                        ? {
+                            [KNOWLEDGE_SCOPE_KEY]:
+                              currentKnowledgeScopeSnapshot,
+                          }
+                        : undefined,
+                    )
                   }
-                  onEditAndRegenerateMessage={handleEditAndRegenerate}
                   onSubmitHumanInput={
                     isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
                       ? undefined
@@ -314,7 +433,7 @@ export default function AgentChatPage() {
                       : "max-w-(--container-width-md)",
                   )}
                 >
-                  {(hasGoal || hasTodos) && (
+                  {(hasGoal || goalOutcome !== null || hasTodos) && (
                     <div
                       className={cn(
                         "right-0 left-0 z-0",
@@ -327,7 +446,12 @@ export default function AgentChatPage() {
                           isWelcomeMode ? "absolute" : "relative",
                         )}
                       >
-                        {activeGoal && <GoalStatus goal={activeGoal} />}
+                        <GoalStatus
+                          goal={activeGoal}
+                          outcome={goalOutcome}
+                          isRunning={thread.isLoading}
+                          hasOpenHumanInputCard={hasOpenHumanInputCard}
+                        />
                         {hasTodos && (
                           <TodoList
                             className="bg-background/5"
@@ -339,21 +463,33 @@ export default function AgentChatPage() {
                     </div>
                   )}
 
+                  {modelControl.request && (
+                    <div className="mb-3" data-testid="model-selection-card">
+                      <HumanInputCard
+                        request={modelControl.request}
+                        onSubmit={(response) => modelControl.choose(response)}
+                      />
+                    </div>
+                  )}
+                  {modelChoiceSummary && (
+                    <p
+                      className="text-muted-foreground type-supporting mb-2"
+                      data-testid="model-selection-applied"
+                    >
+                      {modelChoiceSummary}
+                    </p>
+                  )}
+
                   {isWelcomeMode && agent && (
                     <div className="mb-4 flex max-w-xl flex-col items-center px-6 text-center">
-                      <div className="flex items-center gap-3">
-                        <BotIcon className="text-primary size-9" />
-                        <h1 className="type-h2">
-                          {presentation?.title.length
-                            ? presentation.title
-                            : agent_name}
-                        </h1>
-                      </div>
-                      <p className="text-muted-foreground mt-2">
-                        {presentation?.description}
-                      </p>
+                      <AgentWelcome
+                        agent={agent}
+                        agentName={agent_name}
+                        title={presentation?.title}
+                        description={presentation?.description}
+                      />
                       {welcomeSkillLabels.length > 0 && (
-                        <p className="type-body text-muted-foreground mt-3">
+                        <p className="type-body text-muted-foreground mt-1">
                           {t.agents.skilledAt(welcomeSkillLabels)}
                         </p>
                       )}
@@ -367,9 +503,30 @@ export default function AgentChatPage() {
                     )}
                     isWelcomeMode={isWelcomeMode}
                     threadId={threadId}
+                    projectId={
+                      !isNewThread && threadMetadata.data
+                        ? projectIdOfThread(threadMetadata.data)
+                        : null
+                    }
                     draftThreadId={isNewThread ? "new" : threadId}
                     draftAgentName={agent_name}
                     defaultModelName={agent?.model}
+                    agentSkillNames={agent?.skills}
+                    knowledgeScopeControl={
+                      selectorVisible && knowledgeScope ? (
+                        <KnowledgeScopeSelector
+                          agentName={agent_name}
+                          disabled={thread.isLoading || isUploading}
+                          selection={knowledgeScope}
+                          unavailableReason={
+                            agentKnowledgeEnabled
+                              ? undefined
+                              : t.knowledge.scope.agentUnavailable
+                          }
+                          onChange={setKnowledgeScopeOverride}
+                        />
+                      ) : undefined
+                    }
                     autoFocus={isWelcomeMode}
                     status={
                       thread.error
@@ -380,6 +537,7 @@ export default function AgentChatPage() {
                     }
                     context={{
                       ...settings.context,
+                      agent_name,
                     }}
                     // The expert session's slash skill panel only offers the
                     // Agent's dependency closure (the published config's Skill
@@ -390,6 +548,8 @@ export default function AgentChatPage() {
                     disabled={
                       env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
                       isUploading ||
+                      modelControl.busy ||
+                      (selectorVisible && agent === null) ||
                       (!isNewThread && isHistoryLoading)
                     }
                     onContextChange={(context, options) => {
@@ -400,8 +560,10 @@ export default function AgentChatPage() {
                       }
                     }}
                     onGoalChange={setLocalGoal}
-                    turnSubmit={turnSubmit}
+                    onSubmit={handleSubmit}
                     onStop={handleStop}
+                    canStopStreaming={canStopStreaming}
+                    canCreateRuns={canCreateRuns}
                   />
                   {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
                     <div className="text-muted-foreground/67 type-body w-full translate-y-12 text-center">

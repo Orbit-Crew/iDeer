@@ -2,9 +2,9 @@
 
 D2 regression: canonical Chat runs mount their frozen run-skill view at
 ``/mnt/skills`` (D1), but on a flat deployment ``LocalSkillStorage`` discovers
-zero skills.  The lead prompt, requested-skill hint, slash activation, and
-active-skill tool policy must therefore render/resolve the run's frozen skill
-closure directly instead of falling back to legacy storage.
+zero skills.  The lead prompt, requested-skill hint, and slash activation
+must therefore render/resolve the run's frozen skill closure directly instead
+of falling back to legacy storage.
 """
 
 from __future__ import annotations
@@ -22,14 +22,12 @@ from app.agentplatform.runtime_adapter import build_canonical_agent_factory
 from deerflow.agents.lead_agent import prompt as prompt_module
 from deerflow.agents.lead_agent.prompt import apply_prompt_template, get_skills_prompt_section
 from deerflow.agents.middlewares.skill_activation_middleware import SkillActivationMiddleware, is_slash_skill_activation_reminder
-from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
 from deerflow.config.agents_config import AgentConfig
 from deerflow.config.app_config import AppConfig
 from deerflow.config.loop_detection_config import LoopDetectionConfig
 from deerflow.config.model_config import ModelConfig
 from deerflow.config.sandbox_config import SandboxConfig
 from deerflow.config.skills_config import SkillsConfig
-from deerflow.runtime.secret_context import write_slash_skill_source_path
 from deerflow.skills.describe import build_skill_search_setup
 from deerflow.skills.storage.local_skill_storage import LocalSkillStorage
 from deerflow.skills.types import Skill, SkillCategory
@@ -355,53 +353,6 @@ def test_slash_activation_rejects_unbound_and_missing_frozen_skills(tmp_path: Pa
     assert "is not available for this agent" in disallowed.content
 
 
-def test_slash_policy_middleware_uses_frozen_skills_and_keeps_allowed_tools(tmp_path: Path, monkeypatch) -> None:
-    from deerflow.agents.middlewares import skill_tool_policy_middleware as policy_module
-
-    skill = _harness_skill(tmp_path, "data-report", allowed_tools=("read_file", "bash"))
-    monkeypatch.setattr(
-        policy_module,
-        "get_or_new_skill_storage",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("legacy storage must not be consulted")),
-    )
-    middleware = SkillToolPolicyMiddleware(
-        available_skills={"data-report"},
-        app_config=_app_config(tmp_path),
-        slash_source_owner_token=_SLASH_OWNER_TOKEN,
-        skills_override=[skill],
-    )
-    context = {}
-    write_slash_skill_source_path(
-        context,
-        "/mnt/skills/custom/data-report/SKILL.md",
-        owner_token=_SLASH_OWNER_TOKEN,
-    )
-    tools = [SimpleNamespace(name="read_file"), SimpleNamespace(name="bash"), SimpleNamespace(name="web_search")]
-
-    class RequestStub:
-        def __init__(self):
-            self.tools = tools
-            self.state = {"messages": []}
-            self.runtime = SimpleNamespace(context=context)
-            self.messages = []
-
-        def override(self, **updates):
-            clone = RequestStub()
-            clone.tools = updates.get("tools", self.tools)
-            return clone
-
-    filtered = middleware.wrap_model_call(RequestStub(), lambda request: request)
-
-    assert [tool.name for tool in filtered.tools] == ["read_file", "bash"]
-
-    # Root-alias reads also resolve to the same frozen skill (both D1 paths exist).
-    root_request = RequestStub()
-    root_request.state = {"messages": [], "skill_context": [{"name": "data-report", "path": "/mnt/skills/data-report/SKILL.md", "description": ""}]}
-    root_request.runtime = SimpleNamespace(context={})
-    filtered_root = middleware.wrap_model_call(root_request, lambda req: req)
-    assert [tool.name for tool in filtered_root.tools] == ["read_file", "bash"]
-
-
 # ── Assembly wiring ──────────────────────────────────────────────────────────
 
 
@@ -445,8 +396,6 @@ def test_assemble_lead_agent_renders_frozen_prompt_and_wires_slash_over_flat_lay
     middlewares = captured_agent["middleware"]
     activation = next(middleware for middleware in middlewares if isinstance(middleware, SkillActivationMiddleware))
     assert activation._skills_override == [report]
-    policy = next(middleware for middleware in middlewares if isinstance(middleware, SkillToolPolicyMiddleware))
-    assert policy._skills_override == [report]
 
     captured_messages: list = []
 

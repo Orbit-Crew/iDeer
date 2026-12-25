@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from deerflow.config.prompt_overlay import PromptOverlay
+
 if TYPE_CHECKING:
     from deerflow.config.app_config import AppConfig
 
@@ -19,8 +21,9 @@ class SubagentConfig:
         disallowed_tools: Optional list of tool names to deny.
         skills: Optional list of skill names to make discoverable and activatable.
                 If None, all enabled skills are available. If empty, skills are
-                disabled for this subagent. Skill bodies and their allowed-tools
-                policies take effect only after activation/loading at runtime.
+                disabled for this subagent. Skill bodies load lazily at runtime;
+                allowed-tools is compatibility metadata only and never restricts
+                this subagent's tools.
         model: Model to use - 'inherit' uses parent's model.
         max_turns: Maximum agent turns — model call plus the tools it runs —
             before stopping. Built-in agents use the value set here
@@ -33,6 +36,7 @@ class SubagentConfig:
             effective limit is the global ``subagents.timeout_seconds`` (default
             1800 = 30 min), layered on by the registry; this 900 only applies
             when no differing global value exists.
+        prompt_overlay: Operator instructions around the complete system message.
     """
 
     name: str
@@ -44,6 +48,7 @@ class SubagentConfig:
     model: str = "inherit"
     max_turns: int = 50
     timeout_seconds: int = 900
+    prompt_overlay: PromptOverlay = field(default_factory=PromptOverlay)
 
 
 def _default_model_name(app_config: "AppConfig") -> str:

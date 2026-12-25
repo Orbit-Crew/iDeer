@@ -108,22 +108,30 @@ fi
 cleanup_docker() {
     if command -v docker &> /dev/null; then
         echo -n "Checking Docker containers... "
-        # name= filters are substring matches; anchor with ^ so unrelated
-        # containers like "my-ideer-sandbox-2" do not match (08-L4).
-        local -a filter_args=(--filter "name=^${PREFIX}")
+        # Docker's name filter matches substrings, so anchor it with ^ and
+        # check the returned names client-side as well: a container like
+        # not-deer-flow-sandbox or <other>-<prefix>-x is never stopped, even
+        # when the CLI ignores the filter (08-L4).
+        local -a filter_args=(--filter "name=^${PREFIX}-")
         local label
         for label in "${LABELS[@]}"; do
             filter_args+=(--filter "label=${label}")
         done
+        DOCKER_LIST=$(docker ps "${filter_args[@]}" --format '{{.ID}} {{.Names}} {{.Status}}' 2>/dev/null || true)
+        docker_ids=()
+        docker_rows=()
+        while read -r cid name status; do
+            case "$name" in
+                "$PREFIX"-*) docker_ids+=("$cid"); docker_rows+=("$cid $name $status") ;;
+            esac
+        done <<< "$DOCKER_LIST"
 
-        DOCKER_CONTAINERS=$(docker ps -q "${filter_args[@]}" 2>/dev/null || echo "")
-
-        if [ -n "$DOCKER_CONTAINERS" ]; then
+        if [ "${#docker_ids[@]}" -gt 0 ]; then
             echo ""
             echo "Found Docker containers to clean up:"
-            docker ps "${filter_args[@]}" --format "table {{.ID}}\t{{.Names}}\t{{.Status}}"
+            printf '  %s\n' "${docker_rows[@]}"
             echo "Stopping Docker containers..."
-            echo "$DOCKER_CONTAINERS" | xargs docker stop 2>/dev/null || true
+            docker stop "${docker_ids[@]}" >/dev/null 2>&1 || true
             echo -e "${GREEN}✓ Docker containers stopped${NC}"
         else
             echo -e "${GREEN}none found${NC}"
@@ -143,37 +151,39 @@ cleanup_apple_container() {
 
         if [ "$CONTAINER_LIST" != "[]" ] && [ -n "$CONTAINER_LIST" ]; then
             # Extract container IDs that match our prefix (and any --label filters).
-            # PREFIX and LABELS flow in as argv: interpolating them into the Python
-            # source made any quote in them a syntax error that the bare except
-            # silently swallowed (08-L4). The prefix stays a plain containment check
-            # because the Apple container CLI offers no anchored name filter.
-            CONTAINER_IDS=$(echo "$CONTAINER_LIST" | python3 -c "
+            # PREFIX and LABELS flow in as argv, never interpolated into the
+            # Python source: any quote in them would be a syntax error the
+            # except silently swallowed (08-L4). The anchored "<prefix>-"
+            # check mirrors the Docker side; the Apple container CLI offers no
+            # name filter. Bad entries are skipped so they never hide later
+            # valid containers.
+            CONTAINER_IDS=$(echo "$CONTAINER_LIST" | python3 -c '
 import json
 import sys
 try:
-    prefix = sys.argv[1]
-    required_labels = [item.split('=', 1) for item in sys.argv[2:]]
+    prefix = sys.argv[1] + "-"
+    required_labels = [item.split("=", 1) for item in sys.argv[2:]]
     containers = json.load(sys.stdin)
     if isinstance(containers, list):
         for c in containers:
             if isinstance(c, dict):
-                cfg = c.get('configuration') or {}
+                cfg = c.get("configuration") or {}
                 if not isinstance(cfg, dict):
                     continue
-                # Apple Container uses 'id' field which contains the container name
-                cid = cfg.get('id', '')
-                if prefix not in cid:
+                # Apple Container uses the "id" field which contains the container name
+                cid = cfg.get("id", "")
+                if not (isinstance(cid, str) and cid.startswith(prefix)):
                     continue
                 if required_labels:
-                    labels = cfg.get('labels')
+                    labels = cfg.get("labels")
                     if not isinstance(labels, dict):
                         continue
-                    if not all(k in labels and str(labels.get(k, '')) == v for k, v in required_labels):
+                    if not all(k in labels and str(labels.get(k, "")) == v for k, v in required_labels):
                         continue
                 print(cid)
 except Exception:
     pass
-" "$PREFIX" "${LABELS[@]}" 2>/dev/null || echo "")
+' "$PREFIX" "${LABELS[@]}" 2>/dev/null || echo "")
 
             if [ -n "$CONTAINER_IDS" ]; then
                 echo ""

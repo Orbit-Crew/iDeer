@@ -244,7 +244,7 @@ describe("AuthProvider.refreshUser", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  test("preserves the existing user on a transient fetch error", async () => {
+  test("clears the user to unknown auth on a transient fetch error", async () => {
     mockFetch.mockRejectedValue(new Error("Network error"));
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -259,7 +259,8 @@ describe("AuthProvider.refreshUser", () => {
       await ctxRef.current!.refreshUser();
     });
 
-    expect(ctxRef.current!.user).toEqual(mockUser);
+    expect(ctxRef.current!.user).toBeNull();
+    expect(ctxRef.current!.isAuthenticated).toBe(false);
     expect(consoleSpy).toHaveBeenCalledWith(
       "Failed to refresh user:",
       expect.any(Error),

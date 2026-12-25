@@ -377,7 +377,7 @@ class TestIngestInboundFilesLine462:
             patch("deerflow.uploads.manager.ensure_uploads_dir", return_value=mock_uploads_dir),
             patch("deerflow.uploads.manager.normalize_filename", side_effect=lambda x: x),
             patch("deerflow.uploads.manager.claim_unique_filename", side_effect=lambda name, seen: name),
-            patch("deerflow.uploads.manager.write_upload_file_no_symlink", side_effect=lambda d, n, b: d / n),
+            patch("deerflow.uploads.manager.write_upload_file_no_symlink", side_effect=lambda d, n, b, **_: d / n),
             patch.dict(
                 "app.channels.manager.INBOUND_FILE_READERS",
                 {"slack": mock_reader},
@@ -407,7 +407,7 @@ class TestIngestInboundFilesLine462:
             patch("deerflow.uploads.manager.ensure_uploads_dir", return_value=mock_uploads_dir),
             patch("deerflow.uploads.manager.normalize_filename", side_effect=lambda x: x),
             patch("deerflow.uploads.manager.claim_unique_filename", side_effect=lambda name, seen: name),
-            patch("deerflow.uploads.manager.write_upload_file_no_symlink", side_effect=lambda d, n, b: d / n),
+            patch("deerflow.uploads.manager.write_upload_file_no_symlink", side_effect=lambda d, n, b, **_: d / n),
             patch.dict(
                 "app.channels.manager.INBOUND_FILE_READERS",
                 {"slack": mock_reader},
@@ -564,7 +564,7 @@ class TestHandleChatLine761:
     @pytest.mark.asyncio
     async def test_uploaded_files_block_prepended(self):
         mgr = _make_manager()
-        mgr.store.get_thread_id.return_value = "existing_thread"
+        mgr.store.get_thread_id = AsyncMock(return_value="existing_thread")
         mock_client = MagicMock()
         mock_client.threads.get = AsyncMock(return_value={"metadata": {}})
         mock_client.runs.wait = AsyncMock(
@@ -610,7 +610,7 @@ class TestHandleChatLine790:
     @pytest.mark.asyncio
     async def test_non_busy_error_is_raised(self):
         mgr = _make_manager()
-        mgr.store.get_thread_id.return_value = "existing_thread"
+        mgr.store.get_thread_id = AsyncMock(return_value="existing_thread")
         mock_client = MagicMock()
         mock_client.threads.get = AsyncMock(return_value={"metadata": {}})
         mock_client.runs.wait = AsyncMock(side_effect=RuntimeError("server error"))
@@ -637,7 +637,7 @@ class TestHandleChatLine806:
     @pytest.mark.asyncio
     async def test_empty_text_with_attachments_uses_artifact_text(self):
         mgr = _make_manager()
-        mgr.store.get_thread_id.return_value = "t1"
+        mgr.store.get_thread_id = AsyncMock(return_value="t1")
         mock_client = MagicMock()
         mock_client.threads.get = AsyncMock(return_value={"metadata": {}})
         mock_client.runs.wait = AsyncMock(
@@ -854,8 +854,10 @@ class TestFetchGatewayLine1011:
 
     @pytest.mark.asyncio
     async def test_models_empty_list(self):
-        """models with empty list returns 'No models configured.'."""
+        """/models command with empty list replies 'No models configured.'."""
         mgr = _make_manager()
+        mgr.store.get_thread_id = AsyncMock(return_value=None)
+        mgr.bus.publish_outbound = AsyncMock()
 
         mock_response = MagicMock()
         mock_response.json.return_value = {"models": []}
@@ -868,9 +870,11 @@ class TestFetchGatewayLine1011:
         mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
         mock_ctx.__aexit__ = AsyncMock(return_value=False)
 
+        msg = _make_inbound(channel_name="slack", text="/models", msg_type=InboundMessageType.COMMAND)
         with patch("app.channels.manager.httpx.AsyncClient", return_value=mock_ctx):
-            result = await mgr._fetch_gateway("/api/models", "models")
-        assert "No models" in result
+            await mgr._handle_command(msg)
+        outbound = mgr.bus.publish_outbound.call_args[0][0]
+        assert "No models configured." in outbound.text
 
 
 # ===========================================================================
@@ -884,7 +888,7 @@ class TestHandleChatUploadedFilesNoResponse:
     @pytest.mark.asyncio
     async def test_uploaded_files_with_no_agent_response(self):
         mgr = _make_manager()
-        mgr.store.get_thread_id.return_value = "t1"
+        mgr.store.get_thread_id = AsyncMock(return_value="t1")
         mock_client = MagicMock()
         mock_client.threads.get = AsyncMock(return_value={"metadata": {}})
         mock_client.runs.wait = AsyncMock(return_value={})

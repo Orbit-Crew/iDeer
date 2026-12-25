@@ -82,6 +82,7 @@ vi.mock("sonner", () => ({
 const mockIsIMEComposing = vi.fn((_el?: Element) => false);
 vi.mock("@/lib/ime", () => ({
   isIMEComposing: (...args: any[]) => mockIsIMEComposing(...(args as [any])),
+  isCompositionConfirmEnter: () => false,
 }));
 
 // Mock URL.createObjectURL and revokeObjectURL

@@ -458,7 +458,7 @@ test.describe("Thread history", () => {
       element.scrollTop = element.scrollHeight;
       element.dispatchEvent(new Event("scroll"));
     });
-    await expect(page.getByText("Completed in 11m 44s")).toBeVisible();
+    await expect(page.getByText("Took 11m 44s")).toBeVisible();
 
     const latestPageRequestsBeforeSubmit = latestPageRequestCount;
     const cursorPageRequestsBeforeSubmit = cursorPageRequestCount;
@@ -481,6 +481,18 @@ test.describe("Thread history", () => {
     await expect
       .poll(() => latestPageRequestCount, { timeout: 15_000 })
       .toBeGreaterThan(latestPageRequestsBeforeSubmit);
+    // The refreshed page extends the virtualized list after submission. Keep
+    // positioning its measured tail until the follow-up enters the DOM.
+    await expect
+      .poll(async () => {
+        await scroller.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+          element.dispatchEvent(new Event("scroll"));
+        });
+        return page.getByText(followUpPrompt).isVisible();
+      })
+      .toBe(true);
+    await expect(page.getByText(followUpPrompt)).toBeVisible();
     await expect
       .poll(() => cursorPageRequestCount)
       .toBeGreaterThan(cursorPageRequestsBeforeSubmit);
@@ -557,7 +569,7 @@ test.describe("Thread history", () => {
           (element.scrollHeight - element.clientHeight) * ratio;
         element.dispatchEvent(new Event("scroll"));
       }, step / 12);
-      if (await page.getByText("Completed in 11m 44s").isVisible()) {
+      if (await page.getByText("Took 11m 44s").isVisible()) {
         preservedDurationFound = true;
         break;
       }
@@ -598,7 +610,7 @@ test.describe("Thread history", () => {
     );
   });
 
-  test("shows a completed run duration once after multi-step history", async ({
+  test("shows a completed run duration once in the final reasoning header", async ({
     page,
   }) => {
     mockLangGraphAPI(page, {
@@ -641,11 +653,25 @@ test.describe("Thread history", () => {
     });
 
     await expect(page.getByTestId("run-duration")).toHaveCount(1);
-    await expect(page.getByText("Completed in 1m 54s")).toBeVisible();
+    await expect(page.getByText("Took 1m 54s")).toBeVisible();
+    const disclosure = page.getByRole("button", {
+      name: "Took 1m 54s Reasoning",
+      exact: true,
+    });
+    await expect(disclosure).toBeVisible();
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await disclosure.click();
+    await expect(page.getByText("Final synthesis reasoning")).toBeVisible();
+    await disclosure.press("Enter");
+    await expect(page.getByText("Final synthesis reasoning")).not.toBeVisible();
+    const headerBox = await disclosure.boundingBox();
+    const answerBox = await page
+      .getByText("Final result", { exact: true })
+      .boundingBox();
+    expect(headerBox!.y + headerBox!.height).toBeLessThan(answerBox!.y);
     await expect(
       page.getByRole("button", { name: "Reasoning", exact: true }),
-    ).toBeVisible();
-    await expect(page.getByText("Thought for 114 seconds")).toHaveCount(0);
+    ).toHaveCount(0);
   });
 
   test("input box recalls previous prompts with arrow keys", async ({
@@ -1103,7 +1129,9 @@ test.describe("Thread history", () => {
       .locator(`a[href='/workspace/chats/${MOCK_THREAD_ID}']`)
       .first();
     await expect(sidebarThread).toBeVisible({ timeout: 15_000 });
-    await expect(sidebarThread.getByLabel("Feishu channel")).toBeVisible();
+    await expect(
+      sidebarThread.getByRole("img", { name: "From Feishu" }),
+    ).toBeVisible();
 
     await page.goto("/workspace/chats");
 
@@ -1114,5 +1142,8 @@ test.describe("Thread history", () => {
       timeout: 15_000,
     });
     await expect(mainThread.getByText("Feishu", { exact: true })).toBeVisible();
+    await expect(
+      mainThread.getByRole("img", { name: "From Feishu" }),
+    ).toBeVisible();
   });
 });

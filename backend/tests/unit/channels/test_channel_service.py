@@ -96,14 +96,14 @@ class TestChannelServiceInit:
     """Tests for ChannelService.__init__ constructor logic."""
 
     @patch("app.channels.service.ChannelManager")
-    @patch("app.channels.service.ChannelStore")
+    @patch("app.channels.service.resolve_channel_store")
     @patch("app.channels.service.MessageBus")
-    def test_init_default(self, mock_bus_cls, mock_store_cls, mock_mgr_cls):
+    def test_init_default(self, mock_bus_cls, mock_resolve_store, mock_mgr_cls):
         from app.channels.service import ChannelService
 
         svc = ChannelService()
         mock_bus_cls.assert_called_once()
-        mock_store_cls.assert_called_once()
+        mock_resolve_store.assert_called_once()
         mock_mgr_cls.assert_called_once()
         assert svc._channels == {}
         assert svc._running is False
@@ -185,7 +185,16 @@ class TestFromAppConfig:
 
         app_cfg = _make_app_config(extra={"channels": {"slack": {"enabled": True}}})
         ChannelService.from_app_config(app_cfg)
-        mock_init.assert_called_once_with(channels_config={"slack": {"enabled": True}}, connection_repo=None, require_bound_identity=True, app_config=mock_init.call_args.kwargs["app_config"], get_stream_bridge=None)
+        mock_init.assert_called_once_with(
+            channels_config={"slack": {"enabled": True}},
+            connection_repo=None,
+            require_bound_identity=True,
+            app_config=mock_init.call_args.kwargs["app_config"],
+            get_stream_bridge=None,
+            leadership=None,
+            runtime_config_store=mock_init.call_args.kwargs["runtime_config_store"],
+            credentials_cipher=None,
+        )
 
     @patch("app.channels.service.ChannelService.__init__", return_value=None)
     def test_from_app_config_without_channels_key(self, mock_init):
@@ -193,7 +202,16 @@ class TestFromAppConfig:
 
         app_cfg = _make_app_config(extra={})
         ChannelService.from_app_config(app_cfg)
-        mock_init.assert_called_once_with(channels_config={}, connection_repo=None, require_bound_identity=True, app_config=mock_init.call_args.kwargs["app_config"], get_stream_bridge=None)
+        mock_init.assert_called_once_with(
+            channels_config={},
+            connection_repo=None,
+            require_bound_identity=True,
+            app_config=mock_init.call_args.kwargs["app_config"],
+            get_stream_bridge=None,
+            leadership=None,
+            runtime_config_store=mock_init.call_args.kwargs["runtime_config_store"],
+            credentials_cipher=None,
+        )
 
     @patch("app.channels.service.ChannelService.__init__", return_value=None)
     def test_from_app_config_none_extra(self, mock_init):
@@ -202,7 +220,16 @@ class TestFromAppConfig:
         app_cfg = _make_app_config(extra=None)
         app_cfg.model_extra = None
         ChannelService.from_app_config(app_cfg)
-        mock_init.assert_called_once_with(channels_config={}, connection_repo=None, require_bound_identity=True, app_config=mock_init.call_args.kwargs["app_config"], get_stream_bridge=None)
+        mock_init.assert_called_once_with(
+            channels_config={},
+            connection_repo=None,
+            require_bound_identity=True,
+            app_config=mock_init.call_args.kwargs["app_config"],
+            get_stream_bridge=None,
+            leadership=None,
+            runtime_config_store=mock_init.call_args.kwargs["runtime_config_store"],
+            credentials_cipher=None,
+        )
 
     @patch("deerflow.config.app_config.get_app_config")
     @patch("app.channels.service.ChannelService.__init__", return_value=None)
@@ -212,7 +239,16 @@ class TestFromAppConfig:
         mock_get.return_value = _make_app_config(extra={"channels": {"feishu": {}}})
         ChannelService.from_app_config(None)
         mock_get.assert_called_once()
-        mock_init.assert_called_once_with(channels_config={"feishu": {}}, connection_repo=None, require_bound_identity=True, app_config=mock_init.call_args.kwargs["app_config"], get_stream_bridge=None)
+        mock_init.assert_called_once_with(
+            channels_config={"feishu": {}},
+            connection_repo=None,
+            require_bound_identity=True,
+            app_config=mock_init.call_args.kwargs["app_config"],
+            get_stream_bridge=None,
+            leadership=None,
+            runtime_config_store=mock_init.call_args.kwargs["runtime_config_store"],
+            credentials_cipher=None,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -569,6 +605,7 @@ class TestStartChannel:
         mock_resolve.return_value = mock_cls
         svc = ChannelService()
 
+        svc._running = True
         result = await svc._start_channel("slack", {"enabled": True, "bot_token": "tok"})
         assert result is False
         ch.start.assert_awaited_once()
@@ -588,6 +625,7 @@ class TestStartChannel:
         svc = ChannelService()
 
         config: dict[str, Any] = {"enabled": True, "bot_token": "tok"}
+        svc._running = True
         result = await svc._start_channel("slack", config)
         assert result is True
         assert svc._channels["slack"] is ch
@@ -771,7 +809,7 @@ class TestSingletonFunctions:
         svc_mod._channel_service = None
         try:
             result = await svc_mod.start_channel_service("fake_config")
-            mock_svc_cls.from_app_config.assert_called_once_with("fake_config", get_stream_bridge=None)
+            mock_svc_cls.from_app_config.assert_called_once_with("fake_config", get_stream_bridge=None, credentials_cipher=None, multi_process=False, lease_owner_id=None)
             mock_instance.start.assert_awaited_once()
             assert result is mock_instance
             assert svc_mod._channel_service is mock_instance
@@ -830,13 +868,13 @@ class TestRegistries:
     def test_channel_registry_entries(self):
         from app.channels.service import _CHANNEL_REGISTRY
 
-        expected = {"buzz", "dingtalk", "discord", "feishu", "github", "slack", "telegram", "wechat", "wecom"}
+        expected = {"buzz", "dingtalk", "discord", "feishu", "github", "qq", "slack", "telegram", "wechat", "wecom"}
         assert set(_CHANNEL_REGISTRY.keys()) == expected
 
     def test_channel_credential_keys_entries(self):
         from app.channels.service import _CHANNEL_CREDENTIAL_KEYS
 
-        expected = {"buzz", "dingtalk", "discord", "feishu", "slack", "telegram", "wechat", "wecom"}
+        expected = {"buzz", "dingtalk", "discord", "feishu", "qq", "slack", "telegram", "wechat", "wecom"}
         assert set(_CHANNEL_CREDENTIAL_KEYS.keys()) == expected
 
     def test_env_var_constants(self):
@@ -920,6 +958,7 @@ class TestStartChannelEdgeCases:
 
         svc = ChannelService()
         config: dict[str, Any] = {"enabled": True, "client_id": "cid", "client_secret": "csec"}
+        svc._running = True
         result = await svc._start_channel("dingtalk", config)
         assert result is True
         mock_resolve.assert_called_once_with("app.channels.dingtalk:DingTalkChannel", base_class=None)
@@ -939,6 +978,7 @@ class TestStartChannelEdgeCases:
 
         svc = ChannelService()
         config: dict[str, Any] = {"enabled": True, "bot_token": "tok"}
+        svc._running = True
         await svc._start_channel("slack", config)
         # The config dict passed to the channel class should have channel_store
         call_args = mock_cls.call_args
@@ -963,6 +1003,7 @@ class TestStartChannelEdgeCases:
                 ch = _make_channel_mock(name, running=True)
                 mock_resolve.return_value = MagicMock(return_value=ch)
                 config: dict[str, Any] = {"enabled": True}
+                svc._running = True
                 result = await svc._start_channel(name, config)
                 assert result is True, f"Failed to start channel {name}"
                 mock_resolve.assert_called_once_with(import_path, base_class=None)
@@ -1024,6 +1065,7 @@ class TestCoverageCompleteness:
         mock_resolve.return_value = MagicMock(return_value=ch)
         svc = ChannelService()
 
+        svc._running = True
         result = await svc._start_channel("wechat", {"enabled": True, "bot_token": "tok"})
         assert result is False
         ch.stop.assert_awaited_once()
@@ -1062,7 +1104,7 @@ class TestCoverageCompleteness:
         svc_mod._channel_service = None
         try:
             result = await svc_mod.start_channel_service()
-            mock_svc_cls.from_app_config.assert_called_once_with(None, get_stream_bridge=None)
+            mock_svc_cls.from_app_config.assert_called_once_with(None, get_stream_bridge=None, credentials_cipher=None, multi_process=False, lease_owner_id=None)
             assert result is mock_instance
         finally:
             svc_mod._channel_service = original
@@ -1083,6 +1125,7 @@ class TestCoverageCompleteness:
         mock_resolve.return_value = MagicMock(return_value=ch)
         svc = ChannelService()
 
+        svc._running = True
         result = await svc._start_channel("feishu", {"enabled": True, "app_id": "aid", "app_secret": "asec"})
         assert result is False
         ch.stop.assert_awaited_once()

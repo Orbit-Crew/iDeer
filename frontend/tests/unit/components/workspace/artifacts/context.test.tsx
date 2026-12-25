@@ -1,3 +1,18 @@
+vi.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: {
+      id: "user-1",
+      email: "user@example.test",
+      system_role: "super_admin",
+      needs_setup: false,
+      oauth_provider: null,
+      permissions: null,
+    },
+    isAuthenticated: true,
+    isLoading: false,
+  }),
+}));
+
 import { render, screen, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -8,6 +23,8 @@ vi.mock("@/components/ui/sidebar", () => ({
 vi.mock("@/env", () => ({
   env: { NEXT_PUBLIC_STATIC_WEBSITE_ONLY: "false" },
 }));
+
+import { ArtifactDraftsProvider } from "@/core/artifacts/draft-context";
 
 import {
   ArtifactsProvider,
@@ -36,9 +53,11 @@ function TestConsumer() {
 describe("ArtifactsProvider", () => {
   test("provides default context values", () => {
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     expect(screen.getByTestId("count")).toHaveTextContent("0");
     expect(screen.getByTestId("selected")).toHaveTextContent("null");
@@ -48,9 +67,11 @@ describe("ArtifactsProvider", () => {
     const { userEvent } = await import("@testing-library/user-event");
     const user = userEvent.setup();
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     await user.click(screen.getByText("set"));
     expect(screen.getByTestId("count")).toHaveTextContent("2");
@@ -60,9 +81,11 @@ describe("ArtifactsProvider", () => {
     const { userEvent } = await import("@testing-library/user-event");
     const user = userEvent.setup();
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     await user.click(screen.getByText("select"));
     expect(screen.getByTestId("selected")).toHaveTextContent("a.tsx");
@@ -72,9 +95,11 @@ describe("ArtifactsProvider", () => {
     const { userEvent } = await import("@testing-library/user-event");
     const user = userEvent.setup();
     render(
-      <ArtifactsProvider>
-        <TestConsumer />
-      </ArtifactsProvider>,
+      <ArtifactDraftsProvider>
+        <ArtifactsProvider>
+          <TestConsumer />
+        </ArtifactsProvider>
+      </ArtifactDraftsProvider>,
     );
     await user.click(screen.getByText("select"));
     await user.click(screen.getByText("deselect"));

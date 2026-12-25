@@ -16,6 +16,9 @@ const mockExportThread = vi.fn();
 vi.mock("@/core/threads/export", () => ({
   exportThread: (...args: unknown[]) => mockExportThread(...args),
 }));
+vi.mock("@/core/threads/hooks", () => ({
+  fetchThreadExportMessages: vi.fn(async () => mockMessages),
+}));
 
 vi.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
@@ -58,6 +61,7 @@ let mockValues: Record<string, unknown> = { title: "Test Thread" };
 
 vi.mock("@/components/workspace/messages/context", () => ({
   useThread: () => ({
+    isMock: true,
     thread: {
       get messages() {
         return mockMessages;

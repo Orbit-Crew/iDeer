@@ -196,12 +196,13 @@ def test_read_file_gbk_line_slice(tmp_path):
     assert result.encoding_label == "GB18030"
 
 
-def test_read_file_normalizes_crlf_line_endings(tmp_path):
+def test_read_file_preserves_crlf_line_endings(tmp_path):
+    """GB18030 decoding keeps stored CRLF endings like the UTF-8 path."""
     path = _write(tmp_path, "crlf.txt", "中文行-1\r\nline-2\r\n中文行-3".encode("gbk"))
 
     result = _sandbox(tmp_path).read_file(str(path))
 
-    assert result == "中文行-1\nline-2\n中文行-3"
+    assert result == "中文行-1\r\nline-2\r\n中文行-3"
     assert result.encoding_label == "GB18030"
 
 

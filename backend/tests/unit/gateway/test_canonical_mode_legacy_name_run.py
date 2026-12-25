@@ -194,6 +194,7 @@ class TestStartRunCanonicalLegacyName:
         run_ctx = MagicMock()
         run_ctx.thread_store = MagicMock()
         run_ctx.thread_store.get = AsyncMock(return_value=None)
+        run_ctx.thread_store.check_access = AsyncMock(return_value=True)
         run_ctx.thread_store.create = AsyncMock()
         run_ctx.thread_store.update_status = AsyncMock()
 
@@ -234,6 +235,10 @@ class TestStartRunCanonicalLegacyName:
             patch("app.gateway.services._resolve_canonical_alias", new_callable=AsyncMock, return_value=resource_id) as alias,
             patch("app.gateway.run_preparation._prepare_canonical_agent_run", new_callable=AsyncMock) as prepare,
             patch("app.gateway.services.run_agent", new_callable=AsyncMock),
+            # Knowledge-scope admission loads a file-store agent config for
+            # the raw agent_name; canonical resolution is covered here, not
+            # that admission path.
+            patch("app.gateway.services._load_scope_agent_config", new_callable=AsyncMock, return_value=None),
             patch("app.gateway.run_preparation.get_app_config") as mock_app_config,
             patch("app.gateway.services.uuid.uuid4", return_value=CANONICAL_RUN_UUID),
             patch("app.gateway.services.ensure_trace_id", return_value="trace-canonical"),
@@ -319,6 +324,7 @@ class TestStartRunCanonicalLegacyName:
             patch("app.gateway.services._resolve_canonical_alias", new_callable=AsyncMock) as alias,
             patch("app.gateway.run_preparation._prepare_canonical_agent_run", new_callable=AsyncMock) as prepare,
             patch("app.gateway.services.run_agent", new_callable=AsyncMock),
+            patch("app.gateway.services._load_scope_agent_config", new_callable=AsyncMock, return_value=None),
             patch("app.gateway.run_preparation.get_app_config") as mock_app_config,
             patch("app.gateway.services.uuid.uuid4", return_value=CANONICAL_RUN_UUID),
             patch("app.gateway.services.ensure_trace_id", return_value="trace-canonical"),
@@ -358,6 +364,7 @@ class TestStartRunCanonicalLegacyName:
             patch("app.gateway.services._resolve_canonical_alias", new_callable=AsyncMock, return_value=resource_id) as alias,
             patch("app.gateway.run_preparation._prepare_canonical_agent_run", new_callable=AsyncMock) as prepare,
             patch("app.gateway.services.run_agent", new_callable=AsyncMock),
+            patch("app.gateway.services._load_scope_agent_config", new_callable=AsyncMock, return_value=None),
             patch("app.gateway.run_preparation.get_app_config") as mock_app_config,
             patch("app.gateway.services.uuid.uuid4", return_value=CANONICAL_RUN_UUID),
             patch("app.gateway.services.ensure_trace_id", return_value="trace-canonical"),
@@ -396,6 +403,7 @@ class TestStartRunCanonicalLegacyName:
             patch("app.gateway.services._resolve_canonical_alias", new_callable=AsyncMock) as alias,
             patch("app.gateway.run_preparation._prepare_canonical_agent_run", new_callable=AsyncMock) as prepare,
             patch("app.gateway.services.run_agent", new_callable=AsyncMock),
+            patch("app.gateway.services._load_scope_agent_config", new_callable=AsyncMock, return_value=None),
             patch("app.gateway.run_preparation.get_app_config") as mock_app_config,
             patch("app.gateway.services.uuid.uuid4", return_value=CANONICAL_RUN_UUID),
             patch("app.gateway.services.ensure_trace_id", return_value="trace-canonical"),

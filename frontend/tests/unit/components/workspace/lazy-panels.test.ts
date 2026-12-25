@@ -26,21 +26,27 @@ describe("interaction-only bundle boundaries", () => {
     // The dialog module is itself behind the host's dynamic() boundary, so its
     // statically imported pages still load only when the dialog opens; each
     // page must additionally render only for its effective (capability-
-    // resolved) section. The v2.1.0 merge added channels + subagents pages
-    // to the dialog's section set.
+    // resolved) section. The merged dialog carries local integrations plus
+    // upstream models; the legacy users tab stays hidden because iDeer manages
+    // users via the users_ext-backed /admin surface.
     const sectionsAndPages = [
       ["account", "AccountSettingsPage"],
       ["appearance", "AppearanceSettingsPage"],
       ["channels", "ChannelsSettingsPage"],
+      ["integrations", "IntegrationsSettingsPage"],
       ["memory", "MemorySettingsPage"],
       ["notification", "NotificationSettingsPage"],
       ["subagents", "SubagentSettingsPage"],
+      ["models", "ModelSettingsPage"],
       ["about", "AboutSettingsPage"],
     ] as const;
     for (const [section, page] of sectionsAndPages) {
       expect(dialog).toContain(`effectiveSection === "${section}"`);
       expect(dialog).toContain(page);
     }
+    expect(dialog).not.toContain('effectiveSection === "users"');
+    // Local integrations page keeps the dialog at ten lazily loaded sections.
+    expect(dialog.match(/dynamic\(/g)).toHaveLength(10);
     // The heavy MCP/skill management pages moved to their own workbench
     // surfaces; they must not rejoin the dialog bundle. Upstream's subagents
     // page stays a dialog section (asserted above), so only Tool/Skill count

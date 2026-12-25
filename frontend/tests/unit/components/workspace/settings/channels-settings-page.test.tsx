@@ -59,6 +59,20 @@ vi.mock("@/core/i18n/hooks", () => ({
           disabled: "Channels are not available in this deployment.",
         },
       },
+      threads: {
+        origin: {
+          providers: {
+            buzz: "Buzz",
+            telegram: "Telegram",
+            slack: "Slack",
+            wechat: "WeChat",
+            dingtalk: "DingTalk",
+            feishu: "Lark / Feishu",
+            discord: "Discord",
+            qq: "QQ",
+          },
+        },
+      },
       channels: {
         disabled: "Disabled",
         unconfigured: "Not configured",
@@ -72,6 +86,25 @@ vi.mock("@/core/i18n/hooks", () => ({
         descriptions: {
           buzz: "Buzz channels and direct messages",
           telegram: "Telegram direct messages",
+        },
+        setupTitle: (name: string) => `Connect ${name}`,
+        bindingCode: {
+          description: (provider: string) =>
+            `Send this command to the ${provider} bot to link it to your iDeer account.`,
+          loading: "Generating a binding code…",
+          copy: "Copy command",
+          copied: "Copied",
+          copyFailed: "Could not copy.",
+          expiresAt: (time: string) => `Expires at ${time}`,
+          waiting: (provider: string) =>
+            `Waiting for your message in ${provider}…`,
+          connected: (provider: string) => `${provider} is connected`,
+          done: "Done",
+          expired: "This binding code has expired.",
+          newCode: "Generate a new code",
+          failed: "Could not create a binding code.",
+          tooManyCodes: "Too many unused codes.",
+          retry: "Try again",
         },
         modify: "Modify",
         disconnect: "Disconnect",

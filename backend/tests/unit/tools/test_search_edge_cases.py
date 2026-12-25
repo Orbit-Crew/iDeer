@@ -62,18 +62,22 @@ class TestIsBinaryFileOSError:
     def test_oserror_returns_true(self, tmp_path):
         f = tmp_path / "unreadable.bin"
         f.write_bytes(b"normal text")
-        # Revoke read permissions so open() raises OSError
+        # Revoke read permissions so open() raises OSError. Upstream v2.2.0
+        # propagates read errors from is_binary_file instead of treating an
+        # unreadable file as binary.
         os.chmod(f, 0o000)
         try:
-            assert is_binary_file(f) is True
+            with pytest.raises(PermissionError):
+                is_binary_file(f)
         finally:
             os.chmod(f, 0o644)
 
     def test_permission_denied_on_directory(self, tmp_path):
-        """Opening a directory as a file raises OSError."""
+        """Opening a directory as a file raises OSError, which propagates."""
         d = tmp_path / "a_dir"
         d.mkdir()
-        assert is_binary_file(d) is True
+        with pytest.raises(IsADirectoryError):
+            is_binary_file(d)
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +245,7 @@ class TestFindGrepMatchesOSError:
         """Mock Path.stat to raise OSError, hitting the except at lines 207-208.
 
         The normal permission-denied approach triggers is_binary_file's own
-        OSError handler first (lines 101-102), so we need to make stat()
+        open() first, so we need to make stat()
         itself fail.
         """
         target = tmp_path / "target.py"
@@ -254,7 +258,8 @@ class TestFindGrepMatchesOSError:
                 raise PermissionError("simulated stat failure")
             return original_stat(self, *args, **kwargs)
 
-        with patch.object(Path, "stat", failing_stat):
-            matches, _ = find_grep_matches(tmp_path, "TODO")
-        # OSError caught at line 207 → file silently skipped
-        assert matches == []
+        # A non-race OSError (permission denied) propagates out of the search
+        # instead of silently skipping the file; only ENOENT/ENOTDIR/ELOOP/
+        # EISDIR/ESTALE races are swallowed.
+        with patch.object(Path, "stat", failing_stat), pytest.raises(PermissionError):
+            find_grep_matches(tmp_path, "TODO")

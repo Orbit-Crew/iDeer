@@ -14,7 +14,10 @@ let selectOnValueChange: ((value: string) => void) | undefined;
 
 let threadIsLoading = false;
 let toolEndCallback: ((args: { name: string }) => void) | undefined;
-let finishCallback: (() => void) | undefined;
+let finishCallback: ((state?: { messages: unknown[] }) => void) | undefined;
+const threadMockState = vi.hoisted(() => ({
+  toolResultStatus: "success" as "success" | "error" | "pending",
+}));
 let messageListProps: Record<string, unknown> | undefined;
 
 vi.mock("next/navigation", () => ({
@@ -76,6 +79,7 @@ vi.mock("@/core/agents/api", () => ({
       this.detail = detail;
     }
   },
+  AgentsApiDisabledError: class extends Error {},
 }));
 
 vi.mock("@/core/auth/AuthProvider", () => ({
@@ -88,6 +92,7 @@ vi.mock("@/core/visibility-applications/api", () => ({
 }));
 
 vi.mock("@/core/threads/hooks", () => ({
+  getToolResultStatus: () => threadMockState.toolResultStatus,
   useThreadStream: ({ onToolEnd, onFinish }: any) => {
     toolEndCallback = onToolEnd;
     finishCallback = onFinish;
@@ -274,6 +279,21 @@ async function goToChatStep(agentName = "chat-agent") {
   await act(async () => {});
 }
 
+/** Complete the current Save → setup_agent success → read-back cycle. */
+async function completeSetup() {
+  const saveItem = screen.queryByText("Save");
+  if (saveItem) {
+    await act(async () => {
+      fireEvent.click(saveItem);
+    });
+  }
+  threadMockState.toolResultStatus = "success";
+  await act(async () => {
+    finishCallback?.({ messages: [] });
+  });
+  await act(async () => {});
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -298,6 +318,7 @@ describe("NewAgentPage", () => {
     threadIsLoading = false;
     toolEndCallback = undefined;
     finishCallback = undefined;
+    threadMockState.toolResultStatus = "success";
     messageListProps = undefined;
     window.localStorage.clear();
   });
@@ -396,7 +417,7 @@ describe("NewAgentPage", () => {
       });
       fireEvent.click(getContinueButton());
       await act(async () => {});
-      await act(async () => toolEndCallback?.({ name: "setup_agent" }));
+      await completeSetup();
       expect(mockCreateVisibilityApplication).toHaveBeenCalledWith(
         expect.objectContaining({
           resource_id: "resource-dept",
@@ -993,7 +1014,7 @@ describe("NewAgentPage", () => {
       fireEvent.change(getNameInput(), { target: { value: "shared-agent" } });
       fireEvent.click(getContinueButton());
       await act(async () => {});
-      await act(async () => toolEndCallback?.({ name: "setup_agent" }));
+      await completeSetup();
 
       expect(mockCreateVisibilityApplication).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1021,7 +1042,7 @@ describe("NewAgentPage", () => {
       fireEvent.change(getNameInput(), { target: { value: "shared-agent" } });
       fireEvent.click(getContinueButton());
       await act(async () => {});
-      await act(async () => toolEndCallback?.({ name: "setup_agent" }));
+      await completeSetup();
 
       expect(mockedToast.error).toHaveBeenCalledWith("Approval request failed");
       expect(screen.getByText("Agent created")).toBeInTheDocument();
@@ -1035,10 +1056,7 @@ describe("NewAgentPage", () => {
 
       await goToChatStep("created-agent");
 
-      await act(async () => {
-        toolEndCallback?.({ name: "setup_agent" });
-      });
-      await act(async () => {});
+      await completeSetup();
 
       expect(screen.getByText("Agent created")).toBeInTheDocument();
       expect(screen.getByText("Start Chatting")).toBeInTheDocument();
@@ -1054,10 +1072,7 @@ describe("NewAgentPage", () => {
 
       await goToChatStep("no-prompt-agent");
 
-      await act(async () => {
-        toolEndCallback?.({ name: "setup_agent" });
-      });
-      await act(async () => {});
+      await completeSetup();
 
       expect(screen.queryByTestId("prompt-input")).not.toBeInTheDocument();
     });
@@ -1070,10 +1085,7 @@ describe("NewAgentPage", () => {
 
       await goToChatStep("nav-agent");
 
-      await act(async () => {
-        toolEndCallback?.({ name: "setup_agent" });
-      });
-      await act(async () => {});
+      await completeSetup();
 
       fireEvent.click(screen.getByText("Start Chatting"));
       expect(mockPush).toHaveBeenCalledWith(
@@ -1089,10 +1101,7 @@ describe("NewAgentPage", () => {
 
       await goToChatStep("back-agent");
 
-      await act(async () => {
-        toolEndCallback?.({ name: "setup_agent" });
-      });
-      await act(async () => {});
+      await completeSetup();
 
       fireEvent.click(screen.getByText("Back"));
       expect(mockPush).toHaveBeenCalledWith("/workspace/agents");
@@ -1112,18 +1121,20 @@ describe("NewAgentPage", () => {
 
       await goToChatStep("toolend-agent");
 
-      await act(async () => {
-        toolEndCallback?.({ name: "setup_agent" });
-      });
+      await completeSetup();
 
       expect(mockedGetAgent).toHaveBeenCalledWith("toolend-agent");
     });
 
-    test("onToolEnd with non-setup_agent tool is ignored", async () => {
+    test("pending setup_agent result does not fetch the agent", async () => {
       await goToChatStep("ignore-agent");
-
+      const saveItem = screen.getByText("Save");
       await act(async () => {
-        toolEndCallback?.({ name: "other_tool" });
+        fireEvent.click(saveItem);
+      });
+      threadMockState.toolResultStatus = "pending";
+      await act(async () => {
+        finishCallback?.({ messages: [] });
       });
 
       expect(mockedGetAgent).not.toHaveBeenCalled();
@@ -1136,9 +1147,7 @@ describe("NewAgentPage", () => {
 
         await goToChatStep("retry-null-agent");
 
-        await act(async () => {
-          toolEndCallback?.({ name: "setup_agent" });
-        });
+        await completeSetup();
 
         // Step through each retry delay so microtasks flush between timers
         for (const delay of [200, 500, 1000, 2000]) {
@@ -1163,9 +1172,10 @@ describe("NewAgentPage", () => {
       });
       expect(screen.getByText("Saving...")).toBeInTheDocument();
 
-      // Trigger onFinish
+      // Trigger onFinish with a pending setup result
+      threadMockState.toolResultStatus = "pending";
       await act(async () => {
-        finishCallback?.();
+        finishCallback?.({ messages: [] });
       });
 
       // Status should be back to idle
@@ -1182,16 +1192,13 @@ describe("NewAgentPage", () => {
       await goToChatStep("finish-keep-agent");
 
       // Create the agent
-      await act(async () => {
-        toolEndCallback?.({ name: "setup_agent" });
-      });
-      await act(async () => {});
+      await completeSetup();
 
       expect(screen.getByText("Agent created")).toBeInTheDocument();
 
       // onFinish should not change anything
       await act(async () => {
-        finishCallback?.();
+        finishCallback?.({ messages: [] });
       });
 
       expect(screen.getByText("Agent created")).toBeInTheDocument();
@@ -1203,7 +1210,7 @@ describe("NewAgentPage", () => {
       // Status is "idle" (not "requested"), agent is null
       // onFinish should NOT change anything
       await act(async () => {
-        finishCallback?.();
+        finishCallback?.({ messages: [] });
       });
 
       // Status should still be idle, Save should be shown
@@ -1441,10 +1448,7 @@ describe("NewAgentPage", () => {
       expect(screen.getByText("Saving...")).toBeInTheDocument();
 
       // onToolEnd -> completed -> agent created
-      await act(async () => {
-        toolEndCallback?.({ name: "setup_agent" });
-      });
-      await act(async () => {});
+      await completeSetup();
 
       expect(screen.getByText("Agent created")).toBeInTheDocument();
     });
@@ -1458,9 +1462,10 @@ describe("NewAgentPage", () => {
       });
       expect(screen.getByText("Saving...")).toBeInTheDocument();
 
-      // onFinish resets to idle
+      // onFinish resets to idle when the setup result is still pending
+      threadMockState.toolResultStatus = "pending";
       await act(async () => {
-        finishCallback?.();
+        finishCallback?.({ messages: [] });
       });
       expect(screen.getByText("Save")).toBeInTheDocument();
     });
@@ -1498,9 +1503,7 @@ describe("NewAgentPage", () => {
 
         await goToChatStep("retry-agent");
 
-        await act(async () => {
-          toolEndCallback?.({ name: "setup_agent" });
-        });
+        await completeSetup();
 
         await advanceThroughRetries();
 
@@ -1517,9 +1520,7 @@ describe("NewAgentPage", () => {
 
         await goToChatStep("fail-retry-agent");
 
-        await act(async () => {
-          toolEndCallback?.({ name: "setup_agent" });
-        });
+        await completeSetup();
 
         await advanceThroughRetries();
 
@@ -1536,9 +1537,7 @@ describe("NewAgentPage", () => {
 
         await goToChatStep("multi-retry-agent");
 
-        await act(async () => {
-          toolEndCallback?.({ name: "setup_agent" });
-        });
+        await completeSetup();
 
         await advanceThroughRetries();
 
@@ -1563,10 +1562,7 @@ describe("NewAgentPage", () => {
 
       await goToChatStep("exists-agent");
 
-      await act(async () => {
-        toolEndCallback?.({ name: "setup_agent" });
-      });
-      await act(async () => {});
+      await completeSetup();
 
       // After agent created, the save dropdown item should be disabled
       const saveItem = document.querySelector("[data-disabled='true']");

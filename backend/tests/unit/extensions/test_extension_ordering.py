@@ -91,21 +91,33 @@ def test_every_duplicate_participant_must_satisfy_the_constraint():
 
 
 def test_core_constraints_are_declared():
+    from deerflow.agents.middlewares.artifact_resolution_middleware import ArtifactResolutionMiddleware
     from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
-    from deerflow.agents.middlewares.skill_tool_policy_middleware import SkillToolPolicyMiddleware
+    from deerflow.agents.middlewares.sandbox_audit_middleware import SandboxAuditMiddleware
     from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware
     from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
     from deerflow.agents.middlewares.tool_progress_middleware import ToolProgressMiddleware
-    from deerflow.agents.middlewares.tool_promotion_audit_middleware import DeferredToolPromotionAuditMiddleware
+    from deerflow.agents.middlewares.tool_receipt_middleware import ToolReceiptMiddleware
     from deerflow.extensions.ordering import core_ordering_constraints
+    from deerflow.guardrails.middleware import GuardrailMiddleware
 
+    # ``core_ordering_constraints`` is deliberately uncached here (upstream
+    # v2.2.0's ``functools.cache`` stays off: a cached first resolution would
+    # pin sys.modules stubs from earlier wiring tests), so there is no cache
+    # to clear between calls. The former
+    # ``(DeferredToolPromotionAuditMiddleware, SkillToolPolicyMiddleware)``
+    # constraint is gone with the policy middleware, which upstream v2.2.0
+    # removed in favor of the authz activation-decision path.
     pairs = {(c.outer, c.inner) for c in core_ordering_constraints()}
     assert (ToolProgressMiddleware, ToolErrorHandlingMiddleware) in pairs
-    assert (DeferredToolPromotionAuditMiddleware, SkillToolPolicyMiddleware) in pairs
     # The gate's before_model capture must sit ahead of summarization, or
     # compaction deletes the stamped ToolMessages before their marks reach
     # the read_marks channel.
     assert (ReadBeforeWriteMiddleware, DeerFlowSummarizationMiddleware) in pairs
+
+    for policy in (GuardrailMiddleware, SandboxAuditMiddleware, ReadBeforeWriteMiddleware, ToolProgressMiddleware):
+        assert (ArtifactResolutionMiddleware, policy) in pairs
+    assert (ToolReceiptMiddleware, ArtifactResolutionMiddleware) in pairs
 
 
 def test_core_constraints_are_a_plain_tuple():

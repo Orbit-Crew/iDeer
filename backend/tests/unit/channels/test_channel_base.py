@@ -323,7 +323,11 @@ class TestOnOutbound:
         msg = _make_outbound(attachments=[att])
         with caplog.at_level(logging.WARNING, logger="app.channels.base"):
             await channel._on_outbound(msg)
-        assert channel.sent_messages == [msg]
+        # Original message first, then attachment-delivery feedback for the failed file.
+        assert len(channel.sent_messages) == 2
+        assert channel.sent_messages[0] is msg
+        assert "doc.pdf" in channel.sent_messages[1].text
+        assert channel.sent_messages[1].attachments == []
         assert "file upload skipped" in caplog.text
         assert "doc.pdf" in caplog.text
 
@@ -334,7 +338,10 @@ class TestOnOutbound:
         msg = _make_outbound(attachments=[att])
         with caplog.at_level(logging.ERROR, logger="app.channels.base"):
             await channel._on_outbound(msg)
-        assert channel.sent_messages == [msg]
+        assert len(channel.sent_messages) == 2
+        assert channel.sent_messages[0] is msg
+        assert "img.png" in channel.sent_messages[1].text
+        assert channel.sent_messages[1].attachments == []
         assert "failed to upload file" in caplog.text
         assert "img.png" in caplog.text
 
@@ -360,7 +367,13 @@ class TestOnOutbound:
         msg = _make_outbound(attachments=[att_ok, att_skip, att_err])
         with caplog.at_level(logging.WARNING, logger="app.channels.base"):
             await channel._on_outbound(msg)
-        assert channel.sent_messages == [msg]
+        assert len(channel.sent_messages) == 2
+        assert channel.sent_messages[0] is msg
+        assert "Sent 1/3 files" in channel.sent_messages[1].text
+        assert "skip.pdf" in channel.sent_messages[1].text
+        assert "err.pdf" in channel.sent_messages[1].text
+        assert "ok.pdf" not in channel.sent_messages[1].text
+        assert channel.sent_messages[1].attachments == []
         assert "file upload skipped" in caplog.text
         assert "failed to upload file" in caplog.text
 

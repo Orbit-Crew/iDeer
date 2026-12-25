@@ -62,6 +62,7 @@ vi.mock("@/core/artifacts/utils", () => ({
   // anything else is used verbatim.
   resolveMessageImageURL: (src: string, threadId: string) =>
     src.startsWith("/mnt/") ? `/artifacts/${threadId}/${src}` : src,
+  isPotentialRelativeArtifactReference: () => false,
 }));
 
 vi.mock("@/core/api/feedback", () => ({

@@ -108,13 +108,21 @@ describe("userSchema", () => {
     expect(result.success).toBe(false);
   });
 
-  test("rejects an invalid email format", () => {
-    const result = userSchema.safeParse({
-      id: "u-1",
-      email: "not-an-email",
-      system_role: "user",
-    });
-    expect(result.success).toBe(false);
+  test("accepts backend-owned email formats but rejects empty email", () => {
+    expect(
+      userSchema.safeParse({
+        id: "u-1",
+        email: "not-an-email",
+        system_role: "user",
+      }).success,
+    ).toBe(true);
+    expect(
+      userSchema.safeParse({
+        id: "u-1",
+        email: "",
+        system_role: "user",
+      }).success,
+    ).toBe(false);
   });
 
   test("rejects a missing system_role", () => {

@@ -16,6 +16,7 @@ Covers all 10 memory endpoints:
 from __future__ import annotations
 
 from contextlib import ExitStack
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -66,13 +67,83 @@ def _make_config(cfg=None):
     return obj
 
 
+class _FakeMemoryManager:
+    """Synchronous stand-in for ``deerflow.agents.memory.MemoryManager``.
+
+    The router resolves the manager via ``get_memory_manager()`` and calls its
+    methods off the event loop, so this fake only needs to return the same
+    payloads / raise the same exceptions the removed module-level
+    ``*_memory_data`` functions used to.  Pass a method name as a keyword:
+    an exception instance is raised, any other value is returned verbatim.
+    ``create_fact`` values are the ``(memory_data, fact_id)`` tuple the
+    router unpacks.
+    """
+
+    supports_agent_scoped_management = False
+
+    def __init__(self, **behaviors: Any):
+        self._behaviors = behaviors
+
+    def _resolve(self, name: str, default: Any) -> Any:
+        if name not in self._behaviors:
+            return default
+        value = self._behaviors[name]
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    def get_memory(self, *, user_id: str | None = None, agent_name: str | None = None) -> dict:
+        return self._resolve("get_memory", _EMPTY_MEMORY)
+
+    def reload_memory(self, *, user_id: str | None = None, agent_name: str | None = None) -> dict:
+        return self._resolve("reload_memory", _EMPTY_MEMORY)
+
+    def clear_memory(self, *, user_id: str | None = None, agent_name: str | None = None) -> dict:
+        return self._resolve("clear_memory", _EMPTY_MEMORY)
+
+    def create_fact(
+        self,
+        content: str,
+        category: str = "context",
+        confidence: float = 0.5,
+        *,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> tuple[dict, str | None]:
+        return self._resolve("create_fact", (_EMPTY_MEMORY, "fact-1"))
+
+    def delete_fact(self, fact_id: str, *, agent_name: str | None = None, user_id: str | None = None) -> dict:
+        return self._resolve("delete_fact", _EMPTY_MEMORY)
+
+    def update_fact(
+        self,
+        fact_id: str,
+        content: str | None = None,
+        category: str | None = None,
+        confidence: float | None = None,
+        *,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> dict:
+        return self._resolve("update_fact", _EMPTY_MEMORY)
+
+    def import_memory(
+        self,
+        memory_data: dict,
+        *,
+        user_id: str | None = None,
+        agent_name: str | None = None,
+    ) -> dict:
+        return self._resolve("import_memory", _EMPTY_MEMORY)
+
+
 def _make_app():
     """Build a test app with the memory router.
 
-    The router calls module-level functions from ``app.agentplatform.memory_adapter``
-    and ``deerflow.config.memory_config`` directly -- there is no store object on
-    ``app.state``.  Each test patches those functions at their import location
-    in the router module.
+    The router resolves a ``MemoryManager`` via ``get_memory_manager()`` and
+    reads config via ``get_memory_config()`` -- there is no store object on
+    ``app.state``.  Each test patches those at their import location in the
+    router module.
     """
 
     from app.gateway.authz import get_current_rbac_user
@@ -95,42 +166,52 @@ def _make_app():
 
 
 def _apply_patches(overrides=None, config_override=None):
-    """Start all updater/config patches and return an ExitStack.
+    """Start the manager/config patches and return an ExitStack.
 
     Args:
-        overrides: dict mapping updater function name to its return value.
+        overrides: dict mapping manager method name to its return value
+            (or an exception instance to raise). ``create_fact`` overrides
+            may be a plain memory dict; it is wrapped as
+            ``(memory_data, fact_id)`` for the router.
         config_override: dict of config fields for ``get_memory_config``.
 
     Returns:
-        (exit_stack, mock_objects) -- caller must close the stack when done.
+        (exit_stack, objects) -- caller must close the stack when done.
     """
     overrides = overrides or {}
     cfg = config_override or _DEFAULT_CONFIG
 
+    behaviors: dict[str, Any] = {
+        "get_memory": overrides.get("get_memory", _EMPTY_MEMORY),
+        "reload_memory": overrides.get("reload_memory", _EMPTY_MEMORY),
+        "clear_memory": overrides.get("clear_memory", _EMPTY_MEMORY),
+        "delete_fact": overrides.get("delete_fact", _EMPTY_MEMORY),
+        "update_fact": overrides.get("update_fact", _EMPTY_MEMORY),
+        "import_memory": overrides.get("import_memory", _EMPTY_MEMORY),
+    }
+    create_override = overrides.get("create_fact", _EMPTY_MEMORY)
+    if isinstance(create_override, dict):
+        facts = create_override.get("facts") or []
+        fact_id = facts[0].get("id") if facts and isinstance(facts[0], dict) else None
+        create_override = (create_override, fact_id or "fact-1")
+    behaviors["create_fact"] = create_override
+
+    manager = _FakeMemoryManager(**behaviors)
     stack = ExitStack()
-    mocks = {}
-    for fn_name, default in [
-        ("get_memory_data", _EMPTY_MEMORY),
-        ("reload_memory_data", _EMPTY_MEMORY),
-        ("clear_memory_data", _EMPTY_MEMORY),
-        ("create_memory_fact", _EMPTY_MEMORY),
-        ("delete_memory_fact", _EMPTY_MEMORY),
-        ("update_memory_fact", _EMPTY_MEMORY),
-        ("import_memory_data", _EMPTY_MEMORY),
-    ]:
-        p = patch(
-            f"app.gateway.routers.memory.{fn_name}",
-            return_value=overrides.get(fn_name, default),
+    stack.enter_context(
+        patch(
+            "app.gateway.routers.memory.get_memory_manager",
+            return_value=manager,
         )
-        mocks[fn_name] = stack.enter_context(p)
-
-    p = patch(
-        "app.gateway.routers.memory.get_memory_config",
-        return_value=overrides.get("get_memory_config", _make_config(cfg)),
     )
-    mocks["get_memory_config"] = stack.enter_context(p)
+    config_mock = stack.enter_context(
+        patch(
+            "app.gateway.routers.memory.get_memory_config",
+            return_value=overrides.get("get_memory_config", _make_config(cfg)),
+        )
+    )
 
-    return stack, mocks
+    return stack, {"manager": manager, "get_memory_config": config_mock}
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +284,7 @@ class TestCreateMemoryFact:
     def test_create_fact_success(self):
         """Create memory fact succeeds."""
         app = _make_app()
-        stack, _ = _apply_patches(overrides={"create_memory_fact": _MEMORY_WITH_FACT})
+        stack, _ = _apply_patches(overrides={"create_fact": _MEMORY_WITH_FACT})
         with TestClient(app) as client, stack:
             resp = client.post("/api/memory/facts", json={"content": "Test fact"})
         assert resp.status_code in (200, 201)
@@ -217,7 +298,7 @@ class TestCreateMemoryFact:
     def test_create_fact_with_category(self):
         """Create memory fact with category succeeds."""
         app = _make_app()
-        stack, _ = _apply_patches(overrides={"create_memory_fact": _MEMORY_WITH_FACT})
+        stack, _ = _apply_patches(overrides={"create_fact": _MEMORY_WITH_FACT})
         with TestClient(app) as client, stack:
             resp = client.post(
                 "/api/memory/facts",
@@ -254,13 +335,9 @@ class TestDeleteMemoryFact:
     def test_delete_fact_not_found(self):
         """Delete memory fact returns 404 when not found."""
         app = _make_app()
-        stack, _ = _apply_patches()
+        stack, _ = _apply_patches(overrides={"delete_fact": KeyError("notfound")})
         with TestClient(app) as client, stack:
-            with patch(
-                "app.gateway.routers.memory.delete_memory_fact",
-                side_effect=KeyError("notfound"),
-            ):
-                resp = client.delete("/api/memory/facts/nonexistent")
+            resp = client.delete("/api/memory/facts/nonexistent")
         assert resp.status_code == 404
         data = resp.json()
         assert "detail" in data
@@ -277,7 +354,7 @@ class TestUpdateMemoryFact:
     def test_update_fact_success(self):
         """Update memory fact succeeds."""
         app = _make_app()
-        stack, _ = _apply_patches(overrides={"update_memory_fact": _MEMORY_WITH_UPDATED_FACT})
+        stack, _ = _apply_patches(overrides={"update_fact": _MEMORY_WITH_UPDATED_FACT})
         with TestClient(app) as client, stack:
             resp = client.patch(
                 "/api/memory/facts/fact-1",
@@ -291,16 +368,12 @@ class TestUpdateMemoryFact:
     def test_update_fact_not_found(self):
         """Update memory fact returns 404 when not found."""
         app = _make_app()
-        stack, _ = _apply_patches()
+        stack, _ = _apply_patches(overrides={"update_fact": KeyError("notfound")})
         with TestClient(app) as client, stack:
-            with patch(
-                "app.gateway.routers.memory.update_memory_fact",
-                side_effect=KeyError("notfound"),
-            ):
-                resp = client.patch(
-                    "/api/memory/facts/nonexistent",
-                    json={"content": "Updated"},
-                )
+            resp = client.patch(
+                "/api/memory/facts/nonexistent",
+                json={"content": "Updated"},
+            )
         assert resp.status_code == 404
         data = resp.json()
         assert "detail" in data

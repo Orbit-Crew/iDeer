@@ -8,6 +8,7 @@ import {
   getArtifactViewState,
   isWriteFileArtifact,
   HTML_PREVIEW_SCROLL_MESSAGE_SOURCE,
+  parseWriteFileArtifact,
 } from "@/core/artifacts/preview";
 
 const ARTIFACT_PATH = "/artifact-fixtures/report.html";
@@ -662,4 +663,25 @@ describe("HTML_PREVIEW_SCROLL_MESSAGE_SOURCE", () => {
       "ideer-artifact-preview-scroll",
     );
   });
+});
+
+describe("parseWriteFileArtifact", () => {
+  test("parses a write-file artifact URL and its tool-call coordinates", () => {
+    expect(
+      parseWriteFileArtifact(
+        `write-file:${ARTIFACT_PATH}?message_id=ai-1&tool_call_id=call-1`,
+      ),
+    ).toEqual({
+      path: ARTIFACT_PATH,
+      messageId: "ai-1",
+      toolCallId: "call-1",
+    });
+  });
+
+  test.each(["write-file:%E0%A4%A", "write-file://["])(
+    "rejects a malformed write-file URL: %s",
+    (filepath) => {
+      expect(parseWriteFileArtifact(filepath)).toBeUndefined();
+    },
+  );
 });

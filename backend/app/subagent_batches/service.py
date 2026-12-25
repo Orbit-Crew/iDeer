@@ -20,6 +20,6 @@ from deerflow.subagents.batch_service import SubagentBatchService as _HarnessSub
 class SubagentBatchService(_HarnessSubagentBatchService):
     """Harness batch service with the canonical Run fail-closed scope bound."""
 
-    async def _execute_item(self, item: dict[str, Any]) -> None:
+    async def _execute_item(self, item: dict[str, Any], *, lease_owner: str) -> None:
         with bind_canonical_run_subagent_scope():
-            await super()._execute_item(item)
+            await super()._execute_item(item, lease_owner=lease_owner)

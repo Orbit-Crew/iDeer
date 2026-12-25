@@ -83,6 +83,10 @@ def _make_ctx(**overrides):
     ctx.mcp_task_repo = None
     ctx.checkpoint_channel_mode = "full"
     ctx.on_run_completed = None
+    ctx.on_run_admitted = None
+    ctx.conversation_reader = None
+    ctx.scheduler_capability = None
+    ctx.scheduled_task_runtime = None
     for k, v in overrides.items():
         setattr(ctx, k, v)
     return ctx
@@ -193,7 +197,7 @@ async def test_run_agent_checkpoint_snapshot_failure(caplog):
 
     assert "Could not capture pre-run checkpoint snapshot" in caplog.text
     # Capture failure only disables rollback; the run itself still succeeds.
-    run_manager.set_status_if_not_cancelled.assert_any_call("run-1", RunStatus.success, error=None, stop_reason=None)
+    run_manager.set_status_if_not_cancelled.assert_any_call("run-1", RunStatus.success, error=None, stop_reason=None, goal_verdict=None)
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +232,7 @@ async def test_run_agent_factory_without_app_config():
         config={},
     )
 
-    run_manager.set_status_if_not_cancelled.assert_any_call("run-1", RunStatus.success, error=None, stop_reason=None)
+    run_manager.set_status_if_not_cancelled.assert_any_call("run-1", RunStatus.success, error=None, stop_reason=None, goal_verdict=None)
 
 
 # ---------------------------------------------------------------------------
@@ -924,7 +928,9 @@ async def test_run_agent_cancelled_interrupt(caplog):
 
 @pytest.mark.asyncio
 async def test_run_agent_updates_model_name_on_mismatch():
-    """run_agent updates model_name when agent metadata differs."""
+    """run_agent updates model_name when the trusted assembly resolves a different model."""
+    from deerflow.agents.lead_agent.agent import LeadAgentAssembly
+
     ctx = _make_ctx()
     record = _make_record(model_name="gpt-4")
     bridge = _make_bridge()
@@ -944,7 +950,7 @@ async def test_run_agent_updates_model_name_on_mismatch():
         run_manager=run_manager,
         record=record,
         ctx=ctx,
-        agent_factory=lambda *, config: agent,
+        agent_factory=lambda *, config: LeadAgentAssembly(graph=agent, descriptor=None, effective_model="gpt-4o"),
         graph_input={"messages": []},
         config={},
     )
@@ -994,7 +1000,7 @@ async def test_run_agent_factory_with_app_config():
     )
 
     assert seen_kwargs["app_config"] is mock_app_config
-    run_manager.set_status_if_not_cancelled.assert_any_call("run-1", RunStatus.success, error=None, stop_reason=None)
+    run_manager.set_status_if_not_cancelled.assert_any_call("run-1", RunStatus.success, error=None, stop_reason=None, goal_verdict=None)
 
 
 # ---------------------------------------------------------------------------
@@ -1031,7 +1037,7 @@ async def test_run_agent_with_store():
     )
 
     assert agent.store == mock_store
-    run_manager.set_status_if_not_cancelled.assert_any_call("run-1", RunStatus.success, error=None, stop_reason=None)
+    run_manager.set_status_if_not_cancelled.assert_any_call("run-1", RunStatus.success, error=None, stop_reason=None, goal_verdict=None)
 
 
 # ---------------------------------------------------------------------------

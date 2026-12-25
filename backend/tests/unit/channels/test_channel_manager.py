@@ -78,14 +78,22 @@ def _make_bus() -> AsyncMock:
     bus.open_inbound = MagicMock()
     bus.close_inbound = MagicMock(return_value=0)
     bus.discard_pending_inbound = MagicMock(return_value=0)
+    bus.get_inbound_nowait = MagicMock(side_effect=asyncio.QueueEmpty)
+    bus.inbound_task_done = MagicMock()
     bus.get_inbound.side_effect = _hang
     return bus
 
 
 def _make_manager(**overrides) -> ChannelManager:
+    store = MagicMock()
+    store.get_thread_id = AsyncMock(return_value=None)
+    store.set_thread_id = AsyncMock()
+    store.claim_thread_id = AsyncMock(side_effect=lambda _ch, _chat, thread_id, **_kw: thread_id)
+    store.remove = AsyncMock(return_value=True)
+    store.list_entries = AsyncMock(return_value=[])
     defaults = {
         "bus": _make_bus(),
-        "store": MagicMock(),
+        "store": store,
     }
     defaults.update(overrides)
     return ChannelManager(**defaults)
@@ -820,12 +828,12 @@ class TestHandleCommand:
         mgr = _make_manager()
         mgr.store.get_thread_id.return_value = None
 
-        with patch.object(mgr, "_fetch_gateway", new_callable=AsyncMock, return_value="model list"):
+        with patch.object(mgr, "_fetch_gateway_json", new_callable=AsyncMock, return_value={"models": [{"name": "gpt-4"}]}):
             msg = _make_inbound(msg_type=InboundMessageType.COMMAND, text="/models")
             with patch.object(mgr.bus, "publish_outbound", new_callable=AsyncMock) as mock_pub:
                 await mgr._handle_command(msg)
                 outbound = mock_pub.call_args[0][0]
-                assert "model list" in outbound.text
+                assert "gpt-4" in outbound.text
 
     @pytest.mark.asyncio
     async def test_memory_command(self):

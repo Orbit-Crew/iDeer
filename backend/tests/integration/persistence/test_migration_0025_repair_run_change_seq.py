@@ -56,6 +56,9 @@ def _seed_database_that_skipped_0023(db_path) -> None:
             # Remove everything 0023_run_change_seq owns.
             conn.execute(sa.text("DROP INDEX IF EXISTS ix_runs_change_seq"))
             conn.execute(sa.text("DROP INDEX IF EXISTS ix_runs_user_change_seq"))
+            # 0032 added a change_seq index on top of the current model, so
+            # it must also go before the column can be dropped.
+            conn.execute(sa.text("DROP INDEX IF EXISTS ix_runs_thread_change_seq"))
             conn.execute(sa.text("ALTER TABLE runs DROP COLUMN change_seq"))
             conn.execute(sa.text("DROP TABLE IF EXISTS run_change_clock"))
             # 0024 had not run at this stamp either.
@@ -77,12 +80,12 @@ def _table_and_column_state(db_path) -> tuple[bool, bool, set[str], str | None]:
 
 
 async def test_0025_is_in_the_unified_chain():
-    # Desktop login adds an application-owned child of the v2.1.0 rejoin.
-    # 0025 must remain an ancestor of that head.
+    # The v2.2.0 rejoin joins the connectors head and the extension-leases
+    # head. 0025 must remain an ancestor of that head.
     from deerflow.persistence.bootstrap import _get_known_revisions
 
     script_head = _get_head_revision()
-    assert script_head == "20261027_connectors"
+    assert script_head == "20261223_rejoin_upstream_v220"
     assert REVISION in _get_known_revisions()
 
 

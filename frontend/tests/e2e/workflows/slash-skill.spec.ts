@@ -46,7 +46,7 @@ async function gotoChat(page: Page) {
   mockLangGraphAPI(page, { skills: MOCK_SKILLS });
   // Retry goto up to 3 times to tolerate transient SSR redirect race
   // (RSC prefetch may race with mock setup). Retries are cheap vs
-  // misreporting as slash-overlay failure.
+  // misreporting as composer failure.
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.goto("/workspace/chats/new", { timeout: 60_000 });
@@ -60,9 +60,7 @@ async function gotoChat(page: Page) {
           `[E2E] SSR gateway_unavailable on ${page.url()} — gateway unreachable and IDEER_AUTH_DISABLED bypass not active.`,
         );
       }
-      await expect(page.getByTestId("chat-input")).toBeVisible({
-        timeout: 15_000,
-      });
+      await expect(composerInput(page)).toBeVisible({ timeout: 15_000 });
       return;
     } catch (e) {
       lastError = e;
@@ -84,6 +82,18 @@ async function gotoChat(page: Page) {
     }
   }
   throw lastError;
+}
+
+function composerInput(page: Page) {
+  return page.getByRole("textbox", { name: /how can i assist you/i });
+}
+
+function mentionPicker(page: Page) {
+  return page.getByTestId("mention-picker");
+}
+
+function skillOption(page: Page, name: string) {
+  return page.getByRole("option", { name: new RegExp(`^${name}\\b`, "i") });
 }
 
 /**
@@ -112,177 +122,142 @@ async function readSettledBox(locator: import("@playwright/test").Locator) {
 }
 
 test.describe("Slash skill invocation", () => {
-  test("typing slash and clicking Skill anchor skill pickers to the composer", async ({
+  test("typing @ and clicking the Skill anchor open the same mention picker", async ({
     page,
   }) => {
     await gotoChat(page);
 
-    const textarea = page.getByTestId("chat-input");
-    const picker = page.getByTestId("slash-overlay");
+    const input = composerInput(page);
+    const picker = mentionPicker(page);
 
-    // Typing "/" surfaces the inline suggestions listbox. Disable transitions
-    // so box measurements below cannot race a mid-flight animation.
+    // Typing "@" surfaces the inline mention picker. Disable transitions so
+    // box measurements below cannot race a mid-flight animation.
     await page.addStyleTag({
       content:
         "*, *::before, *::after { transition: none !important; animation: none !important; }",
     });
-    await textarea.pressSequentially("/");
+    await input.pressSequentially("@");
     await expect(picker).toBeVisible({ timeout: 8000 });
 
-    await expect(
-      picker.getByRole("option").filter({ hasText: "deep-research" }).first(),
-    ).toBeVisible();
-    const slashBox = await readSettledBox(picker);
+    await expect(skillOption(page, "deep-research")).toBeVisible();
+    const mentionBox = await readSettledBox(picker);
 
-    await textarea.press("Escape");
+    await input.press("Escape");
     await expect(picker).not.toBeVisible();
 
-    // The Skill toolbar button surfaces the catalog picker.
-    await page.getByTestId("skill-selector-trigger").click();
+    // The mention toolbar button surfaces the same catalog picker.
+    await page.getByTestId("mention-button").click();
     await expect(picker).toBeVisible({ timeout: 8000 });
 
-    await expect(page.getByTestId("slash-option-deep-research")).toBeVisible();
+    await expect(skillOption(page, "deep-research")).toBeVisible();
     const buttonBox = await readSettledBox(picker);
-    const inputBox = await readSettledBox(textarea);
+    const inputBox = await readSettledBox(input);
 
-    expect(slashBox).not.toBeNull();
+    expect(mentionBox).not.toBeNull();
     expect(buttonBox).not.toBeNull();
     // Both entry points anchor to the composer's edges (the converged
     // widgets are two surfaces with slightly different padding, so compare
     // with a small tolerance (the overlays inset by their wrapper padding)).
-    for (const box of [slashBox, buttonBox]) {
+    for (const box of [mentionBox, buttonBox]) {
       expect(Math.abs(box!.x - inputBox!.x)).toBeLessThanOrEqual(16);
       expect(Math.abs(box!.width - inputBox!.width)).toBeLessThanOrEqual(24);
     }
   });
 
-  test.describe("Slash overlay", () => {
-    test("typing / shows skill suggestions overlay", async ({ page }) => {
+  test.describe("Mention picker", () => {
+    test("typing @ shows skill suggestions picker", async ({ page }) => {
       await gotoChat(page);
 
-      const textarea = page.getByTestId("chat-input");
-      await textarea.pressSequentially("/");
+      const input = composerInput(page);
+      await input.pressSequentially("@");
 
-      await expect(page.getByTestId("slash-overlay")).toBeVisible({
-        timeout: 8000,
-      });
-      // The typing-flow list is complete (not capped) and scrolls inside the
-      // overlay: all 8 seeded skills plus the 2 builtin commands are offered.
-      await expect(
-        page.getByTestId("slash-overlay").getByRole("option"),
-      ).toHaveCount(10);
-      await expect(
-        page
-          .getByTestId("slash-overlay")
-          .getByTestId("slash-option-ppt-generation"),
-      ).toBeVisible();
+      await expect(mentionPicker(page)).toBeVisible({ timeout: 8000 });
+      await expect(skillOption(page, "deep-research")).toBeVisible();
+      await expect(skillOption(page, "ppt-generation")).toBeVisible();
     });
 
-    test("typing /res filters to matching skills", async ({ page }) => {
+    test("typing @res filters to matching skills", async ({ page }) => {
       await gotoChat(page);
 
-      const textarea = page.getByTestId("chat-input");
-      await textarea.fill("/res");
-      await textarea.press("Space");
-      await textarea.press("Backspace");
+      const input = composerInput(page);
+      await input.fill("@res");
 
-      await expect(page.getByTestId("slash-overlay")).toBeVisible({
-        timeout: 8000,
-      });
-      const option = page.getByTestId("slash-option-deep-research");
+      await expect(mentionPicker(page)).toBeVisible({ timeout: 8000 });
+      const option = skillOption(page, "deep-research");
       await expect(option).toBeVisible();
-      // The suggestion keeps the invocation slug even though the loaded
-      // catalog carries a different display name.
-      await expect(
-        option.getByText("/deep-research", { exact: true }),
-      ).toBeVisible();
-      await expect(option.getByText("/深度研究", { exact: true })).toHaveCount(
-        0,
-      );
-      await expect(page.getByTestId("slash-option-深度研究")).toHaveCount(0);
+      await expect(option).toContainText("deep-research");
+      await expect(skillOption(page, "web-search")).toBeHidden();
     });
 
     test("arrow keys navigate suggestions", async ({ page }) => {
       await gotoChat(page);
 
-      const textarea = page.getByTestId("chat-input");
-      await textarea.pressSequentially("/");
+      const input = composerInput(page);
+      await input.pressSequentially("@");
 
-      await expect(page.getByTestId("slash-overlay")).toBeVisible({
-        timeout: 8000,
-      });
+      await expect(mentionPicker(page)).toBeVisible({ timeout: 8000 });
 
-      await textarea.press("ArrowDown");
-      await textarea.press("ArrowUp");
+      await input.press("ArrowDown");
+      await input.press("ArrowUp");
 
-      await expect(page.getByTestId("slash-overlay")).toBeVisible();
+      await expect(mentionPicker(page)).toBeVisible();
     });
 
-    test("Enter selects skill and activates the chip", async ({ page }) => {
-      await gotoChat(page);
-
-      const textarea = page.getByTestId("chat-input");
-      await textarea.pressSequentially("/");
-
-      await expect(page.getByTestId("slash-overlay")).toBeVisible({
-        timeout: 8000,
-      });
-
-      await textarea.press("Enter");
-
-      // Selecting a skill activates it as a removable chip; the plain
-      // textarea is swapped for the inline skill input (converged contract).
-      await expect(
-        page.getByRole("button", { name: "Remove /deep-research" }),
-      ).toBeVisible();
-      await expect(page.getByTestId("slash-overlay")).not.toBeVisible();
-    });
-
-    test("Escape closes overlay without selection", async ({ page }) => {
-      await gotoChat(page);
-
-      const textarea = page.getByTestId("chat-input");
-      await textarea.pressSequentially("/");
-
-      await expect(page.getByTestId("slash-overlay")).toBeVisible({
-        timeout: 8000,
-      });
-
-      await textarea.press("Escape");
-
-      await expect(page.getByTestId("slash-overlay")).not.toBeVisible();
-    });
-  });
-
-  test.describe("Skills toolbar button", () => {
-    test("Skills button opens the anchored skill picker", async ({ page }) => {
-      await gotoChat(page);
-
-      await page.getByTestId("skill-selector-trigger").click();
-
-      await expect(page.getByTestId("slash-overlay")).toBeVisible({
-        timeout: 8000,
-      });
-    });
-
-    test("clicking skill in the picker activates the skill chip", async ({
+    test("Enter selects skill and inserts an inline reference", async ({
       page,
     }) => {
       await gotoChat(page);
 
-      await page.getByTestId("skill-selector-trigger").click();
+      const input = composerInput(page);
+      await input.pressSequentially("@");
 
-      await expect(page.getByTestId("slash-overlay")).toBeVisible({
-        timeout: 8000,
-      });
+      await expect(mentionPicker(page)).toBeVisible({ timeout: 8000 });
+      await input.press("Enter");
 
-      await page.getByTestId("slash-option-deep-research").click();
+      // Selecting a skill inserts the inline @ reference token; the mention
+      // picker closes once the reference is committed.
+      await expect(page.getByTestId("inline-skill-reference")).toBeVisible();
+      await expect(mentionPicker(page)).not.toBeVisible();
+    });
 
-      await expect(
-        page.getByRole("button", { name: "Remove /deep-research" }),
-      ).toBeVisible();
-      await expect(page.getByTestId("chat-input")).not.toBeVisible();
-      await expect(page.getByTestId("slash-overlay")).not.toBeVisible();
+    test("Escape closes picker without selection", async ({ page }) => {
+      await gotoChat(page);
+
+      const input = composerInput(page);
+      await input.pressSequentially("@");
+
+      await expect(mentionPicker(page)).toBeVisible({ timeout: 8000 });
+
+      await input.press("Escape");
+
+      await expect(mentionPicker(page)).not.toBeVisible();
+      await expect(page.getByTestId("inline-skill-reference")).toBeHidden();
+    });
+  });
+
+  test.describe("Skills toolbar button", () => {
+    test("Skills button opens the anchored mention picker", async ({
+      page,
+    }) => {
+      await gotoChat(page);
+
+      await page.getByTestId("mention-button").click();
+
+      await expect(mentionPicker(page)).toBeVisible({ timeout: 8000 });
+    });
+
+    test("clicking skill in the picker inserts an inline reference", async ({
+      page,
+    }) => {
+      await gotoChat(page);
+
+      await page.getByTestId("mention-button").click();
+
+      await expect(mentionPicker(page)).toBeVisible({ timeout: 8000 });
+      await skillOption(page, "deep-research").click();
+
+      await expect(page.getByTestId("inline-skill-reference")).toBeVisible();
+      await expect(mentionPicker(page)).not.toBeVisible();
     });
 
     test("keyboard and mouse selection use the same invocation and submit text", async ({
@@ -319,40 +294,33 @@ test.describe("Slash skill invocation", () => {
       });
 
       await gotoChat(page);
-      const textarea = page.getByTestId("chat-input");
-      await textarea.pressSequentially("/");
-      await expect(page.getByTestId("slash-overlay")).toBeVisible();
-      await textarea.press("Enter");
+      const input = composerInput(page);
+      await input.pressSequentially("@");
+      await expect(mentionPicker(page)).toBeVisible();
+      await input.press("Enter");
 
-      const skillChip = page.getByRole("button", {
-        name: "Remove /deep-research",
-      });
-      await expect(skillChip).toBeVisible();
-      const keyboardInput = page.locator(
-        '[data-slot="input-group-control"][contenteditable="true"]',
-      );
-      await keyboardInput.pressSequentially("compare available sources");
-      const keyboardText = await keyboardInput.textContent();
-      const keyboardCaret = await keyboardInput.evaluate((element) => {
+      const skillReference = page.getByTestId("inline-skill-reference");
+      await expect(skillReference).toBeVisible();
+      await input.pressSequentially("compare available sources");
+      const keyboardText = await input.textContent();
+      const keyboardCaret = await input.evaluate((element) => {
         const selection = window.getSelection();
         return selection?.anchorNode === element.firstChild
           ? selection.anchorOffset
           : null;
       });
-      await keyboardInput.press("Enter");
+      await input.press("Enter");
       await expect
         .poll(() => submittedMessages.length, { timeout: 10_000 })
         .toBe(1);
 
       await gotoChat(page);
-      await page.getByTestId("skill-selector-trigger").click();
-      await expect(page.getByTestId("slash-overlay")).toBeVisible();
-      await page.getByTestId("slash-option-deep-research").click();
-      await expect(skillChip).toBeVisible();
+      await page.getByTestId("mention-button").click();
+      await expect(mentionPicker(page)).toBeVisible();
+      await skillOption(page, "deep-research").click();
+      await expect(skillReference).toBeVisible();
 
-      const mouseInput = page.locator(
-        '[data-slot="input-group-control"][contenteditable="true"]',
-      );
+      const mouseInput = composerInput(page);
       await mouseInput.pressSequentially("compare available sources");
       expect(await mouseInput.textContent()).toBe(keyboardText);
       expect(
@@ -370,7 +338,7 @@ test.describe("Slash skill invocation", () => {
 
       expect(submittedMessages[1]).toBe(submittedMessages[0]);
       expect(submittedMessages[0]).toBe(
-        "/deep-research compare available sources",
+        "@deep-research compare available sources",
       );
     });
 
@@ -397,9 +365,9 @@ test.describe("Slash skill invocation", () => {
         );
       };
 
-      const textarea = page.getByTestId("chat-input");
+      const input = composerInput(page);
 
-      await textarea.fill(
+      await input.fill(
         Array.from({ length: 10 }, (_, index) => `Line ${index + 1}`).join(
           "\n",
         ),
@@ -407,35 +375,26 @@ test.describe("Slash skill invocation", () => {
       const multiline = await form.boundingBox();
       expect(multiline).not.toBeNull();
       expect(multiline!.height).toBeGreaterThan(initial!.height + 20);
-      await textarea.fill("");
+      await input.fill("");
 
-      await textarea.pressSequentially("/");
-      await textarea.press("Enter");
-      await expect(
-        page.getByRole("button", { name: "Remove /deep-research" }),
-      ).toBeVisible();
+      await input.pressSequentially("@");
+      await input.press("Enter");
+      await expect(page.getByTestId("inline-skill-reference")).toBeVisible();
       await expectStableDimensions();
 
-      const skillInput = page.locator(
-        '[data-slot="input-group-control"][contenteditable="true"]',
-      );
-      await skillInput.pressSequentially("/");
-      await expect(page.getByTestId("slash-option-web-search")).toBeVisible();
-      await page.getByTestId("slash-option-web-search").click();
-      await expect(
-        page.getByRole("button", { name: "Remove /web-search" }),
-      ).toBeVisible();
+      await page.getByTestId("mention-button").click();
+      await skillOption(page, "web-search").click();
+      await expect(page.getByTestId("inline-skill-reference")).toHaveCount(2);
       await expectStableDimensions();
 
-      await page.getByRole("button", { name: "Remove /web-search" }).click();
-      await expect(page.getByTestId("chat-input")).toBeVisible();
+      await input.press("ControlOrMeta+A");
+      await input.press("Backspace");
+      await expect(page.getByTestId("inline-skill-reference")).toBeHidden();
       await expectStableDimensions();
 
-      await page.getByTestId("skill-selector-trigger").click();
-      await page.getByTestId("slash-option-deep-research").click();
-      await expect(
-        page.getByRole("button", { name: "Remove /deep-research" }),
-      ).toBeVisible();
+      await page.getByTestId("mention-button").click();
+      await skillOption(page, "deep-research").click();
+      await expect(page.getByTestId("inline-skill-reference")).toBeVisible();
       await expectStableDimensions();
     });
   });

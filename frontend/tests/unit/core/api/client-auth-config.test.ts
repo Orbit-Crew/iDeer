@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("@/core/auth/types", () => ({
-  buildLoginUrl: vi.fn(
-    (path: string) => `/login?redirect=${encodeURIComponent(path)}`,
-  ),
-}));
+vi.mock("@/core/auth/types", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/auth/types")>();
+  return {
+    ...actual,
+    buildLoginUrl: vi.fn(
+      (path: string) => `/login?redirect=${encodeURIComponent(path)}`,
+    ),
+  };
+});
 
 describe("core api client", () => {
   const originalCookie = document.cookie;
@@ -90,6 +94,7 @@ describe("core api client", () => {
         // The 401 redirect preserves the query string so routes that carry
         // their target in the URL survive the login round trip.
         search: "",
+        hash: "",
         href: "",
       },
     });

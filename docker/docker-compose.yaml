@@ -1,6 +1,12 @@
 # iDeer Production Environment
 # Usage: make up
 #
+# Requires Docker Compose >= 2.24. ../.env and ../frontend/.env are gitignored,
+# so a fresh checkout has neither; the env_file entries below use the long-form
+# path/required syntax so Compose loads them when present instead of aborting
+# with "env file ... not found". Older clients reject this file with:
+#   services.<name>.env_file.0 must be a string
+#
 # Services:
 #   - nginx:       Reverse proxy (port 2026, configurable via PORT env var)
 #   - frontend:    Next.js production server
@@ -8,24 +14,26 @@
 #   - workflow-worker: Durable workflow task consumer
 #   - provisioner: (optional) Sandbox provisioner for Kubernetes mode
 #
-# Key environment variables (set via environment/.env or scripts/deploy.sh):
-#   IDEER_PROJECT_ROOT           — project root for relative runtime paths
-#   IDEER_HOME                   — runtime data dir, default .deer-flow under $IDEER_PROJECT_ROOT (or cwd)
-#   IDEER_CONFIG_PATH            — path to config.yaml
-#   IDEER_EXTENSIONS_CONFIG_PATH — path to extensions_config.json
-#   IDEER_SKILLS_PATH            — skills dir, default $IDEER_PROJECT_ROOT/skills
-#   IDEER_DOCKER_SOCKET          — legacy alias for the Docker socket path, honored
-#                                  by scripts/deploy.sh; the opt-in DooD overlay
-#                                  (docker-compose.dood.yaml) interpolates
-#                                  DEER_FLOW_DOCKER_SOCKET (default /var/run/docker.sock)
-#   IDEER_UID / IDEER_GID        — non-root runtime identity for gateway and
-#                                  workflow-worker (issue #83). Resolved by
-#                                  scripts/deploy.sh (explicit env → existing
-#                                  non-root IDEER_HOME owner → 10001); unset
-#                                  falls back to the image default 10001.
-#   IDEER_REPO_ROOT              — repo root (used for skills host path in DooD)
+# Key environment variables (set via environment/.env or scripts/deploy.sh;
+# deploy.sh also exports the legacy IDEER_* aliases for every DEER_FLOW_* name):
+#   DEER_FLOW_PROJECT_ROOT           — project root for relative runtime paths
+#   DEER_FLOW_HOME                   — runtime data dir, default .deer-flow under $DEER_FLOW_PROJECT_ROOT (or cwd)
+#   DEER_FLOW_CONFIG_PATH            — path to config.yaml
+#   DEER_FLOW_EXTENSIONS_CONFIG_PATH — path to extensions_config.json
+#   DEER_FLOW_SKILLS_PATH            — skills dir, default $DEER_FLOW_PROJECT_ROOT/skills
+#   DEER_FLOW_DOCKER_SOCKET          — Docker socket path for aio/DooD mode, default /var/run/docker.sock
+#                                      (used only by the opt-in docker-compose.dood.yaml overlay;
+#                                      IDEER_DOCKER_SOCKET is kept as a legacy alias)
+#   IDEER_UID / IDEER_GID            — non-root runtime identity for gateway and
+#                                      workflow-worker (issue #83). Resolved by
+#                                      scripts/deploy.sh (explicit env → existing
+#                                      non-root home owner → 10001); unset
+#                                      falls back to the image default 10001.
+#   DEER_FLOW_REPO_ROOT              — repo root (used for skills host path in DooD)
 #   BETTER_AUTH_SECRET               — required for frontend auth/session security
-#   IDEER_INTERNAL_AUTH_TOKEN    — shared internal Gateway auth token for multi-worker IM channels
+#   DEER_FLOW_INTERNAL_AUTH_TOKEN    — shared internal Gateway auth token for multi-worker IM channels
+#                                      (IDEER_INTERNAL_AUTH_TOKEN is honoured too and wins; see compat_env)
+#   DEER_FLOW_CREDENTIALS_KEY        — at-rest Fernet key for stored credentials (deploy.sh persists it as $DEER_FLOW_HOME/.credentials_key)
 #
 # LangSmith tracing is disabled by default (LANGSMITH_TRACING=false).
 # Set LANGSMITH_TRACING=true and LANGSMITH_API_KEY in .env to enable it.
@@ -35,8 +43,19 @@
 services:
   # ── Reverse Proxy ──────────────────────────────────────────────────────────
   nginx:
-    image: nginx:alpine
+    # Pinned tag, not `nginx:alpine`: from 1.31.3 the alpine builds ship musl
+    # 1.2.6, whose pwrite() issues pwritev2(RWF_NOAPPEND) — seccomp profiles
+    # on older Docker/EOL kernels reject that syscall and the master dies in a
+    # restart loop with `pwrite() "/run/nginx.pid" failed (1: Operation not
+    # permitted)` (#7615, nginx/docker-nginx#1059). 1.31.2 is the last musl
+    # 1.2.5 (pwrite64) alpine build.
+    image: nginx:1.31.2-alpine
     container_name: ideer-nginx
+    # Loopback-only by default: DeerFlow's agent can execute commands, so the
+    # documented default deployment is a local trusted environment. A bare
+    # "${PORT}:2026" would bind 0.0.0.0 instead, which does not match that.
+    # Set BIND_HOST=0.0.0.0 only behind your own TLS/auth front door, and
+    # complete first-run setup before the host becomes reachable.
     ports:
       - "${BIND_HOST:-127.0.0.1}:${PORT:-2026}:2026"
     volumes:
@@ -46,10 +65,24 @@ services:
       # gate. Docs/redoc/openapi.json expose the full OpenAPI structure, so the
       # published entry defaults to 404 for them; set true to opt in.
       NGINX_EXPOSE_API_DOCS: ${NGINX_EXPOSE_API_DOCS:-false}
-    command: >
-      sh -c "envsubst '$$NGINX_EXPOSE_API_DOCS' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf
-      && { test -e /proc/net/if_inet6 || sed -i '/^[[:space:]]*listen[[:space:]]\+\[::\]:2026[[:space:]]/d' /etc/nginx/nginx.conf; }
-      && nginx -g 'daemon off;'"
+    # Same launcher as the dev compose file and the Helm chart, plus the 08-M10
+    # envsubst docs gate: nginx.conf listens on [::]:2026 as well, and on a host
+    # with IPv6 disabled that listen makes nginx exit at startup (socket() ...
+    # 97: Address family not supported by protocol), so the container
+    # restart-loops and `make up` never becomes healthy. Strip the IPv6 listen
+    # when the kernel has no IPv6, and exec nginx so it is PID 1 for signal
+    # handling. The template is copied first (test_compose_nginx_ipv6_guard.py
+    # pins cp → guard → nginx ordering), then rendered in place by envsubst.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        cp /etc/nginx/nginx.conf.template /etc/nginx/nginx.conf
+        envsubst '$$NGINX_EXPOSE_API_DOCS' < /etc/nginx/nginx.conf > /etc/nginx/nginx.conf.rendered
+        mv /etc/nginx/nginx.conf.rendered /etc/nginx/nginx.conf
+        test -e /proc/net/if_inet6 || sed -i '/^[[:space:]]*listen[[:space:]]\+\[::\]:2026[[:space:]]/d' /etc/nginx/nginx.conf
+        exec nginx -g 'daemon off;'
     depends_on:
       frontend:
         condition: service_started
@@ -72,8 +105,10 @@ services:
     environment:
       - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
       - IDEER_INTERNAL_GATEWAY_BASE_URL=http://gateway:8001
+      - DEER_FLOW_INTERNAL_GATEWAY_BASE_URL=http://gateway:8001
     env_file:
-      - ../frontend/.env
+      - path: ../frontend/.env
+        required: false
     networks:
       - ideer
     restart: unless-stopped
@@ -88,28 +123,50 @@ services:
         UV_IMAGE: ${UV_IMAGE:-ghcr.io/astral-sh/uv:0.11.1}
         UV_INDEX_URL: ${UV_INDEX_URL:-https://pypi.org/simple}
         UV_EXTRAS: ${UV_EXTRAS:-}
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+        LARK_CLI_NPM_VERSION: ${LARK_CLI_NPM_VERSION:-1.0.65}
     container_name: ideer-gateway
     # Non-root runtime identity (08-M5, issue #83): deploy.sh resolves
     # IDEER_UID/IDEER_GID (explicit env → existing non-root IDEER_HOME owner →
     # the image default 10001) and migrates the mounted data-dir ownership;
     # bare `docker compose up` falls back to the image default.
     user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
-    # Runs and stream buffers are process-local while stream_bridge.type=memory.
-    # Keep Docker single-worker by default so stream reconnect/join requests hit
-    # the same worker that owns the active run.
-    command: sh -c "cd backend && PYTHONPATH=. uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers ${GATEWAY_WORKERS:-1}"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; response = urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=5); raise SystemExit(0 if response.status == 200 else 1)"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 15s
+    # Gateway hosts the agent runtime (RunManager + StreamBridge) in process.
+    # Default to a single worker: GATEWAY_WORKERS > 1 is supported only with
+    # Postgres (database.backend: postgres, run_events.backend: db,
+    # run_ownership.heartbeat_enabled: true) and the Redis stream bridge —
+    # this compose file ships no redis service (iDeer dropped it), so an
+    # operator who enables the redis bridge must provide Redis and set
+    # DEER_FLOW_STREAM_BRIDGE_REDIS_URL. The Gateway refuses to start multi-
+    # worker otherwise. IM channels, the WeChat QR login and browser tools stay
+    # worker-local, so keep one worker while they are enabled.
+    # --timeout-graceful-shutdown bounds how long open SSE connections may
+    # delay lifespan shutdown after SIGTERM; stop_grace_period below must cover
+    # that bound plus the lifespan's worst case: nine hooks bounded at 5s each
+    # (trash sweep, notification worker, channel service, scheduled task
+    # service, subagent batch service, browser sessions, MCP session pool,
+    # run skill view GC loop, OIDC service), the 5s run drain and the 30s
+    # memory flush (memory.shutdown_flush_timeout_seconds) -- about 80s --
+    # plus slack.
+    # backend/tests/_gateway_shutdown_budget.py pins the arithmetic.
+    command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers ${GATEWAY_WORKERS:-1} --timeout-graceful-shutdown 10"
+    # Docker's 10s default SIGKILLed the 30s memory queue flush
+    # (memory.shutdown_flush_timeout_seconds) on every restart.
+    stop_grace_period: 90s
+    # `exec` in the command above lets the stop signal reach uvicorn: a `sh -c`
+    # that forks the server stays PID 1 with no SIGTERM handler, the kernel
+    # drops the signal, and the lifespan shutdown never runs; every stop then
+    # waits out stop_grace_period and ends in SIGKILL (#6835). `init` runs
+    # Docker's tini as PID 1: it forwards the signal to uv, which forwards it
+    # to uvicorn, and it reaps orphaned grandchildren, which `sh` used to do
+    # as a side effect of waiting.
+    init: true
     volumes:
-      - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
-      - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json
+      - ${DEER_FLOW_CONFIG_PATH}:/app/backend/config.yaml:ro
+      - ${DEER_FLOW_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json
       - ../resources/skills:/app/skills:ro
       - ../resources:/app/resources:ro
-      - ${IDEER_HOME}:/app/backend/.deer-flow
+      - ${DEER_FLOW_HOME}:/app/backend/.deer-flow
       # DooD: the host Docker socket is NOT mounted by default. It is added only
       # for aio (pure-DooD) sandbox mode via the opt-in docker-compose.dood.yaml
       # overlay (appended by scripts/deploy.sh); local and provisioner modes
@@ -124,23 +181,63 @@ services:
     working_dir: /app
     environment:
       - CI=true
+      - DEER_FLOW_PROJECT_ROOT=/app
       - IDEER_PROJECT_ROOT=/app
       - IDEER_HOME=/app/backend/.deer-flow
       - DEER_FLOW_HOME=/app/backend/.deer-flow
+      # DEER_FLOW_* is the canonical runtime name (upstream v2.2.0); IDEER_* is
+      # kept as the legacy alias set (compat_env maps most of them at import
+      # time; internal auth honours both, IDEER_ first). deploy.sh exports both.
+      - DEER_FLOW_CONFIG_PATH=/app/backend/config.yaml
       - IDEER_CONFIG_PATH=/app/backend/config.yaml
+      - DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
       - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
+      - DEER_FLOW_STREAM_BRIDGE_REDIS_URL=${DEER_FLOW_STREAM_BRIDGE_REDIS_URL:-redis://redis:6379/0}
+      - DEER_FLOW_CHANNELS_LANGGRAPH_URL=${DEER_FLOW_CHANNELS_LANGGRAPH_URL:-http://gateway:8001/api}
       - IDEER_CHANNELS_LANGGRAPH_URL=${IDEER_CHANNELS_LANGGRAPH_URL:-http://gateway:8001/api}
+      - DEER_FLOW_CHANNELS_GATEWAY_URL=${DEER_FLOW_CHANNELS_GATEWAY_URL:-http://gateway:8001}
       - IDEER_CHANNELS_GATEWAY_URL=${IDEER_CHANNELS_GATEWAY_URL:-http://gateway:8001}
+      - DEER_FLOW_INTERNAL_AUTH_TOKEN=${DEER_FLOW_INTERNAL_AUTH_TOKEN}
       - IDEER_INTERNAL_AUTH_TOKEN=${IDEER_INTERNAL_AUTH_TOKEN}
+      # At-rest key for stored credentials (scripts/deploy.sh resolves or generates it).
+      # Empty falls back to .credentials_key in the runtime home mounted above.
+      - DEER_FLOW_CREDENTIALS_KEY=${DEER_FLOW_CREDENTIALS_KEY:-}
       # DooD path/network translation
-      - IDEER_HOST_BASE_DIR=${IDEER_HOME}
-      - DEER_FLOW_HOST_BASE_DIR=${IDEER_HOME}
+      - DEER_FLOW_HOST_BASE_DIR=${DEER_FLOW_HOME}
+      - IDEER_HOST_BASE_DIR=${DEER_FLOW_HOME}
       - IDEER_HOST_SKILLS_PATH=${IDEER_REPO_ROOT}/resources/skills
+      - DEER_FLOW_SANDBOX_HOST=host.docker.internal
       - IDEER_SANDBOX_HOST=host.docker.internal
+      # The login lockout counts failures per client IP, but every browser
+      # request reaches the Gateway from nginx. Trust nginx's X-Real-IP (it
+      # overwrites the header on every Gateway route) so one client's wrong
+      # passwords cannot lock everyone out. Hostname, re-resolved every 10s.
+      # `:-` on purpose: an empty value also means nginx, because every browser
+      # request arrives through it, so direct mode would only bring back the
+      # shared lockout. Set another list in .env to change whom to trust.
+      - AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-nginx}
+      # Proxy values (HTTP_PROXY/HTTPS_PROXY/ALL_PROXY) are inherited from the selected root dotenv file.
+      # Only NO_PROXY is declared here so internal service hostnames are always exempt from the proxy.
+      - NO_PROXY=${NO_PROXY:-}${NO_PROXY:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,openviking,host.docker.internal
+      - no_proxy=${no_proxy:-}${no_proxy:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,openviking,host.docker.internal
     env_file:
-      - ../.env
+      - path: ${DEER_FLOW_COMPOSE_ENV_FILE:-../.env}
+        required: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Upstream declares `depends_on: redis: service_healthy` here; this compose
+    # file ships no redis service (iDeer dropped it — stream_bridge defaults to
+    # memory), so the dependency is intentionally omitted.
+    healthcheck:
+      # /health/ready runs its probes (database, checkpointer, Redis stream
+      # bridge, provisioner) concurrently within a 3s endpoint deadline; the
+      # client timeout must stay above that bound. The gateway is unhealthy
+      # while Redis is unreachable; the provisioner verdict is report-only.
+      test: ["CMD", "python", "-c", "import urllib.request; response = urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=5); raise SystemExit(0 if response.status == 200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
     networks:
       - ideer
     restart: unless-stopped
@@ -159,22 +256,28 @@ services:
     user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
     command: sh -c "cd backend && PYTHONPATH=. uv run python -m app.workflow_worker"
     volumes:
-      - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
-      - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro
+      - ${DEER_FLOW_CONFIG_PATH}:/app/backend/config.yaml:ro
+      - ${DEER_FLOW_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro
       - ../resources/skills:/app/skills:ro
       - ../resources:/app/resources:ro
-      - ${IDEER_HOME}:/app/backend/.deer-flow
+      - ${DEER_FLOW_HOME}:/app/backend/.deer-flow
     working_dir: /app
     environment:
+      - DEER_FLOW_PROJECT_ROOT=/app
       - IDEER_PROJECT_ROOT=/app
       - IDEER_HOME=/app/backend/.deer-flow
       - DEER_FLOW_HOME=/app/backend/.deer-flow
-      - DEER_FLOW_HOST_BASE_DIR=${IDEER_HOME}
+      - DEER_FLOW_HOST_BASE_DIR=${DEER_FLOW_HOME}
+      - DEER_FLOW_CONFIG_PATH=/app/backend/config.yaml
       - IDEER_CONFIG_PATH=/app/backend/config.yaml
+      - DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
       - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
       - WORKFLOW_WORKER_ID=${WORKFLOW_WORKER_ID:-workflow-worker}
     env_file:
-      - ../.env
+      # Optional long form (Compose 2.24+): a fresh checkout has no root .env,
+      # and deploy.sh may select a different dotenv via DEER_FLOW_COMPOSE_ENV_FILE.
+      - path: ${DEER_FLOW_COMPOSE_ENV_FILE:-../.env}
+        required: false
     networks:
       - ideer
     restart: unless-stopped
@@ -193,13 +296,24 @@ services:
     environment:
       - K8S_NAMESPACE=ideer
       - SANDBOX_IMAGE=enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest
-      - SKILLS_HOST_PATH=${IDEER_REPO_ROOT}/resources/skills
-      - THREADS_HOST_PATH=${IDEER_HOME}/threads
+      - SKILLS_HOST_PATH=${DEER_FLOW_REPO_ROOT}/resources/skills
+      - THREADS_HOST_PATH=${DEER_FLOW_HOME}/threads
+      - DEER_FLOW_HOST_BASE_DIR=${DEER_FLOW_HOME}
+      # Optional lark-cli init image (Pattern A). Empty ⇒ legacy runtime mount.
+      # Set to a published tag (e.g. deer-flow/lark-cli-init:v1.0.65) to provision
+      # the sandbox lark-cli runtime via an init container + emptyDir.
+      - LARK_CLI_INIT_IMAGE=${LARK_CLI_INIT_IMAGE:-}
+      # Optional lark-cli broker image (Pattern B, issue #4338). When set, the
+      # sandbox gets a shim + broker sidecar that holds the credentials, so the
+      # plaintext config/data are never mounted into the sandbox. Supersedes
+      # LARK_CLI_INIT_IMAGE when both are set. Empty ⇒ broker off.
+      - LARK_CLI_BROKER_IMAGE=${LARK_CLI_BROKER_IMAGE:-}
       - KUBECONFIG_PATH=/root/.kube/config
       - NODE_HOST=host.docker.internal
       - K8S_API_SERVER=https://host.docker.internal:26443
     env_file:
-      - ../.env
+      - path: ${DEER_FLOW_COMPOSE_ENV_FILE:-../.env}
+        required: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

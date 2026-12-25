@@ -136,7 +136,7 @@ class TestPathsProperties:
         assert paths.memory_file == paths.base_dir / "memory.json"
 
     def test_user_md_file(self, paths: Paths):
-        assert paths.user_md_file == paths.base_dir / "USER.md"
+        assert paths.user_md_file("alice") == paths.base_dir / "users" / "alice" / "USER.md"
 
     def test_agents_dir(self, paths: Paths):
         assert paths.agents_dir == paths.base_dir / "agents"

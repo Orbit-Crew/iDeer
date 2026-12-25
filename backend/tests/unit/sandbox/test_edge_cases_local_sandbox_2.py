@@ -13,6 +13,7 @@ Targets missed lines:
 """
 
 import errno
+import locale
 import os
 from unittest.mock import MagicMock, patch
 
@@ -100,9 +101,11 @@ class TestExecuteCommandWindows:
         sandbox = LocalSandbox("test")
         captured: dict = {}
 
-        def _fake_run_windows(args, timeout, env=None, encoding=None):
+        def _fake_run_windows(args, timeout, env=None, encoding=None, fallback_encoding=None):
             captured["args"] = args
             captured["env"] = env
+            captured["encoding"] = encoding
+            captured["fallback_encoding"] = fallback_encoding
             return ("output", "", 0, False)
 
         with (
@@ -117,6 +120,10 @@ class TestExecuteCommandWindows:
         # PowerShell invocations carry the guarded UTF-8 encoding preamble.
         utf8_preamble = "try{[Console]::InputEncoding=[System.Text.Encoding]::UTF8}catch{};try{[Console]::OutputEncoding=[System.Text.Encoding]::UTF8}catch{};$OutputEncoding=[System.Text.Encoding]::UTF8;"
         assert captured["args"] == [r"C:\pwsh.exe", "-NoProfile", "-Command", utf8_preamble + "echo hello"]
+        # PowerShell output is pinned to UTF-8, with the host locale as the
+        # fallback for native children that keep writing the code page.
+        assert captured["encoding"] == "utf-8"
+        assert captured["fallback_encoding"] == locale.getencoding()
 
     def test_cmd_shell_args(self):
         """cmd.exe execution args."""
@@ -145,9 +152,11 @@ class TestExecuteCommandWindows:
         )
         captured: dict = {}
 
-        def _fake_run_windows(args, timeout, env=None, encoding=None):
+        def _fake_run_windows(args, timeout, env=None, encoding=None, fallback_encoding=None):
             captured["args"] = args
             captured["env"] = env
+            captured["encoding"] = encoding
+            captured["fallback_encoding"] = fallback_encoding
             return ("output", "", 0, False)
 
         with (
@@ -167,6 +176,9 @@ class TestExecuteCommandWindows:
         # disabling conversion wholesale (MSYS2_ARG_CONV_EXCL, not the legacy
         # blanket MSYS_NO_PATHCONV).
         assert env.get("MSYS2_ARG_CONV_EXCL") == "/mnt/user-data"
+        # MSYS output is UTF-8 with the host locale as the ANSI fallback.
+        assert captured["encoding"] == "utf-8"
+        assert captured["fallback_encoding"] == locale.getencoding()
 
     def test_windows_shell_found_returns_shell(self):
         """Line 304-305: Windows shell found via _find_first_available_shell."""
@@ -274,7 +286,15 @@ class TestWriteFileOSError:
         data_dir.mkdir()
         sandbox = LocalSandbox("test", [PathMapping(container_path="/mnt/data", local_path=str(data_dir))])
 
-        with patch("builtins.open", side_effect=OSError(errno.EACCES, "Permission denied")):
+        # Linux/macOS non-append writes go through _publish_file_revision,
+        # other platforms write in place via open; fail whichever seam runs.
+        with (
+            patch("builtins.open", side_effect=OSError(errno.EACCES, "Permission denied")),
+            patch(
+                "deerflow.sandbox.local.local_sandbox._publish_file_revision",
+                side_effect=OSError(errno.EACCES, "Permission denied"),
+            ),
+        ):
             with pytest.raises(OSError) as exc_info:
                 sandbox.write_file("/mnt/data/file.txt", "content")
             assert exc_info.value.filename == "/mnt/data/file.txt"

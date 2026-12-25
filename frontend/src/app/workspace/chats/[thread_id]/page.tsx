@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { ArtifactTrigger } from "@/components/workspace/artifacts";
 import { BrowserTrigger } from "@/components/workspace/browser-view";
 import {
@@ -17,12 +17,16 @@ import {
 import { KnowledgeScopeSelector } from "@/components/workspace/chats/knowledge-scope-selector";
 import { ExportTrigger } from "@/components/workspace/export-trigger";
 import { GoalStatus } from "@/components/workspace/goal-status";
-import { InputBox } from "@/components/workspace/input-box";
+import {
+  InputBox,
+  type InputBoxSubmitOptions,
+} from "@/components/workspace/input-box";
 import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
 } from "@/components/workspace/messages";
 import { ThreadContext } from "@/components/workspace/messages/context";
+import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
 import { ScenarioCascadeBar } from "@/components/workspace/scenario";
 import { ScenarioTabs } from "@/components/workspace/scenario/scenario-tabs";
 import type { SelectedTag } from "@/components/workspace/scenario/selected-tags";
@@ -32,12 +36,14 @@ import {
 } from "@/components/workspace/sidecar";
 import { ThreadArchiveStatus } from "@/components/workspace/thread-archive-status";
 import { ThreadBackgroundTasks } from "@/components/workspace/thread-background-tasks";
+import { ThreadExtensionActions } from "@/components/workspace/thread-extension-actions";
 import { ThreadScheduledTasksLink } from "@/components/workspace/thread-scheduled-tasks-link";
 import { ThreadTitle } from "@/components/workspace/thread-title";
 import { TodoList } from "@/components/workspace/todo-list";
 import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicator";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { Welcome } from "@/components/workspace/welcome";
+import { WorkspaceSidebarTrigger } from "@/components/workspace/workspace-sidebar-trigger";
 import { useAgent, useAgents } from "@/core/agents/hooks";
 import {
   agentInvocationName,
@@ -45,6 +51,8 @@ import {
   resolveAgentByInvocation,
 } from "@/core/agents/identity";
 import { getAPIClient } from "@/core/api";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
 import { presentSkill } from "@/core/capabilities/presentation";
 import { useBrowserControlEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
@@ -73,6 +81,7 @@ import { threadTokenUsageToTokenUsage } from "@/core/threads/token-usage";
 import { useThreadPage } from "@/core/threads/use-thread-page";
 import {
   pathOfThread,
+  projectIdOfThread,
   textOfMessage,
   titleOfThread,
 } from "@/core/threads/utils";
@@ -156,6 +165,9 @@ function RecentTaskCards({
 
 export default function ChatPage() {
   const { t, locale } = useI18n();
+  const { user } = useAuth();
+  const canStopStreaming = hasPermission(user, PERMISSIONS.RUNS_CANCEL);
+  const canCreateRuns = hasPermission(user, PERMISSIONS.RUNS_CREATE);
   const searchParams = useSearchParams();
   const requestedAgent = searchParams.get("agent");
   const {
@@ -419,6 +431,10 @@ export default function ChatPage() {
     threadMetadata,
     branchPending,
     turnSubmit,
+    modelControl,
+    modelChoiceSummary,
+    prepareModelSubmission,
+    scheduledTaskEvents,
     handleStop,
     handleEditAndRegenerate,
     handleBranchTurn,
@@ -453,7 +469,32 @@ export default function ChatPage() {
     // is the scope so a scope change invalidates an in-flight submission.
     prepare: prepareProjectThread,
     scopeKey: projectParam,
+    userId: user?.id ?? null,
   });
+
+  const handleSubmit = useCallback(
+    async (
+      message: PromptInputMessage,
+      options?: InputBoxSubmitOptions,
+    ): Promise<void> => {
+      const prepared = await prepareModelSubmission(message, options);
+      if (!prepared) return;
+      const { onSent, ...dispatchOptions } = prepared.options ?? {};
+      await turnSubmit.submit({
+        threadId,
+        message: prepared.message,
+        extraContext: prepared.extraContext,
+        options: dispatchOptions,
+        lifecycle: { onSent },
+      });
+    },
+    [prepareModelSubmission, threadId, turnSubmit],
+  );
+
+  const affiliatedProjectId =
+    !isNewThread && !isMock && threadMetadata.data
+      ? projectIdOfThread(threadMetadata.data)
+      : null;
 
   const tokenUsageInlineMode = tokenUsageEnabled
     ? localSettings.tokenUsage.inlineMode
@@ -461,9 +502,11 @@ export default function ChatPage() {
   const hasTodos = (thread.values.todos?.length ?? 0) > 0;
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
   const browserEnabled = !isNewThread && !isMock && browserControlEnabled;
-  const { activeGoal, hasGoal, setLocalGoal } = useActiveGoal(
+  const { activeGoal, hasGoal, goalOutcome, setLocalGoal } = useActiveGoal(
     threadId,
     thread.values.goal,
+    thread.values.goal_outcome,
+    thread.messages,
   );
   const hasOpenHumanInputCard = useMemo(
     () =>
@@ -473,6 +516,15 @@ export default function ChatPage() {
       ),
     [thread.messages],
   );
+  // A goal blocks edit-and-rerun server-side; show the pencil locked.
+  const editBase =
+    !isNewThread &&
+    !isMock &&
+    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+    !isUploading &&
+    !thread.isLoading &&
+    !branchPending &&
+    !hasOpenHumanInputCard;
 
   return (
     <ThreadContext.Provider value={{ thread, isMock }}>
@@ -491,7 +543,7 @@ export default function ChatPage() {
                   : "bg-background/80 z-30 shadow-xs backdrop-blur",
               )}
             >
-              {!isMock && <SidebarTrigger className="md:hidden" />}
+              {!isMock && <WorkspaceSidebarTrigger className="md:hidden" />}
               <div className="type-body flex w-full min-w-0 items-center font-medium">
                 <ThreadTitle
                   threadId={threadId}
@@ -528,6 +580,7 @@ export default function ChatPage() {
                 <SidecarTrigger />
                 {browserEnabled && <BrowserTrigger />}
                 <ExportTrigger threadId={threadId} />
+                <ThreadExtensionActions threadId={threadId} />
                 <ArtifactTrigger />
               </div>
             </header>
@@ -544,22 +597,15 @@ export default function ChatPage() {
                     testId="main-message-list"
                     threadId={threadId}
                     thread={thread}
+                    scheduledTaskEvents={scheduledTaskEvents.data}
                     enableConversationOutline
                     paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
                     hasMoreHistory={hasMoreHistory}
                     loadMoreHistory={loadMoreHistory}
                     isHistoryLoading={isHistoryLoading}
                     tokenUsageInlineMode={tokenUsageInlineMode}
-                    canEdit={
-                      !isNewThread &&
-                      !isMock &&
-                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                      !isUploading &&
-                      !thread.isLoading &&
-                      !branchPending &&
-                      !hasGoal &&
-                      !hasOpenHumanInputCard
-                    }
+                    canEdit={editBase && !hasGoal}
+                    editLockedByGoal={editBase && hasGoal}
                     onEditAndRegenerateMessage={handleEditAndRegenerate}
                     canBranch={
                       !isNewThread &&
@@ -621,9 +667,14 @@ export default function ChatPage() {
                       </div>
                     </div>
                   )}
-                  {(hasGoal || hasTodos) && (
+                  {(hasGoal || goalOutcome !== null || hasTodos) && (
                     <div className="relative z-0 flex flex-col">
-                      {activeGoal && <GoalStatus goal={activeGoal} />}
+                      <GoalStatus
+                        goal={activeGoal}
+                        outcome={goalOutcome}
+                        isRunning={thread.isLoading}
+                        hasOpenHumanInputCard={hasOpenHumanInputCard}
+                      />
                       {hasTodos && (
                         <TodoList
                           className="bg-background/5"
@@ -632,6 +683,22 @@ export default function ChatPage() {
                         />
                       )}
                     </div>
+                  )}
+                  {modelControl.request && (
+                    <div className="mb-3" data-testid="model-selection-card">
+                      <HumanInputCard
+                        request={modelControl.request}
+                        onSubmit={(response) => modelControl.choose(response)}
+                      />
+                    </div>
+                  )}
+                  {modelChoiceSummary && (
+                    <p
+                      className="text-muted-foreground type-supporting mb-2"
+                      data-testid="model-selection-applied"
+                    >
+                      {modelChoiceSummary}
+                    </p>
                   )}
                   {mountedRef.current ? (
                     <>
@@ -665,6 +732,7 @@ export default function ChatPage() {
                         isWelcomeMode={isWelcomeMode}
                         showDisclaimer={!isWelcomeMode}
                         threadId={threadId}
+                        projectId={projectParam ?? affiliatedProjectId}
                         autoFocus={isWelcomeMode}
                         status={
                           thread.error
@@ -685,7 +753,8 @@ export default function ChatPage() {
                         disabled={
                           isMock ||
                           env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
-                          isUploading
+                          isUploading ||
+                          modelControl.busy
                         }
                         onContextChange={(context, options) => {
                           if (options?.automatic) {
@@ -696,8 +765,20 @@ export default function ChatPage() {
                         }}
                         onGoalChange={setLocalGoal}
                         onPrepareThread={prepareProjectThread}
-                        turnSubmit={turnSubmit}
+                        onReferenceFileAttached={() => {
+                          if (!isNewThread) return;
+                          history.replaceState(
+                            null,
+                            "",
+                            pathOfThread(threadId),
+                          );
+                          setThreadId(threadId);
+                          setIsNewThread(false);
+                        }}
+                        onSubmit={handleSubmit}
                         onStop={handleStop}
+                        canStopStreaming={canStopStreaming}
+                        canCreateRuns={canCreateRuns}
                       />
                       {isWelcomeMode && (
                         <RecentTaskCards threads={recentThreads} />

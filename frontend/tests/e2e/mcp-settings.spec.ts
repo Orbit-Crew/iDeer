@@ -2,10 +2,9 @@ import { expect, test } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
-// Path adaptation for the merged app: /workspace/capabilities redirects to the
-// experts tab locally, and the MCP plugin manager is mounted on the connectors
-// tab (ledger: mcp-plugin-manager → connectors tab), so every case opens
-// /workspace/capabilities/connectors directly.
+// Path adaptation for the merged app: the capability center serves five tabs,
+// and the MCP plugin manager is mounted on the plugins tab (item 61), so every
+// case opens /workspace/capabilities/plugins directly.
 
 for (const { viewport, name } of [
   { viewport: { width: 500, height: 280 }, name: "github" },
@@ -20,15 +19,19 @@ for (const { viewport, name } of [
     await page.setViewportSize(viewport);
     mockLangGraphAPI(page);
     const server = { enabled: false, command: "npx", args: ["example"] };
-    await page.route("**/api/mcp/config", (route) =>
+    await page.route("**/api/mcp/personal/config", (route) =>
       route.fulfill({ json: { mcp_servers: { [name]: server } } }),
     );
-    await page.goto("/workspace/capabilities/connectors");
+    await page.goto("/workspace/capabilities/plugins");
 
     for (const mode of ["edit", "add"] as const) {
       await page
+        .getByRole("region", { name: "My plugins", exact: true })
         .getByRole("button", {
-          name: mode === "edit" ? `Edit ${name}` : "Add MCP plugin",
+          name:
+            mode === "edit"
+              ? `Edit ${name} (My plugins)`
+              : "Add MCP plugin (My plugins)",
           exact: true,
         })
         .click();
@@ -110,15 +113,19 @@ for (const viewport of [
         Array.from({ length: 60 }, (_, index) => [`TEST_${index}`, "example"]),
       ),
     };
-    await page.route("**/api/mcp/config", (route) =>
+    await page.route("**/api/mcp/personal/config", (route) =>
       route.fulfill({ json: { mcp_servers: { github: server } } }),
     );
-    await page.goto("/workspace/capabilities/connectors");
+    await page.goto("/workspace/capabilities/plugins");
 
     for (const mode of ["edit", "add"] as const) {
       await page
+        .getByRole("region", { name: "My plugins", exact: true })
         .getByRole("button", {
-          name: mode === "edit" ? "Edit github" : "Add MCP plugin",
+          name:
+            mode === "edit"
+              ? "Edit github (My plugins)"
+              : "Add MCP plugin (My plugins)",
           exact: true,
         })
         .click();
@@ -130,6 +137,11 @@ for (const viewport of [
         );
       }
       const expectWithinViewport = async () => {
+        // The icon editor adds body content on short screens. Scroll the JSON
+        // editor into view while keeping the pinned heading/actions visible.
+        await textbox.evaluate((element) =>
+          element.scrollIntoView({ block: "center" }),
+        );
         for (const element of [
           dialog,
           dialog.getByRole("heading"),
@@ -191,14 +203,14 @@ test.describe("MCP server settings", () => {
       | { server_name: string; server: (typeof servers)["remote"] }
       | undefined;
 
-    await page.route("**/api/mcp/config", async (route) => {
+    await page.route("**/api/mcp/personal/config", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ mcp_servers: servers }),
       });
     });
-    await page.route("**/api/mcp/config/server", async (route) => {
+    await page.route("**/api/mcp/personal/config/server", async (route) => {
       if (route.request().method() !== "PUT") {
         await route.fallback();
         return;
@@ -217,9 +229,12 @@ test.describe("MCP server settings", () => {
       });
     });
 
-    await page.goto("/workspace/capabilities/connectors");
-    await expect(page).toHaveURL(/\/workspace\/capabilities\/connectors$/);
-    await page.getByRole("button", { name: "Edit remote" }).click();
+    await page.goto("/workspace/capabilities/plugins");
+    await expect(page).toHaveURL(/\/workspace\/capabilities\/plugins$/);
+    const settingsDialog = page;
+    await settingsDialog
+      .getByRole("button", { name: "Edit remote (My plugins)" })
+      .click();
 
     const editor = page.getByRole("dialog", { name: "Edit Server" });
     const definitionBox = editor.getByRole("textbox");

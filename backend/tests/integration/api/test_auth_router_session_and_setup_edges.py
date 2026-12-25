@@ -146,14 +146,14 @@ class TestGetClientIpValueError:
         req = MagicMock()
         req.client.host = "not-an-ip"
         req.headers = {"x-real-ip": "1.2.3.4"}
-        assert _get_client_ip(req) == "not-an-ip"
+        assert asyncio.run(_get_client_ip(req)) == "not-an-ip"
 
     def test_peer_host_is_none(self):
         """When request.client is None, return 'unknown'."""
         req = MagicMock()
         req.client = None
         req.headers = {}
-        assert _get_client_ip(req) == "unknown"
+        assert asyncio.run(_get_client_ip(req)) == "unknown"
 
     def test_no_trusted_proxies_returns_peer_host(self, monkeypatch):
         """Without trusted proxies, return peer host directly."""
@@ -161,7 +161,7 @@ class TestGetClientIpValueError:
         req = MagicMock()
         req.client.host = "192.168.1.1"
         req.headers = {"x-real-ip": "10.0.0.1"}
-        assert _get_client_ip(req) == "192.168.1.1"
+        assert asyncio.run(_get_client_ip(req)) == "192.168.1.1"
 
     def test_peer_not_in_trusted_range(self, monkeypatch):
         """When peer is not in trusted range, X-Real-IP is ignored."""
@@ -169,7 +169,7 @@ class TestGetClientIpValueError:
         req = MagicMock()
         req.client.host = "192.168.1.1"
         req.headers = {"x-real-ip": "5.6.7.8"}
-        assert _get_client_ip(req) == "192.168.1.1"
+        assert asyncio.run(_get_client_ip(req)) == "192.168.1.1"
 
     def test_peer_in_trusted_range_with_real_ip(self, monkeypatch):
         """When peer is in trusted range and X-Real-IP is set, return X-Real-IP."""
@@ -177,7 +177,7 @@ class TestGetClientIpValueError:
         req = MagicMock()
         req.client.host = "10.5.6.7"
         req.headers = {"x-real-ip": "1.2.3.4"}
-        assert _get_client_ip(req) == "1.2.3.4"
+        assert asyncio.run(_get_client_ip(req)) == "1.2.3.4"
 
 
 # ---------------------------------------------------------------------------

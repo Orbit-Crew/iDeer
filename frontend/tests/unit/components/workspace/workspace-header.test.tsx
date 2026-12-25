@@ -29,7 +29,14 @@ vi.mock("next/navigation", () => ({
 // Sidebar context
 let mockSidebarState: "expanded" | "collapsed" = "expanded";
 vi.mock("@/components/ui/sidebar", () => ({
-  useSidebar: () => ({ state: mockSidebarState }),
+  useSidebar: () => ({
+    state: mockSidebarState,
+    open: mockSidebarState === "expanded",
+    isMobile: false,
+    openMobile: false,
+    toggleSidebar: vi.fn(),
+    setOpenMobile: vi.fn(),
+  }),
   SidebarMenu: ({ children, ...props }: { children: React.ReactNode }) => (
     <div {...props}>{children}</div>
   ),
@@ -113,7 +120,9 @@ describe("WorkspaceHeader", () => {
   test("renders SidebarTrigger when expanded", () => {
     mockSidebarState = "expanded";
     render(<WorkspaceHeader />);
-    expect(screen.getByTestId("sidebar-trigger")).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-sidebar="trigger"]'),
+    ).toBeInTheDocument();
   });
 
   test("renders iDeer as a div (not link) in non-static mode", () => {
@@ -150,10 +159,10 @@ describe("WorkspaceHeader", () => {
   test("renders a hidden SidebarTrigger when collapsed", () => {
     mockSidebarState = "collapsed";
     render(<WorkspaceHeader />);
-    const trigger = screen.getByTestId("sidebar-trigger");
+    const trigger = document.querySelector('[data-sidebar="trigger"]');
     expect(trigger).toBeInTheDocument();
     // The trigger has "hidden" class initially, shown on group hover
-    expect(trigger.className).toContain("hidden");
+    expect(trigger?.className).toContain("hidden");
   });
 
   // ── New Chat button ──────────────────────────────────────────────────────

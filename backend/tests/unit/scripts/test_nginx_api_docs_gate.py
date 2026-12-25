@@ -54,9 +54,17 @@ def test_compose_files_render_the_gate_with_a_restricted_envsubst() -> None:
         assert "envsubst '$$NGINX_EXPOSE_API_DOCS'" in command, (
             f"{variant} nginx command must render the template with envsubst restricted to $NGINX_EXPOSE_API_DOCS (compose-escaped as $$); a bare envsubst would substitute the runtime nginx variables too"
         )
-        assert "cp /etc/nginx/nginx.conf.template /etc/nginx/nginx.conf" not in command, (
-            f"{variant} must render via envsubst instead of copying the unrendered template; nginx would fail to start on the unknown $NGINX_EXPOSE_API_DOCS variable"
+        # Two render sequences are acceptable: envsubst straight from the
+        # template into nginx.conf, or cp to nginx.conf then envsubst into a
+        # rendered temp file and mv over it. Either way the unrendered
+        # $NGINX_EXPOSE_API_DOCS variable must not reach nginx unsubstituted.
+        direct = "envsubst '$$NGINX_EXPOSE_API_DOCS' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf" in command
+        staged = (
+            "cp /etc/nginx/nginx.conf.template /etc/nginx/nginx.conf" in command
+            and "envsubst '$$NGINX_EXPOSE_API_DOCS' < /etc/nginx/nginx.conf > /etc/nginx/nginx.conf.rendered" in command
+            and "mv /etc/nginx/nginx.conf.rendered /etc/nginx/nginx.conf" in command
         )
+        assert direct or staged, f"{variant} must render via envsubst (direct or staged cp/rendered/mv); nginx would fail to start on the unknown $NGINX_EXPOSE_API_DOCS variable"
 
 
 def test_compose_files_default_the_gate_closed_for_prod_and_open_for_dev() -> None:

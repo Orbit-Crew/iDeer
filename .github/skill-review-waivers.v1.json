@@ -36,17 +36,6 @@
       "expires_on": "2027-02-28"
     },
     {
-      "package": "resources/skills/music-generation",
-      "source": "skillscan",
-      "rule_id": "secret-env-assignment",
-      "path": "scripts/generate.py",
-      "line": 27,
-      "evidence": "[redacted]",
-      "file_sha256": "sha256:e507b3bf42f3252849f5be18f07838c14e2be8c192e6f97c016c20e2b42f7287",
-      "reason": "Upstream script reads MINIMAX_API_KEY via os.getenv into a local named api_key; this is documented runtime configuration, not a hardcoded credential.",
-      "expires_on": "2027-02-28"
-    },
-    {
       "package": "resources/skills/data-analysis",
       "source": "skillscan",
       "rule_id": "python-dynamic-import",

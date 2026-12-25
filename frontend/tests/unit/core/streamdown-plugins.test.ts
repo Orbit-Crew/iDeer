@@ -223,7 +223,7 @@ test("sanitize step keeps evidence:// citation hrefs for the evidence panel", ()
           // The chat path (message-list-item) renders links through this
           // component with the run id; without the run id the button stays
           // disabled, so the run id is part of the assertion.
-          a: createMarkdownLinkComponent("thread-1", "run-1"),
+          a: createMarkdownLinkComponent("thread-1", [], "run-1"),
         }),
       },
       '"Quoted sentence." [citation:g7-marker.txt](evidence://rr_abc123_i1)',

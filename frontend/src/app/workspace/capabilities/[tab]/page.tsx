@@ -2,7 +2,13 @@ import { notFound } from "next/navigation";
 
 import { ResourceGallery } from "@/components/workspace/resources/resource-gallery";
 
-const TABS = ["agents", "skills", "connectors"] as const;
+const TABS = [
+  "agents",
+  "skills",
+  "connectors",
+  "plugins",
+  "extensions",
+] as const;
 
 export default async function CapabilityTabPage({
   params,

@@ -1,16 +1,26 @@
 import Link from "next/link";
+import { type ReactNode } from "react";
 
 import type { Locale } from "@/core/i18n/locale";
 import { getI18n } from "@/core/i18n/server";
 import { cn } from "@/lib/utils";
 
+import { MobileNav } from "./mobile-nav";
+
 export type HeaderProps = {
   className?: string;
   homeURL?: string;
   locale?: Locale;
+  /** Optional search control, e.g. the docs layout's Pagefind search. */
+  search?: ReactNode;
 };
 
-export async function Header({ className, homeURL, locale }: HeaderProps) {
+export async function Header({
+  className,
+  homeURL,
+  locale,
+  search,
+}: HeaderProps) {
   const isExternalHome = !homeURL;
   const { locale: resolvedLocale, t } = await getI18n(locale);
   const lang = resolvedLocale.substring(0, 2);
@@ -38,6 +48,11 @@ export async function Header({ className, homeURL, locale }: HeaderProps) {
           {t.home.docs}
         </Link>
       </nav>
+      {search && <div className="hidden w-40 sm:block lg:w-56">{search}</div>}
+      <MobileNav
+        links={[{ href: `/${lang}/docs/manual`, label: t.home.docs }]}
+        search={search}
+      />
       <hr className="from-border/0 via-border/70 to-border/0 absolute top-16 right-0 left-0 z-10 m-0 h-px w-full border-none bg-linear-to-r" />
     </header>
   );

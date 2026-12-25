@@ -41,7 +41,11 @@ def test_read_binary_hex_exposes_only_file_path_and_paging_parameters(config_exa
 
 
 def test_knowledge_group_declares_data_analyzer(config_example: AppConfig) -> None:
-    tools = get_available_tools(groups=["knowledge"], include_mcp=False, app_config=config_example)
+    # The knowledge group is opt-in as a whole: get_available_tools drops it
+    # unless knowledge_base.enabled is set, so enable it on a copy rather
+    # than mutating the module-scoped fixture.
+    enabled_config = config_example.model_copy(update={"knowledge_base": config_example.knowledge_base.model_copy(update={"enabled": True})})
+    tools = get_available_tools(groups=["knowledge"], include_mcp=False, app_config=enabled_config)
 
     assert "data_analyzer" in {tool.name for tool in tools}
 

@@ -9,6 +9,7 @@ import secrets
 from types import SimpleNamespace
 from typing import Any
 
+from app.gateway.utils import constant_time_equals
 from deerflow.config.paths import make_safe_user_id
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 
@@ -74,7 +75,8 @@ def is_valid_internal_auth_token(token: str | None) -> bool:
     """Return True when *token* matches this Gateway worker's internal token."""
     if not isinstance(token, str) or not token:
         return False
-    return secrets.compare_digest(token, _get_internal_token())
+    # #6076: never raise (500) on non-ASCII client-controlled tokens.
+    return constant_time_equals(token, _get_internal_token())
 
 
 def get_internal_user(owner_user_id: str | None = None):

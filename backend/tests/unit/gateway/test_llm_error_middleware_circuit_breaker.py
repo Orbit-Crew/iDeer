@@ -42,7 +42,7 @@ class TestCheckCircuitOpenToHalfOpen:
         """When circuit is open and timeout has expired, transition to half_open."""
         middleware = _build_middleware()
         middleware._circuit_state = "open"
-        middleware._circuit_open_until = time.time() - 1  # expired
+        middleware._circuit_open_until = middleware._circuit_clock() - 1  # expired
         middleware._circuit_probe_in_flight = True  # should be reset
 
         result = middleware._check_circuit()

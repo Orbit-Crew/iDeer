@@ -92,9 +92,15 @@ class TestAsyncBeforeAgent:
 
     @pytest.mark.anyio
     async def test_abefore_agent_eager_sandbox_already_exists(self):
-        """Sandbox already in state -> skip acquisition."""
+        """Sandbox already in state -> skip acquisition.
+
+        The state carries the canonical local id retention resolves for
+        this thread/user; a mismatched id is canonicalised into an
+        Overwrite by upstream v2.2.0, so only the matching id exercises
+        the no-op retain path.
+        """
         mw = SandboxMiddleware(lazy_init=False)
-        state = {"sandbox": {"sandbox_id": "existing"}}
+        state = {"sandbox": {"sandbox_id": "local:test-user-autouse:thread-123"}}
         runtime = MagicMock()
         runtime.context = {"thread_id": "thread-123"}
 

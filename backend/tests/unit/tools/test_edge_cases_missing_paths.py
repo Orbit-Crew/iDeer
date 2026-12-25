@@ -25,7 +25,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -309,7 +309,7 @@ class TestCleanupIdleReverify:
 
     def test_destroy_error_logged(self, caplog):
         p = _provider()
-        p._last_activity["s1"] = time.time() - 1000
+        p._last_activity["s1"] = time.monotonic() - 1000
         p._sandboxes["s1"] = MagicMock()
         p._sandbox_infos["s1"] = _info()
         p._backend.destroy.side_effect = RuntimeError("down")
@@ -657,7 +657,8 @@ class TestWaitReadyAsync:
 class TestImageSearchToolWrapper:
     """Lines 49-74."""
 
-    def test_config_override(self):
+    @pytest.mark.asyncio
+    async def test_config_override(self):
         from deerflow.community.image_search.tools import image_search_tool
 
         with (
@@ -667,10 +668,11 @@ class TestImageSearchToolWrapper:
             cfg = MagicMock()
             cfg.model_extra = {"max_results": 10}
             mc.return_value.get_tool_config.return_value = cfg
-            image_search_tool.func(query="q", max_results=5)
+            await image_search_tool.coroutine(query="q", max_results=5)
         assert ms.call_args[1]["max_results"] == 10
 
-    def test_no_results(self):
+    @pytest.mark.asyncio
+    async def test_no_results(self):
         from deerflow.community.image_search.tools import image_search_tool
 
         with (
@@ -678,11 +680,12 @@ class TestImageSearchToolWrapper:
             patch("deerflow.community.image_search.tools._search_images", return_value=[]),
         ):
             mc.return_value.get_tool_config.return_value = None
-            result = image_search_tool.func(query="q")
+            result = await image_search_tool.coroutine(query="q")
         data = json.loads(result)
         assert "error" in data
 
-    def test_with_filters(self):
+    @pytest.mark.asyncio
+    async def test_with_filters(self):
         from deerflow.community.image_search.tools import image_search_tool
 
         with (
@@ -690,13 +693,14 @@ class TestImageSearchToolWrapper:
             patch("deerflow.community.image_search.tools._search_images", return_value=[{"title": "t", "thumbnail": "u"}]) as ms,
         ):
             mc.return_value.get_tool_config.return_value = None
-            image_search_tool.func(query="q", max_results=3, size="Large", type_image="photo", layout="Wide")
+            await image_search_tool.coroutine(query="q", max_results=3, size="Large", type_image="photo", layout="Wide")
         kw = ms.call_args[1]
         assert kw["size"] == "Large"
         assert kw["type_image"] == "photo"
         assert kw["layout"] == "Wide"
 
-    def test_result_normalization(self):
+    @pytest.mark.asyncio
+    async def test_result_normalization(self):
         from deerflow.community.image_search.tools import image_search_tool
 
         results = [
@@ -708,7 +712,7 @@ class TestImageSearchToolWrapper:
             patch("deerflow.community.image_search.tools._search_images", return_value=results),
         ):
             mc.return_value.get_tool_config.return_value = None
-            result = image_search_tool.func(query="q")
+            result = await image_search_tool.coroutine(query="q")
         data = json.loads(result)
         assert data["total_results"] == 2
         assert data["results"][0]["image_url"] == "http://a.jpg"
@@ -756,8 +760,9 @@ class TestOAuthExtraCoverage:
 
         mock_oauth = MagicMock()
         mock_oauth.refresh_skew_seconds = 60
+        mock_oauth.model_copy.return_value = mock_oauth
         mgr = OAuthTokenManager({"s1": mock_oauth})
-        mgr._tokens["s1"] = _OAuthToken(
+        mgr._states["s1"].token = _OAuthToken(
             access_token="tok",
             token_type="Bearer",
             expires_at=datetime.now(UTC) + timedelta(hours=1),
@@ -1120,7 +1125,7 @@ class TestMiniMaxExtra:
     def test_extract_non_list(self):
         from deerflow.models.patched_minimax import _extract_reasoning_text
 
-        assert _extract_reasoning_text("str") is None
+        assert _extract_reasoning_text("str") == "str"
 
     def test_extract_whitespace_only(self):
         from deerflow.models.patched_minimax import _extract_reasoning_text
@@ -1274,72 +1279,77 @@ class TestOpenAIExtra:
 class TestFirecrawlExtra:
     """Lines 45-46, 69-71."""
 
-    def test_search_exception(self):
+    @pytest.mark.asyncio
+    async def test_search_exception(self):
         from deerflow.community.firecrawl.tools import web_search_tool
 
         with (
             patch("deerflow.community.firecrawl.tools.get_app_config") as mc,
-            patch("deerflow.community.firecrawl.tools.FirecrawlApp") as mf,
+            patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp") as mf,
         ):
             mc.return_value.get_tool_config.return_value = None
-            mf.return_value.search.side_effect = RuntimeError("down")
-            result = web_search_tool.func(query="q")
+            mf.return_value.search = AsyncMock(side_effect=RuntimeError("down"))
+            result = await web_search_tool.coroutine(query="q")
         assert result.startswith("Error:")
 
-    def test_fetch_no_content(self):
+    @pytest.mark.asyncio
+    async def test_fetch_no_content(self):
         from deerflow.community.firecrawl.tools import web_fetch_tool
 
         with (
             patch("deerflow.community.firecrawl.tools.get_app_config") as mc,
-            patch("deerflow.community.firecrawl.tools.FirecrawlApp") as mf,
+            patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp") as mf,
         ):
             mc.return_value.get_tool_config.return_value = None
             r = MagicMock()
             r.markdown = ""
             r.metadata = MagicMock(title="T")
-            mf.return_value.scrape.return_value = r
-            result = web_fetch_tool.func(url="https://x.com")
+            mf.return_value.scrape = AsyncMock(return_value=r)
+            result = await web_fetch_tool.coroutine(url="https://x.com")
         assert result == "Error: No content found"
 
-    def test_fetch_exception(self):
+    @pytest.mark.asyncio
+    async def test_fetch_exception(self):
         from deerflow.community.firecrawl.tools import web_fetch_tool
 
         with (
             patch("deerflow.community.firecrawl.tools.get_app_config") as mc,
-            patch("deerflow.community.firecrawl.tools.FirecrawlApp") as mf,
+            patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp") as mf,
         ):
             mc.return_value.get_tool_config.return_value = None
-            mf.return_value.scrape.side_effect = RuntimeError("timeout")
-            result = web_fetch_tool.func(url="https://x.com")
+            mf.return_value.scrape = AsyncMock(side_effect=RuntimeError("timeout"))
+            result = await web_fetch_tool.coroutine(url="https://x.com")
         assert result.startswith("Error:")
         assert "timeout" in result
 
-    def test_fetch_no_metadata_title(self):
+    @pytest.mark.asyncio
+    async def test_fetch_no_metadata_title(self):
         from deerflow.community.firecrawl.tools import web_fetch_tool
 
         with (
             patch("deerflow.community.firecrawl.tools.get_app_config") as mc,
-            patch("deerflow.community.firecrawl.tools.FirecrawlApp") as mf,
+            patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp") as mf,
         ):
             mc.return_value.get_tool_config.return_value = None
             r = MagicMock()
             r.markdown = "content"
             r.metadata = MagicMock(title=None)
-            mf.return_value.scrape.return_value = r
-            result = web_fetch_tool.func(url="https://x.com")
+            mf.return_value.scrape = AsyncMock(return_value=r)
+            result = await web_fetch_tool.coroutine(url="https://x.com")
         assert result.startswith("# Untitled")
 
-    def test_fetch_none_metadata(self):
+    @pytest.mark.asyncio
+    async def test_fetch_none_metadata(self):
         from deerflow.community.firecrawl.tools import web_fetch_tool
 
         with (
             patch("deerflow.community.firecrawl.tools.get_app_config") as mc,
-            patch("deerflow.community.firecrawl.tools.FirecrawlApp") as mf,
+            patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp") as mf,
         ):
             mc.return_value.get_tool_config.return_value = None
             r = MagicMock()
             r.markdown = "content"
             r.metadata = None
-            mf.return_value.scrape.return_value = r
-            result = web_fetch_tool.func(url="https://x.com")
+            mf.return_value.scrape = AsyncMock(return_value=r)
+            result = await web_fetch_tool.coroutine(url="https://x.com")
         assert result.startswith("# Untitled")

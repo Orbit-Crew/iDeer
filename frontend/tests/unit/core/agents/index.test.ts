@@ -37,14 +37,23 @@ const expectedAPISymbols = [
   "importAgent",
   "toggleAgentFavorite",
   "AgentNameCheckError",
+  "AgentsApiDisabledError",
+  "fetchAgentsApiEnabled",
+  "isAgentsApiDisabledDetail",
+  "listAgentToolGroups",
+  "exportAgentPackage",
+  "importAgentPackage",
 ] as const;
 
 const expectedHooksSymbols = [
   "useAgents",
   "useAgent",
+  "useAgentToolGroups",
+  "useAgentsApiEnabled",
   "useCreateAgent",
   "useUpdateAgent",
   "useDeleteAgent",
+  "useImportAgentPackage",
   "useToggleAgentFavorite",
 ] as const;
 

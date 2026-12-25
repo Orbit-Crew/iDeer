@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -310,24 +311,33 @@ class TestSingleton:
         set_extensions_config(custom)
         assert get_extensions_config() is custom
 
-    def test_get_loads_from_file(self):
-        with patch.object(ExtensionsConfig, "from_file") as mock_from:
-            mock_from.return_value = ExtensionsConfig(mcp_servers={}, skills={})
+    def _write_config(self, tmp_path: Path, name: str = "ext.json") -> Path:
+        p = tmp_path / name
+        p.write_text(json.dumps({"mcpServers": {"fromfile": {"type": "http", "url": "https://x.com"}}}))
+        return p
+
+    def test_get_loads_from_file(self, tmp_path):
+        # The v2.2.0 singleton loads through resolve_config_path +
+        # _from_path_with_signature, not ExtensionsConfig.from_file.
+        p = self._write_config(tmp_path)
+        with patch.object(ExtensionsConfig, "resolve_config_path", return_value=p):
             cfg = get_extensions_config()
-            mock_from.assert_called_once()
-            assert isinstance(cfg, ExtensionsConfig)
+        assert isinstance(cfg, ExtensionsConfig)
+        assert cfg.mcp_servers["fromfile"].type == "http"
 
-    def test_reload(self):
-        with patch.object(ExtensionsConfig, "from_file") as mock_from:
-            mock_from.return_value = ExtensionsConfig(mcp_servers={}, skills={})
-            reload_extensions_config("/some/path")
-            mock_from.assert_called_with("/some/path")
+    def test_reload(self, tmp_path):
+        p = self._write_config(tmp_path)
+        with patch.object(ExtensionsConfig, "resolve_config_path", return_value=p) as resolve:
+            cfg = reload_extensions_config("/some/path")
+        resolve.assert_called_with("/some/path")
+        assert cfg.mcp_servers["fromfile"].url == "https://x.com"
 
-    def test_reset_clears_cache(self):
-        set_extensions_config(ExtensionsConfig(mcp_servers={}, skills={}))
+    def test_reset_clears_cache(self, tmp_path):
+        set_extensions_config(ExtensionsConfig(mcp_servers={}, skills={"x": SkillStateConfig()}))
         reset_extensions_config()
-        # Next get should call from_file
-        with patch.object(ExtensionsConfig, "from_file") as mock_from:
-            mock_from.return_value = ExtensionsConfig(mcp_servers={}, skills={})
-            get_extensions_config()
-            mock_from.assert_called_once()
+        # Next get loads from file again instead of returning the injected instance.
+        p = self._write_config(tmp_path)
+        with patch.object(ExtensionsConfig, "resolve_config_path", return_value=p):
+            cfg = get_extensions_config()
+        assert "fromfile" in cfg.mcp_servers
+        assert "x" not in cfg.skills

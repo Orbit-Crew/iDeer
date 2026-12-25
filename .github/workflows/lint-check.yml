@@ -61,6 +61,19 @@ jobs:
         working-directory: backend
         run: uv run pytest tests/unit/scripts/test_intranet_deploy_scripts.py -q
 
+  label-declarations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Check every label applied by triage.yml is declared in labels.yml
+        run: python scripts/check_label_declarations.py
+
   lint:
     runs-on: ubuntu-24.04
     steps:
