@@ -67,7 +67,10 @@ export type ScenarioSubmissionBinding =
         mode: "flash" | "thinking" | "pro" | "ultra" | undefined;
       };
     }
-  | { valid: false; reason: string };
+  | { valid: false; reasonCode: ScenarioBindingReasonCode };
+
+/** Stable, locale-free codes for submission binding failures. */
+export type ScenarioBindingReasonCode = "agent_loading" | "reselect_task";
 
 const SCENARIO_CONTEXT_KEYS = [
   "agent_name",
@@ -138,7 +141,7 @@ export function buildScenarioSubmissionBinding({
     return { valid: true, context };
   }
   if (!agent?.resource_id) {
-    return { valid: false, reason: "当前专家仍在加载，请稍后再提交。" };
+    return { valid: false, reasonCode: "agent_loading" };
   }
 
   const pill = findPill(selectedPill.scenarioId, selectedPill.agentSlug);
@@ -163,7 +166,7 @@ export function buildScenarioSubmissionBinding({
   if (!inClosure || !skill?.resource_id) {
     return {
       valid: false,
-      reason: "请重新选择当前专家下的任务后再提交。",
+      reasonCode: "reselect_task",
     };
   }
   Object.assign(context, {
