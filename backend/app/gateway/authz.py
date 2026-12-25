@@ -964,6 +964,86 @@ def cached_platform_role(request: Request, user_id: str) -> str | None:
     return str(identity["role"]) if identity is not None else None
 
 
+def _account_disabled_exception(
+    *,
+    status_code: int = status.HTTP_403_FORBIDDEN,
+    message: str = "User account is disabled",
+) -> HTTPException:
+    """Build a structured account-disabled HTTPException aligned with frontend parseAuthError."""
+    from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
+
+    return HTTPException(
+        status_code=status_code,
+        detail=AuthErrorResponse(code=AuthErrorCode.ACCOUNT_DISABLED, message=message).model_dump(),
+    )
+
+
+async def fetch_platform_user(user_id: str) -> Any | None:
+    """Fetch a ``users_ext`` row by id, failing closed with HTTP 503 on store errors."""
+    try:
+        from sqlalchemy import select
+
+        from app.agentplatform.rbac_models import UserModel
+        from deerflow.persistence.engine import get_session_factory
+
+        sf = get_session_factory()
+        if sf is None:
+            raise RuntimeError("Database not initialized")
+        async with sf() as session:
+            result = await session.execute(select(UserModel).where(UserModel.id == str(user_id)))
+            return result.scalar_one_or_none()
+    except Exception as exc:
+        # Fail-closed: an RBAC lookup failure (DB down, engine missing) must
+        # deny access rather than fall back to the legacy auth role.
+        logger.error("RBAC lookup failed for user %s, denying access: %s", user_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authorization service temporarily unavailable",
+        ) from exc
+
+
+async def is_platform_user_disabled(user_id: str) -> bool | None:
+    """Return ``users_ext.disabled`` for *user_id*, or ``None`` if no profile exists.
+
+    Propagates HTTP 503 from :func:`fetch_platform_user` on database failures so
+    authentication entry points fail closed.
+    """
+    ext_user = await fetch_platform_user(user_id)
+    if ext_user is None:
+        return None
+    return bool(getattr(ext_user, "disabled", False))
+
+
+async def resolve_internal_owner_platform_identity(request: Request, owner_user_id: str) -> dict[str, Any] | None:
+    """Resolve and cache ``users_ext`` identity for a trusted internal owner.
+
+    Returns the cached identity when already resolved on this request (avoiding
+    duplicate SELECTs). Returns ``None`` when no ``users_ext`` profile exists.
+    Raises HTTP 401 (``account_disabled``) when disabled, and HTTP 503 when the
+    RBAC store cannot be read.
+    """
+    cached = _cached_rbac_identity(request, str(owner_user_id))
+    if cached is not None:
+        return cached
+    ext_owner = await fetch_platform_user(owner_user_id)
+    if ext_owner is None:
+        return None
+    if getattr(ext_owner, "disabled", False):
+        raise _account_disabled_exception(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            message="Account disabled",
+        )
+    ext_role = getattr(ext_owner, "role", None)
+    ext_dept = getattr(ext_owner, "department_id", None)
+    _stash_rbac_identity(
+        request,
+        user_id=str(owner_user_id),
+        department_id=str(ext_dept) if ext_dept is not None else None,
+        role=ext_role.value if hasattr(ext_role, "value") else str(ext_role),
+    )
+    return _cached_rbac_identity(request, str(owner_user_id))
+
+
 async def resolve_platform_identity(request: Request, user: Any) -> dict[str, Any] | None:
     """Resolve the platform identity for *user* from ``users_ext``.
 
@@ -995,32 +1075,15 @@ async def resolve_platform_identity(request: Request, user: Any) -> dict[str, An
     if cached is not None:
         return cached
 
-    try:
-        from sqlalchemy import select
+    from app.agentplatform.rbac_models import UserRole
 
-        from app.agentplatform.rbac_models import UserModel, UserRole
-        from deerflow.persistence.engine import get_session_factory
-
-        sf = get_session_factory()
-        if sf is None:
-            raise RuntimeError("Database not initialized")
-        async with sf() as session:
-            result = await session.execute(select(UserModel).where(UserModel.id == str(user.id)))
-            rbac_user = result.scalar_one_or_none()
-    except Exception as exc:
-        # Fail-closed: an RBAC lookup failure (DB down, engine missing) must
-        # deny access rather than fall back to the legacy auth role.
-        logger.error("RBAC lookup failed for user %s, denying access: %s", user.id, exc)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authorization service temporarily unavailable",
-        ) from exc
+    rbac_user = await fetch_platform_user(str(user.id))
 
     if rbac_user is None:
         logger.error("Authenticated user %s has no RBAC profile", user.id)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Authenticated user has no RBAC profile")
     if rbac_user.disabled:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is disabled")
+        raise _account_disabled_exception()
     try:
         UserRole(rbac_user.role)
     except (TypeError, ValueError):
@@ -1469,7 +1532,7 @@ async def get_current_rbac_user(request: Request) -> UserModel:
         rbac_user = result.scalar_one_or_none()
 
         if rbac_user is not None and rbac_user.disabled:
-            raise HTTPException(status_code=403, detail="User account is disabled")
+            raise _account_disabled_exception()
 
         if rbac_user is None:
             logger.error("Authenticated user %s has no RBAC profile", user_id)

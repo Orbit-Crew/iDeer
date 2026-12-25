@@ -2231,7 +2231,8 @@ def test_authenticate_auto_rehashes_legacy_hash():
 
     provider = LocalAuthProvider(mock_repo)
 
-    result = asyncio.run(provider.authenticate({"email": "rehash@test.com", "password": password}))
+    with patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=False):
+        result = asyncio.run(provider.authenticate({"email": "rehash@test.com", "password": password}))
     assert result is not None
     assert result.password_hash.startswith("$dfv2$")
     mock_repo.update_user.assert_called_once()
@@ -2257,7 +2258,8 @@ def test_authenticate_skips_rehash_for_v2_hash():
 
     provider = LocalAuthProvider(mock_repo)
 
-    result = asyncio.run(provider.authenticate({"email": "v2@test.com", "password": password}))
+    with patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=False):
+        result = asyncio.run(provider.authenticate({"email": "v2@test.com", "password": password}))
     assert result is not None
     mock_repo.update_user.assert_not_called()
 

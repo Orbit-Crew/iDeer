@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock
 import pytest
 import pytest_asyncio
 from langchain_core.tools import StructuredTool, ToolException
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.agentplatform.rbac_models import UserModel, UserRole
 from app.gateway import personal_mcp_access as gateway_access
-from app.gateway.auth.local_provider import LocalAuthProvider
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig, atomic_write_extensions_config
@@ -29,13 +29,22 @@ async def accounts(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     async with engine.begin() as connection:
         await connection.run_sync(UserRow.__table__.create)
+        await connection.run_sync(UserModel.__table__.create)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     repository = SQLiteUserRepository(sessions)
     user = await repository.create_user(User(email="admin@example.com", system_role="admin"))
     # A second admin so the revocation test's demote path cannot trip the
     # last-admin lockout guard (demoting the only remaining admin raises).
-    await repository.create_user(User(email="second-admin@example.com", system_role="admin"))
-    monkeypatch.setattr(gateway_access, "get_local_provider", lambda: LocalAuthProvider(repository))
+    second_admin = await repository.create_user(User(email="second-admin@example.com", system_role="admin"))
+    async with sessions() as session:
+        session.add_all(
+            [
+                UserModel(id=str(user.id), username="admin@example.com", role=UserRole.SUPER_ADMIN.value, disabled=False),
+                UserModel(id=str(second_admin.id), username="second-admin@example.com", role=UserRole.SUPER_ADMIN.value, disabled=False),
+            ]
+        )
+        await session.commit()
+    monkeypatch.setattr("deerflow.persistence.engine._session_factory", sessions)
     monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
     monkeypatch.setattr("deerflow.mcp.user_config.get_paths", lambda: Paths(base_dir=tmp_path))
     monkeypatch.setattr(personal_access, "_admin_checker", None)
@@ -102,15 +111,18 @@ async def test_revocation_blocks_discovery_existing_tools_and_cached_durable_cal
             oauth.reset_mock()
 
             if revocation == "demote":
-                # update_user is field-scoped (roles never written there);
-                # update_system_role is the sole role writer.
-                await repository.update_system_role(str(user.id), "user")
+                async with sessions() as session:
+                    await session.execute(update(UserModel).where(UserModel.id == owner).values(role=UserRole.USER.value))
+                    await session.commit()
             elif revocation == "delete":
                 async with sessions() as session:
-                    await session.execute(delete(UserRow).where(UserRow.id == owner))
+                    await session.execute(delete(UserModel).where(UserModel.id == owner))
                     await session.commit()
             else:
-                monkeypatch.setattr(repository, "get_user_by_id", AsyncMock(side_effect=RuntimeError("database unavailable")))
+                monkeypatch.setattr(
+                    "deerflow.persistence.engine.get_session_factory",
+                    lambda: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+                )
 
             tools = await _load(owner, config)
             assert len(tools) == 1
@@ -134,17 +146,16 @@ async def test_revocation_blocks_discovery_existing_tools_and_cached_durable_cal
 
 @pytest.mark.asyncio
 async def test_authority_lookup_stays_on_gateway_loop_during_sync_discovery(accounts, monkeypatch):
-    repository, user, _ = accounts
+    _repository, user, sessions = accounts
     owner = str(user.id)
     loop = asyncio.get_running_loop()
-    original = repository.get_user_by_id
     reads = []
 
-    async def get_user(user_id):
+    def tracked_sf():
         reads.append(asyncio.get_running_loop())
-        return await original(user_id)
+        return sessions()
 
-    monkeypatch.setattr(repository, "get_user_by_id", get_user)
+    monkeypatch.setattr("deerflow.persistence.engine._session_factory", tracked_sf)
     server = McpServerConfig.model_validate(privileged_definition("http"))
     async with gateway_access.personal_mcp_authority():
         await asyncio.wait_for(asyncio.to_thread(lambda: asyncio.run(personal_access.require_personal_mcp_access(owner, server))), timeout=5)
@@ -174,3 +185,51 @@ async def test_authority_registration_is_restored_after_startup_failure(monkeypa
             assert personal_access._admin_checker is not previous
             raise RuntimeError("startup failed")
     assert personal_access._admin_checker is previous
+
+
+@pytest.mark.asyncio
+async def test_users_ext_controls_admin_access_despite_stale_legacy_system_role(accounts):
+    """Spec-1: users_ext is sole authority regardless of stale users.system_role."""
+    repository, legacy_admin, sessions = accounts
+    promoted = await repository.create_user(User(email="promoted@example.com", system_role="user"))
+    disabled_admin = await repository.create_user(User(email="disabled-admin@example.com", system_role="admin"))
+    legacy_role_admin = await repository.create_user(User(email="role-admin@example.com", system_role="user"))
+    dept_admin = await repository.create_user(User(email="dept-admin@example.com", system_role="admin"))
+    async with sessions() as session:
+        await session.execute(update(UserModel).where(UserModel.id == str(legacy_admin.id)).values(role=UserRole.USER.value, disabled=False))
+        session.add_all(
+            [
+                UserModel(id=str(promoted.id), username="promoted@example.com", role=UserRole.SUPER_ADMIN.value, disabled=False),
+                UserModel(id=str(disabled_admin.id), username="disabled-admin@example.com", role=UserRole.SUPER_ADMIN.value, disabled=True),
+                UserModel(id=str(legacy_role_admin.id), username="role-admin@example.com", role="admin", disabled=False),
+                UserModel(id=str(dept_admin.id), username="dept-admin@example.com", role=UserRole.DEPARTMENT_ADMIN.value, disabled=False),
+            ]
+        )
+        await session.commit()
+
+    # Demoted in users_ext (legacy users.system_role is still "admin") -> denied.
+    assert await gateway_access._is_current_admin(str(legacy_admin.id)) is False
+    # Disabled in users_ext (legacy users.system_role is still "admin") -> denied.
+    assert await gateway_access._is_current_admin(str(disabled_admin.id)) is False
+    # Department admin -> denied.
+    assert await gateway_access._is_current_admin(str(dept_admin.id)) is False
+    # Promoted to super_admin in users_ext (legacy users.system_role is still "user") -> allowed.
+    assert await gateway_access._is_current_admin(str(promoted.id)) is True
+    # Active legacy "admin" role string in users_ext -> allowed.
+    assert await gateway_access._is_current_admin(str(legacy_role_admin.id)) is True
+
+
+@pytest.mark.asyncio
+async def test_users_ext_lookup_failure_fails_closed(accounts, monkeypatch):
+    """Spec-1: uninitialized or failing users_ext store returns False."""
+    _repository, user, _sessions = accounts
+    owner = str(user.id)
+
+    monkeypatch.setattr("deerflow.persistence.engine._session_factory", None)
+    assert await gateway_access._is_current_admin(owner) is False
+
+    def _boom():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", _boom)
+    assert await gateway_access._is_current_admin(owner) is False

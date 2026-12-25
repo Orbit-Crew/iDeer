@@ -819,3 +819,76 @@ def test_auth_disabled_mode_ignores_bearer_header(monkeypatch, tmp_path):
         response = disabled_client.get("/api/threads/whoami", headers={"Authorization": "Bearer dfp_garbage"})
     assert response.status_code == 200
     assert response.json()["auth_source"] == "auth_disabled"
+
+
+def test_pat_disabled_in_users_ext_rejected_401_before_touch_last_used(pat_env, monkeypatch):
+    """Spec-2: users_ext.disabled=True rejects PAT with generic 401 without touching last_used_at."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import update
+
+    from app.agentplatform.rbac_models import UserModel
+    from app.gateway.auth.pat import authenticate_pat, generate_pat_token, pat_token_digest
+    from deerflow.persistence.engine import get_session_factory
+
+    app, repo, _engine = pat_env
+    token = generate_pat_token()
+
+    async def _run():
+        created = await repo.create(
+            user_id="user-1",
+            name="disabled-ext",
+            token_digest=pat_token_digest(token),
+            scopes=["threads:read"],
+            expires_at=datetime.now(UTC) + timedelta(days=7),
+        )
+        sf = get_session_factory()
+        async with sf() as session:
+            await session.execute(update(UserModel).where(UserModel.id == "user-1").values(disabled=True))
+            await session.commit()
+
+        touch = AsyncMock()
+        monkeypatch.setattr(repo, "touch_last_used", touch)
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc_info:
+            await authenticate_pat(app, f"Bearer {token}")
+        assert exc_info.value.status_code == 401
+        assert exc_info.value.detail == "Invalid token"
+        touch.assert_not_awaited()
+        assert created["id"]
+
+    asyncio.run(_run())
+
+
+def test_pat_users_ext_lookup_failure_returns_503_before_touch_last_used(pat_env, monkeypatch):
+    """Spec-2: failing users_ext store fails closed with 503 before touch_last_used."""
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from app.gateway.auth.pat import authenticate_pat, generate_pat_token, pat_token_digest
+
+    app, repo, _engine = pat_env
+    token = generate_pat_token()
+
+    async def _run():
+        await repo.create(
+            user_id="user-1",
+            name="db-fail",
+            token_digest=pat_token_digest(token),
+            scopes=["threads:read"],
+            expires_at=datetime.now(UTC) + timedelta(days=7),
+        )
+        touch = AsyncMock()
+        monkeypatch.setattr(repo, "touch_last_used", touch)
+        monkeypatch.setattr(
+            "deerflow.persistence.engine.get_session_factory",
+            lambda: (_ for _ in ()).throw(RuntimeError("DB down")),
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await authenticate_pat(app, f"Bearer {token}")
+        assert exc_info.value.status_code == 503
+        touch.assert_not_awaited()
+
+    asyncio.run(_run())
