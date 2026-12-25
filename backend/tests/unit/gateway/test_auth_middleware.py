@@ -307,6 +307,73 @@ def test_disabled_platform_identity_is_returned_as_forbidden_response(monkeypatc
     assert response.status_code == 403
 
 
+def test_session_cookie_disabled_in_users_ext_returns_401_account_disabled(monkeypatch):
+    """Spec-R2-2: online SPA gets HTTP 401 code=account_disabled from deps/AuthMiddleware so AuthProvider and fetcher redirect immediately."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.gateway.auth.config import AuthConfig, set_auth_config
+    from app.gateway.auth.jwt import create_access_token
+
+    set_auth_config(AuthConfig(jwt_secret="test-secret-for-spec-r2-2-minimum-32-chars"))
+    user = SimpleNamespace(
+        id="ext-disabled-user",
+        email="disabled@example.com",
+        system_role="user",
+        needs_setup=False,
+        token_version=0,
+        disabled=False,
+    )
+    provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    ext_row = SimpleNamespace(id="ext-disabled-user", role="user", department_id=None, disabled=True)
+
+    monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "")
+    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: provider)
+    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", AsyncMock(return_value=ext_row))
+    token = create_access_token("ext-disabled-user", token_version=0)
+    client = TestClient(_make_app(), raise_server_exceptions=False)
+    client.cookies.set("access_token", token)
+
+    response = client.get("/api/models")
+
+    assert response.status_code == 401
+    assert response.json()["detail"]["code"] == "account_disabled"
+
+
+def test_session_cookie_active_caches_users_ext_for_middleware(monkeypatch):
+    """Spec-R2-1/R2-2: active session resolves users_ext once in deps and reuses cache in AuthMiddleware."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.gateway.auth.config import AuthConfig, set_auth_config
+    from app.gateway.auth.jwt import create_access_token
+
+    set_auth_config(AuthConfig(jwt_secret="test-secret-for-spec-r2-2-cache-32-chars"))
+    user = SimpleNamespace(
+        id="ext-active-user",
+        email="active@example.com",
+        system_role="user",
+        needs_setup=False,
+        token_version=0,
+        disabled=False,
+    )
+    provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    ext_row = SimpleNamespace(id="ext-active-user", role="user", department_id="dept-1", disabled=False)
+    fetch = AsyncMock(return_value=ext_row)
+
+    monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "")
+    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: provider)
+    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", fetch)
+    token = create_access_token("ext-active-user", token_version=0)
+    client = TestClient(_make_app(), raise_server_exceptions=False)
+    client.cookies.set("access_token", token)
+
+    response = client.get("/api/models")
+
+    assert response.status_code == 200
+    assert fetch.await_count == 1
+
+
 def test_auth_disabled_allows_protected_path_without_cookie(monkeypatch):
     monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "1")
     client = TestClient(_make_app())

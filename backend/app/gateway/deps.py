@@ -1516,11 +1516,11 @@ async def get_current_user_from_request(request: Request):
             detail=AuthErrorResponse(code=AuthErrorCode.USER_NOT_FOUND, message="User not found").model_dump(),
         )
 
-    # Operator-disabled account (#3462 gap 3) and stale token versions are
-    # both verdicts of the shared post-lookup validator: the password and
-    # PAT paths reject at their own surfaces; OAuth provisioning rejects at
-    # resolve time.
-    error = validate_resolved_session_user(user, payload)
+    # Operator-disabled account (#3462 gap 3 / users_ext authority) and stale
+    # token versions are both verdicts of the shared async post-lookup validator.
+    # Returning HTTP 401 with ACCOUNT_DISABLED aligns online SPA (AuthProvider,
+    # fetcher) with SSR (server.ts) so disabled users exit immediately.
+    error = await validate_resolved_session_user_async(user, payload, request=request)
     if error is not None:
         raise HTTPException(
             status_code=401,
@@ -1528,6 +1528,49 @@ async def get_current_user_from_request(request: Request):
         )
 
     return user
+
+
+async def validate_resolved_session_user_async(user, payload, *, request: Request | None = None) -> AuthErrorCode | None:
+    """Async post-lookup session validation checking ``token_version`` and ``users_ext.disabled``.
+
+    Used by Gateway HTTP cookie auth, Live Browser WebSocket upgrade auth, and
+    standalone LangGraph ``@auth.authenticate``. When a ``users_ext`` profile
+    exists, ``users_ext.disabled`` is authoritative; legacy ``users.disabled``
+    is only consulted when no profile exists. Store errors propagate HTTP 503
+    (fail-closed). When *request* is supplied, an active valid profile is
+    stashed on ``request.state._ideer_rbac_user`` so ``AuthMiddleware`` reuses
+    it without issuing a second SELECT.
+    """
+    if user.token_version != payload.ver:
+        return AuthErrorCode.TOKEN_INVALID
+    from app.gateway.authz import _stash_rbac_identity, fetch_platform_user, is_platform_user_disabled
+
+    if request is None:
+        ext_disabled = await is_platform_user_disabled(str(user.id))
+        if ext_disabled is True or (ext_disabled is None and getattr(user, "disabled", False)):
+            return AuthErrorCode.ACCOUNT_DISABLED
+        return None
+
+    ext_user = await fetch_platform_user(str(user.id))
+    if ext_user is None:
+        return AuthErrorCode.ACCOUNT_DISABLED if getattr(user, "disabled", False) else None
+    if getattr(ext_user, "disabled", False):
+        return AuthErrorCode.ACCOUNT_DISABLED
+    try:
+        from app.agentplatform.rbac_models import UserRole
+
+        role_value = UserRole(getattr(ext_user, "role", None)).value
+    except (TypeError, ValueError):
+        return None
+    if hasattr(request, "state"):
+        dept_id = getattr(ext_user, "department_id", None)
+        _stash_rbac_identity(
+            request,
+            user_id=str(user.id),
+            department_id=str(dept_id) if dept_id is not None else None,
+            role=role_value,
+        )
+    return None
 
 
 def validate_resolved_session_user(user, payload) -> AuthErrorCode | None:

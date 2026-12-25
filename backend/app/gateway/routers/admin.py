@@ -448,7 +448,14 @@ async def toggle_user_status(
             if active_super_admin_count <= 1:
                 raise HTTPException(status_code=400, detail="Cannot disable the last active super_admin")
 
+        from deerflow.persistence.user.model import UserRow
+
         user.disabled = not user.disabled
+        # Defense-in-depth: keep legacy users.disabled aligned with users_ext
+        # inside the same transaction so auxiliary auth paths stay consistent.
+        auth_user = await session.get(UserRow, user_id)
+        if auth_user is not None:
+            auth_user.disabled = user.disabled
         await session.commit()
 
         new_status = "disabled" if user.disabled else "enabled"

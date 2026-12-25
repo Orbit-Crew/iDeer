@@ -10,6 +10,7 @@ lease or origin fields.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import uuid
 from collections.abc import Mapping
@@ -31,6 +32,8 @@ from deerflow.agents.interaction_policy import RunInteractionMode, RunInteractio
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict
 from deerflow.scheduler import host_notes
 from deerflow.scheduler.runtime import SchedulerCapabilityMode, SchedulerRunCapability, scheduler_tools_enabled
+
+logger = logging.getLogger(__name__)
 
 _MANAGE_PERMISSIONS = {
     "create": frozenset({"threads:write", "runs:create"}),
@@ -308,6 +311,16 @@ async def _owner(owner_id: str, token_version: int, *, auth_disabled_owner: bool
         user = await get_local_provider().get_user(owner_id)
     if user is None or str(user.id) != owner_id or getattr(user, "token_version", 0) != token_version or getattr(user, "needs_setup", False) or getattr(user, "system_role", None) == INTERNAL_SYSTEM_ROLE:
         return None
+    if not auth_disabled_owner:
+        from app.gateway.authz import is_platform_user_disabled
+
+        try:
+            ext_disabled = await is_platform_user_disabled(str(user.id))
+        except Exception:
+            logger.warning("Scheduled-task owner RBAC lookup failed; denying access", exc_info=True)
+            return None
+        if ext_disabled is True or (ext_disabled is None and getattr(user, "disabled", False)):
+            return None
     return user
 
 

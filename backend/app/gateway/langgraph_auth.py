@@ -283,12 +283,20 @@ async def authenticate(request):
             detail="User not found",
         )
     # Same post-lookup verdicts as every other JWT surface — including
-    # account suspension, so a disabled user's still-valid cookie is
+    # users_ext account suspension, so a disabled user's still-valid cookie is
     # rejected here exactly as the Gateway's HTTP dependency rejects it.
-    from app.gateway.auth.errors import AuthErrorCode
-    from app.gateway.deps import validate_resolved_session_user
+    from fastapi import HTTPException as FastAPIHTTPException
 
-    failure = validate_resolved_session_user(user, payload)
+    from app.gateway.auth.errors import AuthErrorCode
+    from app.gateway.deps import validate_resolved_session_user_async
+
+    try:
+        failure = await validate_resolved_session_user_async(user, payload)
+    except FastAPIHTTPException as exc:
+        raise Auth.exceptions.HTTPException(
+            status_code=exc.status_code,
+            detail=str(exc.detail),
+        ) from exc
     if failure is not None:
         raise Auth.exceptions.HTTPException(
             status_code=401,
