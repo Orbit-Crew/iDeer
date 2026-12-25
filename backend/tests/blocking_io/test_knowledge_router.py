@@ -1,23 +1,23 @@
-"""Regression anchors: the knowledge catalog must not block the event loop.
+"""Regression anchors: knowledge capabilities must not block the event loop.
 
-Both retrieval-catalog handlers load the custom agent's config to decide
-whether it may select a knowledge scope. That read goes through the sync agent
-store — file IO on the ``file`` backend, a sync SQLAlchemy round trip on the
-``db`` backend — so it is offloaded via ``asyncio.to_thread``. If it regresses
-onto the event loop, the strict Blockbuster gate raises ``BlockingError``.
+The retrieval-catalog handlers currently fail closed with HTTP 403 before any
+IO; ``knowledge_capabilities`` is the router entry point that still loads the
+custom agent's config to decide whether it may select a knowledge scope. That
+read goes through the sync agent store — file IO on the ``file`` backend, a
+sync SQLAlchemy round trip on the ``db`` backend — so it is offloaded via
+``asyncio.to_thread``. If it regresses onto the event loop, the strict
+Blockbuster gate raises ``BlockingError``.
 
-The handlers are driven end to end (not the scope helper) so the anchors fail
-if a call site stops awaiting the offloaded load. ``@require_permission`` is
-bypassed via ``__wrapped__``; RAGFlow is replaced with an in-memory fake.
-Imports sit at module top so import-time IO runs at collection, outside the
-gate.
+The handler is driven end to end (not the scope helper) so the anchors fail if
+the call site stops awaiting the offloaded load. ``@require_permission`` is
+bypassed via ``__wrapped__``. Imports sit at module top so import-time IO runs
+at collection, outside the gate.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -25,7 +25,7 @@ from sqlalchemy import create_engine
 
 from app.gateway.knowledge_scope_admission import RAGFLOW_KNOWLEDGE_SEARCH_PROVIDER
 from app.gateway.routers import knowledge
-from deerflow.community.ragflow import provider as ragflow_provider
+from deerflow.community.ragflow import formatting as _ragflow_formatting  # noqa: F401
 from deerflow.config.paths import get_paths
 from deerflow.persistence.agents.model import AgentRow
 from deerflow.persistence.agents.sql import SqlAgentStore
@@ -34,9 +34,8 @@ from deerflow.runtime.user_context import get_effective_user_id
 
 pytestmark = pytest.mark.asyncio
 
-# The undecorated coroutines (``require_permission`` uses ``functools.wraps``).
-_list_datasets = knowledge.list_retrieval_catalog_datasets.__wrapped__
-_list_documents = knowledge.list_retrieval_catalog_documents.__wrapped__
+# The undecorated coroutine (``require_permission`` uses ``functools.wraps``).
+_knowledge_capabilities = knowledge.knowledge_capabilities.__wrapped__
 
 _AGENT = "kb-agent"
 
@@ -93,72 +92,30 @@ def _config() -> SimpleNamespace:
     )
 
 
-def _fake_ragflow(monkeypatch) -> SimpleNamespace:
-    ragflow = SimpleNamespace(
-        list_datasets=AsyncMock(
-            return_value=[
-                {
-                    "id": "dataset-1",
-                    "name": "Policies",
-                    "embedding_model": "embed-a",
-                    "chunk_count": 3,
-                }
-            ]
-        ),
-        list_documents=AsyncMock(
-            return_value={
-                "code": 0,
-                "data": {
-                    "total": 1,
-                    "docs": [{"id": "doc-1", "name": "Ready.pdf", "run": "DONE", "chunk_count": 2}],
-                },
-            }
-        ),
+@pytest.mark.usefixtures("seeded_agent_store")
+async def test_capabilities_handler_does_not_block_event_loop() -> None:
+    capabilities = await _knowledge_capabilities(
+        request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+        agent_name=_AGENT,
+        config=_config(),
     )
-    monkeypatch.setattr(ragflow_provider, "build_ragflow_retrieval_client", lambda settings: ragflow)
-    return ragflow
+
+    # Assert only invariants that stay valid regardless of whether the
+    # fail-closed scope_selection_enabled / catalog-operation convergence
+    # (PR #239) has landed on the target branch.
+    assert isinstance(capabilities["operations"], list)
+    assert {"dataset_filter", "document_filter", "search", "sources"}.issubset(capabilities["operations"])
+    assert isinstance(capabilities["scope_selection_enabled"], bool)
 
 
 @pytest.mark.usefixtures("seeded_agent_store")
-async def test_catalog_handlers_do_not_block_event_loop(monkeypatch) -> None:
-    _fake_ragflow(monkeypatch)
-
-    with pytest.raises(HTTPException) as ds_exc:
-        await _list_datasets(
-            request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
-            agent_name=_AGENT,
-            page=1,
-            page_size=20,
-            search="",
-            config=_config(),
-        )
-    with pytest.raises(HTTPException) as doc_exc:
-        await _list_documents(
-            "dataset-1",
-            request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
-            agent_name=_AGENT,
-            page=1,
-            page_size=20,
-            search="",
-            config=_config(),
-        )
-
-    assert ds_exc.value.status_code == 403
-    assert doc_exc.value.status_code == 403
-
-
-async def test_unknown_agent_is_not_found_without_blocking_event_loop(monkeypatch) -> None:
-    ragflow = _fake_ragflow(monkeypatch)
-
+async def test_unknown_agent_is_not_found_without_blocking_event_loop() -> None:
     with pytest.raises(HTTPException) as exc_info:
-        await _list_datasets(
+        await _knowledge_capabilities(
             request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
             agent_name="missing-agent",
-            page=1,
-            page_size=20,
-            search="",
             config=_config(),
         )
 
-    assert exc_info.value.status_code == 403
-    ragflow.list_datasets.assert_not_awaited()
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "Custom agent not found."
