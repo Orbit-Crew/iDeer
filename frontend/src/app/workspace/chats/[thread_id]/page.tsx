@@ -65,7 +65,12 @@ import {
   useScenarioBinding,
 } from "@/core/scenarios/binding";
 import { getChipsByPill, getPillsByScenario } from "@/core/scenarios/config";
-import { scenarioChipLabel, scenarioPillLabel } from "@/core/scenarios/labels";
+import {
+  scenarioBindingReason,
+  scenarioChipLabel,
+  scenarioPillLabel,
+  scenarioTaskLabel,
+} from "@/core/scenarios/labels";
 import type { ScenarioId } from "@/core/scenarios/types";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { resolveThreadContext } from "@/core/settings/store";
@@ -124,14 +129,28 @@ function RecentTaskCards({
               textOfMessage(message as Parameters<typeof textOfMessage>[0]),
             )
             .find((text): text is string => Boolean(text?.trim()));
-          const taskType: string =
-            (typeof context?.task_label === "string"
-              ? context.task_label
-              : undefined) ??
-            (typeof metadata?.task_type === "string"
-              ? metadata.task_type
-              : undefined) ??
-            t.workbench.defaultTaskType;
+          // Resolve through the locale dictionary by the stable task_id
+          // (and scenario/agent when present); the stored task_label is
+          // frozen in the submission language and must not be rendered
+          // directly. Unknown tasks fall back to the localized default.
+          const taskType = scenarioTaskLabel(
+            t,
+            {
+              taskId:
+                typeof context?.task_id === "string"
+                  ? context.task_id
+                  : undefined,
+              scenarioId:
+                typeof context?.scenario_id === "string"
+                  ? context.scenario_id
+                  : undefined,
+              agentSlug:
+                typeof context?.agent_name === "string"
+                  ? context.agent_name
+                  : undefined,
+            },
+            t.workbench.defaultTaskType,
+          );
           const status =
             (typeof metadata?.status === "string"
               ? metadata.status
@@ -458,7 +477,7 @@ export default function ChatPage() {
       if (selectionBinding.valid) {
         return true;
       }
-      toast.error(selectionBinding.reason);
+      toast.error(scenarioBindingReason(t, selectionBinding.reasonCode));
       return false;
     },
     extraContext: () =>

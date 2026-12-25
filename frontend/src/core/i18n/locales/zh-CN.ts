@@ -2530,6 +2530,10 @@ export const zhCN: Translations = {
       "fault-zeroing": "故障归零",
       "academic-paper-review": "论文评审",
     },
+    errors: {
+      agentLoading: "当前专家仍在加载，请稍后再提交。",
+      reselectTask: "请重新选择当前专家下的任务后再提交。",
+    },
   },
   auth: {
     signInTitle: "登录您的账户",
@@ -2626,6 +2630,8 @@ export const zhCN: Translations = {
     noArtifacts: "暂无产物文件",
     artifactLoadError: "产物加载失败",
     artifactSize: "大小",
+    downloadRecordMarkdown: "运行记录 (Markdown)",
+    downloadRecordJsonl: "事件日志 (JSONL)",
     actionOutput: "执行输出",
     runNotFound: "运行未找到",
     yamlDefinition: "YAML 定义",
