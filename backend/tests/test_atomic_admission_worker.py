@@ -73,6 +73,7 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
         )
     )
     renewal = None
+    renewal_budget = None
     stale_renewal = None
     stale_renewal_entered, release_stale_renewal = asyncio.Event(), asyncio.Event()
     stale_renewal_calls = []
@@ -142,6 +143,15 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
             release_rollback.set()
             await asyncio.wait_for(error_committed.wait(), 2)
             assert not record.terminal_status_persisted
+            # Join budget derives from the last confirmed lease deadline, not
+            # a fixed window: every wait inside _renew_one_lease is bounded by
+            # that deadline, and a renewal that misses it fences ownership
+            # instead. The ownership_lost assertion below is therefore the
+            # deadline-miss check, while the budget only allows the renewal
+            # its full lease window plus scheduling slack.
+            expiry = datetime.fromisoformat(record.lease_expires_at) if record.lease_expires_at else None
+            remaining = max(0.0, (expiry - datetime.now(UTC)).total_seconds()) if expiry else 0.0
+            renewal_budget = remaining + 2.0
             renewal = asyncio.create_task(manager._renew_leases())
             await asyncio.sleep(0)
             if host_finalization_cancel:
@@ -160,7 +170,8 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
         else:
             await asyncio.wait_for(record.task, 2)
         if renewal:
-            await asyncio.wait_for(renewal, 1)
+            await asyncio.wait_for(renewal, renewal_budget)
+            assert not record.ownership_lost
         row = await store.get(record.run_id, user_id="review")
         expected = "error" if action == "rollback" else "interrupted"
         assert row["status"] == expected
