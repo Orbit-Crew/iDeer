@@ -168,6 +168,30 @@ def test_assemble_lead_agent_filters_tools_by_frozen_skill_allowed_tools(monkeyp
     assert tool_names == {"read_file"}
 
 
+def test_assemble_lead_agent_keeps_builtin_read_file_when_frozen_skill_restricts_tools(monkeypatch):
+    """Framework built-ins (e.g. read_file) stay available under frozen skill allowed-tools."""
+    import deerflow.tools.tools as tools_module
+
+    app_config = _make_app_config()
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+    bash = type("T", (), {"name": "bash"})()
+    read_file = type("T", (), {"name": "read_file"})()
+    write_file = type("T", (), {"name": "write_file"})()
+    monkeypatch.setattr(tools_module, "BUILTIN_TOOLS", [bash, read_file, write_file])
+
+    skill = _make_skill("bash-only-skill", allowed_tools=("bash",))
+
+    result = assemble_lead_agent(
+        {"configurable": {}},
+        app_config=app_config,
+        frozen=_frozen_inputs(skills=[skill]),
+    )
+
+    tool_names = {tool.name for tool in result.graph["tools"]}
+    assert tool_names == {"bash", "read_file"}
+
+
 def test_assemble_lead_agent_records_resource_identity_in_policies(monkeypatch):
     """The assembly descriptor policies carry the frozen resource identity."""
     app_config = _make_app_config()

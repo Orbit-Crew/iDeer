@@ -338,7 +338,10 @@ def test_gateway_catalog_uses_authenticated_user_with_real_adapter(adapter):
     app.dependency_overrides[get_config] = lambda: app_config
     with TestClient(app) as client:
         cap = client.get("/api/knowledge/capabilities?agent_name=lead_agent")
-        assert cap.status_code == 200 and cap.json()["scope_selection_enabled"] is True
+        assert cap.status_code == 200
+        assert cap.json()["scope_selection_enabled"] is False
+        assert "catalog" not in cap.json()["operations"]
+        assert "documents" not in cap.json()["operations"]
         # iDeer fails closed on raw provider catalog enumeration until Resource
         # Governance visibility filtering is attached (use /api/resources).
         catalog = client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent&user_id=mallory")
