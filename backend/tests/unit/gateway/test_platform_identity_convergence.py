@@ -244,6 +244,55 @@ async def test_disabled_profile_denies_access():
         with pytest.raises(HTTPException) as exc_info:
             await resolve_platform_identity(request, user)
     assert exc_info.value.status_code == 403
+    assert exc_info.value.detail["code"] == "account_disabled"
+
+
+@pytest.mark.asyncio
+async def test_get_current_rbac_user_disabled_returns_account_disabled_code():
+    from app.gateway.authz import get_current_rbac_user
+
+    request, _user = _auth_request()
+    rbac_row = SimpleNamespace(id="legacy-admin", role="user", department_id=None, disabled=True)
+    with patch("deerflow.persistence.engine.get_session_factory", return_value=_session_factory(rbac_row)):
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_rbac_user(request)
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail["code"] == "account_disabled"
+
+
+@pytest.mark.asyncio
+async def test_resolve_internal_owner_platform_identity_caches_and_fails_closed():
+    from app.gateway.authz import resolve_internal_owner_platform_identity
+
+    request, _user = _auth_request(source="internal")
+    rbac_row = SimpleNamespace(id="owner-1", role="user", department_id="dept-1", disabled=False)
+    sf = _session_factory(rbac_row)
+    with patch("deerflow.persistence.engine.get_session_factory", return_value=sf):
+        first = await resolve_internal_owner_platform_identity(request, "owner-1")
+        second = await resolve_internal_owner_platform_identity(request, "owner-1")
+    assert first == {"user_id": "owner-1", "department_id": "dept-1", "role": "user"}
+    assert second == first
+    assert sf.call_count == 1
+
+    disabled_req, _ = _auth_request(source="internal")
+    disabled_row = SimpleNamespace(id="owner-2", role="user", department_id=None, disabled=True)
+    with patch("deerflow.persistence.engine.get_session_factory", return_value=_session_factory(disabled_row)):
+        with pytest.raises(HTTPException) as exc_info:
+            await resolve_internal_owner_platform_identity(disabled_req, "owner-2")
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.detail["code"] == "account_disabled"
+
+    failing_req, _ = _auth_request(source="internal")
+    with patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock(side_effect=RuntimeError("DB down"))):
+        with pytest.raises(HTTPException) as exc_info:
+            await resolve_internal_owner_platform_identity(failing_req, "owner-3")
+    assert exc_info.value.status_code == 503
+
+    missing_sf_req, _ = _auth_request(source="internal")
+    with patch("deerflow.persistence.engine.get_session_factory", return_value=None):
+        with pytest.raises(HTTPException) as exc_info:
+            await resolve_internal_owner_platform_identity(missing_sf_req, "owner-4")
+    assert exc_info.value.status_code == 503
 
 
 @pytest.mark.asyncio

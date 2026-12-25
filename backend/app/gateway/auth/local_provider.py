@@ -40,12 +40,17 @@ class LocalAuthProvider(AuthProvider):
         if user is None:
             return None
 
-        # Operator-disabled account (#3462 gap 3): no password is even
-        # compared — the failure is indistinguishable from unknown-credentials
-        # to the caller, so nothing about the account state leaks through the
-        # login path (the distinct ACCOUNT_DISABLED code is surfaced only by
-        # the session dependency once a token exists).
-        if getattr(user, "disabled", False):
+        # Operator-disabled account (#3462 gap 3 / users_ext authority):
+        # no password is even compared — the failure is indistinguishable from
+        # unknown-credentials to the caller, so nothing about the account state
+        # leaks through the login path (the distinct ACCOUNT_DISABLED code is
+        # surfaced only by the session dependency once a token exists).
+        # users_ext.disabled is authoritative when a profile exists; a store
+        # error propagates as HTTP 503 (fail-closed).
+        from app.gateway.authz import is_platform_user_disabled
+
+        ext_disabled = await is_platform_user_disabled(str(user.id))
+        if ext_disabled is True or (ext_disabled is None and getattr(user, "disabled", False)):
             return None
 
         if user.password_hash is None:

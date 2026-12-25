@@ -454,3 +454,44 @@ def test_browser_stream_rejects_legacy_null_owner_thread():
     ):
         _expect_ws_close(app, 4404)
     store.get.assert_awaited_once_with("thread-1", user_id="browser-user")
+
+
+@pytest.mark.asyncio
+async def test_authenticate_ws_rejects_users_ext_disabled_even_when_legacy_user_active(monkeypatch):
+    """Spec-R2-1: WS upgrade authentication rejects users_ext.disabled=True even when users.disabled is False."""
+    from app.gateway.auth.config import AuthConfig, set_auth_config
+    from app.gateway.auth.jwt import create_access_token
+
+    set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
+    user = SimpleNamespace(id="ws-ext-disabled", email="ws@example.com", system_role="user", token_version=0, disabled=False)
+    token = create_access_token("ws-ext-disabled", token_version=0)
+    ws = SimpleNamespace(cookies={"access_token": token}, headers={})
+
+    monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
+    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
+    monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=True))
+
+    assert await browser_router._authenticate_ws(ws) is None
+
+
+@pytest.mark.asyncio
+async def test_authenticate_ws_fails_closed_on_users_ext_db_error(monkeypatch):
+    """Spec-R2-1: WS upgrade authentication returns None when users_ext lookup raises 503."""
+    from fastapi import HTTPException
+
+    from app.gateway.auth.config import AuthConfig, set_auth_config
+    from app.gateway.auth.jwt import create_access_token
+
+    set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
+    user = SimpleNamespace(id="ws-db-down", email="ws@example.com", system_role="user", token_version=0, disabled=False)
+    token = create_access_token("ws-db-down", token_version=0)
+    ws = SimpleNamespace(cookies={"access_token": token}, headers={})
+
+    monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
+    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
+    monkeypatch.setattr(
+        "app.gateway.authz.is_platform_user_disabled",
+        AsyncMock(side_effect=HTTPException(status_code=503, detail="Authorization service temporarily unavailable")),
+    )
+
+    assert await browser_router._authenticate_ws(ws) is None
