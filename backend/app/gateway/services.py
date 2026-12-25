@@ -2568,7 +2568,7 @@ async def start_run(
         graph_input = _assign_missing_run_input_message_ids(graph_input, thread_id=thread_id, idempotency_key=idempotency_key)
 
     try:
-        config = build_run_config(thread_id, body.config, run_metadata, assistant_id=body.assistant_id)
+        config = await asyncio.to_thread(build_run_config, thread_id, body.config, run_metadata, assistant_id=body.assistant_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if isinstance(config.get("metadata"), dict):
@@ -2593,7 +2593,7 @@ async def start_run(
             user_id=owner_user_id,
             run_context=run_ctx,
             run_manager=run_mgr,
-            app_config=get_app_config(),
+            app_config=await asyncio.to_thread(get_app_config),
         )
         reader, source_ids = prepared_refs
         run_ctx = _replace_ctx(run_ctx, conversation_reader=reader)
@@ -2666,7 +2666,7 @@ async def start_run(
     admitted_knowledge_scope = admit_message_knowledge_scope(
         scope_graph_input,
         assistant_id=scope_assistant_id,
-        app_config=run_ctx.app_config or get_app_config(),
+        app_config=run_ctx.app_config or await asyncio.to_thread(get_app_config),
         agent_config=agent_config,
         recovery_scope=recovery_scope,
         recovery=is_scope_recovery,
@@ -3128,7 +3128,7 @@ async def launch_scheduled_thread_run(
         input=graph_input,
         command=None,
         metadata=metadata or {},
-        config={"recursion_limit": _resolve_scheduler_recursion_limit()},
+        config={"recursion_limit": await asyncio.to_thread(_resolve_scheduler_recursion_limit)},
         # ``user_id`` mirrors what IM channels put in ``body.context`` so
         # runtime-context consumers without a ContextVar fallback (e.g.
         # user-scoped GuardrailMiddleware providers) see the owning user;

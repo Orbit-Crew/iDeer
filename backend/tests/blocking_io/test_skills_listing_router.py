@@ -15,10 +15,14 @@ own filesystem access is exercised on the loop.
 from __future__ import annotations
 
 import asyncio
+import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from blockbuster import BlockingError
 from fastapi import HTTPException, Request
 
 # ``_filter_visible_skills`` resolves the caller through ``deps`` helpers that
@@ -28,7 +32,11 @@ from fastapi import HTTPException, Request
 # at import time).
 import app.gateway.auth  # noqa: F401
 import app.gateway.auth.errors  # noqa: F401
+from app.gateway import authz
+from app.gateway.routers import skills as skills_router
 from app.gateway.routers.skills import get_skill, list_custom_skills, list_skills
+from deerflow.config.app_config import get_app_config, reset_app_config
+from deerflow.config.extensions_config import reset_extensions_config
 from deerflow.config.paths import get_paths
 from deerflow.runtime.user_context import get_effective_user_id
 
@@ -102,3 +110,62 @@ async def test_get_skill_does_not_block_event_loop(tmp_path: Path) -> None:
     with pytest.raises(HTTPException) as exc_info:
         await get_skill("never-installed-skill", request, config)
     assert exc_info.value.status_code == 404
+
+
+async def test_list_skills_offloads_authorization_resolution_and_filter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config_path = tmp_path / "config.yaml"
+    extensions_path = tmp_path / "extensions_config.json"
+
+    def _write_configs() -> None:
+        config_path.write_text(
+            f"""sandbox:
+  use: deerflow.sandbox.local:LocalSandboxProvider
+authorization:
+  enabled: true
+  fail_closed: true
+  default_role: user
+  provider:
+    use: deerflow.authz.rbac:RbacAuthorizationProvider
+    config:
+      roles:
+        user:
+          skills:
+            allow: ["{_SKILL_NAME}"]
+""",
+            encoding="utf-8",
+        )
+        extensions_path.write_text(json.dumps({"mcpServers": {}, "skills": {}}), encoding="utf-8")
+
+    await asyncio.to_thread(_write_configs)
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_path))
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions_path))
+    reset_app_config()
+    reset_extensions_config()
+    await asyncio.to_thread(get_app_config)
+
+    config, request = await _seeded(tmp_path)
+    config.authorization = SimpleNamespace(enabled=True, fail_closed=True)
+    user = SimpleNamespace(id="user-1", system_role="user", oauth_provider=None, oauth_id=None)
+    monkeypatch.setattr(skills_router, "get_optional_user_from_request", AsyncMock(return_value=user))
+
+    loop_thread = threading.get_ident()
+    filter_threads: list[int] = []
+
+    class _RecordingProvider:
+        def filter_resources(self, principal, resource_type, candidates):
+            filter_threads.append(threading.get_ident())
+            return [c for c in candidates if c == _SKILL_NAME]
+
+    monkeypatch.setattr(authz, "_get_cached_route_provider", lambda _cfg: _RecordingProvider())
+
+    try:
+        with pytest.raises(BlockingError):
+            get_app_config()
+
+        response = await list_skills(request, config)
+        assert [skill.name for skill in response.skills] == [_SKILL_NAME]
+        assert len(filter_threads) == 1
+        assert filter_threads[0] != loop_thread
+    finally:
+        reset_app_config()
+        reset_extensions_config()

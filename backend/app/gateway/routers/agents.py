@@ -390,7 +390,7 @@ async def import_agent_package(body: AgentPackage, request: Request, name: str |
     _require_agents_api_enabled()
     target_name = name or body.agent.name
     _validate_agent_name(target_name)
-    _validate_model_exists(body.agent.model)
+    await asyncio.to_thread(_validate_model_exists, body.agent.model)
     normalized_name = _normalize_agent_name(target_name)
     user_id = get_effective_user_id()
 
@@ -520,7 +520,7 @@ async def create_agent_endpoint(body: AgentCreateRequest, request: Request) -> A
     """
     _require_agents_api_enabled()
     _validate_agent_name(body.name)
-    _validate_model_exists(body.model)
+    await asyncio.to_thread(_validate_model_exists, body.model)
     normalized_name = _normalize_agent_name(body.name)
     user_id = get_effective_user_id()
 
@@ -592,7 +592,7 @@ async def update_agent(name: str, body: AgentUpdateRequest, request: Request) ->
         )
 
     if "model" in body.model_fields_set:
-        _validate_model_exists(body.model)
+        await asyncio.to_thread(_validate_model_exists, body.model)
 
     try:
         # Update config if any config fields changed

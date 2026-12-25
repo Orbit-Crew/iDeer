@@ -60,6 +60,11 @@ def test_strip_think_blocks_drops_unclosed_block():
     assert suggestions._strip_think_blocks(text) == ""
 
 
+def test_strip_think_blocks_removes_multiple_blocks():
+    text = "<think>first</think>\nmiddle\n<think>second</think>\nanswer"
+    assert suggestions._strip_think_blocks(text) == "middle\n\nanswer"
+
+
 def test_strip_think_blocks_keeps_text_without_think():
     text = '["a", "b"]'
     assert suggestions._strip_think_blocks(text) == '["a", "b"]'
