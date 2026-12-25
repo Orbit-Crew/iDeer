@@ -690,6 +690,112 @@ describe("unified composer mentions", () => {
     ]);
   });
 
+  it("preserves plain body text when selecting a skill from SkillPicker", async () => {
+    const submit = rs.fn();
+    const { container } = renderComposer("skill-picker-preserve-text", submit);
+    const input = container.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "quarterly report" } });
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+    expect(input.value).toBe("quarterly report");
+    expect(document.activeElement).toBe(input);
+
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toBe("/research quarterly report");
+  });
+
+  it("preserves inline @skill references and focuses the inline editor when selecting from SkillPicker", async () => {
+    skillCatalog.push({
+      ...skillCatalog[0]!,
+      name: "summary",
+      description: "Summarize content",
+    });
+    const submit = rs.fn();
+    const { container } = renderComposer(
+      "skill-picker-preserve-inline",
+      submit,
+    );
+    const input = enterMention(container, "with @sum");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
+    );
+    const editor = container.querySelector('[contenteditable="true"]')!;
+
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
+    expect(editor.textContent).toContain("with ✦summary");
+    expect(document.activeElement).toBe(editor);
+
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toContain("/research ");
+    expect(submit.mock.calls[0]![1].additionalKwargs.skill_references).toEqual([
+      "research",
+      "summary",
+    ]);
+  });
+
+  it("retires the sent skill draft when onSent arrives after switching threads", async () => {
+    const draftKey = buildComposerDraftKey({
+      userId: "user-1",
+      agentName: null,
+      threadId: "late-onsent-a",
+    });
+    // Keep submit pending to model an in-flight attachment upload where
+    // PromptInput retains the draft until dispatch settles.
+    let lateOnSent: (() => void) | undefined;
+    const submit = rs.fn(
+      (_message: unknown, options: { onSent?: () => void }) => {
+        lateOnSent = options.onSent;
+        return new Promise<void>(() => undefined);
+      },
+    );
+    const { container, rerenderThread } = renderComposer(
+      "late-onsent-a",
+      submit,
+    );
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+    const input = container.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "analyze report" } });
+    await waitFor(() => {
+      const saved = window.sessionStorage.getItem(draftKey);
+      expect(saved).not.toBeNull();
+      expect(JSON.parse(saved!)).toMatchObject({
+        text: "analyze report",
+        skillName: "research",
+      });
+    });
+
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(lateOnSent).toBeDefined();
+
+    rerenderThread("late-onsent-b");
+    act(() => {
+      lateOnSent?.();
+    });
+    expect(window.sessionStorage.getItem(draftKey)).toBeNull();
+  });
+
   it("keeps a skill inline in the middle and sends its explicit activation metadata", async () => {
     const submit = rs.fn();
     const { container } = renderComposer("skill-mention", submit);

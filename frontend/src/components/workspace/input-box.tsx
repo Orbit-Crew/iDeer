@@ -999,10 +999,12 @@ export function InputBox({
       setSkillPickerIndex(0);
       setSlashSuggestionIndex(0);
       setDismissedSlashSuggestionValue(null);
-      textInput.setInput("");
-      textareaRef.current?.focus();
+      if (slashSkillMatch !== null) {
+        textInput.setInput("");
+      }
+      (inlineSkillTextRef.current ?? textareaRef.current)?.focus();
     },
-    [textInput],
+    [slashSkillMatch, textInput],
   );
   const handleSkillPickerOpen = useCallback(() => {
     setSkillPickerIndex(0);
@@ -1712,6 +1714,7 @@ export function InputBox({
       // What this send carries, so a late onSent retires only that.
       const sendingLifetime = composerLifetimeRef.current;
       const sentDraftTexts = [textInput.value, reconciledDraft.text];
+      const sentSkillName = selectedSlashSkillName;
       const sentAttachmentPaths = new Set(
         projectAttachments.map((attachment) => attachment.virtual_path),
       );
@@ -1753,6 +1756,7 @@ export function InputBox({
               getSessionComposerDraftStorage(),
               draftKey,
               sentDraftTexts,
+              sentSkillName,
             );
             retireProjectAttachments(threadId, projectAttachments);
             return;
