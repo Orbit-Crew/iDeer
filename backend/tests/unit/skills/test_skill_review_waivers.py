@@ -100,6 +100,10 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
 
     # Merged v2.2.0 union: develop's waivers minus the dropped
     # music-generation entry, with upstream's preapproved hashes folded in.
+    # v2.2.0 skillscan analyzes Python via AST, so os.getenv in
+    # music-generation/scripts/generate.py is no longer an error finding;
+    # restoring develop's stale line-27/e507 waiver would fail
+    # validate_manifest_against_facts on the merged tree.
     assert len(parsed.waivers) == 6
     assert parsed.waivers[0].preapproved_file_sha256s == (
         "sha256:012fea5d15d747608de6b30eb8d403a48ed96c1062395993393ca07171ecaed1",
