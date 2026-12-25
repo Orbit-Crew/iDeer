@@ -99,24 +99,15 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     parsed = parse_manifest(manifest_path.read_bytes(), source=str(manifest_path))
 
     # Merged v2.2.0 union: develop's waivers minus the dropped
-    # music-generation entry, with upstream's preapproved hashes folded in.
-    # v2.2.0 skillscan analyzes Python via AST, so os.getenv in
-    # music-generation/scripts/generate.py is no longer an error finding;
-    # restoring develop's stale line-27/e507 waiver would fail
+    # music-generation entry. v2.2.0 skillscan analyzes Python via AST, so
+    # os.getenv in music-generation/scripts/generate.py is no longer an error
+    # finding; restoring develop's stale line-27/e507 waiver would fail
     # validate_manifest_against_facts on the merged tree.
+    # Obsolete preapproved hashes from v2.1.0 / transitional upstream PRs were
+    # cleared once the target revisions landed.
     assert len(parsed.waivers) == 6
-    assert parsed.waivers[0].preapproved_file_sha256s == (
-        "sha256:012fea5d15d747608de6b30eb8d403a48ed96c1062395993393ca07171ecaed1",
-        "sha256:2877bde08bf3f437b9dae3d57585a0840b9b1024736d2e5c6c657b71899269d0",
-        "sha256:83e82d6049147a1d8b28a5155b35eed270e9053e9bde8f99893b597a2e7c3974",
-    )
-    assert parsed.waivers[1].preapproved_file_sha256s == (
-        "sha256:43e3b8f80dbf69c343967ba77e268fae991d9fa3ed68b32a0ff02532cd48657f",
-        "sha256:ea2521ba41c8fd16b2900758c890bb6c6d2b4b01da10b4a860facb8587ed0bde",
-        "sha256:f86a5c9a3339ae90ffd59635201d09f2c8019dc35b72e517228d31d6b3e1912c",
-        "sha256:bd7bc409540265f91eac3f2c82e104b6db0e0aeb12b3aa7ef4d79116cff8791b",
-        "sha256:9de295d782b3d8e88b03c2489ea2bac64c894bab1f88302ce68b8fc61f72c535",
-    )
+    assert parsed.waivers[0].preapproved_file_sha256s == ()
+    assert parsed.waivers[1].preapproved_file_sha256s == ()
 
 
 def test_committed_waivers_match_current_error_findings() -> None:

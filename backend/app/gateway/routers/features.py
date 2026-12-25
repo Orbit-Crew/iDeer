@@ -16,7 +16,6 @@ from app.gateway.deps import get_config
 from app.gateway.routers.thread_activity import thread_activity_available
 from app.gateway.run_models import MAX_CONVERSATION_REFERENCES
 from deerflow.config.app_config import AppConfig
-from deerflow.knowledge.providers import get_knowledge_capabilities
 from deerflow.scheduler.runtime import scheduler_tools_enabled
 from deerflow.subagents.capacity import configured_subagent_max_running
 
@@ -183,9 +182,9 @@ def _scheduled_tasks_feature(request: Request, config: AppConfig) -> ScheduledTa
 
 
 def _knowledge_scope_selection_enabled(config: AppConfig, extensions=None) -> bool:
-    """Selection UI requires both a catalog and dataset filtering."""
-    settings = config.knowledge_base
-    if not settings.enabled or not settings.scope_selection_enabled:
-        return False
-    capabilities = get_knowledge_capabilities(config, extensions=extensions)
-    return capabilities.supports("catalog") and capabilities.supports("dataset_filter")
+    """Selection UI requires both a catalog and dataset filtering.
+
+    Fail closed until retrieval-catalog routes enforce Resource Governance
+    visibility filtering (use ``/api/resources`` instead).
+    """
+    return False
