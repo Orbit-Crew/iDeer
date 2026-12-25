@@ -1276,6 +1276,7 @@ class TestJudgeHotReload:
 
     @pytest.fixture(autouse=True)
     def _isolate(self, monkeypatch, tmp_path):
+        import deerflow.config.app_config as app_config_module
         import deerflow.config.runtime_paths as runtime_paths
         from deerflow.agents.memory.manager import reset_memory_manager
         from deerflow.config.memory_config import get_memory_config, set_memory_config
@@ -1283,12 +1284,23 @@ class TestJudgeHotReload:
 
         monkeypatch.setattr(runtime_paths, "runtime_home", lambda: tmp_path)
         previous = get_memory_config()
+        app_config_was_loaded = app_config_module._app_config is not None
         reset_memory_manager()
         reset_typesafe_config()
+        # Prime the AppConfig singleton before the test installs its judging
+        # config. DeerMem construction incidentally loads AppConfig (via the
+        # host default model), and that first load re-applies every singleton
+        # from config.yaml -- including load_memory_config_from_dict -- which
+        # would clobber a set_memory_config() made beforehand. Priming here
+        # leaves the signature unchanged, so later reads return the cache
+        # without re-applying the file defaults.
+        app_config_module.get_app_config()
         yield
         set_memory_config(previous)
         reset_memory_manager()
         reset_typesafe_config()
+        if not app_config_was_loaded:
+            app_config_module.reset_app_config()
 
     def test_a_mode_toggle_rebuilds_the_injected_judge(self):
         from deerflow.agents.memory.manager import get_memory_manager
