@@ -443,8 +443,14 @@ def _isolate_route_authorization(monkeypatch):
     monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: AuthorizationConfig(enabled=False))
 
 
-class _FakeWebSocket:
-    """Minimal stand-in exposing only the headers ``_ws_origin_allowed`` reads."""
-
-    def __init__(self, headers: dict[str, str]):
-        self.headers = {k.lower(): v for k, v in headers.items()}
+def test_browser_stream_rejects_legacy_null_owner_thread():
+    store = MagicMock()
+    store.check_access = AsyncMock(return_value=True)
+    store.get = AsyncMock(return_value={"thread_id": "thread-1", "user_id": None})
+    app = _browser_ws_app(store)
+    with (
+        patch.object(browser_router, "_authenticate_ws", AsyncMock(return_value=_user())),
+        patch.object(browser_router, "_browser_tools_enabled", return_value=False),
+    ):
+        _expect_ws_close(app, 4404)
+    store.get.assert_awaited_once_with("thread-1", user_id="browser-user")

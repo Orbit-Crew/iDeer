@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -1813,6 +1814,55 @@ async def test_invoke_acp_agent_handles_import_error(monkeypatch, tmp_path):
 
     result = await tool.coroutine(agent="codex", prompt="Do something")
     assert "agent-client-protocol package is not installed" in result
+
+
+@pytest.mark.anyio
+async def test_invoke_acp_agent_spawns_an_absolute_path_for_a_relative_path_entry(monkeypatch, tmp_path):
+    """A relative PATH entry must not be re-interpreted inside the ACP workspace.
+
+    ``shutil.which`` yields a result relative to the Gateway's cwd when a
+    relative directory is on ``PATH``, but the SDK spawns with ``cwd`` set to
+    the per-thread ACP workspace, where that relative path does not exist.
+    """
+    import acp as acp_module
+
+    from deerflow.config import paths as paths_module
+
+    monkeypatch.setattr(paths_module, "get_paths", lambda: paths_module.Paths(base_dir=tmp_path))
+    monkeypatch.setattr(
+        "deerflow.config.extensions_config.ExtensionsConfig.from_file",
+        classmethod(lambda cls: ExtensionsConfig(mcp_servers={}, skills={})),
+    )
+    script_path = tmp_path / "test_acp_agent.py"
+    script_path.write_text(_ACP_AGENT_SCRIPT, encoding="utf-8")
+    phase_path = tmp_path / "phase.txt"
+
+    # Pin the process cwd so the relative PATH entry below points at a shim
+    # beside the ACP workspace rather than inside it.
+    monkeypatch.chdir(tmp_path)
+    shim_name = "deerflow-acp-probe"
+    shim = _write_launcher_shim(tmp_path / "bin", shim_name, f'"{sys.executable}" "{script_path}" "" 0 "{phase_path}"')
+    monkeypatch.setenv("PATH", "bin")
+
+    captured: dict[str, object] = {}
+    real_spawn_agent_process = acp_module.spawn_agent_process
+
+    @contextlib.asynccontextmanager
+    async def _spying_spawn_agent_process(client, cmd, *args, env=None, cwd=None):
+        captured["cmd"] = cmd
+        captured["cwd"] = cwd
+        async with real_spawn_agent_process(client, cmd, *args, env=env, cwd=cwd) as (conn, proc):
+            yield conn, proc
+
+    monkeypatch.setattr(acp_module, "spawn_agent_process", _spying_spawn_agent_process)
+
+    tool = build_invoke_acp_agent_tool({"probe": ACPAgentConfig(command=shim_name, description="Probe", timeout_seconds=30)})
+    result = await asyncio.wait_for(tool.coroutine(agent="probe", prompt="do work"), timeout=20)
+
+    assert os.path.isabs(captured["cmd"])
+    assert Path(captured["cmd"]) == shim
+    assert Path(captured["cwd"]) != shim.parent
+    assert result == "(no response)"
 
 
 class _LiveAgentProcess:
