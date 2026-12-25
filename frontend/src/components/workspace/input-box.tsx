@@ -111,6 +111,7 @@ import { useSkills } from "@/core/skills/hooks";
 import {
   matchSkills,
   offerableSkills,
+  submitTextFor,
   type SkillSuggestion,
 } from "@/core/skills/selection";
 import { DEFAULT_MAX_SUGGESTIONS } from "@/core/suggestions/api";
@@ -956,6 +957,18 @@ export function InputBox({
     string | null
   >(null);
   const [slashSuggestionIndex, setSlashSuggestionIndex] = useState(0);
+  const [dismissedSlashSuggestionValue, setDismissedSlashSuggestionValue] =
+    useState<string | null>(null);
+  const skillPickerSuggestions = useMemo(
+    () =>
+      skillInvocationEnabled
+        ? matchSkills(
+            { skills: offerableSkills(skills, allowedSkillNames), locale },
+            "",
+          )
+        : [],
+    [allowedSkillNames, locale, skillInvocationEnabled, skills],
+  );
   const slashSkillMatch = useMemo(() => {
     if (!skillInvocationEnabled) return null;
     const match = /^\/([^\s/]*)$/.exec(textInput.value);
@@ -969,13 +982,23 @@ export function InputBox({
     skillInvocationEnabled &&
     !skillPickerOpen &&
     slashSkillMatch !== null &&
-    slashSkillSuggestions.length > 0;
+    slashSkillSuggestions.length > 0 &&
+    dismissedSlashSuggestionValue !== textInput.value;
+  useEffect(() => {
+    setSlashSuggestionIndex(0);
+  }, [slashSkillMatch, slashSkillSuggestions.length]);
+  useEffect(() => {
+    if (!skillInvocationEnabled) {
+      setSkillPickerOpen(false);
+    }
+  }, [skillInvocationEnabled]);
   const applySlashSkillSelection = useCallback(
     (suggestion: SkillSuggestion) => {
       setSelectedSlashSkillName(suggestion.name);
       setSkillPickerOpen(false);
       setSkillPickerIndex(0);
       setSlashSuggestionIndex(0);
+      setDismissedSlashSuggestionValue(null);
       textInput.setInput("");
       textareaRef.current?.focus();
     },
@@ -983,8 +1006,98 @@ export function InputBox({
   );
   const handleSkillPickerOpen = useCallback(() => {
     setSkillPickerIndex(0);
-    setSkillPickerOpen((open) => !open);
+    setSkillPickerOpen((open) => {
+      const next = !open;
+      if (next) {
+        (inlineSkillTextRef.current ?? textareaRef.current)?.focus();
+      }
+      return next;
+    });
   }, []);
+  const handleSkillOverlayKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      if (skillInvocationEnabled && skillPickerOpen) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setSkillPickerOpen(false);
+          return;
+        }
+        if (skillPickerSuggestions.length === 0) {
+          return;
+        }
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setSkillPickerIndex(
+            (idx) => (idx + 1) % skillPickerSuggestions.length,
+          );
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setSkillPickerIndex(
+            (idx) =>
+              (idx - 1 + skillPickerSuggestions.length) %
+              skillPickerSuggestions.length,
+          );
+          return;
+        }
+        if (event.key === "Enter" || event.key === "Tab") {
+          const target =
+            skillPickerSuggestions[skillPickerIndex] ??
+            skillPickerSuggestions[0];
+          if (target) {
+            event.preventDefault();
+            applySlashSkillSelection(target);
+          }
+        }
+        return;
+      }
+      if (!showSlashSkillSuggestions) {
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSlashSuggestionIndex(
+          (idx) => (idx + 1) % slashSkillSuggestions.length,
+        );
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSlashSuggestionIndex(
+          (idx) =>
+            (idx - 1 + slashSkillSuggestions.length) %
+            slashSkillSuggestions.length,
+        );
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        const target =
+          slashSkillSuggestions[slashSuggestionIndex] ??
+          slashSkillSuggestions[0];
+        if (target) {
+          event.preventDefault();
+          applySlashSkillSelection(target);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDismissedSlashSuggestionValue(textInput.value);
+      }
+    },
+    [
+      applySlashSkillSelection,
+      showSlashSkillSuggestions,
+      skillInvocationEnabled,
+      skillPickerIndex,
+      skillPickerOpen,
+      skillPickerSuggestions,
+      slashSkillSuggestions,
+      slashSuggestionIndex,
+      textInput.value,
+    ],
+  );
   const cancelDraftSaveTimer = useCallback(() => {
     if (draftSaveTimerRef.current === null) {
       return;
@@ -1109,6 +1222,11 @@ export function InputBox({
     promptHistoryIndexRef.current = null;
     promptHistoryDraftRef.current = "";
     setTextInput("");
+    setSelectedSlashSkillName(null);
+    setSkillPickerOpen(false);
+    setSkillPickerIndex(0);
+    setSlashSuggestionIndex(0);
+    setDismissedSlashSuggestionValue(null);
     conversationReferenceCache.current.clear();
     setConversationReferences([]);
     setMentionQuery(null);
@@ -1201,7 +1319,7 @@ export function InputBox({
 
     const draft: ComposerDraft = {
       text: textInput.value ?? "",
-      skillName: null,
+      skillName: selectedSlashSkillName,
     };
     const timer = scheduleDraftSave(draft, draftKey);
     return () => {
@@ -1213,7 +1331,13 @@ export function InputBox({
         draftSaveTimerRef.current = null;
       }
     };
-  }, [draftKey, hydratedDraftKey, scheduleDraftSave, textInput.value]);
+  }, [
+    draftKey,
+    hydratedDraftKey,
+    scheduleDraftSave,
+    selectedSlashSkillName,
+    textInput.value,
+  ]);
 
   useEffect(() => {
     const goalRequestState = goalRequestStateRef.current;
@@ -1558,11 +1682,14 @@ export function InputBox({
           path: attachment.virtual_path,
           status: "uploaded" as const,
         }));
+      const inlineSkillReferences = inlineReferences(textInput.value)
+        .filter((ref) => ref.kind === "skill")
+        .map((ref) => ref.id);
       const skillReferences = [
         ...new Set(
-          inlineReferences(textInput.value)
-            .filter((ref) => ref.kind === "skill")
-            .map((ref) => ref.id),
+          inlineSkillReferences.length > 0 && selectedSlashSkillName
+            ? [selectedSlashSkillName, ...inlineSkillReferences]
+            : inlineSkillReferences,
         ),
       ];
       if (skillReferences.length > MAX_EXPLICIT_SKILLS) {
@@ -1580,7 +1707,7 @@ export function InputBox({
       pendingDraftSubmissionRef.current = {
         key: draftKey,
         text: textInput.value,
-        skillName: null,
+        skillName: selectedSlashSkillName,
       };
       // What this send carries, so a late onSent retires only that.
       const sendingLifetime = composerLifetimeRef.current;
@@ -1632,11 +1759,16 @@ export function InputBox({
           }
           setMentionQuery(null);
           setMentionButtonOpen(false);
+          setSelectedSlashSkillName(null);
+          setSkillPickerOpen(false);
+          setSkillPickerIndex(0);
+          setSlashSuggestionIndex(0);
+          setDismissedSlashSuggestionValue(null);
           if (pendingDraftSubmissionRef.current?.key === draftKey) {
             acceptedDraftRef.current = {
               key: draftKey,
               text: textInput.value,
-              skillName: null,
+              skillName: selectedSlashSkillName,
             };
             pendingDraftSubmissionRef.current = null;
             latestDraftRef.current = null;
@@ -1684,7 +1816,7 @@ export function InputBox({
             key: draftKey,
             pending: {
               text: textInput.value ?? "",
-              skillName: null,
+              skillName: selectedSlashSkillName,
               ...(conversationReferences.length
                 ? { conversationReferences }
                 : {}),
@@ -1692,7 +1824,10 @@ export function InputBox({
             tracked: () => latestDraftRef.current,
             visible: () => ({
               key: draftKey,
-              draft: { text: textInput.value ?? "", skillName: null },
+              draft: {
+                text: textInput.value ?? "",
+                skillName: selectedSlashSkillName,
+              },
             }),
             track: (draft) => {
               latestDraftRef.current = { key: draftKey, draft };
@@ -1703,6 +1838,7 @@ export function InputBox({
             },
             restore: (draft) => {
               setTextInput(draft.text);
+              setSelectedSlashSkillName(draft.skillName);
               if (draft.conversationReferences)
                 setConversationReferences(draft.conversationReferences);
             },
@@ -1744,6 +1880,7 @@ export function InputBox({
       reportUploadLimitViolations,
       resolvedModelName,
       selectedModel,
+      selectedSlashSkillName,
       sidecar,
       t.inputBox.suggestionPlaceholderRequired,
       t.inputBox.mentionMultipleSkills,
@@ -1782,15 +1919,21 @@ export function InputBox({
       }
       abortVoiceInput();
       message = { ...message, text: readableReferences(message.text) };
+      const messageWithSlashSkill = selectedSlashSkillName
+        ? {
+            ...message,
+            text: submitTextFor(message.text, selectedSlashSkillName),
+          }
+        : message;
       const submitAction = getInputSubmitAction({
-        text: message.text,
+        text: messageWithSlashSkill.text,
         // Staged project-shelf attachments count exactly like uploaded
         // files: submitThreadMessage maps them into the outgoing message's
         // ``additional_kwargs.files``, so an attachment-only submit must not
         // read as empty, and /goal or /compact must not intercept while an
         // attach chip or explicit conversation reference is present.
         fileCount:
-          message.files.length +
+          messageWithSlashSkill.files.length +
           projectAttachments.length +
           conversationReferences.length +
           inlineRefs.length,
@@ -1878,7 +2021,7 @@ export function InputBox({
       if (submitAction.kind === "empty") {
         return;
       }
-      await submitThreadMessage(message);
+      await submitThreadMessage(messageWithSlashSkill);
     },
     [
       abortVoiceInput,
@@ -1889,6 +2032,7 @@ export function InputBox({
       projectAttachments.length,
       conversationReferences.length,
       inlineRefs.length,
+      selectedSlashSkillName,
       status,
       submitThreadMessage,
       t.inputBox.goalTooLong,
@@ -1968,7 +2112,10 @@ export function InputBox({
     textareaFocused &&
     slashCommandQuery !== null &&
     commandSuggestions.length > 0 &&
-    dismissedCommandSuggestionValue !== textInput.value;
+    dismissedCommandSuggestionValue !== textInput.value &&
+    !showSlashSkillSuggestions &&
+    !(skillInvocationEnabled && skillPickerOpen) &&
+    dismissedSlashSuggestionValue !== textInput.value;
   const isComposerDisabled = disabled === true;
   const isMockThread = isMock === true;
   const composerLocked = isComposerDisabled || polishingInput || mentionBusy;
@@ -2699,39 +2846,8 @@ export function InputBox({
       // carries neither composition flag; PromptInputTextarea drops it before
       // this handler runs.
       if (!isIMEComposing(event)) {
-        if (showSlashSkillSuggestions) {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            setSlashSuggestionIndex(
-              (idx) => (idx + 1) % slashSkillSuggestions.length,
-            );
-            return;
-          }
-          if (event.key === "ArrowUp") {
-            event.preventDefault();
-            setSlashSuggestionIndex(
-              (idx) =>
-                (idx - 1 + slashSkillSuggestions.length) %
-                slashSkillSuggestions.length,
-            );
-            return;
-          }
-          if (event.key === "Enter" || event.key === "Tab") {
-            const target =
-              slashSkillSuggestions[slashSuggestionIndex] ??
-              slashSkillSuggestions[0];
-            if (target) {
-              event.preventDefault();
-              applySlashSkillSelection(target);
-              return;
-            }
-          }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            setSkillPickerOpen(false);
-            return;
-          }
-        }
+        handleSkillOverlayKeyDown(event);
+        if (event.defaultPrevented) return;
         if (showMentions) mentionPickerRef.current?.onKeyDown(event);
         if (event.defaultPrevented) return;
         handleCommandSuggestionKeyDown(event);
@@ -2745,11 +2861,8 @@ export function InputBox({
       handlePromptHistoryKeyDown(event);
     },
     [
-      applySlashSkillSelection,
+      handleSkillOverlayKeyDown,
       showMentions,
-      showSlashSkillSuggestions,
-      slashSkillSuggestions,
-      slashSuggestionIndex,
       handlePromptHistoryKeyDown,
       handleCommandSuggestionKeyDown,
     ],
@@ -2902,6 +3015,8 @@ export function InputBox({
       // over Enter-to-submit. Skip it mid-composition, where Enter belongs to
       // the IME candidate rather than the list.
       if (!isIMEComposing(event, inlineSkillComposingRef.current)) {
+        handleSkillOverlayKeyDown(event);
+        if (event.defaultPrevented) return;
         if (
           !composerLocked &&
           !event.altKey &&
@@ -2944,6 +3059,7 @@ export function InputBox({
     },
     [
       composerLocked,
+      handleSkillOverlayKeyDown,
       showMentions,
       handlePromptHistoryKeyDown,
       handleCommandSuggestionKeyDown,
