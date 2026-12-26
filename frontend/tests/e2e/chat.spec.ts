@@ -87,15 +87,24 @@ test.describe("Project-scoped submit staleness", () => {
     // Switch conversations while the project pre-create is held.
     await settledChat.click();
     await expect(page).toHaveURL(new RegExp(`/chats/${MOCK_THREAD_ID}$`));
+    const createSettled = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname.endsWith("/api/threads"),
+    );
     releaseCreate();
-    // Let any stale continuation run to completion before asserting: a goal
-    // PUT that fires late must still be caught. The poll samples at the
-    // window edge, so the guard covers the same span the fixed sleep did.
-    await expect
-      .poll(() => goalPuts.length, { timeout: 1_500, intervals: [1_500] })
-      .toBe(0);
+    // Wait for the released pre-create response and subsequent microtasks/frames
+    // to drain before asserting that no stale goal PUT or run stream fired.
+    await (await createSettled).finished();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     await expect(page.getByText("finish all tests")).toBeHidden();
-    await expect.poll(() => runStreams.length).toBe(0);
+    expect(goalPuts).toHaveLength(0);
+    expect(runStreams).toHaveLength(0);
     await expect(page).toHaveURL(new RegExp(`/chats/${MOCK_THREAD_ID}$`));
   });
 
@@ -128,14 +137,23 @@ test.describe("Project-scoped submit staleness", () => {
 
     await page.getByRole("link", { name: "New chat", exact: true }).click();
     await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
+    const createSettled = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname.endsWith("/api/threads"),
+    );
     releaseCreate();
 
-    // The stale submission must not start a run for the previous scope's
-    // identity, nor rewrite the URL to it. The poll samples at the window
-    // edge, so the guard covers the same span the fixed sleep did.
-    await expect
-      .poll(() => runStreams.length, { timeout: 1_500, intervals: [1_500] })
-      .toBe(0);
+    // Wait for the released pre-create response and subsequent microtasks/frames
+    // to drain before asserting that no stale run stream started or rewrote URL.
+    await (await createSettled).finished();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    expect(runStreams).toHaveLength(0);
     await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
   });
 });

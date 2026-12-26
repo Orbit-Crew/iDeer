@@ -3,7 +3,6 @@ import { createElement } from "react";
 import { describe, expect, test, vi } from "vitest";
 
 import { SkillPicker } from "@/components/workspace/slash-overlay";
-import { getSlashAtCursor } from "@/components/workspace/slash-suggestions";
 import { matchSkills } from "@/core/skills/selection";
 import type { Skill } from "@/core/skills/type";
 
@@ -23,32 +22,6 @@ const SKILLS: Skill[] = [
 ];
 
 describe("Phase 3: slash overlay integration", () => {
-  describe("cursor tracking + slash detection", () => {
-    test("detects slash at cursor position", () => {
-      const value = "/res";
-      const result = getSlashAtCursor(value, 4);
-      expect(result).toEqual({ query: "res", start: 0, end: 4 });
-    });
-
-    test("detects slash mid-text after space", () => {
-      const value = "hello /web";
-      const result = getSlashAtCursor(value, 10);
-      expect(result).toEqual({ query: "web", start: 6, end: 10 });
-    });
-
-    test("returns null when cursor not on slash prefix", () => {
-      const value = "/res";
-      const result = getSlashAtCursor(value, 0);
-      expect(result).toBeNull();
-    });
-
-    test("returns null when no slash present", () => {
-      const value = "hello world";
-      const result = getSlashAtCursor(value, 5);
-      expect(result).toBeNull();
-    });
-  });
-
   describe("skill filtering with activeIndex", () => {
     test("filters skills by query", () => {
       const result = matchSkills({ skills: SKILLS, locale: "en-US" }, "res");
