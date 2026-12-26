@@ -9,12 +9,12 @@ description_zh: "按国标 GB/T 9704 格式生成公文 .docx（通知/请示/�
 license: MIT
 requires-internet: false
 allowed-tools:
-  - Read
-  - Grep
-  - Glob
-  - Bash
-  - Write
-  - Edit
+  - read_file
+  - grep
+  - glob
+  - bash
+  - write_file
+  - str_replace
 metadata:
   author: BWKYD
   title: 公文排版

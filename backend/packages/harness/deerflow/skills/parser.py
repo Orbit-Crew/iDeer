@@ -119,11 +119,8 @@ def parse_allowed_tools(raw: object, skill_file: Path) -> tuple[str, ...] | None
         return None
     if isinstance(raw, str):
         raw = _split_portable_allowed_tools(raw, skill_file)
-        normalize_tools = True
     elif not isinstance(raw, list):
         raise ValueError(f"allowed-tools in {skill_file} must be a space-separated string or list of strings")
-    else:
-        normalize_tools = False
 
     allowed_tools: list[str] = []
     for item in raw:
@@ -132,7 +129,7 @@ def parse_allowed_tools(raw: object, skill_file: Path) -> tuple[str, ...] | None
         tool_name = item.strip()
         if not tool_name:
             raise ValueError(f"allowed-tools in {skill_file} cannot contain empty tool names")
-        allowed_tools.append(_normalize_unscoped_allowed_tool(tool_name) if normalize_tools else tool_name)
+        allowed_tools.append(_normalize_unscoped_allowed_tool(tool_name))
     return tuple(allowed_tools)
 
 

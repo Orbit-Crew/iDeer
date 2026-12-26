@@ -26,28 +26,25 @@ ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES = frozenset(
 
 
 def allowed_tool_names_for_skills(skills: list[Skill]) -> set[str] | None:
-    """Return the union of explicit skill allowed-tools declarations.
+    """Return the union of skill tool permissions.
 
-    None means legacy allow-all behavior. It is returned only when no loaded
-    skill declares allowed-tools. Once any skill declares the field, legacy
-    skills without the field contribute no tools instead of disabling the
-    explicit restrictions from other skills.
+    None means allow-all behavior. It is returned when no skills are loaded or
+    when any bound skill leaves allowed-tools undeclared (None), so a narrow
+    skill cannot strip tools needed by unrestricted sibling skills on the same
+    agent. When every loaded skill explicitly declares allowed-tools, returns
+    the union of those declarations (possibly an empty set).
     """
     if not skills:
         return None
 
     allowed: set[str] = set()
-    has_explicit_declaration = False
     for skill in skills:
         if skill.allowed_tools is None:
-            continue
-        has_explicit_declaration = True
+            return None
         if not skill.allowed_tools:
             logger.info("Skill %s declared empty allowed-tools", skill.name)
         allowed.update(skill.allowed_tools)
 
-    if not has_explicit_declaration:
-        return None
     return allowed
 
 
