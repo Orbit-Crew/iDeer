@@ -68,7 +68,7 @@
         "path": "AGENTS.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "464a1bebf39078d955052f25b28c3af98e6770b1ff97b52c0e44044ab8a72b89",
+        "head_sha256": "9c03c94bdd0dda5dd62fa7b32666552d24cf7e30cf0225730cddef563d2c0252",
         "head_lines": 63,
         "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture; F7 (2026-12-26): align backend test layout wording with Decision 3"
       },
@@ -76,7 +76,7 @@
         "path": "CLAUDE.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "464a1bebf39078d955052f25b28c3af98e6770b1ff97b52c0e44044ab8a72b89",
+        "head_sha256": "9c03c94bdd0dda5dd62fa7b32666552d24cf7e30cf0225730cddef563d2c0252",
         "head_lines": 63,
         "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content; F7 (2026-12-26): align backend test layout wording with Decision 3"
       },
@@ -119,14 +119,14 @@
         "path": "AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "464a1bebf39078d955052f25b28c3af98e6770b1ff97b52c0e44044ab8a72b89",
+        "sha256": "9c03c94bdd0dda5dd62fa7b32666552d24cf7e30cf0225730cddef563d2c0252",
         "lines": 63
       },
       {
         "path": "CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "464a1bebf39078d955052f25b28c3af98e6770b1ff97b52c0e44044ab8a72b89",
+        "sha256": "9c03c94bdd0dda5dd62fa7b32666552d24cf7e30cf0225730cddef563d2c0252",
         "lines": 63
       },
       {
@@ -3000,7 +3000,7 @@
     "bytes": [
       {
         "path": "AGENTS.md",
-        "bytes": 8172
+        "bytes": 8126
       },
       {
         "path": "backend/AGENTS.md",
