@@ -650,7 +650,7 @@ class TestMeProfileResolution:
                 resp = client.get("/api/v1/auth/me")
 
         assert resp.status_code == 403
-        assert "no active RBAC profile" in resp.json()["detail"]
+        assert "no RBAC profile" in resp.json()["detail"]
 
     def test_me_disabled_profile_is_rejected(self):
         user = _fake_user(email="disabled@example.com")

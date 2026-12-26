@@ -304,23 +304,40 @@ def _fields_with_clears(request: Mapping[str, Any], clearable: frozenset[str]) -
     return fields
 
 
-async def _owner(owner_id: str, token_version: int, *, auth_disabled_owner: bool) -> Any | None:
+async def _owner_with_role(owner_id: str, token_version: int, *, auth_disabled_owner: bool) -> tuple[Any | None, str | None]:
     if auth_disabled_owner:
         user = get_auth_disabled_user() if is_auth_disabled() and owner_id == AUTH_DISABLED_USER_ID else None
     else:
         user = await get_local_provider().get_user(owner_id)
     if user is None or str(user.id) != owner_id or getattr(user, "token_version", 0) != token_version or getattr(user, "needs_setup", False) or getattr(user, "system_role", None) == INTERNAL_SYSTEM_ROLE:
-        return None
-    if not auth_disabled_owner:
-        from app.gateway.authz import is_platform_user_disabled
+        return None, None
+    if auth_disabled_owner:
+        return user, None
 
-        try:
-            ext_disabled = await is_platform_user_disabled(str(user.id))
-        except Exception:
-            logger.warning("Scheduled-task owner RBAC lookup failed; denying access", exc_info=True)
-            return None
-        if ext_disabled is True or (ext_disabled is None and getattr(user, "disabled", False)):
-            return None
+    from app.agentplatform.rbac_models import UserRole
+    from app.gateway.authz import fetch_platform_user
+
+    try:
+        ext_user = await fetch_platform_user(str(user.id))
+    except Exception:
+        logger.warning("Scheduled-task owner RBAC lookup failed; denying access", exc_info=True)
+        return None, None
+    if ext_user is None:
+        if getattr(user, "disabled", False):
+            return None, None
+        return user, None
+    if getattr(ext_user, "disabled", False):
+        return None, None
+    try:
+        role_value = UserRole(getattr(ext_user, "role", None)).value
+    except (TypeError, ValueError):
+        logger.warning("Scheduled-task owner has invalid RBAC role; denying access")
+        return None, None
+    return user, role_value
+
+
+async def _owner(owner_id: str, token_version: int, *, auth_disabled_owner: bool) -> Any | None:
+    user, _ = await _owner_with_role(owner_id, token_version, auth_disabled_owner=auth_disabled_owner)
     return user
 
 
@@ -351,10 +368,10 @@ class _SchedulerCapability:
     async def _require(self, permissions: frozenset[str], *, check_origin: bool = True) -> None:
         if not scheduler_tools_enabled(await asyncio.to_thread(get_config)):
             raise scheduler_error(503, "scheduler_tools_disabled", "Conversation schedule tools are disabled")
-        user = await _owner(self._owner_id, self._token_version, auth_disabled_owner=self._auth_disabled_owner)
+        user, platform_role = await _owner_with_role(self._owner_id, self._token_version, auth_disabled_owner=self._auth_disabled_owner)
         if user is None:
             raise scheduler_error(401, "authority_expired", "Schedule authority is no longer authenticated")
-        effective = frozenset(await resolve_route_permissions(user, is_internal=False)) & self._permission_ceiling
+        effective = frozenset(await resolve_route_permissions(user, is_internal=False, platform_role=platform_role)) & self._permission_ceiling
         if not permissions <= effective:
             raise scheduler_error(403, "permission_denied", "Permission denied for this scheduled task action")
         if check_origin:
@@ -640,10 +657,10 @@ async def prepare_scheduler_capability(
     if source == AUTH_SOURCE_AUTH_DISABLED and not auth_disabled_owner:
         return None
     token_version = getattr(user, "token_version", 0)
-    current = await _owner(owner_id, token_version, auth_disabled_owner=auth_disabled_owner)
+    current, platform_role = await _owner_with_role(owner_id, token_version, auth_disabled_owner=auth_disabled_owner)
     if current is None:
         return None
-    ceiling = frozenset(await resolve_route_permissions(current, is_internal=False))
+    ceiling = frozenset(await resolve_route_permissions(current, is_internal=False, platform_role=platform_role))
     if source != AUTH_SOURCE_INTERNAL:
         auth = getattr(request.state, "auth", None)
         request_user = getattr(request.state, "user", None)

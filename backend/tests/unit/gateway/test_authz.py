@@ -1018,14 +1018,14 @@ class TestGetCurrentRbacUser:
         assert exc_info.value.status_code == 401
 
     @pytest.mark.asyncio
-    async def test_no_session_factory_raises_500(self):
+    async def test_no_session_factory_raises_503(self):
         user = _make_user()
         req = MagicMock(spec=Request)
         req.state = SimpleNamespace(user=user)
         with patch("deerflow.persistence.engine.get_session_factory", return_value=None):
             with pytest.raises(HTTPException) as exc_info:
                 await get_current_rbac_user(req)
-        assert exc_info.value.status_code == 500
+        assert exc_info.value.status_code == 503
 
     @pytest.mark.asyncio
     async def test_existing_user_returned(self):
@@ -1095,6 +1095,72 @@ class TestGetCurrentRbacUser:
         assert "RBAC" in exc_info.value.detail
         mock_session.add.assert_not_called()
         mock_session.commit.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_reuses_cached_rbac_identity_without_db_lookup(self):
+        """STD-H9: get_current_rbac_user reuses request.state._ideer_rbac_user."""
+        user = _make_user()
+        req = MagicMock(spec=Request)
+        req.state = SimpleNamespace(
+            user=user,
+            _ideer_rbac_user={"user_id": str(user.id), "department_id": "dept-1", "role": "viewer"},
+        )
+
+        with patch("deerflow.persistence.engine.get_session_factory", side_effect=AssertionError("DB must not be queried")):
+            rbac_user = await get_current_rbac_user(req)
+
+        assert rbac_user.id == str(user.id)
+        assert rbac_user.role == "viewer"
+        assert rbac_user.department_id == "dept-1"
+        assert rbac_user.disabled is False
+
+    @pytest.mark.asyncio
+    async def test_db_failure_returns_503(self):
+        """STD-H9: get_current_rbac_user maps DB/uninitialized errors to 503 fail-closed."""
+        user = _make_user()
+        req = MagicMock(spec=Request)
+        req.state = SimpleNamespace(user=user)
+
+        with patch("deerflow.persistence.engine.get_session_factory", return_value=None):
+            with pytest.raises(HTTPException) as exc_info:
+                await get_current_rbac_user(req)
+        assert exc_info.value.status_code == 503
+
+        mock_sf = MagicMock(side_effect=RuntimeError("db down"))
+        with patch("deerflow.persistence.engine.get_session_factory", return_value=mock_sf):
+            with pytest.raises(HTTPException) as exc_info:
+                await get_current_rbac_user(req)
+        assert exc_info.value.status_code == 503
+
+    @pytest.mark.asyncio
+    async def test_try_acquire_sandbox_for_request_offloads_authorize_sandbox(self, monkeypatch):
+        """STD-H7: authorize_sandbox_for_request runs off the event loop via asyncio.to_thread."""
+        import threading
+
+        from app.gateway.authz import try_acquire_sandbox_for_request
+
+        loop_thread_id = threading.get_ident()
+        seen_threads = []
+        user = _make_user()
+        req = SimpleNamespace(state=SimpleNamespace(user=user, auth_source="session"), headers={}, cookies={})
+
+        monkeypatch.setattr("app.gateway.deps.get_optional_user_from_request", AsyncMock(return_value=user))
+        monkeypatch.setattr(
+            "app.gateway.authz.resolve_platform_identity",
+            AsyncMock(return_value={"user_id": str(user.id), "department_id": None, "role": "user"}),
+        )
+
+        def fake_authorize_sandbox(*args, **kwargs):
+            from deerflow.sandbox.exceptions import SandboxAuthorizationError
+
+            seen_threads.append(threading.get_ident())
+            raise SandboxAuthorizationError(role="user")
+
+        monkeypatch.setattr("app.gateway.authz.authorize_sandbox_for_request", fake_authorize_sandbox)
+
+        lease = await try_acquire_sandbox_for_request(req, None, "thread-1", user_id=str(user.id), app_config=None)
+        assert lease.denied is True
+        assert seen_threads and all(tid != loop_thread_id for tid in seen_threads)
 
     @pytest.mark.asyncio
     @pytest.mark.skip(reason="RBAC profiles are no longer auto-created during requests")

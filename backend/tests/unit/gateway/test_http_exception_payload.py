@@ -79,3 +79,14 @@ def test_non_whitelisted_dict_detail_keeps_legacy_envelope():
         "error": {"code": "INTERNAL_ERROR", "message": str(detail)},
         "detail": str(detail),
     }
+
+
+def test_account_disabled_dict_detail_preserves_structured_detail():
+    """SPEC-M2: account_disabled must never be flattened to Python dict repr."""
+    detail = {"code": "account_disabled", "message": "User account is disabled"}
+    exc = HTTPException(status_code=403, detail=detail)
+
+    for include_auth in (False, True):
+        payload = _http_exception_payload(exc, include_auth_details=include_auth)
+        assert payload["detail"] == detail
+        assert payload["detail"]["code"] == "account_disabled"

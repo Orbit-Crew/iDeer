@@ -146,8 +146,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     try:
                         owner = await get_local_provider().get_user(owner_user_id)
                     except Exception:
-                        logger.warning("Internal-owner suspension check skipped: users lookup failed", exc_info=True)
-                        owner = None
+                        logger.warning("Internal-owner suspension check failed: users lookup failed", exc_info=True)
+                        return JSONResponse(
+                            status_code=503,
+                            content={"detail": "Authorization service temporarily unavailable"},
+                        )
                     if owner is not None and getattr(owner, "disabled", False):
                         return JSONResponse(
                             status_code=401,

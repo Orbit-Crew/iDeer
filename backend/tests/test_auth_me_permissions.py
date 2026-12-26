@@ -271,3 +271,62 @@ async def test_me_fallback_mirrors_authenticate_internal_caller_semantics(monkey
     assert captured["is_internal"] is True
     # Internal callers are trusted: no platform role is presented.
     assert captured["platform_role"] is None
+
+
+def test_setup_status_ignores_legacy_users_system_role_when_users_ext_has_no_active_super_admin(client):
+    """SPEC-M1: demoting/disabling the only super_admin in users_ext must yield needs_setup=True even if users.system_role='admin'."""
+    from sqlalchemy import text, update
+
+    from app.agentplatform.rbac_models import UserModel, UserRole
+    from deerflow.persistence.engine import get_session_factory
+
+    _initialize_admin(client)
+
+    async def _demote_in_users_ext():
+        async with get_session_factory()() as session:
+            await session.execute(text("UPDATE users SET system_role = 'admin'"))
+            await session.execute(update(UserModel).values(role=UserRole.USER))
+            await session.commit()
+
+    asyncio.run(_demote_in_users_ext())
+    from app.gateway.routers.auth import _SETUP_STATUS_CACHE
+
+    _SETUP_STATUS_CACHE.clear()
+    resp = client.get("/api/v1/auth/setup-status")
+    assert resp.status_code == 200
+    assert resp.json()["needs_setup"] is True
+
+
+def test_me_reuses_request_state_rbac_cache_without_duplicate_db_lookup(client, monkeypatch):
+    """STD-H9: GET /api/v1/auth/me must reuse request.state._ideer_rbac_user without a second users_ext SELECT."""
+    from unittest.mock import AsyncMock
+
+    _initialize_admin(client)
+    platform_lookup = AsyncMock(side_effect=AssertionError("GET /me must not re-query users_ext when cached"))
+    monkeypatch.setattr("app.gateway.routers.auth._platform_identity_for_user", platform_lookup)
+
+    resp = client.get("/api/v1/auth/me")
+    assert resp.status_code == 200
+    platform_lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_me_disabled_returns_structured_account_disabled(monkeypatch):
+    """STD-H9: disabled users_ext profile on /me returns structured AuthErrorResponse(code='account_disabled')."""
+    from fastapi import HTTPException
+
+    from app.gateway.routers.auth import _platform_identity_for_user
+
+    monkeypatch.setattr(
+        "app.gateway.authz.fetch_platform_user",
+        lambda _user_id: _async_val(SimpleNamespace(id="u1", role="user", department_id=None, disabled=True)),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await _platform_identity_for_user("u1")
+    assert exc.value.status_code == 403
+    assert exc.value.detail["code"] == "account_disabled"
+
+
+async def _async_val(value):
+    return value

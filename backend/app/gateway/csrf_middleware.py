@@ -14,7 +14,10 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp
 
-from app.gateway.auth.session_cookie_state import SESSION_COOKIE_MAX_AGE_STATE_ATTR
+from app.gateway.auth.session_cookie_state import (
+    SESSION_COOKIE_MAX_AGE_STATE_ATTR,
+    SKIP_AUTH_CSRF_COOKIE_STATE_ATTR,
+)
 from app.gateway.auth_disabled import is_auth_disabled
 from app.gateway.device_gate import is_device_credential_route
 from app.gateway.request_path import get_request_route_path
@@ -267,7 +270,7 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
 
         # For auth endpoints that set up session, also set CSRF cookie
-        if _is_auth and request.method == "POST":
+        if _is_auth and request.method == "POST" and not getattr(request.state, SKIP_AUTH_CSRF_COOKIE_STATE_ATTR, False):
             # Generate a new CSRF token for the session
             csrf_token = generate_csrf_token()
             is_https = is_secure_request(request)

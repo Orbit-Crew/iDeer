@@ -441,6 +441,10 @@ def test_browser_stream_acquires_the_session_with_pinned_egress():
 def _isolate_route_authorization(monkeypatch):
     # Existing routing/ownership tests must not inherit local operator policies.
     monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: AuthorizationConfig(enabled=False))
+    monkeypatch.setattr(
+        "app.gateway.authz.resolve_platform_identity",
+        AsyncMock(return_value={"user_id": "browser-user", "department_id": None, "role": "user"}),
+    )
 
 
 def test_browser_stream_rejects_legacy_null_owner_thread():
@@ -495,3 +499,82 @@ async def test_authenticate_ws_fails_closed_on_users_ext_db_error(monkeypatch):
     )
 
     assert await browser_router._authenticate_ws(ws) is None
+
+
+@pytest.mark.asyncio
+async def test_browser_stream_passes_users_ext_role_not_default_role(monkeypatch):
+    """SPEC-H2: viewer users_ext.role is denied even when authorization.default_role is user."""
+    from deerflow.authz.rbac import RbacAuthorizationProvider
+
+    provider = RbacAuthorizationProvider(
+        roles={
+            "user": {"routes": {"allow": ["threads:read", "threads:write"]}},
+            "viewer": {"routes": {"allow": ["threads:read"]}},
+        }
+    )
+    config = AuthorizationConfig(enabled=True, fail_closed=True, default_role="user")
+    monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: config)
+    monkeypatch.setattr("app.gateway.authz._get_cached_route_provider", lambda _: provider)
+    user = SimpleNamespace(id="viewer-ws-user", system_role="user", oauth_provider=None, oauth_id=None)
+    monkeypatch.setattr(browser_router, "_authenticate_ws", AsyncMock(return_value=user))
+    monkeypatch.setattr(
+        "app.gateway.authz.resolve_platform_identity",
+        AsyncMock(return_value={"user_id": user.id, "department_id": None, "role": "viewer"}),
+    )
+    websocket = MagicMock()
+    websocket.headers = {}
+    websocket.state = SimpleNamespace(auth_source="session")
+    websocket.close = AsyncMock()
+    websocket.app.state.thread_store.get = AsyncMock(return_value={"user_id": user.id})
+    negotiate = AsyncMock(return_value=None)
+    monkeypatch.setattr(browser_router, "_negotiate_browser_frame_format", negotiate)
+
+    await browser_router.browser_stream(websocket, "test-thread")
+
+    websocket.close.assert_awaited_once_with(code=4403)
+    negotiate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_browser_stream_offloads_get_app_config_to_thread(monkeypatch):
+    """STD-H7: browser_stream must offload get_app_config() via asyncio.to_thread."""
+    config = AuthorizationConfig(enabled=False)
+    monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: config)
+    user = SimpleNamespace(id="browser-user", system_role="user", oauth_provider=None, oauth_id=None)
+    monkeypatch.setattr(browser_router, "_authenticate_ws", AsyncMock(return_value=user))
+    monkeypatch.setattr(browser_router, "_browser_tools_enabled", lambda: True)
+    monkeypatch.setattr(
+        "app.gateway.authz.resolve_platform_identity",
+        AsyncMock(return_value={"user_id": user.id, "department_id": None, "role": "user"}),
+    )
+    thread_ids = []
+    main_thread = asyncio.get_running_loop()
+    import threading
+
+    loop_thread_id = threading.get_ident()
+
+    def fake_get_app_config():
+        thread_ids.append(threading.get_ident())
+        return SimpleNamespace(get_tool_config=lambda _: None)
+
+    monkeypatch.setattr("deerflow.config.get_app_config", fake_get_app_config)
+
+    class _CapacityError(Exception):
+        pass
+
+    monkeypatch.setattr(
+        "deerflow.community.browser_automation.get_browser_session_manager",
+        lambda: SimpleNamespace(acquire_session=MagicMock(side_effect=RuntimeError("stop after config"))),
+    )
+    websocket = MagicMock()
+    websocket.headers = {}
+    websocket.query_params = {}
+    websocket.state = SimpleNamespace(auth_source="session")
+    websocket.accept = AsyncMock()
+    websocket.close = AsyncMock()
+    websocket.app.state.thread_store.get = AsyncMock(return_value={"user_id": user.id})
+    _ = main_thread
+
+    await browser_router.browser_stream(websocket, "test-thread")
+
+    assert thread_ids and all(tid != loop_thread_id for tid in thread_ids)
