@@ -241,9 +241,12 @@ def _is_create_all_current(sync_conn, tables: set[str]) -> bool:
     if not set(metadata_tables).issubset(tables):
         return False
     insp = sa_inspect(sync_conn)
+    dialect = insp.dialect
+    from deerflow.persistence.migrations._helpers import _normalize_default, _normalize_type, _type_equivalent
+
     for table_name, table in metadata_tables.items():
         reflected_columns = {c["name"]: c for c in insp.get_columns(table_name)}
-        if not set(table.columns).issubset(reflected_columns):
+        if not set(table.columns.keys()).issubset(reflected_columns):
             return False
         # A name-only check mistakes hand-applied ALTERs for a fresh
         # ``create_all`` schema.  Compare the same shape dimensions used by
@@ -254,10 +257,16 @@ def _is_create_all_current(sync_conn, tables: set[str]) -> bool:
             desired_nullable = True if desired.nullable is None else bool(desired.nullable)
             if bool(actual.get("nullable", True)) != desired_nullable:
                 return False
-            from deerflow.persistence.migrations._helpers import _normalize_default, _type_equivalent
-
-            if _normalize_default(actual.get("default")) != _normalize_default(desired.server_default):
-                return False
-            if not _type_equivalent(actual.get("type"), desired.type):
-                return False
+            actual_default = _normalize_default(actual.get("default"), dialect)
+            desired_default = _normalize_default(desired.server_default, dialect)
+            if actual_default != desired_default:
+                # PostgreSQL reflects SERIAL/BIGSERIAL PKs with nextval(...) defaults
+                # even though the ORM model leaves server_default=None.
+                if not (dialect.name == "postgresql" and desired.primary_key and desired_default is None and isinstance(actual_default, str) and actual_default.startswith("nextval(")):
+                    return False
+            if not _type_equivalent(actual.get("type"), desired.type, dialect):
+                # PostgreSQL compiles sa.Float() to FLOAT while reflecting DOUBLE PRECISION.
+                pair = frozenset({_normalize_type(actual.get("type"), dialect), _normalize_type(desired.type, dialect)})
+                if not (dialect.name == "postgresql" and pair == frozenset({"FLOAT", "DOUBLE PRECISION"})):
+                    return False
     return True

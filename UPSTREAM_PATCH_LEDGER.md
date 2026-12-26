@@ -1180,8 +1180,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
         "backend/packages/harness/deerflow/persistence/migrations/versions/20260908_unify_migration_chains.py",
         "backend/packages/harness/deerflow/persistence/migrations/versions/20261001_rejoin_upstream_line.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && DEERFLOW_TEST_POSTGRES_URL=postgresql+asyncpg://ideer:ideer@127.0.0.1:55432/ideer_test DEERFLOW_REQUIRE_POSTGRES_TESTS=1 PYTHONPATH=. uv run --no-sync pytest tests/integration/persistence/test_migration_dual_dialect.py tests/integration/persistence/test_migration_schema.py tests/integration/persistence/test_migration_0018_oauth_identity_pg_partial.py tests/unit/persistence/test_unified_chain_adoption.py tests/unit/scripts/test_migration_gate.py -v --tb=short",
+        "result": "54 passed in 156.95s (2026-12-26, Issue #259 dual-dialect SQLite + PostgreSQL 16 verification); plus test_create_all_and_alembic_upgrade_produce_same_schema 1 passed, TestSqliteWalPragma 1 passed, test_pg_schema_integration 2 passed, ruff check/format pass. Fixed _is_create_all_current comparing Column objects instead of column names and passing insp.dialect (plus PG16 nextval() serial PK defaults and FLOAT/DOUBLE PRECISION synonym)."
+      }
     },
     {
       "id": "PATCH-016",
