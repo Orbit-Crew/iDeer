@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 from fastapi import HTTPException
@@ -16,6 +17,112 @@ from deerflow.knowledge_scope import (
 )
 
 RAGFLOW_KNOWLEDGE_SEARCH_PROVIDER = RAGFLOW_KNOWLEDGE_TOOL  # Legacy import compatibility.
+
+
+def _raw_scope_mode(raw_scope: object) -> str | None:
+    if isinstance(raw_scope, dict):
+        mode = raw_scope.get("mode")
+        return mode if isinstance(mode, str) else None
+    mode = getattr(raw_scope, "mode", None)
+    return mode if isinstance(mode, str) else None
+
+
+def scope_may_select_datasets(
+    graph_input: dict[str, Any],
+    *,
+    agent_config: Any | None,
+    recovery_scope: object | None = None,
+    recovery: bool = False,
+) -> bool:
+    """Return whether admission may need Resource Governance visibility lookup."""
+    if recovery:
+        return _raw_scope_mode(recovery_scope) == "selected"
+    messages = graph_input.get("messages")
+    if isinstance(messages, list):
+        for message in messages:
+            if isinstance(message, HumanMessage) and KNOWLEDGE_SCOPE_KEY in message.additional_kwargs:
+                return _raw_scope_mode(message.additional_kwargs[KNOWLEDGE_SCOPE_KEY]) == "selected"
+    return _raw_scope_mode(getattr(agent_config, "knowledge_scope", None)) == "selected"
+
+
+async def resolve_visible_knowledge_dataset_ids(
+    request: Any,
+    *,
+    user_id: str | None,
+) -> frozenset[str] | None:
+    """Return provider dataset IDs visible to ``user_id`` via Resource Governance.
+
+    Returns ``None`` when persistence is unavailable so callers fail closed.
+    """
+    if not user_id:
+        return frozenset()
+
+    from sqlalchemy import select
+
+    from app.agentplatform.knowledge.models import KnowledgeBase, KnowledgeRevision
+    from app.agentplatform.rbac_models import UserModel
+    from app.agentplatform.resource_models import Resource
+    from app.agentplatform.resource_service import ResourceActor, ResourceService
+    from app.agentplatform.resources.actors import actor_from_user, role_permissions
+    from deerflow.persistence.engine import get_session_factory
+
+    session_factory = get_session_factory()
+    if session_factory is None:
+        return None
+
+    cached = getattr(getattr(request, "state", None), "_ideer_rbac_user", None)
+    async with session_factory() as session:
+        if isinstance(cached, dict) and cached.get("user_id") == str(user_id) and cached.get("role"):
+            actor = ResourceActor(
+                user_id=cached["user_id"],
+                department_id=cached.get("department_id"),
+                role=cached["role"],
+                permissions=role_permissions(cached["role"]),
+                tool_groups=None,
+            )
+        else:
+            user = (
+                await session.execute(
+                    select(UserModel).where(
+                        UserModel.id == str(user_id),
+                        UserModel.disabled.is_not(True),
+                    )
+                )
+            ).scalar_one_or_none()
+            if user is None:
+                return frozenset()
+            actor = actor_from_user(user)
+
+        visible_resources = (
+            ResourceService(session, actor)
+            ._visible_query()
+            .where(
+                Resource.type == "knowledge_base",
+                Resource.lifecycle_status == "active",
+            )
+        )
+        visible_ids_subquery = visible_resources.with_only_columns(Resource.id).subquery()
+
+        kb_dataset_ids = (
+            await session.execute(
+                select(KnowledgeBase.provider_dataset_id).where(
+                    KnowledgeBase.resource_id.in_(select(visible_ids_subquery.c.id)),
+                    KnowledgeBase.provider_dataset_id.is_not(None),
+                )
+            )
+        ).scalars()
+        revision_dataset_ids = (
+            await session.execute(
+                select(KnowledgeRevision.provider_dataset_id)
+                .join(KnowledgeBase, KnowledgeBase.active_revision_id == KnowledgeRevision.id)
+                .where(
+                    KnowledgeBase.resource_id.in_(select(visible_ids_subquery.c.id)),
+                    KnowledgeRevision.knowledge_base_id == KnowledgeBase.resource_id,
+                    KnowledgeRevision.provider_dataset_id.is_not(None),
+                )
+            )
+        ).scalars()
+        return frozenset(dataset_id for dataset_id in (*kb_dataset_ids, *revision_dataset_ids) if isinstance(dataset_id, str) and dataset_id)
 
 
 def assistant_supports_knowledge_scope(
@@ -61,6 +168,7 @@ def admit_message_knowledge_scope(
     recovery_scope: object | None = None,
     recovery: bool = False,
     extensions: Any = None,
+    authorized_dataset_ids: Collection[str] | None = None,
 ) -> dict[str, Any] | None:
     """Canonicalize the sole eligible HumanMessage and return execution scope.
 
@@ -133,6 +241,23 @@ def admit_message_knowledge_scope(
             validate_scope_capabilities(canonical, get_knowledge_capabilities(app_config, extensions=extensions))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
+        if canonical["mode"] == "selected":
+            knowledge_base = getattr(app_config, "knowledge_base", None)
+            if not getattr(knowledge_base, "scope_selection_enabled", False):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Knowledge scope selection is disabled",
+                )
+            if authorized_dataset_ids is None:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Knowledge dataset visibility could not be verified",
+                )
+            if any(dataset_id not in authorized_dataset_ids for dataset_id in canonical["dataset_ids"]):
+                raise HTTPException(
+                    status_code=403,
+                    detail="One or more requested knowledge datasets are not accessible",
+                )
     elif scoped_indexes and not recovery:
         raise HTTPException(status_code=422, detail="knowledge_scope must be an object")
 

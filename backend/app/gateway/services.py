@@ -56,7 +56,11 @@ from app.gateway.internal_auth import (
     get_internal_user,
     get_trusted_internal_owner_user_id,
 )
-from app.gateway.knowledge_scope_admission import admit_message_knowledge_scope
+from app.gateway.knowledge_scope_admission import (
+    admit_message_knowledge_scope,
+    resolve_visible_knowledge_dataset_ids,
+    scope_may_select_datasets,
+)
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import resolve_request_origin
 from app.gateway.utils import sanitize_log_param
@@ -2665,14 +2669,28 @@ async def start_run(
         else None
     )
     accepts_knowledge_default = not is_scope_recovery and not current_message_has_scope and knowledge_default_request_hash is not None
+    scope_app_config = run_ctx.app_config or await asyncio.to_thread(get_app_config)
+    scope_user_id = owner_user_id or (str(user.id) if user is not None else None)
+    authorized_dataset_ids = None
+    if getattr(getattr(scope_app_config, "knowledge_base", None), "scope_selection_enabled", False) and scope_may_select_datasets(
+        scope_graph_input,
+        agent_config=agent_config,
+        recovery=is_scope_recovery,
+        recovery_scope=recovery_scope,
+    ):
+        authorized_dataset_ids = await resolve_visible_knowledge_dataset_ids(
+            request,
+            user_id=scope_user_id,
+        )
     admitted_knowledge_scope = admit_message_knowledge_scope(
         scope_graph_input,
         assistant_id=scope_assistant_id,
-        app_config=run_ctx.app_config or await asyncio.to_thread(get_app_config),
+        app_config=scope_app_config,
         agent_config=agent_config,
         recovery_scope=recovery_scope,
         recovery=is_scope_recovery,
         extensions=getattr(request.app.state, "extensions", None),
+        authorized_dataset_ids=authorized_dataset_ids,
     )
     if admitted_knowledge_scope is not None:
         await _validate_scope_thread_binding(

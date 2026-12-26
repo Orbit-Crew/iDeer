@@ -3047,6 +3047,7 @@ async def test_static_resume_preserves_input_and_recovers_source_scope(_stub_app
         patch("app.gateway.services.resolve_agent_factory", return_value=object()),
         patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
         patch("app.gateway.services._recover_run_knowledge_scope", new=recover_scope),
+        patch("app.gateway.services.resolve_visible_knowledge_dataset_ids", new=AsyncMock(return_value=frozenset({"source", "dataset-1", "dataset-2", "new-default"}))),
         patch("app.gateway.services._load_scope_agent_config", new=AsyncMock(return_value=SimpleNamespace(tool_groups=["knowledge"], knowledge_scope={"version": 1, "mode": "selected", "dataset_ids": ["new-default"]}))),
     ):
         record = await start_run(RunCreateRequest(**input_fields, config={"configurable": checkpoint_fields}), "thread-static-scope", request)
@@ -3177,6 +3178,7 @@ async def test_clarification_reply_scope_uses_current_selection_or_recovers_when
         patch("app.gateway.services.resolve_agent_factory", return_value=object()),
         patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
         patch("app.gateway.services._recover_run_knowledge_scope", new=recover_scope),
+        patch("app.gateway.services.resolve_visible_knowledge_dataset_ids", new=AsyncMock(return_value=frozenset({"dataset-current"}))),
         patch(
             "app.gateway.services._load_scope_agent_config",
             new=AsyncMock(return_value=SimpleNamespace(tool_groups=["knowledge"])),
@@ -3286,6 +3288,7 @@ async def test_edit_replay_scope_uses_current_selection_or_recovers_when_omitted
         patch("app.gateway.services.resolve_agent_factory", return_value=object()),
         patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
         patch("app.gateway.services._recover_run_knowledge_scope", new=recover_scope),
+        patch("app.gateway.services.resolve_visible_knowledge_dataset_ids", new=AsyncMock(return_value=frozenset({"dataset-current", "dataset-source"}))),
         patch(
             "app.gateway.services._load_scope_agent_config",
             new=AsyncMock(return_value=SimpleNamespace(tool_groups=["knowledge"])),
@@ -3300,6 +3303,105 @@ async def test_edit_replay_scope_uses_current_selection_or_recovers_when_omitted
     message = graph_input["messages"][0]
     assert message.additional_kwargs["knowledge_scope"] == expected_scope
     assert recover_scope.await_count == recovery_calls
+
+
+@pytest.mark.asyncio
+async def test_start_run_rejects_unauthorized_selected_knowledge_scope(_stub_app_config):
+    """SPEC-H4: start_run must fail closed with 403 for dataset_ids not visible to the caller."""
+    from unittest.mock import AsyncMock, patch
+
+    from fastapi import HTTPException
+
+    from app.gateway.run_models import RunCreateRequest
+    from app.gateway.services import start_run
+    from deerflow.runtime import RunManager
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    set_app_config(
+        AppConfig.model_validate(
+            {
+                "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "knowledge_base": {"enabled": True, "scope_selection_enabled": True},
+                "tools": [
+                    {
+                        "name": "knowledge_search",
+                        "group": "knowledge",
+                        "use": "deerflow.community.ragflow.tools:knowledge_search_tool",
+                    }
+                ],
+            }
+        )
+    )
+    body = RunCreateRequest(
+        assistant_id="lead_agent",
+        input={
+            "messages": [
+                {
+                    "type": "human",
+                    "content": "Query private dataset",
+                    "additional_kwargs": {
+                        "knowledge_scope": {
+                            "version": 1,
+                            "mode": "selected",
+                            "dataset_ids": ["other-dept-ds"],
+                        }
+                    },
+                }
+            ]
+        },
+    )
+    request = _make_start_run_request(RunManager(store=MemoryRunStore()))
+    run_agent_mock = AsyncMock()
+
+    with (
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", new=run_agent_mock),
+        patch("app.gateway.services.resolve_visible_knowledge_dataset_ids", new=AsyncMock(return_value=frozenset({"own-ds"}))),
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            await start_run(body, "thread-unauthorized-scope", request)
+
+    assert exc_info.value.status_code == 403
+    run_agent_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_start_run_offloads_get_app_config_off_event_loop(_stub_app_config):
+    """STD-H7: start_run must not call synchronous get_app_config() on the event loop thread."""
+    import threading
+    from unittest.mock import AsyncMock, patch
+
+    from app.gateway.run_models import RunCreateRequest
+    from app.gateway.services import start_run
+    from deerflow.runtime import RunManager
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    loop_thread = threading.get_ident()
+    called_threads: list[int] = []
+    base_config = AppConfig.model_validate(
+        {
+            "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+        }
+    )
+
+    def tracked_get_app_config():
+        called_threads.append(threading.get_ident())
+        return base_config
+
+    request = _make_start_run_request(RunManager(store=MemoryRunStore()))
+    request.app.state.app_config = None
+    body = RunCreateRequest(assistant_id="lead_agent", input={"messages": [{"type": "human", "content": "hi"}]})
+
+    with (
+        patch("app.gateway.services.get_app_config", side_effect=tracked_get_app_config),
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", new=AsyncMock()),
+    ):
+        record = await start_run(body, "thread-offload-config", request)
+        await record.task
+
+    assert called_threads, "expected get_app_config to be called during start_run"
+    assert all(tid != loop_thread for tid in called_threads), f"get_app_config ran on event loop thread {loop_thread}: {called_threads}"
 
 
 def _make_start_run_persistence_context():
