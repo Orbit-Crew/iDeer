@@ -127,6 +127,7 @@ sandbox:
     mode: isolated
     allow_domains: []
     approval: deny
+    proxy_image: ideer-sandbox-network-proxy:latest
   bash_output_max_chars: 20000
   read_file_output_max_chars: 50000
   ls_output_max_chars: 20000

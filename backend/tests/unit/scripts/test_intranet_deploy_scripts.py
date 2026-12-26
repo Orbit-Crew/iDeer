@@ -39,7 +39,14 @@ def _fake_docker_bin(tmp_path: Path) -> Path:
         """#!/usr/bin/env sh
 set -eu
 if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
-  echo "Docker version 24.0.0, build fake"
+  echo "Docker version ${FAKE_DOCKER_VERSION-28.0.0}, build fake"
+  exit 0
+fi
+if [ "$1" = "version" ]; then
+  if [ "${FAKE_DOCKER_VERSION_EXIT:-0}" -ne 0 ]; then
+    exit "${FAKE_DOCKER_VERSION_EXIT}"
+  fi
+  echo "${FAKE_DOCKER_VERSION-28.0.0}"
   exit 0
 fi
 if [ "$1" = "compose" ] && [ "${2:-}" = "version" ]; then
@@ -50,6 +57,21 @@ if [ "$1" = "compose" ]; then
   exit 0
 fi
 if [ "$1" = "info" ]; then
+  if [ "${FAKE_DOCKER_INFO_EXIT:-0}" -ne 0 ]; then
+    exit "${FAKE_DOCKER_INFO_EXIT}"
+  fi
+  if [ "${2:-}" = "--format" ]; then
+    case "${3:-}" in
+      *Architecture*)
+        printf '%s\\n' "${FAKE_DOCKER_ARCH-x86_64}"
+        exit 0
+        ;;
+      *ServerVersion*)
+        printf '%s\\n' "${FAKE_DOCKER_VERSION-28.0.0}"
+        exit 0
+        ;;
+    esac
+  fi
   exit 0
 fi
 if [ "$1" = "image" ]; then
@@ -80,7 +102,7 @@ if [ "$1" = "image" ]; then
   esac
 fi
 if [ "$1" = "images" ]; then
-  printf '%s\n' ${FAKE_DOCKER_IMAGES:-"ideer-gateway:test ideer-frontend:test nginx:alpine ideer-sandbox:test"}
+  printf '%s\n' ${FAKE_DOCKER_IMAGES:-"ideer-gateway:test ideer-frontend:test nginx:alpine ideer-sandbox:test ideer-sandbox-network-proxy:test"}
   exit 0
 fi
 if [ "$1" = "build" ]; then
@@ -308,6 +330,7 @@ def test_packaged_deploy_script_defaults_to_its_bundle_directory(tmp_path: Path)
     )
 
     assert proc.returncode == 0, proc.stderr
+
     assert (bundle_root / "runtime" / "config.yaml").is_file()
     assert (bundle_root / "env.intranet").is_file()
 
@@ -391,6 +414,7 @@ def test_prepare_seeds_valid_runtime_config_and_stable_auth_files(tmp_path: Path
     proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
 
     assert proc.returncode == 0, proc.stderr
+
     runtime_dir = bundle_root / "runtime"
     cfg = yaml.safe_load((runtime_dir / "config.yaml").read_text(encoding="utf-8"))
     assert cfg["models"] == []
@@ -418,6 +442,7 @@ def test_prepare_seeds_bind_host_so_the_intranet_entry_reaches_other_hosts(tmp_p
     proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
 
     assert proc.returncode == 0, proc.stderr
+
     env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
     assert "BIND_HOST=0.0.0.0" in env_text
 
@@ -437,6 +462,7 @@ def test_prepare_warns_without_backfilling_bind_host_into_an_existing_env_file(t
     proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
 
     assert proc.returncode == 0, proc.stderr
+
     assert "has no BIND_HOST" in proc.stderr
     assert "BIND_HOST=" not in env_file.read_text(encoding="utf-8"), "prepare backfilled BIND_HOST and widened the published entry on upgrade"
 
@@ -449,6 +475,7 @@ def test_prepare_keeps_and_does_not_warn_about_an_operator_bind_host(tmp_path: P
     proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
 
     assert proc.returncode == 0, proc.stderr
+
     assert "has no BIND_HOST" not in proc.stderr
     assert "BIND_HOST=192.168.10.20" in env_file.read_text(encoding="utf-8")
 
@@ -502,6 +529,7 @@ def test_prepare_pins_non_root_runtime_identity_into_env(tmp_path: Path):
     bundle_root = _make_bundle(tmp_path / "default")
     proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path / "default"))
     assert proc.returncode == 0, proc.stderr
+
     operator_uid = os.getuid()
     expected_default = ("IDEER_UID=10001", "IDEER_GID=10001") if operator_uid == 0 else (f"IDEER_UID={operator_uid}", f"IDEER_GID={os.getgid()}")
     assert _identity(bundle_root) == expected_default, "prepare must pin the resolved runtime identity into env.intranet: the invoking user's identity is adopted for a fresh non-root data dir, 10001 otherwise (root owner)"
@@ -513,6 +541,7 @@ def test_prepare_pins_non_root_runtime_identity_into_env(tmp_path: Path):
     bundle_root = _make_bundle(tmp_path / "override")
     proc = _run_deploy(bundle_root, "prepare", env=env)
     assert proc.returncode == 0, proc.stderr
+
     assert _identity(bundle_root) == ("IDEER_UID=1234", "IDEER_GID=1234"), "an explicitly exported IDEER_UID must override the default and pin IDEER_GID to match"
     # The pinned identity differs from the data-dir owner (the test operator),
     # so prepare must migrate the ownership through the helper container.
@@ -527,6 +556,7 @@ def test_prepare_no_longer_installs_bundled_agents(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
 
     assert proc.returncode == 0, proc.stderr
+
     runtime_dir = bundle_root / "runtime"
     assert not (runtime_dir / "data" / "agents").exists()
 
@@ -540,6 +570,7 @@ def test_prepare_never_installs_agents_into_per_user_directories(tmp_path: Path)
     proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
 
     assert proc.returncode == 0, proc.stderr
+
     runtime_dir = bundle_root / "runtime"
     assert not (runtime_dir / "data" / "agents").exists()
     assert not (user_dir / "agents" / "fault-zeroing").exists()
@@ -551,6 +582,7 @@ def test_status_logs_and_stop_do_not_install_agents(tmp_path: Path):
         proc = _run_deploy(bundle_root, command, env=_env_with_fake_docker(tmp_path / f"{command}-env"))
 
         assert proc.returncode == 0, proc.stderr
+
         assert not (bundle_root / "runtime" / "data" / "agents" / "fault-zeroing").exists()
 
 
@@ -975,6 +1007,7 @@ def test_package_source_archive_includes_runtime_seed_templates(tmp_path: Path):
     )
 
     assert proc.returncode == 0, proc.stderr
+
     with tarfile.open(output_dir / "ideer-source-test.tar.gz", "r:gz") as tar:
         names = set(tar.getnames())
 
@@ -1052,6 +1085,7 @@ def test_package_manifest_records_custom_skills_and_exclusion(tmp_path: Path):
     )
 
     assert proc.returncode == 0, proc.stderr
+
     assert "both in --skills-manifest and --exclude-skills" in proc.stdout
 
     manifest = (output_dir / "MANIFEST.txt").read_text(encoding="utf-8")
@@ -1115,6 +1149,7 @@ def test_check_script_uses_bundle_version_images_and_runtime_env_contract(tmp_pa
     )
 
     assert proc.returncode == 0, proc.stderr
+
     out = proc.stdout
     assert "ideer-gateway:test" in out
     assert "ideer-frontend:test" in out
@@ -1143,6 +1178,7 @@ def test_check_script_warns_when_env_file_is_missing(tmp_path: Path):
     )
 
     assert proc.returncode == 0, proc.stderr
+
     assert "env.intranet" in proc.stdout
     assert "prepare" in proc.stdout
 
@@ -1242,6 +1278,7 @@ def test_upgrade_preserves_custom_image_values(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
 
     assert proc.returncode == 0, proc.stderr
+
     env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
     assert "IDEER_GATEWAY_IMAGE=harbor.internal.com/ideer/gateway:custom" in env_text
     assert "ideer-gateway:test" not in env_text
@@ -1265,6 +1302,7 @@ def test_prune_old_removes_only_stale_gateway_and_frontend_tags(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prune-old", env=env, version="v4")
 
     assert proc.returncode == 0, proc.stderr
+
     out = proc.stdout
     assert "removing old image: ideer-gateway:v1" in out
     assert "removing old image: ideer-frontend:v1" in out
@@ -1314,6 +1352,7 @@ def test_prune_old_keep_zero_removes_all_but_current(tmp_path: Path):
     proc = _run_deploy(bundle_root, "--keep-versions", "0", "prune-old", env=env, version="v4")
 
     assert proc.returncode == 0, proc.stderr
+
     out = proc.stdout
     assert "removing old image: ideer-gateway:v1" in out
     assert "removing old image: ideer-gateway:v3" in out
@@ -1331,6 +1370,7 @@ def test_load_reuses_local_sandbox_tag_for_incremental_bundle(tmp_path: Path):
     proc = _run_deploy(bundle_root, "load", env=env, version="v2")
 
     assert proc.returncode == 0, proc.stderr
+
     assert "retagging local ideer-sandbox:v1" in proc.stdout
     assert "reusing local ideer-sandbox:v1" in proc.stderr
 
@@ -1366,6 +1406,7 @@ def test_package_incremental_bundle_saves_only_gateway_and_frontend(tmp_path: Pa
     )
 
     assert proc.returncode == 0, proc.stderr
+
     save_line = [line for line in proc.stdout.splitlines() if line.startswith("FAKE-SAVE:")]
     assert save_line, proc.stdout
     saved = save_line[0]
@@ -1407,6 +1448,7 @@ def test_manifest_helper_excludes_local_env_files(tmp_path: Path):
     )
 
     assert proc.returncode == 0, proc.stderr
+
     source_files = json.loads(output.read_text(encoding="utf-8"))["source_files"]
     assert "docker/ragflow/.env" not in source_files
     assert "docker/.env" not in source_files
@@ -1437,6 +1479,7 @@ def test_package_full_bundle_manifest_marks_bundle_type_full(tmp_path: Path):
     )
 
     assert proc.returncode == 0, proc.stderr
+
     manifest = (output_dir / "MANIFEST.txt").read_text(encoding="utf-8")
     assert "Bundle type: full" in manifest
     assert "Bundle type: incremental" not in manifest
@@ -1467,6 +1510,7 @@ def test_manifest_helper_builds_source_delta_and_deletion_list(tmp_path: Path):
             text=True,
         )
         assert proc.returncode == 0, proc.stderr
+
     proc = subprocess.run(
         [
             "python3",
@@ -1488,6 +1532,7 @@ def test_manifest_helper_builds_source_delta_and_deletion_list(tmp_path: Path):
         text=True,
     )
     assert proc.returncode == 0, proc.stderr
+
     assert deleted.read_text(encoding="utf-8").splitlines() == ["delete.txt"]
     with tarfile.open(delta, "r:gz") as tar:
         assert set(tar.getnames()) == {"add.txt", "change.txt"}
@@ -1512,6 +1557,7 @@ def test_manifest_helper_applies_delta_and_verifies_result(tmp_path: Path):
     (root / "new.txt").unlink()
     proc = subprocess.run(["python3", str(MANIFEST_SCRIPT), "apply", "--root", str(root), "--archive", str(delta), "--deleted", str(deleted), "--manifest", str(current_manifest)], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
+
     assert not (root / "old.txt").exists()
     assert (root / "new.txt").read_text(encoding="utf-8") == "new\n"
 
@@ -1545,7 +1591,11 @@ def test_compose_invocation_appends_dood_overlay_only_for_aio_sandbox_mode(tmp_p
         f"""#!/usr/bin/env sh
 set -eu
 if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
-  echo "Docker version 24.0.0, build fake"
+  echo "Docker version 28.0.0, build fake"
+  exit 0
+fi
+if [ "$1" = "version" ]; then
+  echo "28.0.0"
   exit 0
 fi
 if [ "$1" = "compose" ] && [ "${{2:-}}" = "version" ]; then
@@ -1557,6 +1607,12 @@ if [ "$1" = "compose" ]; then
   exit 0
 fi
 if [ "$1" = "info" ]; then
+  if [ "${{2:-}}" = "--format" ]; then
+    case "${{3:-}}" in
+      *Architecture*) echo "x86_64"; exit 0 ;;
+      *ServerVersion*) echo "28.0.0"; exit 0 ;;
+    esac
+  fi
   exit 0
 fi
 if [ "$1" = "image" ]; then
@@ -1574,6 +1630,7 @@ exit 99
     # Default seeded runtime config uses the local sandbox provider.
     proc = _run_deploy(bundle_root, "status", env=env)
     assert proc.returncode == 0, proc.stderr
+
     local_invocations = compose_log.read_text(encoding="utf-8")
     assert "docker-compose.intranet.yaml" in local_invocations
     assert "docker-compose.dood.yaml" not in local_invocations
@@ -1590,6 +1647,7 @@ exit 99
     compose_log.unlink()
     proc = _run_deploy(bundle_root, "status", env=env)
     assert proc.returncode == 0, proc.stderr
+
     aio_invocations = compose_log.read_text(encoding="utf-8")
     assert "docker-compose.intranet.yaml" in aio_invocations
     assert "docker-compose.dood.yaml" in aio_invocations
@@ -1630,6 +1688,7 @@ def test_package_exclude_skills_warning_fires_for_preinstall_conflict(tmp_path: 
     )
 
     assert proc.returncode == 0, proc.stderr
+
     assert f"warning: skill '{skill}' is both preinstall-listed and --exclude-skills; exclusion wins" in proc.stdout
     with tarfile.open(output_dir / "ideer-source-test.tar.gz", "r:gz") as tar:
         names = set(tar.getnames())
@@ -1751,6 +1810,7 @@ def test_package_sandbox_image_option_overrides_base_image(tmp_path: Path) -> No
     proc = _run_package(output_dir, env, "--sandbox-image", custom_base)
 
     assert proc.returncode == 0, proc.stderr
+
     build = next(line for line in docker_log.read_text(encoding="utf-8").splitlines() if line.startswith("build ") and "SANDBOX_BASE_IMAGE=" in line)
     assert f"--build-arg SANDBOX_BASE_IMAGE={custom_base}" in build
     manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
@@ -1767,6 +1827,7 @@ def test_package_no_sandbox_skips_custom_sandbox_build_and_save(tmp_path: Path) 
     proc = _run_package(output_dir, env, "--no-sandbox")
 
     assert proc.returncode == 0, proc.stderr
+
     docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
     assert not any("SANDBOX_BASE_IMAGE=" in line or str(SANDBOX_DOCKERFILE) in line for line in docker_calls), docker_calls
     save_lines = [line for line in proc.stdout.splitlines() if line.startswith("FAKE-SAVE:")]
@@ -1806,6 +1867,7 @@ def test_package_incremental_bundle_recollects_wheels_when_recipe_changes(tmp_pa
     proc = _run_package(output_dir, env, "--incremental", "--incremental-from", str(base_dir))
 
     assert proc.returncode == 0, proc.stderr
+
     assert "collecting skill runtime wheels" in proc.stdout
     assert "reusing baseline skill wheels" not in proc.stdout
     download_lines = [line for line in pip_log.read_text(encoding="utf-8").splitlines() if " download " in line]
@@ -1834,6 +1896,7 @@ def test_package_incremental_bundle_reuses_wheels_when_recipe_matches(tmp_path: 
     proc = _run_package(output_dir, env, "--incremental", "--incremental-from", str(base_dir))
 
     assert proc.returncode == 0, proc.stderr
+
     assert "reusing baseline skill wheels" in proc.stdout
     assert not pip_log.exists(), "matching wheel recipe must not call pip"
     manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
@@ -1926,6 +1989,7 @@ def test_prepare_switches_template_sandbox_image_to_bundled_tag(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
     assert cfg["sandbox"]["image"] == "ideer-sandbox:test"
     env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
@@ -1974,6 +2038,7 @@ def test_prepare_preserves_custom_local_sandbox_image(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
     assert cfg["sandbox"]["image"] == custom
     env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
@@ -1988,6 +2053,7 @@ def test_prepare_switches_missing_placeholder_sandbox_image(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
     assert cfg["sandbox"]["image"] == "ideer-sandbox:test"
     env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
@@ -2006,6 +2072,7 @@ def test_prepare_leaves_non_aio_sandbox_provider_untouched(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
     assert cfg["sandbox"]["use"] == "deerflow.sandbox.local:LocalSandboxProvider"
     assert cfg["sandbox"]["image"] == "ideer-sandbox:v1"
@@ -2029,6 +2096,7 @@ def test_prepare_dry_run_does_not_rewrite_sandbox_config_or_env(tmp_path: Path):
     proc = _run_deploy(bundle_root, "--dry-run", "prepare", env=env, version="v2")
 
     assert proc.returncode == 0, proc.stderr
+
     assert "[dry-run]" in proc.stdout
     assert config_path.read_text(encoding="utf-8") == config_before
     assert env_path.read_text(encoding="utf-8") == env_before
@@ -2044,6 +2112,7 @@ def test_prepare_installs_pinned_skill_wheels_for_host_python(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     assert "installing skill runtime dependencies from offline wheels" in proc.stdout
     assert pip_log.is_file(), proc.stdout
     install_lines = [line for line in pip_log.read_text(encoding="utf-8").splitlines() if " pip install " in line]
@@ -2064,6 +2133,7 @@ def test_prepare_skips_wheel_install_when_bundle_has_no_wheels(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     assert "no wheels/ in bundle; skipping skill runtime dependency install" in proc.stdout
     assert not pip_log.exists()
 
@@ -2080,6 +2150,7 @@ def test_prepare_warns_without_python3_for_wheel_install(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     assert "python3 not found; cannot install skill runtime wheels" in proc.stderr
 
 
@@ -2093,6 +2164,7 @@ def test_prepare_warns_when_skill_wheel_install_fails(tmp_path: Path):
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     assert "skill runtime wheel install failed" in proc.stderr
     assert "data-analysis/ppt-generation/data-report" in proc.stderr
 
@@ -2108,6 +2180,7 @@ def test_prepare_dry_run_does_not_install_skill_wheels(tmp_path: Path):
     proc = _run_deploy(bundle_root, "--dry-run", "prepare", env=env)
 
     assert proc.returncode == 0, proc.stderr
+
     assert "[dry-run] python3 -m pip install --no-index --find-links" in proc.stdout
     assert not pip_log.exists()
 
@@ -2190,6 +2263,7 @@ def test_prepare_preserves_operator_loop_detection_overrides_on_upgrade(
 
     proc = _run_deploy(bundle_root, "prepare", env=env)
     assert proc.returncode == 0, proc.stderr
+
     assert config_file.read_text(encoding="utf-8") == original
     assert yaml.safe_load(original)["loop_detection"]["tool_freq_overrides"] == expected_overrides
 
@@ -2208,6 +2282,7 @@ def test_prepare_dry_run_does_not_patch_loop_detection_override(tmp_path: Path):
 
     proc = _run_deploy(bundle_root, "--dry-run", "prepare", env=env)
     assert proc.returncode == 0, proc.stderr
+
     assert "[dry-run]" in proc.stdout and "tool_freq_overrides" in proc.stdout
     assert config_file.read_text(encoding="utf-8") == original
 
@@ -2217,3 +2292,477 @@ def test_readme_intranet_documents_loop_detection_bash_override_upgrade_patch():
 
     assert "tool_freq_overrides" in readme
     assert "45" in readme and "65" in readme
+
+
+# ── Sandbox network proxy bundling + x86-64/Docker >= 28 baseline (#252) ──
+
+SANDBOX_PROXY_DOCKERFILE = REPO_ROOT / "docker" / "sandbox-network-proxy" / "Dockerfile"
+
+
+def _write_fake_elf(path: Path, *, e_machine: int, elf_class: int = 2, little_endian: bool = True) -> None:
+    """Write a minimal valid ELF header with the specified e_machine."""
+    import struct
+
+    data_encoding = 1 if little_endian else 2
+    endian = "<" if little_endian else ">"
+    header = bytearray(64)
+    header[0:4] = b"\x7fELF"
+    header[4] = elf_class
+    header[5] = data_encoding
+    header[6] = 1  # EV_CURRENT
+    struct.pack_into(endian + "H", header, 16, 3)  # ET_DYN
+    struct.pack_into(endian + "H", header, 18, e_machine)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(header))
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def _make_minimal_package_repo(tmp_path: Path) -> Path:
+    """Create a tiny self-contained repo layout to exercise package-intranet-offline.sh."""
+    repo = tmp_path / "mini-repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "package-intranet-offline.sh").write_text(PACKAGE_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    (repo / "scripts" / "package-intranet-offline.sh").chmod(0o755)
+    (repo / "scripts" / "deploy-intranet.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (repo / "scripts" / "check-intranet.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (repo / "scripts" / "intranet_bundle_manifest.py").write_text(MANIFEST_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    (repo / "docs" / "deployment").mkdir(parents=True)
+    (repo / "docs" / "deployment" / GUIDE_FILE.name).write_text("# guide\n", encoding="utf-8")
+    (repo / "docker" / "sandbox").mkdir(parents=True)
+    (repo / "docker" / "sandbox" / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    (repo / "docker" / "sandbox-network-proxy").mkdir(parents=True)
+    (repo / "docker" / "sandbox-network-proxy" / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    (repo / "backend").mkdir()
+    (repo / "frontend").mkdir()
+    (repo / "resources" / "skills" / "demo").mkdir(parents=True)
+    (repo / "resources" / "skills" / "demo" / "SKILL.md").write_text("# demo\n", encoding="utf-8")
+    (repo / "vendor" / "officecli").mkdir(parents=True)
+    (repo / "workflows").mkdir()
+    (repo / ".env.example").write_text("", encoding="utf-8")
+    (repo / "Makefile").write_text("", encoding="utf-8")
+    (repo / "README.md").write_text("", encoding="utf-8")
+    (repo / "config.example.yaml").write_text("models: []\n", encoding="utf-8")
+    (repo / "config.intranet.yaml").write_text("models: []\n", encoding="utf-8")
+    (repo / "extensions_config.example.json").write_text("{}\n", encoding="utf-8")
+    (repo / "bundled-skills.txt").write_text("demo\n", encoding="utf-8")
+    (repo / "bundled-resources.json").write_text('{"resources":[{"type":"skill","slug":"demo"}]}\n', encoding="utf-8")
+    return repo
+
+
+def test_package_full_bundle_builds_and_saves_sandbox_network_proxy(tmp_path: Path) -> None:
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = _run_package(output_dir, env)
+
+    assert proc.returncode == 0, proc.stderr
+
+    docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
+    proxy_builds = [line for line in docker_calls if line.startswith("build ") and "ideer-sandbox-network-proxy:test" in line]
+    assert len(proxy_builds) == 1, docker_calls
+    build = proxy_builds[0]
+    assert "--platform linux/amd64" in build
+    assert f"-f {SANDBOX_PROXY_DOCKERFILE}" in build
+    assert build.endswith(f" {REPO_ROOT}")
+
+    save_lines = [line for line in proc.stdout.splitlines() if line.startswith("FAKE-SAVE:")]
+    assert save_lines, proc.stdout
+    assert "ideer-sandbox-network-proxy:test" in save_lines[0]
+
+    manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
+    assert manifest_data["sandbox_network_proxy_image"] == "ideer-sandbox-network-proxy:test"
+    assert "docker/sandbox-network-proxy/Dockerfile" in manifest_data["sandbox_network_proxy_recipe"]
+
+    manifest_text = (output_dir / "MANIFEST.txt").read_text(encoding="utf-8")
+    assert "ideer-sandbox-network-proxy:test" in manifest_text
+    assert "ghcr.io" not in manifest_text
+
+
+def test_package_no_sandbox_skips_sandbox_network_proxy(tmp_path: Path) -> None:
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = _run_package(output_dir, env, "--no-sandbox")
+
+    assert proc.returncode == 0, proc.stderr
+
+    docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
+    assert not any("ideer-sandbox-network-proxy" in line for line in docker_calls), docker_calls
+    save_lines = [line for line in proc.stdout.splitlines() if line.startswith("FAKE-SAVE:")]
+    assert "ideer-sandbox-network-proxy" not in save_lines[0]
+    manifest_data = json.loads((output_dir / "bundle-manifest.json").read_text(encoding="utf-8"))
+    assert manifest_data["sandbox_network_proxy_image"] is None
+    assert manifest_data["sandbox_network_proxy_recipe"] is None
+
+
+def test_package_incremental_bundle_skips_sandbox_network_proxy(tmp_path: Path) -> None:
+    base_dir = _write_incremental_base(tmp_path, wheel_recipe=EXPECTED_WHEEL_RECIPE)
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = _run_package(output_dir, env, "--incremental", "--incremental-from", str(base_dir))
+
+    assert proc.returncode == 0, proc.stderr
+
+    docker_calls = docker_log.read_text(encoding="utf-8").splitlines()
+    assert not any("ideer-sandbox-network-proxy" in line for line in docker_calls), docker_calls
+    save_lines = [line for line in proc.stdout.splitlines() if line.startswith("FAKE-SAVE:")]
+    assert "ideer-sandbox-network-proxy" not in save_lines[0]
+    manifest_text = (output_dir / "MANIFEST.txt").read_text(encoding="utf-8")
+    assert "ideer-sandbox-network-proxy:test" in manifest_text
+    assert "not included" in manifest_text
+
+
+@pytest.mark.parametrize("platform", ["linux/arm64", "linux/arm/v7", "darwin/arm64"])
+def test_package_rejects_non_x86_64_platform(tmp_path: Path, platform: str) -> None:
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = _run_package(output_dir, env, "--platform", platform)
+
+    assert proc.returncode != 0
+    assert "linux/amd64" in proc.stderr and "x86-64" in proc.stderr
+    assert not docker_log.exists(), "must fail fast before any docker build/pull/save"
+
+
+@pytest.mark.parametrize("docker_version", ["24.0.0", "27.5.1", "invalid", ""])
+def test_package_rejects_docker_engine_below_28(tmp_path: Path, docker_version: str) -> None:
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_DOCKER_VERSION"] = docker_version
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = _run_package(output_dir, env)
+
+    assert proc.returncode != 0
+    assert "Docker Engine 28" in proc.stderr or "Docker Engine >= 28" in proc.stderr
+    assert not docker_log.exists(), "must fail fast before any docker build/pull/save"
+
+
+@pytest.mark.parametrize("docker_arch", ["aarch64", "arm64", "armv7l", ""])
+def test_package_rejects_non_x86_64_docker_daemon(tmp_path: Path, docker_arch: str) -> None:
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_DOCKER_ARCH"] = docker_arch
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = _run_package(output_dir, env)
+
+    assert proc.returncode != 0
+    assert "x86-64" in proc.stderr
+    assert not docker_log.exists(), "must fail fast before any docker build/pull/save"
+
+
+@pytest.mark.parametrize(
+    ("e_machine", "expected_label"),
+    [
+        (183, "aarch64"),
+        (40, "arm"),
+    ],
+)
+def test_package_rejects_non_x86_64_bundled_elf_binary(tmp_path: Path, e_machine: int, expected_label: str) -> None:
+    repo = _make_minimal_package_repo(tmp_path)
+    _write_fake_elf(repo / "vendor" / "officecli" / "officecli", e_machine=e_machine)
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = subprocess.run(
+        ["bash", str(repo / "scripts" / "package-intranet-offline.sh"), "--version", "test", "--output-dir", str(output_dir)],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    assert "vendor/officecli/officecli" in proc.stderr
+    assert "x86-64" in proc.stderr
+    assert expected_label in proc.stderr.lower()
+    assert not docker_log.exists(), "must fail fast before any docker build/pull/save"
+
+
+def test_package_accepts_x86_64_elf_and_non_elf_script(tmp_path: Path) -> None:
+    repo = _make_minimal_package_repo(tmp_path)
+    _write_fake_elf(repo / "vendor" / "officecli" / "officecli", e_machine=62)
+    helper_sh = repo / "resources" / "skills" / "demo" / "run.sh"
+    helper_sh.write_text("#!/usr/bin/env sh\necho ok\n", encoding="utf-8")
+    helper_sh.chmod(0o755)
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+
+    proc = subprocess.run(
+        ["bash", str(repo / "scripts" / "package-intranet-offline.sh"), "--version", "test", "--output-dir", str(output_dir)],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+
+
+# ── Deploy proxy-tag propagation + preflight baseline (#252) ──────────
+
+
+def _write_sandbox_network_runtime(
+    bundle_root: Path,
+    *,
+    sandbox_use: str = AIO_SANDBOX_PROVIDER,
+    sandbox_image: str = "ideer-sandbox:latest",
+    proxy_image: str | None = "ideer-sandbox-network-proxy:latest",
+    env_proxy_image: str | None = None,
+) -> None:
+    runtime_dir = bundle_root / "runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    network_lines = "  network:\n    mode: isolated\n    allow_domains: []\n    approval: deny\n"
+    if proxy_image is not None:
+        network_lines += f"    proxy_image: {proxy_image}\n"
+    (runtime_dir / "config.yaml").write_text(
+        f"config_version: 63\nlog_level: info\nmodels: []\nsandbox:\n  use: {sandbox_use}\n  image: {sandbox_image}\n{network_lines}",
+        encoding="utf-8",
+    )
+    (runtime_dir / ".env").write_text("", encoding="utf-8")
+    (runtime_dir / "frontend.env").write_text("", encoding="utf-8")
+    (runtime_dir / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
+    (runtime_dir / "data").mkdir(exist_ok=True)
+    (runtime_dir / "data" / "SOUL.md").write_text("existing soul\n", encoding="utf-8")
+    if env_proxy_image is not None:
+        (bundle_root / "env.intranet").write_text(
+            f"IDEER_SANDBOX_NETWORK_PROXY_IMAGE={env_proxy_image}\n",
+            encoding="utf-8",
+        )
+
+
+def test_prepare_switches_template_proxy_image_to_bundled_tag(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_network_runtime(bundle_root, proxy_image="ideer-sandbox-network-proxy:latest")
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test", "ideer-sandbox-network-proxy:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["network"]["proxy_image"] == "ideer-sandbox-network-proxy:test"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_NETWORK_PROXY_IMAGE=ideer-sandbox-network-proxy:test" in env_text
+
+
+def test_prepare_switches_public_registry_proxy_image_when_missing_locally(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_network_runtime(
+        bundle_root,
+        proxy_image="ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test", "ideer-sandbox-network-proxy:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["network"]["proxy_image"] == "ideer-sandbox-network-proxy:test"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_NETWORK_PROXY_IMAGE=ideer-sandbox-network-proxy:test" in env_text
+
+
+def test_prepare_inserts_proxy_image_when_missing_from_sandbox_network_block(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_network_runtime(bundle_root, proxy_image=None)
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test", "ideer-sandbox-network-proxy:test"])
+
+    first = _run_deploy(bundle_root, "prepare", env=env)
+    assert first.returncode == 0, first.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["network"]["proxy_image"] == "ideer-sandbox-network-proxy:test"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert env_text.count("IDEER_SANDBOX_NETWORK_PROXY_IMAGE=") == 1
+    assert "IDEER_SANDBOX_NETWORK_PROXY_IMAGE=ideer-sandbox-network-proxy:test" in env_text
+
+    second = _run_deploy(bundle_root, "prepare", env=env)
+    assert second.returncode == 0, second.stderr
+    cfg2 = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg2["sandbox"]["network"]["proxy_image"] == "ideer-sandbox-network-proxy:test"
+    env_text2 = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert env_text2.count("IDEER_SANDBOX_NETWORK_PROXY_IMAGE=") == 1
+
+
+def test_prepare_switches_existing_bundled_proxy_tag_on_upgrade(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path, version="v2")
+    _write_sandbox_network_runtime(
+        bundle_root,
+        proxy_image="ideer-sandbox-network-proxy:v1",
+        env_proxy_image="ideer-sandbox-network-proxy:v1",
+    )
+    env = _sandbox_env(
+        tmp_path,
+        [
+            "ideer-sandbox:v2",
+            "ideer-sandbox-network-proxy:v1",
+            "ideer-sandbox-network-proxy:v2",
+        ],
+    )
+
+    first = _run_deploy(bundle_root, "prepare", env=env, version="v2")
+    assert first.returncode == 0, first.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["network"]["proxy_image"] == "ideer-sandbox-network-proxy:v2"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_NETWORK_PROXY_IMAGE=ideer-sandbox-network-proxy:v2" in env_text
+    assert env_text.count("IDEER_SANDBOX_NETWORK_PROXY_IMAGE=") == 1
+
+
+def test_prepare_preserves_custom_local_proxy_image(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    custom = "harbor.internal.com/team/netproxy:custom"
+    _write_sandbox_network_runtime(bundle_root, proxy_image=custom)
+    env = _sandbox_env(tmp_path, [custom, "ideer-sandbox:test", "ideer-sandbox-network-proxy:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+    assert proc.returncode == 0, proc.stderr
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["network"]["proxy_image"] == custom
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_NETWORK_PROXY_IMAGE=" not in env_text
+
+
+def test_prepare_dry_run_does_not_rewrite_proxy_image(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path, version="v2")
+    _write_sandbox_network_runtime(
+        bundle_root,
+        proxy_image="ideer-sandbox-network-proxy:v1",
+        env_proxy_image="ideer-sandbox-network-proxy:v1",
+    )
+    config_path = bundle_root / "runtime" / "config.yaml"
+    env_path = bundle_root / "env.intranet"
+    config_before = config_path.read_text(encoding="utf-8")
+    env_before = env_path.read_text(encoding="utf-8")
+    env = _sandbox_env(tmp_path, ["ideer-sandbox-network-proxy:v1", "ideer-sandbox-network-proxy:v2"])
+
+    proc = _run_deploy(bundle_root, "--dry-run", "prepare", env=env, version="v2")
+    assert proc.returncode == 0, proc.stderr
+    assert "[dry-run]" in proc.stdout
+    assert config_path.read_text(encoding="utf-8") == config_before
+    assert env_path.read_text(encoding="utf-8") == env_before
+
+
+def test_load_reuses_local_sandbox_proxy_tag_for_incremental_bundle(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path, version="v2")
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_DOCKER_IMAGES"] = "\n".join(
+        [
+            "ideer-gateway:v2",
+            "ideer-frontend:v2",
+            "nginx:alpine",
+            "ideer-sandbox:v1",
+            "ideer-sandbox-network-proxy:v1",
+        ]
+    )
+    env["FAKE_DOCKER_INSPECTABLE"] = "ideer-gateway:v2\nideer-frontend:v2\nnginx:alpine\nideer-sandbox:v1\nideer-sandbox-network-proxy:v1"
+
+    proc = _run_deploy(bundle_root, "load", env=env, version="v2")
+
+    assert proc.returncode == 0, proc.stderr
+    assert "retagging local ideer-sandbox-network-proxy:v1" in proc.stdout
+    assert "reusing local ideer-sandbox-network-proxy:v1" in proc.stderr
+
+
+@pytest.mark.parametrize("docker_version", ["24.0.0", "27.5.1", "invalid", ""])
+def test_check_script_fails_fast_on_docker_engine_below_28(tmp_path: Path, docker_version: str) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    (bundle_root / "config.intranet.yaml").write_text("models: []\n", encoding="utf-8")
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_DOCKER_VERSION"] = docker_version
+
+    proc = subprocess.run(
+        ["bash", str(CHECK_SCRIPT)],
+        cwd=bundle_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    combined = proc.stdout + proc.stderr
+    assert "Docker Engine" in combined and "28" in combined
+    assert "FAILED" in combined
+
+
+@pytest.mark.parametrize("docker_arch", ["aarch64", "arm64", "armv7l", ""])
+def test_check_script_fails_fast_on_non_x86_64_architecture(tmp_path: Path, docker_arch: str) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    (bundle_root / "config.intranet.yaml").write_text("models: []\n", encoding="utf-8")
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_DOCKER_ARCH"] = docker_arch
+
+    proc = subprocess.run(
+        ["bash", str(CHECK_SCRIPT)],
+        cwd=bundle_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    combined = proc.stdout + proc.stderr
+    assert "x86-64" in combined
+    assert "FAILED" in combined
+
+
+def test_check_script_inspects_bundled_sandbox_network_proxy_image(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    (bundle_root / "config.intranet.yaml").write_text(
+        "models: []\nsandbox:\n  network:\n    mode: isolated\n    proxy_image: ideer-sandbox-network-proxy:test\n",
+        encoding="utf-8",
+    )
+    (bundle_root / "env.intranet").write_text(
+        "PORT=2026\nIDEER_GATEWAY_IMAGE=ideer-gateway:test\nIDEER_SANDBOX_IMAGE=ideer-sandbox:test\nIDEER_SANDBOX_NETWORK_PROXY_IMAGE=ideer-sandbox-network-proxy:test\n",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        ["bash", str(CHECK_SCRIPT)],
+        cwd=bundle_root,
+        env=_env_with_fake_docker(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert "ideer-sandbox-network-proxy:test... OK" in proc.stdout
+
+
+def test_check_script_warns_when_isolated_proxy_image_uses_public_registry(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    (bundle_root / "config.intranet.yaml").write_text(
+        "models: []\nsandbox:\n  network:\n    mode: isolated\n    proxy_image: ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest\n",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        ["bash", str(CHECK_SCRIPT)],
+        cwd=bundle_root,
+        env=_env_with_fake_docker(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert "ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest" in proc.stdout
+    assert "Warnings: 2" in proc.stdout or "public registry" in proc.stdout
