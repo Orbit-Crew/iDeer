@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import ast
+import http.server
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tarfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -319,8 +322,9 @@ def test_bundled_resource_seed_runs_inside_gateway_container(tmp_path: Path):
     assert "--skills-dir" not in script
     assert 'docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway' in script
     assert '--db "$runtime_home/data/ideer.db"' not in script
-    assert 'docker cp "$SOURCE_DIR/scripts/seed_bundled_resources.py" ideer-gateway:/tmp/seed_bundled_resources.py' in script
-    assert 'docker cp "$SOURCE_DIR/bundled-resources.json" ideer-gateway:/tmp/bundled-resources.json' in script
+    assert "docker cp " not in script
+    assert 'stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "/tmp/seed_bundled_resources.py"' in script
+    assert 'stage_file_in_gateway "$SOURCE_DIR/bundled-resources.json" "/tmp/bundled-resources.json"' in script
     assert "--manifest /tmp/bundled-resources.json --source-root /app --owner" in script
     assert '--conflict-policy \'"$BUNDLED_CONFLICT"' in script
 
@@ -358,14 +362,22 @@ def test_up_fails_when_frontend_route_is_unhealthy(tmp_path: Path):
         """#!/usr/bin/env sh
 set -eu
 url=""
-for arg in "$@"; do
-  url="$arg"
+print_code=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -w) print_code=1; shift 2 ;;
+    -o|-X|-H|--data) shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
 done
 case "$url" in
-  */health|*/api/v1/auth/setup-status)
+  */health|*/health/ready|*/api/v1/auth/setup-status)
+    [ "$print_code" -eq 1 ] && printf '200'
     exit 0
     ;;
   */)
+    [ "$print_code" -eq 1 ] && printf '502'
     exit 22
     ;;
 esac
@@ -612,12 +624,13 @@ def _install_fake_curl(env: dict[str, str], tmp_path: Path, status_code: str) ->
         r"""#!/usr/bin/env sh
 set -eu
 body=""
+method="GET"
 print_code=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) shift 2 ;;
     -w) print_code=1; shift 2 ;;
-    -X) shift 2 ;;
+    -X) method="$2"; shift 2 ;;
     -H) shift 2 ;;
     --data) body="$2"; shift 2 ;;
     -*) shift ;;
@@ -631,7 +644,11 @@ if [ -n "$body" ]; then
   printf '%s\n' "$body" >> "${FAKE_CURL_LOG:?}"
 fi
 if [ "$print_code" -eq 1 ]; then
-  printf '%s' "${FAKE_CURL_STATUS:-201}"
+  if [ "$method" = "POST" ]; then
+    printf '%s' "${FAKE_CURL_STATUS:-201}"
+  else
+    printf '200'
+  fi
 fi
 exit 0
 """,
@@ -2217,3 +2234,627 @@ def test_readme_intranet_documents_loop_detection_bash_override_upgrade_patch():
 
     assert "tool_freq_overrides" in readme
     assert "45" in readme and "65" in readme
+
+
+# ── Issue #253: P0-2 startup order, P0-3 health probes, cross-DB seeding ────
+
+
+@pytest.mark.parametrize("command", ["up", "restart"])
+def test_up_and_restart_load_images_before_sandbox_patch_and_ownership_migration(
+    tmp_path: Path,
+    command: str,
+) -> None:
+    """P0-2: on a fresh host with no pre-loaded images, `up` and `restart` must
+    run `docker load` strictly before non-root ownership migration (which needs
+    a helper image) and before `patch_sandbox_image` (which inspects the
+    versioned sandbox tag to rewrite `ideer-sandbox:latest`)."""
+    bundle_root = _make_bundle(tmp_path, version="v2")
+    source_input = tmp_path / "source-input"
+    (source_input / "config.intranet.yaml").write_text(
+        f"config_version: 10\nlog_level: info\nmodels:\nsandbox:\n  use: {AIO_SANDBOX_PROVIDER}\n  image: ideer-sandbox:latest\n",
+        encoding="utf-8",
+    )
+    with tarfile.open(bundle_root / "ideer-source-v2.tar.gz", "w:gz") as tar:
+        for child in source_input.iterdir():
+            tar.add(child, arcname=child.name)
+
+    env = _env_with_fake_docker(tmp_path)
+    bin_dir = Path(env["PATH"].split(":", 1)[0])
+    docker_log = tmp_path / "docker-calls.log"
+    loaded_file = tmp_path / "loaded-images.txt"
+    loaded_file.write_text("", encoding="utf-8")
+    docker_log.write_text("", encoding="utf-8")
+    env["IDEER_UID"] = "1234"
+    _install_fake_curl(env, tmp_path, status_code="201")
+    _write_executable(
+        bin_dir / "docker",
+        f"""#!/usr/bin/env sh
+set -eu
+LOADED="{loaded_file}"
+LOG="{docker_log}"
+if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
+  echo "Docker version 29.0.0, build fake"
+  exit 0
+fi
+if [ "$1" = "compose" ] && [ "${{2:-}}" = "version" ]; then
+  exit 0
+fi
+if [ "$1" = "compose" ]; then
+  shift
+  printf 'compose %s\\n' "$*" >> "$LOG"
+  exit 0
+fi
+if [ "$1" = "info" ]; then
+  exit 0
+fi
+if [ "$1" = "load" ]; then
+  printf 'load %s\\n' "$*" >> "$LOG"
+  printf 'ideer-gateway:v2\\nideer-frontend:v2\\nideer-sandbox:v2\\nnginx:alpine\\n' > "$LOADED"
+  exit 0
+fi
+if [ "$1" = "image" ] && [ "${{2:-}}" = "inspect" ]; then
+  shift 2
+  img=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --format) shift 2 ;;
+      -*) shift ;;
+      *) img="$1"; shift ;;
+    esac
+  done
+  printf 'inspect %s\\n' "$img" >> "$LOG"
+  grep -qxF "$img" "$LOADED"
+  exit $?
+fi
+if [ "$1" = "run" ]; then
+  printf 'run %s\\n' "$*" >> "$LOG"
+  exit 0
+fi
+if [ "$1" = "container" ] && [ "${{2:-}}" = "inspect" ]; then
+  exit 0
+fi
+echo "unexpected docker invocation: $*" >&2
+exit 99
+""",
+    )
+
+    proc = _run_deploy(bundle_root, command, env=env, version="v2")
+
+    calls = docker_log.read_text(encoding="utf-8").splitlines()
+    load_idx = next((i for i, line in enumerate(calls) if line.startswith("load ")), None)
+    chown_idx = next((i for i, line in enumerate(calls) if line.startswith("run ") and "chown -R 1234:1234" in line), None)
+    sandbox_inspect_idx = next((i for i, line in enumerate(calls) if line == "inspect ideer-sandbox:v2"), None)
+
+    assert load_idx is not None, f"expected docker load to run; stderr={proc.stderr!r}; calls={calls}"
+    assert chown_idx is not None, f"expected non-root chown migration to run; stderr={proc.stderr!r}; calls={calls}"
+    assert sandbox_inspect_idx is not None, f"expected sandbox image inspect to run; stderr={proc.stderr!r}; calls={calls}"
+    assert load_idx < chown_idx, f"docker load must run before ownership migration: {calls}"
+    assert load_idx < sandbox_inspect_idx, f"docker load must run before sandbox image patching: {calls}"
+
+    cfg = yaml.safe_load((bundle_root / "runtime" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["sandbox"]["image"] == "ideer-sandbox:v2"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert "IDEER_SANDBOX_IMAGE=ideer-sandbox:v2" in env_text
+
+
+def _start_probe_server(
+    bind_host: str,
+    routes: dict[str, int],
+    *,
+    redirect_127_loopback: bool = True,
+) -> tuple[int, list[tuple[str, str, str]], callable]:
+    """Start a real HTTP server that mirrors Nginx's loopback 301 canonicalizer.
+
+    Records every request as ``(method, path, host_header)`` so tests assert
+    real HTTP behavior rather than fake ``curl`` stubs.
+    """
+    requests_seen: list[tuple[str, str, str]] = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:  # noqa: A002
+            return
+
+        def _handle(self) -> None:
+            host = self.headers.get("Host", "")
+            requests_seen.append((self.command, self.path, host))
+            if redirect_127_loopback and self.command in ("GET", "HEAD") and (host == "127.0.0.1" or host.startswith("127.0.0.1:")):
+                port = self.server.server_address[1]
+                self.send_response(301)
+                self.send_header("Location", f"http://localhost:{port}{self.path}")
+                self.end_headers()
+                return
+            if self.command == "POST":
+                length = int(self.headers.get("Content-Length", "0"))
+                if length:
+                    self.rfile.read(length)
+            code = routes.get(f"{self.command} {self.path}", routes.get(self.path, 404))
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def do_GET(self) -> None:  # noqa: N802
+            self._handle()
+
+        def do_HEAD(self) -> None:  # noqa: N802
+            self._handle()
+
+        def do_POST(self) -> None:  # noqa: N802
+            self._handle()
+
+    server = http.server.ThreadingHTTPServer((bind_host, 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def _stop() -> None:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    return port, requests_seen, _stop
+
+
+def _fast_sleep_env(env: dict[str, str]) -> dict[str, str]:
+    bin_dir = Path(env["PATH"].split(":", 1)[0])
+    _write_executable(bin_dir / "sleep", "#!/usr/bin/env sh\nexit 0\n")
+    return env
+
+
+def test_up_rejects_loopback_301_redirect_when_gateway_returns_502(tmp_path: Path) -> None:
+    """P0-3: curl -fsS treats HTTP 301 as exit 0. When Nginx redirects loopback
+    127.0.0.1 requests to localhost while Gateway is down (502), probing must
+    fail instead of declaring health and hitting 502 on /initialize."""
+    port, seen, stop = _start_probe_server(
+        "127.0.0.1",
+        {
+            "/health": 502,
+            "/health/ready": 502,
+            "/api/v1/auth/setup-status": 502,
+            "/": 502,
+            "POST /api/v1/auth/initialize": 502,
+        },
+        redirect_127_loopback=True,
+    )
+    try:
+        bundle_root = _make_bundle(tmp_path)
+        (bundle_root / "env.intranet").write_text(f"PORT={port}\nBIND_HOST=127.0.0.1\n", encoding="utf-8")
+        env = _fast_sleep_env(_env_with_fake_docker(tmp_path))
+
+        proc = _run_deploy(bundle_root, "--no-load", "up", env=env)
+    finally:
+        stop()
+
+    assert proc.returncode != 0, proc.stdout
+    assert "health check failed" in proc.stderr
+    assert not any(method == "POST" and path == "/api/v1/auth/initialize" for method, path, _ in seen), seen
+
+
+def test_up_fails_when_gateway_liveness_ok_but_readiness_returns_503(tmp_path: Path) -> None:
+    """P0-3: liveness /health can return 200 before DB/checkpointer are ready.
+    Startup must wait on /health/ready before initializing the super admin."""
+    port, seen, stop = _start_probe_server(
+        "127.0.0.1",
+        {
+            "/health": 200,
+            "/health/ready": 503,
+            "/api/v1/auth/setup-status": 200,
+            "/": 200,
+            "POST /api/v1/auth/initialize": 201,
+        },
+        redirect_127_loopback=True,
+    )
+    try:
+        bundle_root = _make_bundle(tmp_path)
+        (bundle_root / "env.intranet").write_text(f"PORT={port}\nBIND_HOST=127.0.0.1\n", encoding="utf-8")
+        env = _fast_sleep_env(_env_with_fake_docker(tmp_path))
+
+        proc = _run_deploy(bundle_root, "--no-load", "up", env=env)
+    finally:
+        stop()
+
+    assert proc.returncode != 0, proc.stdout
+    assert "gateway readiness health check failed" in proc.stderr
+    assert not any(method == "POST" and path == "/api/v1/auth/initialize" for method, path, _ in seen), seen
+
+
+def test_up_probes_through_loopback_canonicalizer_and_initializes_admin_when_ready(tmp_path: Path) -> None:
+    """P0-3: with Nginx's loopback 301 rule active, healthy Gateway + Frontend
+    must pass all readiness probes and proceed to super-admin initialization."""
+    port, seen, stop = _start_probe_server(
+        "127.0.0.1",
+        {
+            "/health": 200,
+            "/health/ready": 200,
+            "/api/v1/auth/setup-status": 200,
+            "/": 200,
+            "POST /api/v1/auth/initialize": 201,
+        },
+        redirect_127_loopback=True,
+    )
+    try:
+        bundle_root = _make_bundle(tmp_path)
+        (bundle_root / "env.intranet").write_text(f"PORT={port}\nBIND_HOST=127.0.0.1\n", encoding="utf-8")
+        env = _fast_sleep_env(_env_with_fake_docker(tmp_path))
+
+        proc = _run_deploy(bundle_root, "--no-load", "up", env=env)
+    finally:
+        stop()
+
+    assert "gateway is healthy" in proc.stdout, proc.stderr
+    assert "gateway readiness is healthy" in proc.stdout, proc.stderr
+    assert "auth setup-status is healthy" in proc.stdout, proc.stderr
+    assert "frontend is healthy" in proc.stdout, proc.stderr
+    assert "super admin account created" in proc.stdout, proc.stderr
+    assert any(method == "POST" and path == "/api/v1/auth/initialize" for method, path, _ in seen), seen
+
+
+def test_up_honors_custom_non_loopback_bind_host_for_probes_and_admin_init(tmp_path: Path) -> None:
+    """P0-3: when BIND_HOST binds Nginx to a non-127.0.0.1 address, health
+    probes and super-admin initialization must target that BIND_HOST instead of
+    hardcoded 127.0.0.1."""
+    port, seen, stop = _start_probe_server(
+        "127.0.0.2",
+        {
+            "/health": 200,
+            "/health/ready": 200,
+            "/api/v1/auth/setup-status": 200,
+            "/": 200,
+            "POST /api/v1/auth/initialize": 201,
+        },
+        redirect_127_loopback=False,
+    )
+    try:
+        bundle_root = _make_bundle(tmp_path)
+        (bundle_root / "env.intranet").write_text(f"PORT={port}\nBIND_HOST=127.0.0.2\n", encoding="utf-8")
+        env = _fast_sleep_env(_env_with_fake_docker(tmp_path))
+
+        proc = _run_deploy(bundle_root, "--no-load", "up", env=env)
+    finally:
+        stop()
+
+    assert "gateway is healthy: http://127.0.0.2:" in proc.stdout, proc.stderr
+    assert "gateway readiness is healthy: http://127.0.0.2:" in proc.stdout, proc.stderr
+    assert "frontend is healthy: http://127.0.0.2:" in proc.stdout, proc.stderr
+    assert "super admin account created" in proc.stdout, proc.stderr
+    assert any(method == "POST" and path == "/api/v1/auth/initialize" and host == f"127.0.0.2:{port}" for method, path, host in seen), seen
+
+
+def test_http_ok_python_fallback_rejects_301_and_accepts_200(tmp_path: Path) -> None:
+    """Even without curl installed, http_ok must reject 301 redirects and only
+    accept 2xx responses."""
+    port, _seen, stop = _start_probe_server(
+        "127.0.0.1",
+        {"/health": 200, "/redirect": 301},
+        redirect_127_loopback=False,
+    )
+    try:
+        script = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+        start = script.index("http_ok() {")
+        end = script.index("\nwait_for_http() {", start)
+        http_ok_fn = script[start:end]
+
+        bin_dir = tmp_path / "nocurl-bin"
+        bin_dir.mkdir()
+        _write_executable(
+            bin_dir / "python3",
+            f"#!/bin/sh\nexec '{sys.executable}' \"$@\"\n",
+        )
+        env = {"PATH": str(bin_dir)}
+        bash_bin = shutil.which("bash") or "/bin/bash"
+        redirect_proc = subprocess.run(
+            [bash_bin, "-c", f'set -euo pipefail\n{http_ok_fn}\nhttp_ok "http://127.0.0.1:{port}/redirect"'],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        ok_proc = subprocess.run(
+            [bash_bin, "-c", f'set -euo pipefail\n{http_ok_fn}\nhttp_ok "http://127.0.0.1:{port}/health"'],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        stop()
+
+    assert redirect_proc.returncode == 1, f"expected HTTP 301 to be rejected with rc=1, got rc={redirect_proc.returncode}, stderr={redirect_proc.stderr!r}"
+    assert ok_proc.returncode == 0, ok_proc.stderr
+
+
+def _load_seed_bundled_resources_module():
+    import importlib.util
+
+    script_path = REPO_ROOT / "scripts" / "seed_bundled_resources.py"
+    spec = importlib.util.spec_from_file_location("seed_bundled_resources_script", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_find_super_admin_id_runs_inside_gateway_not_host_sqlite() -> None:
+    """Super-admin lookup must work on both SQLite and PostgreSQL without
+    opening runtime DB files from the host or preserving host 0600 modes."""
+    script = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+    start = script.index("find_super_admin_id() {")
+    end = script.index("\n# Seed the complete bundled manifest", start)
+    lookup_fn = script[start:end]
+
+    assert "sqlite3.connect" not in lookup_fn, "find_super_admin_id must not open SQLite directly from the host"
+    assert "deerflow.db" not in lookup_fn
+    assert "disabled=0" not in lookup_fn
+    assert "--print-super-admin-id" in lookup_fn
+    assert "stage_file_in_gateway" in script
+    assert "umask 022 && cat >" in script
+
+
+def test_seed_bundled_resources_active_super_admin_query_compiles_for_sqlite_and_postgres() -> None:
+    """The ORM query must compile to boolean-safe SQL on both dialects (never
+    PostgreSQL-breaking `disabled = 0`)."""
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    mod = _load_seed_bundled_resources_module()
+    query = mod.build_active_super_admin_query()
+
+    pg_sql = str(query.compile(dialect=postgresql.dialect())).lower()
+    sq_sql = str(query.compile(dialect=sqlite.dialect())).lower()
+
+    assert "users_ext" in pg_sql and "disabled is not true" in pg_sql, pg_sql
+    assert "disabled = 0" not in pg_sql, pg_sql
+    assert "users_ext" in sq_sql and "disabled is not 1" in sq_sql, sq_sql
+
+
+@pytest.mark.asyncio
+async def test_seed_bundled_resources_print_super_admin_id_real_sqlite_and_postgres_config(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """--print-super-admin-id resolves the active super admin from a real
+    SQLite database AND works through the PostgreSQL engine path without
+    touching any local SQLite file."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    import deerflow.config as deerflow_config
+    import deerflow.persistence.engine as engine_mod
+    from app.agentplatform.rbac_models import UserModel, UserRole
+    from deerflow.persistence.base import Base
+
+    mod = _load_seed_bundled_resources_module()
+
+    # 1. Real SQLite DB with disabled admin, active admin, and regular user.
+    db_file = tmp_path / "deerflow.db"
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        f"config_version: 10\nmodels: []\nsandbox:\n  use: deerflow.sandbox.local.local_sandbox_provider:LocalSandboxProvider\ndatabase:\n  backend: sqlite\n  sqlite_dir: {tmp_path}\n",
+        encoding="utf-8",
+    )
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_file}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    sf = async_sessionmaker(engine, expire_on_commit=False)
+    async with sf() as session:
+        session.add_all(
+            [
+                UserModel(id="admin-disabled", username="disabled@test.com", role=UserRole.SUPER_ADMIN, disabled=True),
+                UserModel(id="admin-active", username="active@test.com", role=UserRole.SUPER_ADMIN, disabled=False),
+                UserModel(id="regular-user", username="user@test.com", role=UserRole.USER, disabled=False),
+            ]
+        )
+        await session.commit()
+    await engine.dispose()
+
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(cfg_file))
+    deerflow_config.reset_app_config() if hasattr(deerflow_config, "reset_app_config") else None
+
+    args = mod.parse_args(["--print-super-admin-id"])
+    rc = await mod._seed(args)
+    out = capsys.readouterr().out.strip()
+    assert rc == 0
+    assert out == "admin-active"
+
+    # 2. PostgreSQL DatabaseConfig path (no SQLite file exists or is touched).
+    captured_backend: list[str] = []
+
+    class _FakeResult:
+        def scalar_one_or_none(self) -> str:
+            return "pg-admin-uuid"
+
+    class _FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, stmt):
+            assert "disabled is not true" in str(stmt.compile(dialect=__import__("sqlalchemy.dialects.postgresql", fromlist=["dialect"]).dialect())).lower()
+            return _FakeResult()
+
+    async def _fake_init_engine(db_cfg):
+        captured_backend.append(db_cfg.backend)
+
+    async def _fake_close_engine():
+        return None
+
+    class _FakeDbCfg:
+        backend = "postgres"
+
+    class _FakeAppCfg:
+        database = _FakeDbCfg()
+
+    monkeypatch.setattr(deerflow_config, "get_app_config", lambda: _FakeAppCfg())
+    monkeypatch.setattr(engine_mod, "init_engine_from_config", _fake_init_engine)
+    monkeypatch.setattr(engine_mod, "get_session_factory", lambda: lambda: _FakeSession())
+    monkeypatch.setattr(engine_mod, "close_engine", _fake_close_engine)
+
+    rc_pg = await mod._seed(mod.parse_args(["--print-super-admin-id"]))
+    out_pg = capsys.readouterr().out.strip()
+    assert rc_pg == 0
+    assert out_pg == "pg-admin-uuid"
+    assert captured_backend == ["postgres"]
+
+
+def test_install_admin_bundled_resources_succeeds_under_restrictive_umask_077(tmp_path: Path) -> None:
+    """Under host umask 077 and 0600 host source files, staging into the
+    non-root gateway container must produce 0644 files owned by the container
+    process and never read a host SQLite DB."""
+    bundle_root = _make_bundle(tmp_path)
+    runtime_dir = bundle_root / "runtime"
+    runtime_dir.mkdir(parents=True)
+    source_dir = bundle_root / "source"
+    (source_dir / "scripts").mkdir(parents=True)
+    seeder = source_dir / "scripts" / "seed_bundled_resources.py"
+    manifest = source_dir / "bundled-resources.json"
+    seeder.write_text("# seeder\n", encoding="utf-8")
+    manifest.write_text('{"resources":[]}\n', encoding="utf-8")
+    seeder.chmod(0o600)
+    manifest.chmod(0o600)
+
+    (runtime_dir / "config.yaml").write_text("config_version: 10\nmodels: []\n", encoding="utf-8")
+    (bundle_root / "env.intranet").write_text(
+        f"PORT=2026\nIDEER_HOME={runtime_dir}/data\nIDEER_CONFIG_PATH={runtime_dir}/config.yaml\n",
+        encoding="utf-8",
+    )
+
+    container_tmp = tmp_path / "container-tmp"
+    container_tmp.mkdir()
+    exec_log = tmp_path / "exec.log"
+
+    env = _env_with_fake_docker(tmp_path)
+    bin_dir = Path(env["PATH"].split(":", 1)[0])
+    _write_executable(
+        bin_dir / "docker",
+        f"""#!/usr/bin/env sh
+set -eu
+CTMP="{container_tmp}"
+LOG="{exec_log}"
+if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
+  echo "Docker version 29.0.0, build fake"
+  exit 0
+fi
+if [ "$1" = "compose" ] && [ "${{2:-}}" = "version" ]; then
+  exit 0
+fi
+if [ "$1" = "container" ] && [ "${{2:-}}" = "inspect" ]; then
+  exit 0
+fi
+if [ "$1" = "info" ]; then
+  exit 0
+fi
+if [ "$1" = "cp" ]; then
+  echo "ERROR: docker cp must not be used to stage bundled seeder files under umask 077" >&2
+  exit 98
+fi
+if [ "$1" = "compose" ]; then
+  # Find the sh -c payload after `exec -T gateway`
+  while [ "$#" -gt 0 ] && [ "$1" != "sh" ]; do
+    shift
+  done
+  cmd="${{3:-}}"
+  printf '%s\\n' "$cmd" >> "$LOG"
+  case "$cmd" in
+    *"cat > '/tmp/"*)
+      dest="$(printf '%s' "$cmd" | sed -E "s|.*cat > '/tmp/([^']+)'.*|\\1|")"
+      umask 022
+      cat > "$CTMP/$dest"
+      exit 0
+      ;;
+    *"--print-super-admin-id"*)
+      test -r "$CTMP/seed_bundled_resources.py"
+      echo "pg-super-admin-id"
+      exit 0
+      ;;
+    *"--manifest /tmp/bundled-resources.json"*)
+      test -r "$CTMP/seed_bundled_resources.py"
+      test -r "$CTMP/bundled-resources.json"
+      printf 'seed_cmd=%s\\n' "$cmd" >> "$LOG"
+      exit 0
+      ;;
+    *"rm -f /tmp/"*)
+      rm -f "$CTMP/seed_bundled_resources.py" "$CTMP/bundled-resources.json"
+      exit 0
+      ;;
+  esac
+  exit 0
+fi
+echo "unexpected docker invocation: $*" >&2
+exit 99
+""",
+    )
+
+    awk_program = " ".join(
+        f"/^{name}\\(\\) \\{{/,/^}}/{{print}}"
+        for name in (
+            "die",
+            "log",
+            "warn",
+            "require_file",
+            "env_value",
+            "run_cmd",
+            "stage_file_in_gateway",
+            "find_super_admin_id",
+            "install_admin_bundled_resources",
+        )
+    )
+    proc = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"""set -euo pipefail
+umask 077
+SCRIPT="{DEPLOY_SCRIPT}"
+DRY_RUN=0
+VERSION="test"
+BUNDLE_ROOT="{bundle_root}"
+SOURCE_DIR="{source_dir}"
+RUNTIME_DIR="{runtime_dir}"
+ENV_FILE="{bundle_root}/env.intranet"
+COMPOSE_FILE="{source_dir}/docker/docker-compose.intranet.yaml"
+BUNDLED_CONFLICT="keep"
+eval "$(awk '{awk_program}' "$SCRIPT")"
+install_admin_bundled_resources
+""",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 0, f"stdout={proc.stdout!r}\nstderr={proc.stderr!r}"
+    assert "installing bundled resources for super admin pg-super-admin-id (public)..." in proc.stdout
+    log_text = exec_log.read_text(encoding="utf-8")
+    assert "--owner pg-super-admin-id" in log_text, log_text
+    assert "--conflict-policy keep" in log_text, log_text
+    assert not (container_tmp / "seed_bundled_resources.py").exists()
+    assert not (container_tmp / "bundled-resources.json").exists()
+
+
+def test_prepare_creates_container_readable_config_files_under_umask_077(tmp_path: Path) -> None:
+    """When the host operator runs prepare with umask 077, non-secret runtime
+    configs mounted into the non-root gateway container must still be 0644,
+    while auth secrets stay 0600."""
+    bundle_root = _make_bundle(tmp_path)
+    env = _env_with_fake_docker(tmp_path)
+
+    proc = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"umask 077 && exec bash '{DEPLOY_SCRIPT}' --bundle-root '{bundle_root}' --version test --skip-check prepare",
+        ],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert (bundle_root / "runtime" / "config.yaml").stat().st_mode & 0o777 == 0o644
+    assert (bundle_root / "runtime" / "extensions_config.json").stat().st_mode & 0o777 == 0o644
+    assert (bundle_root / "runtime" / "data" / ".better-auth-secret").stat().st_mode & 0o777 == 0o600
+    assert (bundle_root / "runtime" / "data" / ".internal-auth-token").stat().st_mode & 0o777 == 0o600
