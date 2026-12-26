@@ -4,8 +4,8 @@ kind: reference
 status: current
 owner: repository maintainers
 scope: engineering terminology and product concept definitions for the whole repository
-last-verified: 2026-10-13
-verified-against: worktree docs/agent-doc-disclosure @ ed87169e7
+last-verified: 2026-12-26
+verified-against: worktree Neowyh/m0-251 @ 0af890af6
 ---
 
 # iDeer
@@ -469,3 +469,23 @@ _Avoid_: Link, Transition
 **Test Lane**:
 A named level of verification for iDeer changes. A Test Lane specifies the required checks for a feedback stage, such as a pull request, main branch, or release.
 _Avoid_: Test bundle, test mode
+
+**Upstream Flat Zone**:
+The set of backend test files located directly under `backend/tests/test_*.py` that originate from upstream DeerFlow (including files carrying local iDeer adaptations) and remain in place without relocating to subdirectories; upstream merges must preserve local adaptations via conflict resolution rather than overwriting them.
+_Avoid_: Root-directory test debt, unmigrated unit tests, pure verbatim upstream tests
+
+**Deterministic Upstream Simulator**:
+An out-of-process container implementing real HTTP and SSE protocols for external model, retrieval, MCP, and OAuth upstreams, combining normalized request-hash replay with controllable chaos fault injection for the **Air-Gapped Parity Stack**.
+_Avoid_: In-process replay mock, fake backend stub
+
+**Air-Gapped Parity Stack**:
+An end-to-end verification environment running unmodified production container images inside a Docker `internal: true` network with zero-egress DNS auditing, exercised by a containerized browser runner against the **Deterministic Upstream Simulator** across `Profile B` (PR/HA stack) and `Profile A` (full offline DinD bundle with real AIO sandbox).
+_Avoid_: Real E2E (when referring to local SQLite/LocalSandbox host scripts), Replay E2E (when authentication is disabled)
+
+**Runtime Zero-Silence Guard**:
+The cross-stack test invariant that fails any automated run on undeclared backend `ERROR`/`CRITICAL` logs, unretrieved asynchronous task exceptions, browser `pageerror`/`console.error` events, container log tracebacks, or external DNS lookups.
+_Avoid_: Best-effort log inspection, warning-only checks
+
+**On-Site Acceptance Gate**:
+The self-contained host verification suite (`ideer doctor --strict`) packaged inside the offline delivery bundle and executed automatically after intranet deployment or upgrade to prove target-host readiness before declaring success.
+_Avoid_: Manual post-deploy checklist, curl-only health check
