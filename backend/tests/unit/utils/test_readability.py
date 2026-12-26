@@ -253,6 +253,7 @@ def test_readability_js_probe_skips_have_node_when_node_modules_missing(monkeypa
         probe_called = True
         raise AssertionError("have_node() must not be called when node_modules is missing")
 
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
     monkeypatch.setattr(readability, "_readabilipy_have_node", _fail_if_called)
     monkeypatch.setattr(readability, "_readabilipy_node_modules_present", lambda: False)
 
