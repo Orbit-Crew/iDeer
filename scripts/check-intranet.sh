@@ -5,6 +5,12 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SANDBOX_CONFIG_HELPER="$SCRIPT_DIR/_sandbox_config.sh"
+if [ ! -f "$SANDBOX_CONFIG_HELPER" ] && [ -f "source/scripts/_sandbox_config.sh" ]; then
+    SANDBOX_CONFIG_HELPER="source/scripts/_sandbox_config.sh"
+fi
+
 ERRORS=0
 WARNINGS=0
 
@@ -75,6 +81,7 @@ fi
 # When prepare already generated env.intranet and bundled a sandbox image,
 # verify the sandbox image is loaded too (WARNING level, so bundles without
 # a sandbox image or local-provider setups are not treated as errors).
+CHECKED_PROXY_IMAGE=""
 if [ -f "env.intranet" ]; then
     SANDBOX_IMAGE="$(grep -E '^IDEER_SANDBOX_IMAGE=' env.intranet | tail -1 | cut -d= -f2 || true)"
     if [ -n "$SANDBOX_IMAGE" ]; then
@@ -83,6 +90,7 @@ if [ -f "env.intranet" ]; then
     SANDBOX_PROXY_IMAGE="$(grep -E '^IDEER_SANDBOX_NETWORK_PROXY_IMAGE=' env.intranet | tail -1 | cut -d= -f2 || true)"
     if [ -n "$SANDBOX_PROXY_IMAGE" ]; then
         REQUIRED_IMAGES+=("$SANDBOX_PROXY_IMAGE")
+        CHECKED_PROXY_IMAGE="$SANDBOX_PROXY_IMAGE"
     fi
 fi
 for img in "${REQUIRED_IMAGES[@]}"; do
@@ -108,27 +116,28 @@ elif [ -f "config.intranet.yaml" ]; then
     ACTIVE_CONFIG="config.intranet.yaml"
 fi
 if [ -n "$ACTIVE_CONFIG" ]; then
-    NET_MODE="$(awk '
-        /^sandbox:/{in_s=1;next}
-        in_s&&/^[^[:space:]#]/{exit}
-        in_s&&/^[[:space:]]+network:[[:space:]]*(#.*)?$/{in_n=1;match($0,/^[[:space:]]+/);n_indent=RLENGTH;next}
-        in_n&&/^[[:space:]]*($|#)/{next}
-        in_n{match($0,/^[[:space:]]*/);if(RLENGTH<=n_indent)exit;if($0~/^[[:space:]]+mode:/){l=$0;sub(/^[[:space:]]+mode:[[:space:]]*/,"",l);gsub(/["'\'']/,"",l);print l;exit}}
-    ' "$ACTIVE_CONFIG" 2>/dev/null || true)"
-    if [ "$NET_MODE" = "isolated" ] || [ "$NET_MODE" = "allowlist" ]; then
-        NET_PROXY_IMAGE="$(awk '
-            /^sandbox:/{in_s=1;next}
-            in_s&&/^[^[:space:]#]/{exit}
-            in_s&&/^[[:space:]]+network:[[:space:]]*(#.*)?$/{in_n=1;match($0,/^[[:space:]]+/);n_indent=RLENGTH;next}
-            in_n&&/^[[:space:]]*($|#)/{next}
-            in_n{match($0,/^[[:space:]]*/);if(RLENGTH<=n_indent)exit;if($0~/^[[:space:]]+proxy_image:/){l=$0;sub(/^[[:space:]]+proxy_image:[[:space:]]*/,"",l);gsub(/["'\'']/,"",l);print l;exit}}
-        ' "$ACTIVE_CONFIG" 2>/dev/null || true)"
-        if [ -z "$NET_PROXY_IMAGE" ]; then
-            echo "  - WARNING: $ACTIVE_CONFIG enables sandbox.network.mode=$NET_MODE without proxy_image; offline runs may attempt to pull from a public registry"
-            ((WARNINGS += 1))
-        elif echo "$NET_PROXY_IMAGE" | grep -qE '^ghcr\.io/|^docker\.io/'; then
-            echo "  - WARNING: $ACTIVE_CONFIG sets sandbox.network.proxy_image=$NET_PROXY_IMAGE (public registry); air-gapped hosts must use the bundled local tag"
-            ((WARNINGS += 1))
+    if [ ! -f "$SANDBOX_CONFIG_HELPER" ]; then
+        echo "  - ERROR: missing sandbox config helper _sandbox_config.sh"
+        ((ERRORS += 1))
+    elif bash "$SANDBOX_CONFIG_HELPER" has-network "$ACTIVE_CONFIG"; then
+        NET_MODE="$(bash "$SANDBOX_CONFIG_HELPER" network-field "$ACTIVE_CONFIG" mode 2>/dev/null || true)"
+        if [ "$NET_MODE" = "isolated" ] || [ "$NET_MODE" = "allowlist" ]; then
+            NET_PROXY_IMAGE="$(bash "$SANDBOX_CONFIG_HELPER" network-field "$ACTIVE_CONFIG" proxy_image 2>/dev/null || true)"
+            if [ -z "$NET_PROXY_IMAGE" ]; then
+                echo "  - ERROR: $ACTIVE_CONFIG enables sandbox.network.mode=$NET_MODE without proxy_image; offline runs require the bundled local ideer-sandbox-network-proxy:<version> image"
+                ((ERRORS += 1))
+            else
+                if echo "$NET_PROXY_IMAGE" | grep -qE '^ghcr\.io/|^docker\.io/'; then
+                    echo "  - WARNING: $ACTIVE_CONFIG sets sandbox.network.proxy_image=$NET_PROXY_IMAGE (public registry); air-gapped hosts must use the bundled local tag"
+                    ((WARNINGS += 1))
+                fi
+                if ! docker image inspect "$NET_PROXY_IMAGE" &>/dev/null; then
+                    echo "  - ERROR: effective sandbox.network.proxy_image '$NET_PROXY_IMAGE' is not loaded in the local Docker daemon (sandbox.network.mode=$NET_MODE); load a full bundle containing ideer-sandbox-network-proxy:<version>"
+                    ((ERRORS += 1))
+                elif [ "$NET_PROXY_IMAGE" != "$CHECKED_PROXY_IMAGE" ]; then
+                    echo "  - effective sandbox.network.proxy_image ($NET_PROXY_IMAGE)... OK"
+                fi
+            fi
         fi
     fi
 fi

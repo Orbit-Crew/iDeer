@@ -265,86 +265,6 @@ esac
 
 SOURCE_ROOTS=(.env.example Makefile README.md backend bundled-resources.json bundled-skills.txt config.example.yaml config.intranet.yaml docker docs extensions_config.example.json frontend resources scripts vendor workflows)
 
-# Fail fast if any bundled ELF binary is not x86-64 (e.g., an ARM64 officecli).
-python3 - "$REPO_ROOT" "${SOURCE_ROOTS[@]}" <<'PY' || die "bundled executable ELF architecture check failed (see above)"
-import os
-import struct
-import sys
-
-EM_NAMES = {
-    3: "x86 (i386)",
-    40: "arm (32-bit)",
-    62: "x86-64",
-    183: "aarch64 (arm64)",
-    243: "riscv",
-}
-PRUNE_DIRS = {
-    ".git",
-    ".venv",
-    "node_modules",
-    "__pycache__",
-    ".next",
-    ".cache",
-    "dist",
-    "logs",
-    ".deer-flow",
-    ".ideer",
-    ".pytest_cache",
-    ".ruff_cache",
-    "test-results",
-    "playwright-report",
-}
-
-root = sys.argv[1]
-source_roots = sys.argv[2:]
-bad = []
-
-for rel_root in source_roots:
-    full_root = os.path.join(root, rel_root)
-    if os.path.isfile(full_root):
-        candidates = [full_root]
-    elif os.path.isdir(full_root):
-        candidates = []
-        for dirpath, dirnames, filenames in os.walk(full_root):
-            dirnames[:] = sorted(d for d in dirnames if d not in PRUNE_DIRS)
-            for filename in sorted(filenames):
-                candidates.append(os.path.join(dirpath, filename))
-    else:
-        continue
-
-    for path in candidates:
-        if os.path.islink(path):
-            continue
-        try:
-            with open(path, "rb") as fh:
-                hdr = fh.read(20)
-        except OSError:
-            continue
-        if len(hdr) < 20 or hdr[:4] != b"\x7fELF":
-            continue
-        data_encoding = hdr[5]
-        if data_encoding == 1:
-            endian = "<"
-        elif data_encoding == 2:
-            endian = ">"
-        else:
-            bad.append((os.path.relpath(path, root), f"invalid ELF encoding ({data_encoding})"))
-            continue
-        e_machine = struct.unpack_from(endian + "H", hdr, 18)[0]
-        if e_machine != 62:
-            label = EM_NAMES.get(e_machine, f"e_machine={e_machine}")
-            bad.append((os.path.relpath(path, root), label))
-
-if bad:
-    for rel_path, arch_label in bad:
-        print(
-            f"error: bundled ELF binary '{rel_path}' has architecture {arch_label}; "
-            "expected x86-64 (EM_X86_64). Replace it with an x86-64 build before packaging.",
-            file=sys.stderr,
-        )
-    sys.exit(1)
-PY
-
 if [ -e "$OUTPUT_DIR" ]; then
     if [ "$FORCE" -ne 1 ]; then
         die "output directory already exists: $OUTPUT_DIR (use --force to overwrite)"
@@ -414,6 +334,109 @@ PY
     log "skill mode: whitelist (${#PREINSTALL_SKILLS[@]} skills from bundled-skills.txt), excluding ${#SKILL_TAR_EXCLUDES[@]} non-preinstalled skill dir(s)"
 fi
 
+# Fail fast if any bundled ELF binary is not ELF64 little-endian x86-64.
+# Runs after skill whitelist/--exclude-skills filtering so unbundled skills
+# under resources/skills/ do not cause false packaging failures.
+ELF_ALLOWED_SKILLS_CSV=""
+if [ "$ALL_SKILLS" -eq 0 ]; then
+    ELF_ALLOWED_SKILLS_CSV="$(IFS=,; echo "${PREINSTALL_SKILLS[*]}")"
+fi
+ELF_EXCLUDED_SKILLS_CSV=""
+if [ "${#EXCLUDED_SKILLS[@]}" -gt 0 ]; then
+    ELF_EXCLUDED_SKILLS_CSV="$(IFS=,; echo "${EXCLUDED_SKILLS[*]}")"
+fi
+python3 - "$REPO_ROOT" "$ALL_SKILLS" "$ELF_ALLOWED_SKILLS_CSV" "$ELF_EXCLUDED_SKILLS_CSV" "${SOURCE_ROOTS[@]}" <<'PY' || die "bundled executable ELF architecture check failed (see above)"
+import os
+import struct
+import sys
+
+EM_NAMES = {
+    3: "x86 (i386)",
+    40: "arm (32-bit)",
+    62: "x86-64",
+    183: "aarch64 (arm64)",
+    243: "riscv",
+}
+PRUNE_DIRS = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".next",
+    ".cache",
+    "dist",
+    "logs",
+    ".deer-flow",
+    ".ideer",
+    ".pytest_cache",
+    ".ruff_cache",
+    "test-results",
+    "playwright-report",
+}
+
+root = sys.argv[1]
+all_skills = sys.argv[2] == "1"
+allowed_skills = {s for s in sys.argv[3].split(",") if s}
+excluded_skills = {s for s in sys.argv[4].split(",") if s}
+source_roots = sys.argv[5:]
+bad = []
+
+for rel_root in source_roots:
+    full_root = os.path.join(root, rel_root)
+    if os.path.isfile(full_root):
+        candidates = [full_root]
+    elif os.path.isdir(full_root):
+        candidates = []
+        for dirpath, dirnames, filenames in os.walk(full_root):
+            rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            next_dirs = []
+            for d in sorted(dirnames):
+                if d in PRUNE_DIRS:
+                    continue
+                if rel_dir == "resources/skills":
+                    if d in excluded_skills or (not all_skills and d not in allowed_skills):
+                        continue
+                next_dirs.append(d)
+            dirnames[:] = next_dirs
+            for filename in sorted(filenames):
+                candidates.append(os.path.join(dirpath, filename))
+    else:
+        continue
+
+    for path in candidates:
+        if os.path.islink(path):
+            continue
+        try:
+            with open(path, "rb") as fh:
+                hdr = fh.read(20)
+        except OSError:
+            continue
+        if len(hdr) < 20 or hdr[:4] != b"\x7fELF":
+            continue
+        elf_class = hdr[4]
+        data_encoding = hdr[5]
+        if elf_class != 2:
+            cls_label = "ELF32 (32-bit)" if elf_class == 1 else f"ELF class {elf_class}"
+            bad.append((os.path.relpath(path, root), f"{cls_label} (expected ELF64)"))
+            continue
+        if data_encoding != 1:
+            enc_label = "big-endian" if data_encoding == 2 else f"ELF encoding {data_encoding}"
+            bad.append((os.path.relpath(path, root), f"{enc_label} (expected little-endian LSB)"))
+            continue
+        e_machine = struct.unpack_from("<H", hdr, 18)[0]
+        if e_machine != 62:
+            label = EM_NAMES.get(e_machine, f"e_machine={e_machine}")
+            bad.append((os.path.relpath(path, root), label))
+
+if bad:
+    for rel_path, arch_label in bad:
+        print(
+            f"error: bundled ELF binary '{rel_path}' has architecture {arch_label}; "
+            "expected ELF64 little-endian x86-64 (EM_X86_64). Replace it with an x86-64 build before packaging.",
+            file=sys.stderr,
+        )
+    sys.exit(1)
+PY
 
 GATEWAY_IMAGE="ideer-gateway:$VERSION"
 FRONTEND_IMAGE="ideer-frontend:$VERSION"
@@ -538,7 +561,7 @@ else
     local_arch="$(docker image inspect "$BUNDLED_SANDBOX_TAG" --format '{{.Architecture}}' 2>/dev/null || true)"
     expected_arch="${PLATFORM#linux/}"
     if [ -n "$local_arch" ] && [ -n "$expected_arch" ] && [ "$local_arch" != "$expected_arch" ]; then
-        warn "sandbox image architecture '$local_arch' does not match --platform '$PLATFORM'; target machines must load it on $local_arch hosts"
+        die "sandbox image architecture '$local_arch' does not match --platform '$PLATFORM' (offline delivery requires x86-64/amd64)"
     fi
     SANDBOX_BASE_IMAGE_RECORD="$SANDBOX_IMAGE"
     SANDBOX_RECIPE="docker/sandbox/Dockerfile|sha256:$(sha256sum "$SANDBOX_DOCKERFILE" | cut -d' ' -f1)|$PLATFORM|$SANDBOX_IMAGE|$SKILL_WHEEL_PINS_CSV"
@@ -738,10 +761,7 @@ SKILL_WHEELS_DIR="$OUTPUT_DIR/wheels"
 WHEEL_PY_VERSION="${SKILL_WHEELS_PYTHON_VERSION:-3.12}"
 BASE_WHEEL_RECIPE=""
 if [ "$INCREMENTAL" -eq 1 ]; then BASE_WHEEL_RECIPE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("wheel_recipe", ""))' "$BASE_MANIFEST")"; fi
-case "$PLATFORM" in
-    linux/arm64) WHEEL_PLATFORM_ARGS=(--platform manylinux2014_aarch64 --platform manylinux_2_28_aarch64) ;;
-    *)           WHEEL_PLATFORM_ARGS=(--platform manylinux2014_x86_64 --platform manylinux_2_28_x86_64) ;;
-esac
+WHEEL_PLATFORM_ARGS=(--platform manylinux2014_x86_64 --platform manylinux_2_28_x86_64)
 if [ "$INCREMENTAL" -eq 1 ] && [ "$WHEEL_RECIPE" = "$BASE_WHEEL_RECIPE" ] && [ -d "$BASE_BUNDLE/wheels" ]; then
     log "  incremental bundle: reusing baseline skill wheels"
 elif python3 -m pip --version >/dev/null 2>&1; then
@@ -767,6 +787,7 @@ fi
 cp "$GUIDE_FILE" "$OUTPUT_DIR/$GUIDE_BASENAME"
 cp "$DEPLOY_SCRIPT_FILE" "$OUTPUT_DIR/$DEPLOY_BASENAME"
 cp "$CHECK_SCRIPT_FILE" "$OUTPUT_DIR/$CHECK_BASENAME"
+cp "$REPO_ROOT/scripts/_sandbox_config.sh" "$OUTPUT_DIR/_sandbox_config.sh"
 cp "$REPO_ROOT/scripts/intranet_bundle_manifest.py" "$OUTPUT_DIR/intranet_bundle_manifest.py"
 
 # Copy config files if they exist
@@ -854,6 +875,7 @@ ${IMAGES_FILE_LINE}
   - $GUIDE_BASENAME (Deployment guide)
   - $DEPLOY_BASENAME  (Deploy script)
   - $CHECK_BASENAME  (Pre-check script)
+  - _sandbox_config.sh (Shared sandbox config parser)
   - intranet_bundle_manifest.py (Delta verification tool)
   - config.intranet.yaml  (Intranet config template)
   - .env.intranet         (Intranet environment template)
@@ -889,6 +911,7 @@ CHECKSUM_FILES=(
     "$GUIDE_BASENAME" \
     "$DEPLOY_BASENAME" \
     "$CHECK_BASENAME" \
+    "_sandbox_config.sh" \
     "intranet_bundle_manifest.py" \
     "$(basename "$MANIFEST_FILE")"
     "$(basename "$BUNDLE_MANIFEST_FILE")"

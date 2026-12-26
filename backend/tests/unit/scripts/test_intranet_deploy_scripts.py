@@ -83,13 +83,30 @@ if [ "$1" = "image" ]; then
     inspect)
       shift
       img=""
+      fmt=""
       while [ "$#" -gt 0 ]; do
         case "$1" in
-          --format) shift 2 ;;
+          --format) fmt="$2"; shift 2 ;;
           -*) shift ;;
           *) img="$1"; shift ;;
         esac
       done
+      if [ -n "$fmt" ] && printf '%s' "$fmt" | grep -q 'Architecture'; then
+        case "$img" in
+          ideer-sandbox:*)
+            if [ -n "${FAKE_SANDBOX_IMAGE_ARCH:-}" ]; then
+              printf '%s\\n' "$FAKE_SANDBOX_IMAGE_ARCH"
+              exit 0
+            fi
+            ;;
+          ideer-sandbox-network-proxy:*)
+            if [ -n "${FAKE_PROXY_IMAGE_ARCH:-}" ]; then
+              printf '%s\\n' "$FAKE_PROXY_IMAGE_ARCH"
+              exit 0
+            fi
+            ;;
+        esac
+      fi
       if [ -z "${FAKE_DOCKER_INSPECTABLE:-}" ]; then
         exit 0
       fi
@@ -296,6 +313,10 @@ sandbox:
         root / "scripts" / "install_srs_writing_agent.py",
         (REPO_ROOT / "scripts" / "install_srs_writing_agent.py").read_text(encoding="utf-8"),
     )
+    _write_executable(
+        root / "scripts" / "_sandbox_config.sh",
+        (REPO_ROOT / "scripts" / "_sandbox_config.sh").read_text(encoding="utf-8"),
+    )
     (root / "vendor" / "officecli").mkdir(parents=True)
     (root / "vendor" / "officecli" / "officecli").write_text("fake binary\n", encoding="utf-8")
 
@@ -327,6 +348,10 @@ def test_packaged_deploy_script_defaults_to_its_bundle_directory(tmp_path: Path)
     bundle_root = _make_bundle(tmp_path)
     packaged_script = bundle_root / "deploy-intranet.sh"
     packaged_script.write_text(DEPLOY_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    _write_executable(
+        bundle_root / "_sandbox_config.sh",
+        (REPO_ROOT / "scripts" / "_sandbox_config.sh").read_text(encoding="utf-8"),
+    )
 
     proc = subprocess.run(
         ["bash", "./deploy-intranet.sh", "prepare"],
@@ -3060,6 +3085,8 @@ def _make_minimal_package_repo(tmp_path: Path) -> Path:
     (repo / "scripts" / "package-intranet-offline.sh").chmod(0o755)
     (repo / "scripts" / "deploy-intranet.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
     (repo / "scripts" / "check-intranet.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (repo / "scripts" / "_sandbox_config.sh").write_text((REPO_ROOT / "scripts" / "_sandbox_config.sh").read_text(encoding="utf-8"), encoding="utf-8")
+    (repo / "scripts" / "_sandbox_config.sh").chmod(0o755)
     (repo / "scripts" / "intranet_bundle_manifest.py").write_text(MANIFEST_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
     (repo / "docs" / "deployment").mkdir(parents=True)
     (repo / "docs" / "deployment" / GUIDE_FILE.name).write_text("# guide\n", encoding="utf-8")
@@ -3500,4 +3527,222 @@ def test_check_script_warns_when_isolated_proxy_image_uses_public_registry(tmp_p
 
     assert proc.returncode == 0, proc.stderr
     assert "ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest" in proc.stdout
-    assert "Warnings: 2" in proc.stdout or "public registry" in proc.stdout
+    assert "WARNING:" in proc.stdout and "public registry" in proc.stdout
+
+
+@pytest.mark.parametrize(
+    "raw_proxy_line",
+    [
+        '    proxy_image: "ideer-sandbox-network-proxy:latest"',
+        "    proxy_image: 'ideer-sandbox-network-proxy:latest'",
+        '    proxy_image: "ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest" # public default',
+        "    proxy_image: docker.io/library/ideer-sandbox-network-proxy:latest",
+        '    proxy_image: ""',
+        "    proxy_image: ''",
+        "    proxy_image: null",
+    ],
+)
+def test_prepare_rewrites_quoted_empty_commented_and_public_proxy_image_variants(
+    tmp_path: Path,
+    raw_proxy_line: str,
+) -> None:
+    bundle_root = _make_bundle(tmp_path, version="v2")
+    runtime_dir = bundle_root / "runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "config.yaml").write_text(
+        "config_version: 63\nlog_level: info\nmodels: []\nsandbox:\n"
+        f"  use: {AIO_SANDBOX_PROVIDER}\n"
+        "  image: ideer-sandbox:v2\n"
+        "  network:\n"
+        "    mode: isolated # intranet default\n"
+        "    allow_domains: []\n"
+        "    approval: deny\n"
+        f"{raw_proxy_line}\n",
+        encoding="utf-8",
+    )
+    (runtime_dir / ".env").write_text("", encoding="utf-8")
+    (runtime_dir / "frontend.env").write_text("", encoding="utf-8")
+    (runtime_dir / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
+    (runtime_dir / "data").mkdir(exist_ok=True)
+    (runtime_dir / "data" / "SOUL.md").write_text("existing soul\n", encoding="utf-8")
+    (bundle_root / "env.intranet").write_text(
+        "IDEER_SANDBOX_IMAGE=ideer-sandbox:v2\nIDEER_SANDBOX_NETWORK_PROXY_IMAGE=ideer-sandbox-network-proxy:v1\n",
+        encoding="utf-8",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:v2", "ideer-sandbox-network-proxy:v2"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env, version="v2")
+
+    assert proc.returncode == 0, proc.stderr
+    raw_cfg = (runtime_dir / "config.yaml").read_text(encoding="utf-8")
+    assert raw_cfg.count("proxy_image:") == 1, raw_cfg
+    cfg = yaml.safe_load(raw_cfg)
+    assert cfg["sandbox"]["network"]["proxy_image"] == "ideer-sandbox-network-proxy:v2"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert env_text.count("IDEER_SANDBOX_NETWORK_PROXY_IMAGE=") == 1
+    assert "IDEER_SANDBOX_NETWORK_PROXY_IMAGE=ideer-sandbox-network-proxy:v2" in env_text
+
+
+def test_prepare_deduplicates_duplicate_proxy_image_keys_in_sandbox_network(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path, version="v2")
+    runtime_dir = bundle_root / "runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "config.yaml").write_text(
+        f'config_version: 63\nlog_level: info\nmodels: []\nsandbox:\n  use: {AIO_SANDBOX_PROVIDER}\n  image: ideer-sandbox:v2\n  network:\n    mode: isolated\n    proxy_image: ideer-sandbox-network-proxy:v1\n    proxy_image: ""\n',
+        encoding="utf-8",
+    )
+    (runtime_dir / ".env").write_text("", encoding="utf-8")
+    (runtime_dir / "frontend.env").write_text("", encoding="utf-8")
+    (runtime_dir / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
+    (runtime_dir / "data").mkdir(exist_ok=True)
+    (runtime_dir / "data" / "SOUL.md").write_text("existing soul\n", encoding="utf-8")
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:v2", "ideer-sandbox-network-proxy:v2"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env, version="v2")
+
+    assert proc.returncode == 0, proc.stderr
+    raw_cfg = (runtime_dir / "config.yaml").read_text(encoding="utf-8")
+    assert raw_cfg.count("proxy_image:") == 1, raw_cfg
+    cfg = yaml.safe_load(raw_cfg)
+    assert cfg["sandbox"]["network"]["proxy_image"] == "ideer-sandbox-network-proxy:v2"
+
+
+def test_prepare_validate_runtime_fails_fast_when_effective_proxy_image_missing_locally(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_network_runtime(
+        bundle_root,
+        sandbox_image="ideer-sandbox:test",
+        proxy_image="ideer-sandbox-network-proxy:latest",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode != 0
+    assert "ideer-sandbox-network-proxy:latest" in proc.stderr
+
+
+def test_prepare_validate_runtime_fails_fast_when_effective_proxy_image_empty(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_network_runtime(
+        bundle_root,
+        sandbox_image="ideer-sandbox:test",
+        proxy_image='""',
+    )
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test"])
+
+    proc = _run_deploy(bundle_root, "prepare", env=env)
+
+    assert proc.returncode != 0
+    assert "proxy_image" in proc.stderr
+
+
+def test_check_script_handles_inline_comments_and_fails_when_effective_proxy_image_missing(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    (bundle_root / "config.intranet.yaml").write_text(
+        'models: []\nsandbox:\n  network:\n    mode: isolated # intranet default\n    proxy_image: "ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest" # public\n',
+        encoding="utf-8",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-gateway:test", "ideer-frontend:test", "nginx:alpine"])
+
+    proc = subprocess.run(
+        ["bash", str(CHECK_SCRIPT)],
+        cwd=bundle_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    combined = proc.stdout + proc.stderr
+    assert "public registry" in combined
+    assert "ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest" in combined
+    assert "FAILED" in combined
+
+
+def test_check_script_fails_fast_when_local_proxy_image_tag_not_loaded(tmp_path: Path) -> None:
+    bundle_root = _make_bundle(tmp_path)
+    (bundle_root / "config.intranet.yaml").write_text(
+        "models: []\nsandbox:\n  network:\n    mode: isolated\n    proxy_image: ideer-sandbox-network-proxy:latest\n",
+        encoding="utf-8",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-gateway:test", "ideer-frontend:test", "nginx:alpine", "ideer-sandbox:test"])
+
+    proc = subprocess.run(
+        ["bash", str(CHECK_SCRIPT)],
+        cwd=bundle_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    combined = proc.stdout + proc.stderr
+    assert "ideer-sandbox-network-proxy:latest" in combined
+    assert "FAILED" in combined
+
+
+def test_package_fails_fast_on_non_x86_64_sandbox_image_arch(tmp_path: Path) -> None:
+    repo = _make_minimal_package_repo(tmp_path)
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_SANDBOX_IMAGE_ARCH"] = "arm64"
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = subprocess.run(
+        ["bash", str(repo / "scripts" / "package-intranet-offline.sh"), "--version", "test", "--output-dir", str(output_dir)],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    assert "arm64" in proc.stderr and "linux/amd64" in proc.stderr
+    assert not (output_dir / "ideer-images-test.tar").exists()
+
+
+def test_package_rejects_elfclass32_x86_64_binary(tmp_path: Path) -> None:
+    repo = _make_minimal_package_repo(tmp_path)
+    _write_fake_elf(repo / "vendor" / "officecli" / "officecli", e_machine=62, elf_class=1)
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = subprocess.run(
+        ["bash", str(repo / "scripts" / "package-intranet-offline.sh"), "--version", "test", "--output-dir", str(output_dir)],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    assert "vendor/officecli/officecli" in proc.stderr
+    assert "ELF64" in proc.stderr or "32-bit" in proc.stderr
+    assert not docker_log.exists()
+
+
+def test_package_elf_check_skips_excluded_and_non_whitelisted_skills(tmp_path: Path) -> None:
+    repo = _make_minimal_package_repo(tmp_path)
+    _write_fake_elf(repo / "vendor" / "officecli" / "officecli", e_machine=62)
+    _write_fake_elf(repo / "resources" / "skills" / "unlisted-skill" / "bin" / "tool", e_machine=183)
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+
+    proc = subprocess.run(
+        ["bash", str(repo / "scripts" / "package-intranet-offline.sh"), "--version", "test", "--output-dir", str(output_dir)],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stderr
