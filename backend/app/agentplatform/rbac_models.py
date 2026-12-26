@@ -33,7 +33,7 @@ class DepartmentModel(Base):
     id = Column(String, primary_key=True)
     name = Column(String, unique=True, nullable=False)
     description = Column(String, default="")
-    created_at = Column(DateTime, server_default=func.now())
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     members = relationship("UserModel", back_populates="department")
 
@@ -50,7 +50,7 @@ class UserModel(Base):
     role = Column(String, default=UserRole.USER, server_default=UserRole.USER, nullable=False)
     department_id = Column(String, ForeignKey("departments.id"), nullable=True)
     disabled = Column(Boolean, default=False, server_default=false(), nullable=False)
-    created_at = Column(DateTime, server_default=func.now())
-    last_login = Column(DateTime, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    last_login = Column(DateTime(timezone=True), nullable=True)
 
     department = relationship("DepartmentModel", back_populates="members")

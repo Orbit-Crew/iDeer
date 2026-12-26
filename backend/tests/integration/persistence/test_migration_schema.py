@@ -19,6 +19,9 @@ the merge revision is not a supported operation.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -33,9 +36,9 @@ from deerflow.persistence.migrations._chain_meta import (
     RUNTIME_HEAD,
     VERSION_TABLE,
 )
-from tests._migration_test_support import unified_alembic_config
+from tests._migration_test_support import MIGRATIONS_DIR, unified_alembic_config
 
-CURRENT_HEAD = "20261223_rejoin_upstream_v220"
+CURRENT_HEAD = "20261227_fix_vis_pending_idx"
 
 # The alembic URL uses the async driver.  For post-migration verification
 # we open the same SQLite file with a synchronous engine (no greenlet needed).
@@ -125,10 +128,11 @@ class TestUnifiedMigrationChain:
         merge = script.get_revision(MERGE_REVISION)
         assert set(merge._normalized_down_revisions) == {CONTROL_PLANE_HEAD, RUNTIME_HEAD}
         head = script.get_revision(CURRENT_HEAD)
+        assert head._normalized_down_revisions == ("20261223_rejoin_upstream_v220",)
         # Wave 1-b (upstream v2.2.0 merge): the forward merge revision re-joins
         # the control-plane chain (20261027_connectors) with the upstream
         # runtime chain (0048_extension_execution_leases).
-        assert head._normalized_down_revisions == ("20261027_connectors", "0048_extension_execution_leases")
+        assert script.get_revision("20261223_rejoin_upstream_v220")._normalized_down_revisions == ("20261027_connectors", "0048_extension_execution_leases")
         assert script.get_revision("20261027_connectors")._normalized_down_revisions == ("20261027_skill_script_auth",)
         assert script.get_revision("20261027_skill_script_auth")._normalized_down_revisions == ("20261027_skill_trigger_pref",)
         assert script.get_revision("20261027_skill_trigger_pref")._normalized_down_revisions == ("20261027_knowledge_wiki_pages",)
@@ -424,5 +428,93 @@ class TestUnifiedMigrationChain:
                 assert runs_cols.count("stop_reason") == 1
                 users_ext_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(users_ext)")).fetchall()]
                 assert users_ext_cols.count("disabled") == 1
+        finally:
+            engine.dispose()
+
+    def test_runtime_only_create_all_cli_upgrade_head_creates_full_schema(self, tmp_path: Path) -> None:
+        """Clean subprocess (no conftest/app.gateway import): runtime-only create_all -> CLI upgrade head."""
+        db_path = tmp_path / "runtime_cli.db"
+        backend_dir = Path(__file__).resolve().parents[3]
+        env = os.environ.copy()
+        env["PYTHONPATH"] = f"{backend_dir}{os.pathsep}{backend_dir / 'packages' / 'harness'}"
+
+        seed_code = f"""
+from sqlalchemy import create_engine
+import deerflow.persistence.models  # runtime-only
+from deerflow.persistence.base import Base
+assert "departments" not in Base.metadata.tables
+engine = create_engine("sqlite:///{db_path}")
+Base.metadata.create_all(engine)
+engine.dispose()
+"""
+        seed = subprocess.run([sys.executable, "-c", seed_code], env=env, capture_output=True, text=True)
+        assert seed.returncode == 0, f"seed failed: stdout={seed.stdout}\nstderr={seed.stderr}"
+
+        upgrade_code = f"""
+from alembic import command
+from alembic.config import Config
+import deerflow.persistence.models  # runtime-only, matching env.py
+from deerflow.persistence.base import Base
+assert "departments" not in Base.metadata.tables
+cfg = Config("{MIGRATIONS_DIR / "alembic.ini"}")
+cfg.set_main_option("sqlalchemy.url", "sqlite+aiosqlite:///{db_path}")
+command.upgrade(cfg, "head")
+"""
+        upg = subprocess.run([sys.executable, "-c", upgrade_code], env=env, capture_output=True, text=True)
+        assert upg.returncode == 0, f"CLI upgrade failed:\nstdout={upg.stdout}\nstderr={upg.stderr}"
+
+        assert _get_version_rows(f"sqlite+aiosqlite:///{db_path}").get(VERSION_TABLE) == [CURRENT_HEAD]
+        import app.gateway.app  # noqa: F401
+        from deerflow.persistence.base import Base
+
+        engine = create_engine(f"sqlite:///{db_path}")
+        try:
+            with engine.connect() as conn:
+                tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
+            assert set(Base.metadata.tables).issubset(tables), f"Missing control-plane tables: {sorted(set(Base.metadata.tables) - tables)}"
+        finally:
+            engine.dispose()
+
+    def test_runtime_only_create_all_bootstrap_schema_reaches_full_head(self, tmp_path: Path) -> None:
+        """Clean subprocess (no conftest/app.gateway import): runtime-only create_all -> bootstrap_schema."""
+        db_path = tmp_path / "runtime_bootstrap.db"
+        backend_dir = Path(__file__).resolve().parents[3]
+        env = os.environ.copy()
+        env["PYTHONPATH"] = f"{backend_dir}{os.pathsep}{backend_dir / 'packages' / 'harness'}"
+
+        code = f"""
+import asyncio
+from sqlalchemy import create_engine
+from sqlalchemy.ext.asyncio import create_async_engine
+import deerflow.persistence.models  # runtime-only
+from deerflow.persistence.base import Base
+from deerflow.persistence.bootstrap import bootstrap_schema
+
+assert "departments" not in Base.metadata.tables
+sync_eng = create_engine("sqlite:///{db_path}")
+Base.metadata.create_all(sync_eng)
+sync_eng.dispose()
+
+async def run():
+    eng = create_async_engine("sqlite+aiosqlite:///{db_path}")
+    try:
+        await bootstrap_schema(eng, backend="sqlite")
+    finally:
+        await eng.dispose()
+
+asyncio.run(run())
+"""
+        proc = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        assert proc.returncode == 0, f"bootstrap_schema failed:\nstdout={proc.stdout}\nstderr={proc.stderr}"
+
+        assert _get_version_rows(f"sqlite+aiosqlite:///{db_path}").get(VERSION_TABLE) == [CURRENT_HEAD]
+        import app.gateway.app  # noqa: F401
+        from deerflow.persistence.base import Base
+
+        engine = create_engine(f"sqlite:///{db_path}")
+        try:
+            with engine.connect() as conn:
+                tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
+            assert set(Base.metadata.tables).issubset(tables), f"Missing control-plane tables: {sorted(set(Base.metadata.tables) - tables)}"
         finally:
             engine.dispose()

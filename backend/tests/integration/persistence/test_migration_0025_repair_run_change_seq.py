@@ -85,7 +85,7 @@ async def test_0025_is_in_the_unified_chain():
     from deerflow.persistence.bootstrap import _get_known_revisions
 
     script_head = _get_head_revision()
-    assert script_head == "20261223_rejoin_upstream_v220"
+    assert script_head == "20261227_fix_vis_pending_idx"
     assert REVISION in _get_known_revisions()
 
 

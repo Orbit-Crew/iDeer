@@ -25,7 +25,10 @@ class WorkflowDefinitionVersionRow(Base):
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)
     department_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
-    __table_args__ = (UniqueConstraint("workflow_name", "version", name="uq_workflow_definition_version"),)
+    __table_args__ = (
+        UniqueConstraint("workflow_name", "version", name="uq_workflow_definition_version"),
+        Index("ix_workflow_definition_versions_name", "workflow_name"),
+    )
 
 
 class WorkflowV2RunRow(Base):

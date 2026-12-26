@@ -12,7 +12,9 @@ and AgentPlatform control-plane, 104+ revisions):
   ``fix_idx_001``) on both dialects
 - Schema isomorphism between fresh ``Base.metadata.create_all`` and migrating
   from empty to head (tables, columns, nullability, dialect-normalized
-  ``server_default``) on both SQLite and PostgreSQL 16
+  ``server_default``, column types, indexes incl. uniqueness and partial
+  ``WHERE`` predicates, unique constraints, and foreign keys incl.
+  ``ondelete``) on both SQLite and PostgreSQL 16
 - All 5 legacy database adoption states converging cleanly to head on both
   SQLite and PostgreSQL 16
 - Async SQLite WAL / foreign_keys / synchronous / busy_timeout PRAGMA checks
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -45,11 +48,11 @@ from deerflow.persistence.migrations._chain_meta import (
     RUNTIME_HEAD,
     VERSION_TABLE,
 )
-from deerflow.persistence.migrations._helpers import _normalize_default
+from deerflow.persistence.migrations._helpers import _normalize_default, _normalize_type, _type_equivalent
 from deerflow.persistence.postgres_schema import build_asyncpg_connect_args
 from tests._migration_test_support import MIGRATIONS_DIR, unified_alembic_config
 
-CURRENT_HEAD = "20261223_rejoin_upstream_v220"
+CURRENT_HEAD = "20261227_fix_vis_pending_idx"
 CONTROL_PLANE_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "app" / "agentplatform" / "persistence" / "migrations" / "versions"
 HARNESS_VERSIONS_DIR = MIGRATIONS_DIR / "versions"
 ALEMBIC_INI = MIGRATIONS_DIR / "alembic.ini"
@@ -116,13 +119,94 @@ def _table_names(target: DialectTarget) -> set[str]:
         eng.dispose()
 
 
-def _reflect_columns_sync(sync_conn) -> dict[str, dict[str, dict]]:
+def _normalize_where_predicate(expr: object) -> str | None:
+    """Normalize a partial-index ``WHERE`` predicate across SQLite and PG16."""
+    if expr is None:
+        return None
+    text_expr = str(expr).strip()
+    if not text_expr:
+        return None
+    # Strip PostgreSQL type casts (e.g. ``'pending'::character varying``).
+    text_expr = re.sub(r"::[a-zA-Z0-9_ ]+", "", text_expr)
+    text_expr = re.sub(r"\s+", " ", text_expr)
+
+    def _strip_outer_parens(s: str) -> str:
+        while s.startswith("(") and s.endswith(")"):
+            depth = 0
+            balanced = True
+            for ch in s[:-1]:
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                if depth == 0:
+                    balanced = False
+                    break
+            if balanced:
+                s = s[1:-1].strip()
+            else:
+                break
+        return s
+
+    text_expr = _strip_outer_parens(text_expr)
+    # PostgreSQL wraps column identifiers in parens before ``=``, e.g. ``(status)= 'pending'``.
+    text_expr = re.sub(r"\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)", r"\1", text_expr)
+    text_expr = re.sub(r"\s*=\s*", " = ", text_expr)
+    text_expr = re.sub(r"\s+", " ", text_expr).strip()
+    return text_expr.lower()
+
+
+def _normalize_index_spec(idx: dict) -> tuple[tuple[str, ...], bool, str | None]:
+    opts = idx.get("dialect_options") or {}
+    where = opts.get("postgresql_where")
+    if where is None:
+        where = opts.get("sqlite_where")
+    return (
+        tuple(idx.get("column_names") or ()),
+        bool(idx.get("unique")),
+        _normalize_where_predicate(where),
+    )
+
+
+def _types_match(actual: object, desired: object, dialect: sa.engine.Dialect) -> bool:
+    """Compare reflected types while keeping naive vs tz-aware timestamps distinct."""
+    if _type_equivalent(actual, desired, dialect):
+        return True
+    if dialect.name == "postgresql":
+        pair = frozenset({_normalize_type(actual, dialect), _normalize_type(desired, dialect)})
+        if pair == frozenset({"FLOAT", "DOUBLE PRECISION"}):
+            return True
+    return False
+
+
+def _reflect_schema_sync(sync_conn) -> dict[str, dict]:
     insp = sa.inspect(sync_conn)
-    out: dict[str, dict[str, dict]] = {}
+    out: dict[str, dict] = {}
     for table in insp.get_table_names():
         if table == VERSION_TABLE:
             continue
-        out[table] = {c["name"]: c for c in insp.get_columns(table)}
+        columns = {c["name"]: c for c in insp.get_columns(table)}
+        indexes = {i["name"]: _normalize_index_spec(i) for i in insp.get_indexes(table)}
+        unique_constraints = sorted(
+            {tuple(sorted(u.get("column_names") or ())) for u in insp.get_unique_constraints(table)},
+        )
+        foreign_keys = sorted(
+            {
+                (
+                    tuple(fk.get("constrained_columns") or ()),
+                    fk.get("referred_table"),
+                    tuple(fk.get("referred_columns") or ()),
+                    ((fk.get("options") or {}).get("ondelete") or "").upper() or None,
+                )
+                for fk in insp.get_foreign_keys(table)
+            },
+        )
+        out[table] = {
+            "columns": columns,
+            "indexes": indexes,
+            "unique_constraints": unique_constraints,
+            "foreign_keys": foreign_keys,
+        }
     return out
 
 
@@ -267,22 +351,41 @@ def test_create_all_isomorphic_to_upgrade_head(dialect: str, tmp_path: Path) -> 
                 await asyncio.to_thread(command.upgrade, upgraded_target.make_config(), "head")
 
                 async with fresh_eng.connect() as conn:
-                    fresh_tables = await conn.run_sync(_reflect_columns_sync)
+                    fresh_tables = await conn.run_sync(_reflect_schema_sync)
                     sa_dialect = conn.dialect
                 async with upgraded_eng.connect() as conn:
-                    upgraded_tables = await conn.run_sync(_reflect_columns_sync)
+                    upgraded_tables = await conn.run_sync(_reflect_schema_sync)
 
                 assert set(fresh_tables) == set(upgraded_tables), f"{dialect} table drift: only_create_all={sorted(set(fresh_tables) - set(upgraded_tables))} only_alembic={sorted(set(upgraded_tables) - set(fresh_tables))}"
+                drifts: list[str] = []
                 for table_name in sorted(fresh_tables):
-                    f_cols = fresh_tables[table_name]
-                    u_cols = upgraded_tables[table_name]
-                    assert set(f_cols) == set(u_cols), f"{dialect} {table_name} col drift: only_create_all={sorted(set(f_cols) - set(u_cols))} only_alembic={sorted(set(u_cols) - set(f_cols))}"
-                    for col_name in sorted(f_cols):
+                    f_tbl = fresh_tables[table_name]
+                    u_tbl = upgraded_tables[table_name]
+                    f_cols = f_tbl["columns"]
+                    u_cols = u_tbl["columns"]
+                    if set(f_cols) != set(u_cols):
+                        drifts.append(f"{table_name} col drift: only_create_all={sorted(set(f_cols) - set(u_cols))} only_alembic={sorted(set(u_cols) - set(f_cols))}")
+                    for col_name in sorted(set(f_cols) & set(u_cols)):
                         fc, uc = f_cols[col_name], u_cols[col_name]
-                        assert fc["nullable"] == uc["nullable"], f"{dialect} {table_name}.{col_name}: nullable create_all={fc['nullable']} alembic={uc['nullable']}"
+                        if fc["nullable"] != uc["nullable"]:
+                            drifts.append(f"{table_name}.{col_name}: nullable create_all={fc['nullable']} alembic={uc['nullable']}")
                         fd = _normalize_default(fc.get("default"), sa_dialect)
                         ud = _normalize_default(uc.get("default"), sa_dialect)
-                        assert fd == ud, f"{dialect} {table_name}.{col_name}: default create_all={fc.get('default')!r} ({fd!r}) alembic={uc.get('default')!r} ({ud!r})"
+                        if fd != ud:
+                            drifts.append(f"{table_name}.{col_name}: default create_all={fc.get('default')!r} ({fd!r}) alembic={uc.get('default')!r} ({ud!r})")
+                        if not _types_match(fc.get("type"), uc.get("type"), sa_dialect):
+                            drifts.append(f"{table_name}.{col_name}: type create_all={_normalize_type(fc.get('type'), sa_dialect)!r} ({fc.get('type')!r}) alembic={_normalize_type(uc.get('type'), sa_dialect)!r} ({uc.get('type')!r})")
+                    if f_tbl["indexes"] != u_tbl["indexes"]:
+                        only_f = {k: v for k, v in f_tbl["indexes"].items() if u_tbl["indexes"].get(k) != v}
+                        only_u = {k: v for k, v in u_tbl["indexes"].items() if f_tbl["indexes"].get(k) != v}
+                        drifts.append(f"{table_name} index drift: create_all={only_f} alembic={only_u}")
+                    if f_tbl["unique_constraints"] != u_tbl["unique_constraints"]:
+                        drifts.append(f"{table_name} unique constraint drift: create_all={f_tbl['unique_constraints']} alembic={u_tbl['unique_constraints']}")
+                    if f_tbl["foreign_keys"] != u_tbl["foreign_keys"]:
+                        sf = set(f_tbl["foreign_keys"])
+                        su = set(u_tbl["foreign_keys"])
+                        drifts.append(f"{table_name} foreign key drift: only_create_all={sorted(sf - su)} only_alembic={sorted(su - sf)}")
+                assert not drifts, f"{dialect} schema drift between create_all and upgrade head ({len(drifts)}):\n  " + "\n  ".join(drifts)
             finally:
                 await fresh_eng.dispose()
                 await upgraded_eng.dispose()
