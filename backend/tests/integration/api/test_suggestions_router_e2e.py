@@ -46,7 +46,7 @@ def _make_mock_model(response_text: str):
 class TestGenerateSuggestions:
     """Tests for POST /api/threads/{thread_id}/suggestions."""
 
-    @patch("app.gateway.routers.suggestions.create_chat_model")
+    @patch("deerflow.utils.oneshot_llm.create_chat_model")
     def test_generate_suggestions_success(self, mock_create_chat_model):
         """Generate suggestions returns follow-up questions."""
         mock_create_chat_model.return_value = _make_mock_model('["What else would you like to know?", "Can I help with anything else?"]')
@@ -64,7 +64,7 @@ class TestGenerateSuggestions:
         assert len(suggestions) >= 1
         assert "What else would you like to know?" in suggestions
 
-    @patch("app.gateway.routers.suggestions.create_chat_model")
+    @patch("deerflow.utils.oneshot_llm.create_chat_model")
     def test_generate_suggestions_empty(self, mock_create_chat_model):
         """Generate suggestions returns empty list when messages is empty."""
         app = _make_app()
@@ -77,7 +77,7 @@ class TestGenerateSuggestions:
         data = resp.json()
         assert data == {"suggestions": []}
 
-    @patch("app.gateway.routers.suggestions.create_chat_model")
+    @patch("deerflow.utils.oneshot_llm.create_chat_model")
     def test_generate_suggestions_service_error(self, mock_create_chat_model):
         """Generate suggestions handles service errors gracefully."""
         mock_create_chat_model.side_effect = Exception("LLM unavailable")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime
@@ -40,13 +41,9 @@ RESOURCE_TYPE_LABELS = {
 }
 
 
-async def _collect_admin_resource_inventory(
-    session,
-) -> list[dict[str, str | None]]:
+def _list_admin_tool_resources() -> list[dict[str, str | None]]:
     config = get_app_config()
-    canonical_rows = list((await session.execute(select(Resource))).scalars().all())
-
-    resources: list[dict[str, str | None]] = [
+    return [
         {
             "id": f"tool:{tool.name}",
             "resource_type": "tool",
@@ -61,6 +58,13 @@ async def _collect_admin_resource_inventory(
         for tool in get_available_tools(app_config=config)
         if getattr(tool, "name", None)
     ]
+
+
+async def _collect_admin_resource_inventory(
+    session,
+) -> list[dict[str, str | None]]:
+    resources = await asyncio.to_thread(_list_admin_tool_resources)
+    canonical_rows = list((await session.execute(select(Resource))).scalars().all())
     resources.extend(
         {
             "id": row.id,

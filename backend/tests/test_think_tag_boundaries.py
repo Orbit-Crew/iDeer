@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.gateway.routers import input_polish, suggestions
+from deerflow.utils import oneshot_llm
 from deerflow.utils.llm_text import strip_leading_think_blocks, strip_think_blocks
 
 
@@ -84,11 +85,11 @@ def test_suggestions_parser_preserves_unrelated_tag_inside_json() -> None:
 def test_generate_suggestions_keeps_questions_with_unrelated_tags(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(suggestions, "get_current_user_from_request", AsyncMock(return_value=SimpleNamespace()))
     monkeypatch.setattr(suggestions, "authorize_model_use", lambda *_args, **_kwargs: None)
-    # generate_suggestions now builds the model through the module's
-    # create_chat_model seam and awaits model.ainvoke directly.
+    # generate_suggestions delegates model creation and invocation to
+    # deerflow.utils.oneshot_llm.run_oneshot_llm.
     invoke = AsyncMock(return_value=SimpleNamespace(content='<think>choose questions</think>\n["How does <think-tank> work?", "What next?"]'))
     fake_model = SimpleNamespace(ainvoke=invoke)
-    monkeypatch.setattr(suggestions, "create_chat_model", lambda **_kwargs: fake_model)
+    monkeypatch.setattr(oneshot_llm, "create_chat_model", lambda **_kwargs: fake_model)
     result = asyncio.run(
         suggestions.generate_suggestions.__wrapped__(
             "thread-tags",
