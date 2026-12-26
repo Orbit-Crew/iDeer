@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from app.agentplatform.utils.file_conversion import _do_convert as _do_convert_legacy
 from app.agentplatform.utils.file_conversion import _get_docx_converter
 from deerflow.utils.file_conversion import (
     _MIN_CHARS_PER_PAGE,
@@ -207,6 +208,97 @@ class TestDoConvert:
 
         mock_md.assert_called_once_with(pdf)
         assert result == "MarkItDown fallback"
+
+    def test_xlsx_pptx_always_use_markitdown(self, tmp_path):
+        """XLSX / PPTX always go through MarkItDown regardless of setting."""
+        xlsx = tmp_path / "book.xlsx"
+        xlsx.write_bytes(b"PK fake xlsx")
+
+        with (
+            patch("app.agentplatform.utils.file_conversion._convert_word_with_rich") as mock_rich,
+            patch(
+                "app.agentplatform.utils.file_conversion._convert_with_markitdown",
+                return_value="# Markdown from MarkItDown",
+            ) as mock_md,
+        ):
+            result = _do_convert_legacy(xlsx, "auto", "auto")
+
+        mock_rich.assert_not_called()
+        mock_md.assert_called_once_with(xlsx)
+        assert result == "# Markdown from MarkItDown"
+
+    def test_docx_markitdown_mode_skips_rich(self, tmp_path):
+        """docx_converter='markitdown': legacy behaviour, rich parser never invoked."""
+        docx = tmp_path / "report.docx"
+        docx.write_bytes(b"PK fake docx")
+
+        with (
+            patch("app.agentplatform.utils.file_conversion._convert_word_with_rich") as mock_rich,
+            patch(
+                "app.agentplatform.utils.file_conversion._convert_with_markitdown",
+                return_value="# Markdown from MarkItDown",
+            ) as mock_md,
+        ):
+            result = _do_convert_legacy(docx, "auto", "markitdown")
+
+        mock_rich.assert_not_called()
+        mock_md.assert_called_once_with(docx)
+        assert result == "# Markdown from MarkItDown"
+
+    def test_docx_auto_prefers_rich(self, tmp_path):
+        """auto mode: rich Word parser wins when it succeeds."""
+        docx = tmp_path / "report.docx"
+        docx.write_bytes(b"PK fake docx")
+
+        with (
+            patch(
+                "app.agentplatform.utils.file_conversion._convert_word_with_rich",
+                return_value="# Rich Heading\n",
+            ) as mock_rich,
+            patch("app.agentplatform.utils.file_conversion._convert_with_markitdown") as mock_md,
+        ):
+            result = _do_convert_legacy(docx, "auto", "auto")
+
+        mock_rich.assert_called_once_with(docx)
+        mock_md.assert_not_called()
+        assert result == "# Rich Heading\n"
+
+    def test_docx_auto_falls_back_when_rich_unavailable(self, tmp_path):
+        """auto mode: fall back to MarkItDown when rich parsing is unavailable."""
+        docx = tmp_path / "report.docx"
+        docx.write_bytes(b"PK fake docx")
+
+        with (
+            patch(
+                "app.agentplatform.utils.file_conversion._convert_word_with_rich",
+                return_value=None,
+            ),
+            patch(
+                "app.agentplatform.utils.file_conversion._convert_with_markitdown",
+                return_value="MarkItDown fallback",
+            ) as mock_md,
+        ):
+            result = _do_convert_legacy(docx, "auto", "auto")
+
+        mock_md.assert_called_once_with(docx)
+        assert result == "MarkItDown fallback"
+
+    def test_docx_rich_mode_raises_when_unavailable(self, tmp_path):
+        """'rich' mode: failure surfaces instead of silently degrading."""
+        docx = tmp_path / "report.docx"
+        docx.write_bytes(b"PK fake docx")
+
+        with (
+            patch(
+                "app.agentplatform.utils.file_conversion._convert_word_with_rich",
+                return_value=None,
+            ),
+            patch("app.agentplatform.utils.file_conversion._convert_with_markitdown") as mock_md,
+        ):
+            with pytest.raises(RuntimeError):
+                _do_convert_legacy(docx, "auto", "rich")
+
+        mock_md.assert_not_called()
 
 
 class TestGetPdfConverter:

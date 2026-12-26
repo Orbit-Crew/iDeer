@@ -41,8 +41,6 @@ const expectedAPISymbols = [
   "fetchAgentsApiEnabled",
   "isAgentsApiDisabledDetail",
   "listAgentToolGroups",
-  "exportAgentPackage",
-  "importAgentPackage",
 ] as const;
 
 const expectedHooksSymbols = [
@@ -53,7 +51,6 @@ const expectedHooksSymbols = [
   "useCreateAgent",
   "useUpdateAgent",
   "useDeleteAgent",
-  "useImportAgentPackage",
   "useToggleAgentFavorite",
 ] as const;
 

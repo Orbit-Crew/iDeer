@@ -12,6 +12,10 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "backend/packages/harness/deerflow/"
+PREFIXES = (
+    PREFIX,
+    "backend/packages/extension-api/",
+)
 REGISTRY_PATTERN = re.compile(
     r"<!-- upstream-registry:start -->\s*```json\s*(.*?)\s*```\s*<!-- upstream-registry:end -->",
     re.DOTALL,
@@ -100,7 +104,7 @@ def _diff_paths(root: Path, left: str, right: str | None) -> set[str]:
     args = ["diff", "--no-renames", "--name-only", "-z", left]
     if right:
         args.append(right)
-    args.extend(["--", PREFIX])
+    args.extend(["--", *PREFIXES])
     paths = _name_set(git(root, *args))
     if right is None:
         paths.update(
@@ -112,7 +116,7 @@ def _diff_paths(root: Path, left: str, right: str | None) -> set[str]:
                     "--exclude-standard",
                     "-z",
                     "--",
-                    PREFIX,
+                    *PREFIXES,
                 )
             )
         )
@@ -146,7 +150,7 @@ def _valid_path(path: object) -> tuple[bool, str]:
     if "\\" in path:
         return False, path
     pure = PurePosixPath(path)
-    if not path.startswith(PREFIX) or pure.is_absolute() or ".." in pure.parts or not pure.suffix:
+    if not any(path.startswith(prefix) for prefix in PREFIXES) or pure.is_absolute() or ".." in pure.parts or not pure.suffix:
         return False, path
     return True, path
 
@@ -408,7 +412,7 @@ def check(root: Path, base: str, head: str | None, baseline: str) -> dict:
             baseline_commit,
             *((head_commit,) if head_commit else ()),
             "--",
-            PREFIX,
+            *PREFIXES,
         )
     )
     if head_commit is None:

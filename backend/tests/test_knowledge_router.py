@@ -91,7 +91,7 @@ def _assert_catalog_governance_denied(response, ragflow: SimpleNamespace) -> Non
         ragflow.list_documents.assert_not_awaited()
 
 
-def test_retrieval_catalog_enforces_allowlist_and_normalizes_pages(
+def test_retrieval_catalog_datasets_is_governance_denied_before_allowlist(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _enable_scope_catalog(monkeypatch)
@@ -131,7 +131,7 @@ def test_retrieval_catalog_enforces_allowlist_and_normalizes_pages(
     _assert_catalog_governance_denied(response, ragflow)
 
 
-def test_retrieval_catalog_accepts_main_assistant(
+def test_retrieval_catalog_datasets_denies_main_assistant_at_governance_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _enable_scope_catalog(monkeypatch)
@@ -158,7 +158,7 @@ def test_retrieval_catalog_accepts_main_assistant(
     _assert_catalog_governance_denied(response, ragflow)
 
 
-def test_retrieval_catalog_documents_reject_outside_allowlist_without_provider_call(
+def test_retrieval_catalog_documents_is_governance_denied_without_provider_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _enable_scope_catalog(monkeypatch)
@@ -177,7 +177,7 @@ def test_retrieval_catalog_documents_reject_outside_allowlist_without_provider_c
     _assert_catalog_governance_denied(response, ragflow)
 
 
-def test_retrieval_catalog_documents_marks_only_searchable_files_selectable(
+def test_retrieval_catalog_documents_denies_before_provider_listing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _enable_scope_catalog(monkeypatch)
@@ -248,7 +248,7 @@ def test_retrieval_catalog_documents_marks_only_searchable_files_selectable(
         ),
     ],
 )
-def test_retrieval_catalog_fails_closed_when_capability_is_unavailable(
+def test_retrieval_catalog_governance_gate_precedes_capability_checks(
     monkeypatch: pytest.MonkeyPatch,
     config: SimpleNamespace,
 ) -> None:

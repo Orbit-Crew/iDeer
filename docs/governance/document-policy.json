@@ -68,17 +68,17 @@
         "path": "AGENTS.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
+        "head_sha256": "227ad9f52ce2d7f63febf1eb29f6e8cc0b0ee8eed979ee4459c184dc88c69b3b",
         "head_lines": 63,
-        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture"
+        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture; F7 (2026-12-26): align backend test layout wording with Decision 3"
       },
       {
         "path": "CLAUDE.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
+        "head_sha256": "227ad9f52ce2d7f63febf1eb29f6e8cc0b0ee8eed979ee4459c184dc88c69b3b",
         "head_lines": 63,
-        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content"
+        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content; F7 (2026-12-26): align backend test layout wording with Decision 3"
       },
       {
         "path": "docs/testing-guidelines.md",
@@ -119,15 +119,15 @@
         "path": "AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
-        "lines": 305
+        "sha256": "227ad9f52ce2d7f63febf1eb29f6e8cc0b0ee8eed979ee4459c184dc88c69b3b",
+        "lines": 63
       },
       {
         "path": "CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
-        "lines": 305
+        "sha256": "227ad9f52ce2d7f63febf1eb29f6e8cc0b0ee8eed979ee4459c184dc88c69b3b",
+        "lines": 63
       },
       {
         "path": "CONTEXT.md",
@@ -203,15 +203,15 @@
         "path": "backend/app/channels/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "cf5e63aced7fa38a79a31ceef50137918323c3c05b8a60e5060bbdb2e3f81ee1",
-        "lines": 129
+        "sha256": "feddef6b285c7d21058a67c3a1703ad5740cff85b45889db29f9c759a164866f",
+        "lines": 63
       },
       {
         "path": "backend/app/channels/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "cf5e63aced7fa38a79a31ceef50137918323c3c05b8a60e5060bbdb2e3f81ee1",
-        "lines": 129
+        "sha256": "feddef6b285c7d21058a67c3a1703ad5740cff85b45889db29f9c759a164866f",
+        "lines": 63
       },
       {
         "path": "backend/app/gateway/AGENTS.md",
@@ -2163,8 +2163,8 @@
         "path": "docs/testing/test-migration-ledger.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "63546e5621e708955457bb6f059fe5511077dcda202ea8f3d199b10354f0fd10",
-        "lines": 1972
+        "sha256": "8c5ddb95b97b252ed59701d39066ab2c824fd3469babcdcd18e58b2bcba2eb68",
+        "lines": 1974
       },
       {
         "path": "docs/upgrades/deerflow-main-0f7d8709/AUTHORIZATION_ACCEPTANCE_REPORT.md",
@@ -2583,29 +2583,29 @@
         "path": "frontend/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "484c494912380e14aadd551a82b45ce0076cb98c03f324c3cf62d8906994a046",
-        "lines": 456
+        "sha256": "ab9dfd91c462537eab556ed21db0fcbf820b0a0a6ab0ee3281d122763a7c9750",
+        "lines": 31
       },
       {
         "path": "frontend/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
-        "sha256": "484c494912380e14aadd551a82b45ce0076cb98c03f324c3cf62d8906994a046",
-        "lines": 456
+        "sha256": "ab9dfd91c462537eab556ed21db0fcbf820b0a0a6ab0ee3281d122763a7c9750",
+        "lines": 31
       },
       {
         "path": "frontend/src/AGENTS.md",
         "classification": "agent-guidance",
         "protected": false,
         "sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
-        "lines": 273
+        "lines": 175
       },
       {
         "path": "frontend/src/CLAUDE.md",
         "classification": "agent-guidance",
         "protected": false,
         "sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
-        "lines": 273
+        "lines": 175
       },
       {
         "path": "scripts/AGENTS.md",
@@ -3000,7 +3000,7 @@
     "bytes": [
       {
         "path": "AGENTS.md",
-        "bytes": 8137
+        "bytes": 8220
       },
       {
         "path": "backend/AGENTS.md",
