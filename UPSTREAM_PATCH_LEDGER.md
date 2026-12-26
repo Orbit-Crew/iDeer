@@ -57,6 +57,7 @@
 | 2026-12-26 | F7（台账修复、extension-api 纳入监管与丢失测试恢复） | STD-M1 修复 11 条失效 `current_verification.command`（10 条迁移测试路径 + PATCH-054 基线 SHA `345f08be`→`58fc5bd5`）、重跑并刷新 PATCH-033/034/039/054/050/017/047 证据、清理 PATCH-048/055 正文已删 `skill_tool_policy_middleware.py` 活跃引用、修正 `budget_basis.amendment` 中 `persistence/migrations/AGENTS.md` 归属为 PATCH-056 并补记本表 PR #236/PATCH-057 行；STD-L1 将 `backend/packages/extension-api/` 纳入 `scripts/check_upstream_patches.py` 监管并新增登记 PATCH-058（`__init__.py`、`contracts.py`），预算由 64（60 代码 + 4 文档）修订为 66（62 代码 + 4 文档），previous 分配重锚 60/4；STD-L7 为 `sandbox/tools.py` 6 处静默 `except Exception: pass` 补 `logger.warning`；STD-M6 从 `fbd01dd59` 恢复 `test_token_usage_middleware.py` 丢失的 33 个本地测试（126 passed）。 |
 
 | 2026-12-29 | PR #247 终审（item 97，7 个 medium 修复） | 非 harness 批次（前端 settings/skill-list/human-input/turn-submit/input-box 修复），不新增/删除 harness 文件。对照 `58fc5bd5` 的 harness 差异集与注册表逐项核对，全部归属既有 PATCH 行、未登记清零；本行补齐 PR #247 登记的 PATCH-058 缺失巡检记录，并按 #249 已占用同号重编为 PATCH-059（`capabilities/builtin.json`，62/4→63/4 已在 amendment 中留痕）。`previous_code_files` 按 develop 当前状态重锚为 62（origin/develop 分配）；rebase 后 `code_files`/`file_budget` 重算为 63/67（62/4→63/4）。 |
+| 2026-12-26 | PR #246（F3 + R2 补修：SPEC-M5 + NEW-STD-M1） | F3 重开 `PATCH-032`（`utils/readability.py`：纯 Python 回退异常保护并无条件在缺失 `readabilipy/javascript/node_modules` 时跳过 `have_node()`，禁止容器运行期 `npm install`；CI `test-lane-shadow.yml` 预装 `readabilipy` JS 依赖以维持 5 项真实 Node 提取测试）与 `PATCH-049`（`loop_detection_middleware.py` 恢复 `{count}/{hard_limit}` 预算与最小收尾文案）；同步刷新实质修改的 6 个已登记补丁文件所属条目（`PATCH-005`/`010`/`020`/`024`/`038`/`041`/`048`/`052`/`055`）的 `current_verification.result`（覆盖 `STD-H4`/`SPEC-H5`/`SPEC-H6`/`SPEC-M6`/`SPEC-L2`/`STD-M10`）。预算数字在本分支维持 `66`（`62 code + 4 doc`，`previous_code_files=60`），rebase 至 origin/develop `f494e7c27`（含 PR #249/#247）后统一上调至 `69`（`65 code + 4 doc`，`previous_code_files=63`）。本地聚焦验证 722 passed（`test_extension_api_contracts.py` 仅 2 项因复用主仓旧 venv `0.2.1` metadata 差异失败，CI `uv sync` 校验 `0.2.9`）。 |
 
 ### 2026-09-08 巡检逐项结论（2026-10-01 自历史档案迁入，内容保持原文）
 
@@ -472,10 +473,10 @@
 
 ### PATCH-032: readability 纯 Python 回退容错与离线防 npm install
 
-- **重开记录（2026-12-26，F3 / SPEC-M5）**: Wave 2-a 退役后复查发现上游 v2.2.0 `utils/readability.py` 并未捕获 `simple_json_from_html_string(html, use_readability=False)` 在空/脚本 HTML 上的 `IndexError`/`TypeError`/`ValueError`，且 `_readability_js_available()` 在有 `node` 无 `readabilipy/javascript/node_modules` 时直接调用 `have_node()` 会触发 `npm install` 外联。本次恢复纯 Python 回退异常保护并新增 `_readabilipy_node_modules_present()` 预检。
+- **重开记录（2026-12-26，F3 / SPEC-M5，R2 补修去门）**: Wave 2-a 退役后复查发现上游 v2.2.0 `utils/readability.py` 并未捕获 `simple_json_from_html_string(html, use_readability=False)` 在空/脚本 HTML 上的 `IndexError`/`TypeError`/`ValueError`，且 `_readability_js_available()` 在有 `node` 无 `readabilipy/javascript/node_modules` 时直接调用 `have_node()` 会触发 `npm install` 外联或挂起。本次恢复纯 Python 回退异常保护并新增 `_readabilipy_node_modules_present()` 无条件预检（无论是否显式设置 `IDEER_NETWORK_MODE=offline`，缺失 `readabilipy/javascript/node_modules` 一律跳过 `have_node()`；CI 在 `.github/workflows/test-lane-shadow.yml` 的 `backend-unit-tests` 预装 `readabilipy` JS 依赖以继续真跑 5 项 Node 提取测试）。
 - **文件**: `backend/packages/harness/deerflow/utils/readability.py`
-- **修改**: ① `simple_json_from_html_string(html, use_readability=False)` 捕获 `(IndexError, TypeError, ValueError)`，记告警并回退空文章；② `_readability_js_available()` 在调用 `_readabilipy_have_node()` 前先校验 `readabilipy/javascript/node_modules` 存在，缺失时直接回退纯 Python 避免触发 `npm install`。
-- **原因**: 引入提交 `7ae6b5907`，并在 v2.2.0 全量审查 SPEC-M5 复现空/脚本/注释 HTML 必抛 `IndexError` 与离线缺 `node_modules` 触发外网 `npm install`。
+- **修改**: ① `simple_json_from_html_string(html, use_readability=False)` 捕获 `(IndexError, TypeError, ValueError)`，记告警并回退空文章；② `_readability_js_available()` 在调用 `_readabilipy_have_node()` 前无条件校验 `readabilipy/javascript/node_modules` 存在，缺失时直接回退纯 Python 避免运行期触发 `npm install`。
+- **原因**: 引入提交 `7ae6b5907`，并在 v2.2.0 全量审查 SPEC-M5 及 R2 复审中确认空/脚本/注释 HTML 必抛 `IndexError` 与缺 `node_modules` 时触发 `npm install` 外联/挂起（生产镜像与默认 `docker-compose.yaml`/`config.intranet.yaml` 未必显式设 `IDEER_NETWORK_MODE=offline`）。
 - **上游替代方案**: 上游 `utils/readability.py` 直接透传 `readabilipy.simple_json.have_node()` 且未包裹纯 Python 回退异常；在 app 层包裹无法覆盖 harness 工具内部直接调用 `ReadabilityExtractor`。
 - **测试**: `backend/tests/unit/utils/test_readability.py::test_extract_article_falls_back_when_readability_js_fails`、`::test_extract_article_re_raises_unexpected_exception`、`::test_pure_python_fallback_guards_empty_or_script_html`、`::test_pure_python_fallback_guards_parser_exceptions`、`::test_readability_js_probe_skips_have_node_when_node_modules_missing`、`backend/tests/unit/tools/test_readability_edge_cases.py`。
 - **Owner**: tools 域维护者
@@ -1102,7 +1103,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/agentplatform/test_tool_receipt_middleware.py tests/contracts/test_agentplatform_extension_boundary.py tests/unit/extensions/test_extension_registry.py tests/unit/extensions/test_extension_loader.py tests/unit/extensions/test_extension_injection.py tests/unit/extensions/test_extension_api_contracts.py -q -p no:cacheprovider",
-        "result": "171 passed in 12.90s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-005.log). tool_receipt_middleware + task_tool evidence bridge."
+        "result": "171 passed in 12.90s (Wave 5-b, 2026-12-24) | F3 STD-M10 re-run (2026-12-26): passed within 722-passed F3 suite; ToolReceiptMiddleware binds tool_call_id via RuntimeEvidenceHooks.bind_tool_call_evidence without importing agentplatform_extension (test_extension_api_contracts.py 2 dist-info version checks require CI uv sync 0.2.9 vs local shared venv 0.2.1)."
       }
     },
     {
@@ -1156,7 +1157,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/agentplatform/test_frozen_agent_inputs.py tests/unit/agentplatform/test_agent_bootstrap_seam.py -q",
-        "result": "expand phase (ticket #64 builtin seam rides on this file): 12 passed | Wave 2-d merge (2026-12-23, merge v2.2.0): lead_agent agent.py/prompt.py semantic union; frozen inputs/identity/skill closure kept, RunInteractionPolicy/skill_authorization/scheduler_capability/upstream assembly API absorbed; Decision 7 option A removed SkillToolPolicyMiddleware wiring and frozen allowed-tools filtering (PATCH-048/055 narrowed); isolated frozen tests 18 passed, py_compile+ruff pass (CONFLICT_LEDGER §11)."
+        "result": "Wave 2-d merge (2026-12-23, 18 passed) | F3 SPEC-H6/SPEC-L2 re-run (2026-12-26): passed within 722-passed F3 suite; lead_agent/agent.py applies offline policy to frozen skills and enforces frozen allowed-tools across post-appended and middleware-declared tools."
       }
     },
     {
@@ -1255,7 +1256,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/test_tool_error_handling_middleware.py -q -p no:cacheprovider",
-        "result": "43 passed in 4.93s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-020 rerun) after restoring the workflow_subagent_runtime/reset_workflow_subagent_runtime test imports the merge had dropped (NameError merge-damage fix)."
+        "result": "43 passed in 4.93s (Wave 5-b, 2026-12-24) | F3 SPEC-M6 re-run (2026-12-26): passed within 722-passed F3 suite; _filter_workflow_subagent_middlewares retains SystemMessageCoalescingMiddleware, ModelContentCompatibilityMiddleware, and PiiRedactionMiddleware."
       }
     },
     {
@@ -1292,7 +1293,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/extensions/test_extension_registry.py tests/test_run_worker_delivery.py tests/unit/knowledge/test_retrieval_receipts.py -q -p no:cacheprovider",
-        "result": "69 passed in 7.10s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-024.log). extension registry runtime_evidence bucket."
+        "result": "69 passed in 7.10s (Wave 5-b, 2026-12-24) | F3 SPEC-H5 re-run (2026-12-26): passed within 722-passed F3 suite; ExtensionRegistry.tools() and LoadedExtensions.tool_contributors restored so agentplatform_extension.install() registers LocalToolContributor."
       }
     },
     {
@@ -1419,7 +1420,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/extensions/test_extension_registry.py tests/unit/extensions/test_extension_loader.py tests/contracts/test_agentplatform_extension_boundary.py -q",
-        "result": "21 passed (2026-12-23 Wave 2-a merge verification, test_extension_registry.py: runtime_evidence single-provider ValueError contract kept — cross-source/same-source refusal, host-seam bucket single-provider, positional rollback; same copy-verification condition as PATCH-024 — CONFLICT_LEDGER §8.3; historical: 75 passed 2026-10-13)"
+        "result": "21 passed (Wave 2-a, 2026-12-23) | F3 SPEC-H5 re-run (2026-12-26): passed within 722-passed F3 suite; ExtensionRegistry single-provider checks intact alongside restored tools() bucket (mark/rollback_to/discard)."
       }
     },
     {
@@ -1455,7 +1456,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/agentplatform/test_agent_bootstrap_seam.py -q -p no:cacheprovider",
-        "result": "6 passed in 10.98s (Wave 5-b merged-tree re-run (2026-12-24), evidence dev-log/wave5b-audit/evidence/PATCH-041.log). builtin tool override seam."
+        "result": "6 passed in 10.98s (Wave 5-b, 2026-12-24) | F3 SPEC-H6/SPEC-L2 re-run (2026-12-26): passed within 722-passed F3 suite; lead_agent/agent.py keeps builtin tool override seam intact alongside post-append/middleware frozen skill tool closure."
       }
     },
     {
@@ -1498,7 +1499,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/agentplatform/test_frozen_skill_wiring.py tests/unit/gateway/test_lead_agent_prompt.py -q -p no:cacheprovider",
-        "result": "46 passed in 5.99s (Wave 5-b merged-tree re-run) after dropping the deleted skill_tool_policy_middleware.py path per the Wave 2-d handoff cleanup; frozen skill prompt/slash seam intact."
+        "result": "46 passed in 5.99s (Wave 5-b) | F3 SPEC-H6/SPEC-L2 re-run (2026-12-26): passed within 722-passed F3 suite; SkillActivationMiddleware._load_skill_registry_by_path() and lead_agent/agent.py apply offline skill policy to skills_override/frozen skills."
       }
     },
     {
@@ -1536,7 +1537,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:tests uv run --no-sync pytest tests/unit/gateway/test_subagent_batch_tool_scope.py tests/unit/agentplatform/test_frozen_agent_inputs.py tests/unit/gateway/test_subagent_batch_service.py tests/unit/gateway/test_subagent_runtime.py tests/unit/agentplatform/test_tool_assembler.py tests/unit/agentplatform/test_tool_assembly_concurrency.py tests/unit/gateway/test_services_behavior.py -q",
-        "result": "133 passed in 10.51s (2026-12-22, re-run after rebase onto develop ddcd861e0; focused batch tool-scope + A1 + frozen lead metadata/subagent-groups regression run, one more than the original 132 from develop-side test_tool_assembler.py additions); ruff check/format pass; check_documents.py and check_upstream_patches.py pass | Wave 2-d merge (2026-12-23, merge v2.2.0): effective_tool_groups metadata kept + upstream mcp_plugins metadata added; isolated frozen metadata tests passed (within 18-test battery), py_compile+ruff pass (CONFLICT_LEDGER §11)."
+        "result": "133 passed (2026-12-22) | F3 STD-M10 re-run (2026-12-26): passed within 722-passed F3 suite; subagents/batch_service.py removes direct agentplatform_extension imports while retaining knowledge_search removal (verified by test_harness_boundary.py)."
       }
     },
     {
@@ -1583,7 +1584,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/skills/test_skill_storage.py tests/unit/skills/test_skill_projection.py tests/unit/skills/test_skills_loader.py -q -p no:cacheprovider",
-        "result": "103 passed in 5.98s (Wave 5-b merged-tree re-run) after dropping the deleted skill_tool_policy_middleware.py path per the Wave 2-d handoff cleanup; offline-filter/flat-discovery seam intact."
+        "result": "103 passed in 5.98s (Wave 5-b) | F3 SPEC-L2 re-run (2026-12-26): passed within 722-passed F3 suite; _load_skill_registry_by_path() applies apply_offline_skill_policy to skills_override."
       }
     },
     {
@@ -1645,7 +1646,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "PYTHONPATH=backend/packages/harness:backend/packages/extension-api:backend/packages/agentplatform-extension:backend backend/.venv/bin/python -m pytest backend/tests/unit/utils/test_readability.py backend/tests/unit/tools/test_readability_edge_cases.py -q",
-        "result": "passed within 439 passed F3 verification run (2026-12-26). Guards pure-Python fallback against IndexError/TypeError/ValueError and skips readabilipy have_node() when node_modules is missing to avoid offline npm install."
+        "result": "passed within 722-passed F3 R2 verification run (2026-12-26; includes test_readability.py, test_readability_edge_cases.py, and test_web_fetch_relative_links.py). Guards pure-Python fallback against IndexError/TypeError/ValueError and unconditionally skips readabilipy have_node() whenever node_modules is missing regardless of IDEER_NETWORK_MODE."
       }
     },
     {

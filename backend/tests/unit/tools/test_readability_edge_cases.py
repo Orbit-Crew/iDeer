@@ -12,7 +12,19 @@ from __future__ import annotations
 import subprocess
 from unittest.mock import patch
 
+import pytest
+
 from deerflow.utils.readability import Article, ReadabilityExtractor
+
+
+@pytest.fixture(autouse=True)
+def _reset_readability_js_state(monkeypatch):
+    from deerflow.utils import readability
+
+    monkeypatch.setattr(readability, "_readabilipy_node_modules_present", lambda: True)
+    monkeypatch.setattr(readability, "_readability_js_launch_failed", False)
+    monkeypatch.setattr(readability, "_readability_js_available_cached", None)
+
 
 # ---------------------------------------------------------------------------
 # Article.to_markdown  --  line 25 (html_content is None / empty)

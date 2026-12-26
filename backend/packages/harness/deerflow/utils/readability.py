@@ -1,5 +1,4 @@
 import logging
-import os
 import re
 import subprocess
 from html import escape, unescape
@@ -44,11 +43,6 @@ _readability_js_available_cached: bool | None = None
 _readability_js_probe_lock = Lock()
 
 
-def _readabilipy_offline_mode() -> bool:
-    """Return True when the enterprise intranet offline mode is enabled."""
-    return os.environ.get("IDEER_NETWORK_MODE", "").strip().lower() == "offline"
-
-
 def _readability_js_available() -> bool:
     """Cache whether the optional Node extractor can be used."""
     global _readability_js_available_cached
@@ -64,8 +58,8 @@ def _readability_js_available() -> bool:
             return False
         if _readability_js_available_cached is not None:
             return _readability_js_available_cached
-        if _readabilipy_offline_mode() and not _readabilipy_node_modules_present():
-            logger.warning("Offline mode and Readability.js node_modules missing; skipping Node probe to avoid npm install and using the Python fallback")
+        if not _readabilipy_node_modules_present():
+            logger.warning("Readability.js node_modules missing; skipping Node probe to avoid npm install and using the Python fallback")
             _readability_js_available_cached = False
             return False
         try:
