@@ -66,8 +66,14 @@ def test_default_is_snapshotted_but_explicit_turn_selection_wins(override):
     message = HumanMessage(content="Policy?", additional_kwargs={} if override is None else {"knowledge_scope": override})
     graph_input = {"messages": [message]}
     agent = SimpleNamespace(tool_groups=None, knowledge_scope=SCOPE)
-    app = SimpleNamespace(knowledge_base=SimpleNamespace(enabled=True), get_tool_config=lambda _: SimpleNamespace(use="deerflow.community.ragflow.tools:knowledge_search_tool"))
-    result = admit_message_knowledge_scope(graph_input, assistant_id="researcher", app_config=app, agent_config=agent)
+    app = SimpleNamespace(knowledge_base=SimpleNamespace(enabled=True, scope_selection_enabled=True), get_tool_config=lambda _: SimpleNamespace(use="deerflow.community.ragflow.tools:knowledge_search_tool"))
+    result = admit_message_knowledge_scope(
+        graph_input,
+        assistant_id="researcher",
+        app_config=app,
+        agent_config=agent,
+        authorized_dataset_ids=frozenset({"policies"}),
+    )
     expected = override or SCOPE
     assert graph_input["messages"][0].additional_kwargs["knowledge_scope"] == expected
     assert result == {key: value for key, value in expected.items() if key != "display"}
@@ -136,7 +142,7 @@ def self_update_context(request, agent_home, tmp_path):
             "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
             "agent_storage": {"backend": request.param},
             "database": {"backend": "sqlite", "sqlite_dir": str(tmp_path)},
-            "knowledge_base": {"enabled": True},
+            "knowledge_base": {"enabled": True, "scope_selection_enabled": True},
             "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
         }
     )
@@ -165,7 +171,13 @@ async def test_self_update_removing_knowledge_keeps_next_turn_admissible(self_up
     store.create("researcher", config, "Research soul", user_id="alice")
     store.create("researcher", config, "Bob's soul", user_id="bob")
     before = await _load_scope_agent_config(assistant_id="researcher", user_id="alice")
-    admit_message_knowledge_scope({"messages": [HumanMessage(content="Hello")]}, assistant_id="researcher", app_config=app, agent_config=before)
+    admit_message_knowledge_scope(
+        {"messages": [HumanMessage(content="Hello")]},
+        assistant_id="researcher",
+        app_config=app,
+        agent_config=before,
+        authorized_dataset_ids=frozenset({"policies"}),
+    )
 
     result = update_tool.invoke({"runtime": runtime, "tool_groups": new_groups})
     assert result.update["messages"][0].status == "success"

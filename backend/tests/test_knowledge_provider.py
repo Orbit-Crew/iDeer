@@ -90,6 +90,7 @@ def test_filter_admission_does_not_require_catalog_and_recovery_is_authoritative
             agent_config=None,
             recovery=True,
             recovery_scope=recovered,
+            authorized_dataset_ids=frozenset({"private"}),
         )
         == recovered
     )
