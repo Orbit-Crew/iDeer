@@ -104,8 +104,9 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     # finding; restoring develop's stale line-27/e507 waiver would fail
     # validate_manifest_against_facts on the merged tree.
     # Obsolete preapproved hashes from v2.1.0 / transitional upstream PRs were
-    # cleared once the target revisions landed.
-    assert len(parsed.waivers) == 6
+    # cleared once the target revisions landed. The data-analysis dynamic-import
+    # waiver was retired when analyze.py switched to static imports.
+    assert len(parsed.waivers) == 5
     assert parsed.waivers[0].preapproved_file_sha256s == ()
     assert parsed.waivers[1].preapproved_file_sha256s == ()
 
