@@ -17,7 +17,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { useMemo, useRef } from "react";
 
-import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import type { PromptInputMessage } from "@/core/uploads";
 
 import type { CodeEvidencePackage, UploadedFileInfo } from "../uploads";
 import { promptInputFilePartToFile, uploadFiles } from "../uploads";

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -110,3 +111,10 @@ def test_verify_versions_comments_reference_existing_files() -> None:
     assert "backend/tests/test_ci_uv_version_pin.py" not in text
     assert "scripts/check_product_release.sh" in text
     assert "Logic lives in scripts/check_product_release.sh" in text
+
+
+def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
+    """CI invokes ``npx depcruise``; without dependency-cruiser declared, npx resolves a placeholder stub."""
+    package_json = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    dev_deps = package_json.get("devDependencies") or {}
+    assert "dependency-cruiser" in dev_deps, "frontend/package.json devDependencies must declare dependency-cruiser"

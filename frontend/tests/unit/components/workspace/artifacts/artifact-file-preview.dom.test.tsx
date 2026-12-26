@@ -9,7 +9,7 @@ import { enUS } from "@/core/i18n/locales/en-US";
 rs.mock("@/core/artifacts/html-assets", () => ({
   prepareHtmlPreview: rs.fn(),
 }));
-rs.mock("@/core/streamdown/components", () => ({
+rs.mock("@/components/ai-elements/safe-streamdown", () => ({
   SafeStreamdown: () => null,
   toStreamdownComponents: () => ({}),
 }));

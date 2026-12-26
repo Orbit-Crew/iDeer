@@ -5,6 +5,10 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultUrlTransform, type UrlTransform } from "streamdown";
 
+import {
+  SafeStreamdown,
+  toStreamdownComponents,
+} from "@/components/ai-elements/safe-streamdown";
 import { Button } from "@/components/ui/button";
 import { prepareHtmlPreview } from "@/core/artifacts/html-assets";
 import {
@@ -20,10 +24,6 @@ import {
 } from "@/core/artifacts/utils";
 import { extractCitationSources } from "@/core/citations/sources";
 import { useI18n } from "@/core/i18n/hooks";
-import {
-  SafeStreamdown,
-  toStreamdownComponents,
-} from "@/core/streamdown/components";
 import {
   getFileExtensionDisplayName,
   getFileIcon,

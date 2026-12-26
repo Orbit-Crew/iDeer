@@ -14,6 +14,10 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import {
+  SafeStreamdown,
+  toStreamdownComponents,
+} from "@/components/ai-elements/safe-streamdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,10 +40,6 @@ import { CitationLink } from "@/components/workspace/citations/citation-link";
 import { KnowledgeSourcesProvider } from "@/components/workspace/citations/knowledge-source";
 import { useSubagentBatchesCapability } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
-import {
-  SafeStreamdown,
-  toStreamdownComponents,
-} from "@/core/streamdown/components";
 import {
   completedSubagentBatchItems,
   isActiveSubagentBatch,

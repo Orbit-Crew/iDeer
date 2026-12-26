@@ -2,15 +2,15 @@ import { expect, test } from "@rstest/core";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import {
+  SafeStreamdown,
+  toStreamdownComponents,
+} from "@/components/ai-elements/safe-streamdown";
 import { artifactMarkdownPlugins } from "@/components/workspace/artifacts/markdown-preview-plugins";
 import { ArtifactLink } from "@/components/workspace/citations/artifact-link";
 import { createMarkdownLinkComponent } from "@/components/workspace/messages/markdown-link";
 import { I18nProvider } from "@/core/i18n/context";
-import {
-  SafeStreamdown,
-  streamdownPlugins,
-  toStreamdownComponents,
-} from "@/core/streamdown";
+import { streamdownPlugins } from "@/core/streamdown";
 
 function renderWithI18n(element: ReactElement) {
   return renderToStaticMarkup(

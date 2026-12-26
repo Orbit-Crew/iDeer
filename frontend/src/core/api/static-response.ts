@@ -3,7 +3,7 @@ import {
   staticCapabilityInstallations,
 } from "@/core/capabilities/static";
 import { getBackendBaseURL } from "@/core/config";
-import type { FeaturesResponse } from "@/core/features/api";
+import type { FeaturesResponse } from "@/core/features/types";
 import type { UserMemory } from "@/core/memory/types";
 
 /**

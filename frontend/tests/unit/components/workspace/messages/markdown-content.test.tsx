@@ -14,7 +14,7 @@ import {
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
-vi.mock("@/core/streamdown/components", () => ({
+vi.mock("@/components/ai-elements/safe-streamdown", () => ({
   SafeMessageResponse: ({
     children,
     className,
@@ -213,7 +213,7 @@ describe("MarkdownContent a component", () => {
   beforeAll(async () => {
     vi.resetModules();
 
-    vi.doMock("@/core/streamdown/components", () => ({
+    vi.doMock("@/components/ai-elements/safe-streamdown", () => ({
       SafeMessageResponse: ({ children, className, components }: any) => {
         const AComponent = components?.a;
         return (
