@@ -1573,8 +1573,8 @@ class TestGetCurrentRbacUserEdgeCases:
         assert exc_info.value.status_code == 401
 
     @pytest.mark.asyncio
-    async def test_no_session_factory_raises_500(self):
-        """No session factory → 500."""
+    async def test_no_session_factory_raises_503(self):
+        """No session factory → 503 fail-closed."""
         user = MagicMock()
         user.id = str(uuid4())
         req = MagicMock()
@@ -1583,4 +1583,4 @@ class TestGetCurrentRbacUserEdgeCases:
         with patch("deerflow.persistence.engine.get_session_factory", return_value=None):
             with pytest.raises(HTTPException) as exc_info:
                 await get_current_rbac_user(req)
-        assert exc_info.value.status_code == 500
+        assert exc_info.value.status_code == 503
