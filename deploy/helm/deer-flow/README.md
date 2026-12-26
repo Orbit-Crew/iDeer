@@ -119,8 +119,9 @@ secrets:
   # add channel tokens, search keys, etc. as needed
 ```
 
-The default ingress annotations permit a 100 MiB local `.skill` archive plus
-multipart framing, stream request bodies without ingress buffering, and allow
+The default ingress annotations permit up to 210 MiB multipart uploads (matching
+`workflow-runs/with-files` and covering 100 MiB local `.skill` archives plus
+multipart framing), stream request bodies without ingress buffering, and allow
 up to 600 seconds for a response, which the API requests that wait on a model
 call or a whole run all need — skill install and custom-skill edits (each file
 is scanned by an LLM), `/api/threads/{id}/compact`, `/api/input-polish`, and

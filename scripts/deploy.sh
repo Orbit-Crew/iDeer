@@ -264,7 +264,7 @@ _migrate_ownership() {
         echo -e "${GREEN}✓ Migrated ownership of $target to $IDEER_UID:$IDEER_GID${NC}"
         return 0
     fi
-    for candidate in "${IDEER_GATEWAY_IMAGE:-ideer-gateway:latest}" nginx:alpine busybox:latest; do
+    for candidate in "${IDEER_GATEWAY_IMAGE:-ideer-gateway:latest}" nginx:1.31.2-alpine busybox:latest; do
         if docker image inspect "$candidate" >/dev/null 2>&1; then
             helper="$candidate"
             break

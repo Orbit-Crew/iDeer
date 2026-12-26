@@ -37,7 +37,6 @@ INTRANET_SCRIPTS = {
 # An exact tag carries a full major.minor.patch; `alpine` / `latest` /
 # `1.31` style tags float and can re-resolve to a broken build overnight.
 EXACT_TAG = re.compile(r"^[^:]+:\d+\.\d+\.\d+(-[a-z]+)?$")
-PINNED_NGINX_IMAGE_RE = re.compile(r"nginx:\d+\.\d+\.\d+-[a-z]+")
 
 
 def _extract_nginx_image(compose_path: Path) -> str:
@@ -69,5 +68,8 @@ def test_intranet_scripts_use_the_pinned_nginx_image() -> None:
     expected = _extract_nginx_image(COMPOSE_PATHS["prod"])
     for name, script_path in INTRANET_SCRIPTS.items():
         text = script_path.read_text(encoding="utf-8")
-        assert "nginx:alpine" not in text, f"{name}: {script_path.name} still references floating nginx:alpine"
         assert expected in text, f"{name}: {script_path.name} must reference pinned {expected}"
+        # Ignore comments and the explicit one-way migration guard in deploy-intranet.sh
+        # that upgrades legacy `NGINX_IMAGE=nginx:alpine` entries on full bundles.
+        offending_lines = [line.strip() for line in text.splitlines() if "nginx:alpine" in line and not line.lstrip().startswith("#") and not (name == "deploy" and 'elif [ "$current" = "nginx:alpine" ]; then' in line)]
+        assert offending_lines == [], f"{name}: {script_path.name} still references floating nginx:alpine: {offending_lines}"
