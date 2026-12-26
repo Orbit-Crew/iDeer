@@ -124,11 +124,6 @@ const ModelSettingsPage = dynamic(
     import("./model-settings-page").then((module) => module.ModelSettingsPage),
   { loading: SettingsPageLoading },
 );
-const UserSettingsPage = dynamic(
-  () =>
-    import("./user-settings-page").then((module) => module.UserSettingsPage),
-  { loading: SettingsPageLoading },
-);
 const AboutSettingsPage = dynamic(
   () =>
     import("./about-settings-page").then((module) => module.AboutSettingsPage),

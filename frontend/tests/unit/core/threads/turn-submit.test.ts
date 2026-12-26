@@ -205,10 +205,12 @@ describe("turn-submit controller", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  it("drops silently when the page admission guard rejects", async () => {
+  it("rejects with a controlled error when the page admission guard rejects", async () => {
     const send = vi.fn(async () => undefined);
     const { controller } = makeController({ admit: () => false, send });
-    await expect(controller.submit(makeRequest())).resolves.toBeUndefined();
+    await expect(controller.submit(makeRequest())).rejects.toThrow(
+      "turn-admission-rejected",
+    );
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -518,23 +520,39 @@ describe("turn-submit draft policy", () => {
     expect(draftPorts.restoredIntoComposer).toEqual([]);
   });
 
-  it("restores the pending draft when the submission is dropped before dispatch", async () => {
+  it("rejects and restores the pending draft and files when admission rejects before dispatch", async () => {
     const send = vi.fn(async () => undefined);
+    const upload = vi.fn();
     const { gate, controller } = makeController({
       admit: () => false,
       send,
+      upload,
     });
     const draftPorts = makeRecordingDraftPorts();
-    await expect(
-      controller.submit(makeRequest({ draft: draftPorts })),
-    ).resolves.toBeUndefined();
+    const request = makeRequest({
+      message: {
+        text: "keep me",
+        files: [
+          {
+            type: "file",
+            url: "data:text/plain;base64,aGVsbG8=",
+            filename: "keep.txt",
+            mediaType: "text/plain",
+          },
+        ],
+      },
+      draft: draftPorts,
+    });
+    await expect(controller.submit(request)).rejects.toThrow(
+      "turn-admission-rejected",
+    );
     expect(send).not.toHaveBeenCalled();
-    // The dropped path re-points the tracked draft and persists it for the
-    // next hydration; the visible restore is reserved for a dispatched
-    // send's failure.
+    expect(upload).not.toHaveBeenCalled();
     expect(draftPorts.trackedState?.draft).toEqual(PENDING_DRAFT);
     expect(readDraft(DRAFT_KEY)).toEqual(PENDING_DRAFT);
     expect(gate.isDraftHeld(DRAFT_KEY)).toBe(false);
+    expect(request.message.files).toHaveLength(1);
+    expect(request.message.text).toBe("keep me");
   });
 
   it("keeps the typing machine's draft hold contract", () => {
