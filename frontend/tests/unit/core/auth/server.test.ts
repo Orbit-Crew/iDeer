@@ -10,6 +10,8 @@ vi.mock("next/headers", () => ({
 
 const ENV_KEYS = [
   "DEER_FLOW_AUTH_DISABLED",
+  "DEER_FLOW_ENV",
+  "ENVIRONMENT",
   "IDEER_AUTH_DISABLED",
   "IDEER_INTERNAL_GATEWAY_BASE_URL",
   "NEXT_PUBLIC_STATIC_WEBSITE_ONLY",
@@ -63,6 +65,9 @@ describe("getServerSideUser", () => {
 
   beforeEach(() => {
     saved = snapshotEnv();
+    setEnv("DEER_FLOW_AUTH_DISABLED", undefined);
+    setEnv("DEER_FLOW_ENV", undefined);
+    setEnv("ENVIRONMENT", undefined);
     setEnv("IDEER_AUTH_DISABLED", undefined);
     setEnv("NEXT_PUBLIC_STATIC_WEBSITE_ONLY", undefined);
     setEnv("IDEER_INTERNAL_GATEWAY_BASE_URL", "http://localhost:9999");
@@ -113,9 +118,52 @@ describe("getServerSideUser", () => {
         oauth_provider: null,
         system_role: "super_admin",
         needs_setup: false,
+        disabled: false,
       },
     });
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test("ignores DEER_FLOW_AUTH_DISABLED=1 in production environment", async () => {
+    setEnv("DEER_FLOW_AUTH_DISABLED", "1");
+    setEnv("ENVIRONMENT", "production");
+    const { headers } = await import("next/headers");
+    vi.mocked(headers).mockResolvedValue({
+      get: vi.fn().mockReturnValue(null),
+    } as unknown as Awaited<ReturnType<typeof headers>>);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ needs_setup: false }),
+      }),
+    );
+
+    const { getServerSideUser } = await loadFreshServerAuth();
+    await expect(getServerSideUser()).resolves.toEqual({
+      tag: "unauthenticated",
+    });
+  });
+
+  test("ignores IDEER_AUTH_DISABLED=1 when DEER_FLOW_ENV=production", async () => {
+    setEnv("IDEER_AUTH_DISABLED", "1");
+    setEnv("DEER_FLOW_ENV", "production");
+    const { headers } = await import("next/headers");
+    vi.mocked(headers).mockResolvedValue({
+      get: vi.fn().mockReturnValue(null),
+    } as unknown as Awaited<ReturnType<typeof headers>>);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ needs_setup: false }),
+      }),
+    );
+
+    const { getServerSideUser } = await loadFreshServerAuth();
+    await expect(getServerSideUser()).resolves.toEqual({
+      tag: "unauthenticated",
+    });
   });
 
   // ── Config error ────────────────────────────────────────────────
@@ -624,6 +672,9 @@ describe("getServerSideUser - setup-status timeout/abort", () => {
 
   beforeEach(() => {
     saved = snapshotEnv();
+    setEnv("DEER_FLOW_AUTH_DISABLED", undefined);
+    setEnv("DEER_FLOW_ENV", undefined);
+    setEnv("ENVIRONMENT", undefined);
     setEnv("IDEER_AUTH_DISABLED", undefined);
     setEnv("NEXT_PUBLIC_STATIC_WEBSITE_ONLY", undefined);
     setEnv("IDEER_INTERNAL_GATEWAY_BASE_URL", "http://localhost:9999");
@@ -713,6 +764,9 @@ describe("getServerSideUser - /auth/me edge cases", () => {
 
   beforeEach(() => {
     saved = snapshotEnv();
+    setEnv("DEER_FLOW_AUTH_DISABLED", undefined);
+    setEnv("DEER_FLOW_ENV", undefined);
+    setEnv("ENVIRONMENT", undefined);
     setEnv("IDEER_AUTH_DISABLED", undefined);
     setEnv("NEXT_PUBLIC_STATIC_WEBSITE_ONLY", undefined);
     setEnv("IDEER_INTERNAL_GATEWAY_BASE_URL", "http://localhost:9999");
@@ -875,6 +929,9 @@ describe("getServerSideUser - duplicate access_token cookies", () => {
 
   beforeEach(() => {
     saved = snapshotEnv();
+    setEnv("DEER_FLOW_AUTH_DISABLED", undefined);
+    setEnv("DEER_FLOW_ENV", undefined);
+    setEnv("ENVIRONMENT", undefined);
     setEnv("IDEER_AUTH_DISABLED", undefined);
     setEnv("NEXT_PUBLIC_STATIC_WEBSITE_ONLY", undefined);
     setEnv("IDEER_INTERNAL_GATEWAY_BASE_URL", "http://localhost:9999");

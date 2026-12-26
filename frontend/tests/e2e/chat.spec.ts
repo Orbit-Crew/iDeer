@@ -89,10 +89,12 @@ test.describe("Project-scoped submit staleness", () => {
     await expect(page).toHaveURL(new RegExp(`/chats/${MOCK_THREAD_ID}$`));
     releaseCreate();
     // Let any stale continuation run to completion before asserting: a goal
-    // PUT that fires late must still be caught.
-    await page.waitForTimeout(1500);
+    // PUT that fires late must still be caught. The poll samples at the
+    // window edge, so the guard covers the same span the fixed sleep did.
+    await expect
+      .poll(() => goalPuts.length, { timeout: 1_500, intervals: [1_500] })
+      .toBe(0);
     await expect(page.getByText("finish all tests")).toBeHidden();
-    await expect.poll(() => goalPuts.length).toBe(0);
     await expect.poll(() => runStreams.length).toBe(0);
     await expect(page).toHaveURL(new RegExp(`/chats/${MOCK_THREAD_ID}$`));
   });
@@ -129,9 +131,11 @@ test.describe("Project-scoped submit staleness", () => {
     releaseCreate();
 
     // The stale submission must not start a run for the previous scope's
-    // identity, nor rewrite the URL to it.
-    await page.waitForTimeout(1500);
-    await expect.poll(() => runStreams.length).toBe(0);
+    // identity, nor rewrite the URL to it. The poll samples at the window
+    // edge, so the guard covers the same span the fixed sleep did.
+    await expect
+      .poll(() => runStreams.length, { timeout: 1_500, intervals: [1_500] })
+      .toBe(0);
     await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
   });
 });
@@ -639,37 +643,43 @@ test.describe("Chat workspace", () => {
     releasePolish();
   });
 
-  test("suggests only builtin commands after a leading slash", async ({
+  test("suggests enabled skills alongside builtin commands after a leading slash", async ({
     page,
   }) => {
     await page.goto("/workspace/chats/new");
     const input = page.getByPlaceholder(/how can i assist you/i);
     await input.fill("/");
-    const list = page.getByRole("listbox", { name: "Command suggestions" });
-    await expect(list.getByRole("option")).toHaveCount(2);
+    const list = page.getByTestId("slash-overlay");
+    await expect(list).toBeVisible();
+    await expect(
+      list.getByRole("option", { name: /^\/data-analysis/ }),
+    ).toBeVisible();
     await expect(list.getByRole("option", { name: /^\/goal / })).toBeVisible();
     await expect(
       list.getByRole("option", { name: /^\/compact / }),
     ).toBeVisible();
     await input.fill("/dat");
-    await expect(list).toBeHidden();
-    await expect(page.getByTestId("inline-skill-reference")).toBeHidden();
+    await expect(
+      list.getByRole("option", { name: /^\/data-analysis/ }),
+    ).toBeVisible();
+    await expect(list.getByRole("option", { name: /^\/goal / })).toBeHidden();
+    await expect(
+      list.getByRole("option", { name: /^\/compact / }),
+    ).toBeHidden();
   });
 
-  test("submits a legacy skill query literally without choosing a skill", async ({
+  test("selects the matching skill chip when pressing Enter on a slash skill query", async ({
     page,
   }) => {
     await page.goto("/workspace/chats/new");
     const input = page.getByPlaceholder(/how can i assist you/i);
     await input.fill("/dat");
-    const request = page.waitForRequest((request) =>
-      request.url().includes("/runs/stream"),
-    );
+    await expect(page.getByTestId("slash-option-data-analysis")).toBeVisible();
     await input.press("Enter");
-    const body = (await request).postDataJSON();
-    const message = body.input.messages.at(-1);
-    expect(textFromMessageContent(message.content)).toBe("/dat");
-    expect(message.additional_kwargs?.skill_references).toBeUndefined();
+    await expect(
+      page.getByRole("button", { name: /data-analysis/i }),
+    ).toBeVisible();
+    await expect(page.getByTestId("slash-overlay")).toBeHidden();
   });
 
   test("selects a skill named after a builtin through the mention picker", async ({

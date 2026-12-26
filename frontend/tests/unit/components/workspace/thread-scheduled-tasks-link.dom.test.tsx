@@ -111,3 +111,22 @@ test("a new conversation does not load task associations", () => {
   expect(fetch).not.toHaveBeenCalled();
   expect(screen.queryByRole("link", { name: "Scheduled tasks" })).toBeNull();
 });
+
+test("hides entry and stops polling when scheduled_tasks feature is unavailable", async () => {
+  rs.mocked(fetch).mockImplementation(async (url) => {
+    if (typeof url === "string" && url.includes("/api/features")) {
+      return Response.json({ scheduled_tasks: { available: false } });
+    }
+    return Response.json([], { status: 503 });
+  });
+  mount("thread-no-scheduler");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByRole("link", { name: "Scheduled tasks" })).toBeNull();
+  expect(
+    rs
+      .mocked(fetch)
+      .mock.calls.some(
+        ([url]) => typeof url === "string" && url.includes("/scheduled-tasks"),
+      ),
+  ).toBe(false);
+});

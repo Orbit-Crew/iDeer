@@ -18,8 +18,9 @@ function isExplicitProductionEnvironment() {
 }
 
 export function isAuthDisabledMode() {
-  return (
-    process.env.DEER_FLOW_AUTH_DISABLED === "1" &&
-    !isExplicitProductionEnvironment()
-  );
+  const requested =
+    process.env.DEER_FLOW_AUTH_DISABLED === "1" ||
+    // Legacy env name kept for pre-convergence deploy scripts.
+    process.env.IDEER_AUTH_DISABLED === "1";
+  return requested && !isExplicitProductionEnvironment();
 }

@@ -205,32 +205,14 @@ export default function AgentChatPage() {
     [agentKnowledgeEnabled, knowledgeScope, selectorVisible],
   );
 
-  const handleSubmit = useCallback(
-    async (
-      message: PromptInputMessage,
-      options?: InputBoxSubmitOptions,
-    ): Promise<void> => {
-      const prepared = await prepareModelSubmission(message, options, {
+  const handlePrepareSubmit = useCallback(
+    async (message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
+      return prepareModelSubmission(message, options, {
         knowledgeScopeSnapshot: currentKnowledgeScopeSnapshot,
         extraContext: { agent_name },
       });
-      if (!prepared) return;
-      const { onSent, ...dispatchOptions } = prepared.options ?? {};
-      await turnSubmit.submit({
-        threadId,
-        message: prepared.message,
-        extraContext: prepared.extraContext,
-        options: dispatchOptions,
-        lifecycle: { onSent },
-      });
     },
-    [
-      agent_name,
-      currentKnowledgeScopeSnapshot,
-      prepareModelSubmission,
-      threadId,
-      turnSubmit,
-    ],
+    [agent_name, currentKnowledgeScopeSnapshot, prepareModelSubmission],
   );
 
   const handleSubmitHumanInput = useMemo(
@@ -560,7 +542,8 @@ export default function AgentChatPage() {
                       }
                     }}
                     onGoalChange={setLocalGoal}
-                    onSubmit={handleSubmit}
+                    turnSubmit={turnSubmit}
+                    onPrepareSubmit={handlePrepareSubmit}
                     onStop={handleStop}
                     canStopStreaming={canStopStreaming}
                     canCreateRuns={canCreateRuns}

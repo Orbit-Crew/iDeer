@@ -34,7 +34,6 @@ import {
   type ScheduleValue,
 } from "@/components/workspace/scheduled-task-schedule-input";
 import { listAgents } from "@/core/agents/api";
-import { useAgentsApiEnabled } from "@/core/agents/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import type {
   ScheduledTaskPayload,
@@ -398,12 +397,9 @@ function TaskForm({
     value: TaskFormState[K],
   ) => setState((prev) => ({ ...prev, [key]: value }));
 
-  const { enabled: agentsApiEnabled, isLoading: agentsApiLoading } =
-    useAgentsApiEnabled();
   const agentsQuery = useQuery({
     queryKey: ["agents"],
     queryFn: listAgents,
-    enabled: !agentsApiLoading && agentsApiEnabled,
     retry: false,
   });
   const agentOptions = useMemo(() => {
