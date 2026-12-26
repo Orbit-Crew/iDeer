@@ -356,9 +356,15 @@ async def test_pending_cancel_stops_waiting_for_prior_finalization():
     await asyncio.sleep(0)
 
     outcome = await run_manager.cancel(record.run_id)
-    # Match the generous join bound above (lines 105-113): a busy xdist worker
-    # can starve the event loop past a 200ms wall-clock deadline.
-    await asyncio.wait_for(record.task, timeout=10)
+    # The cancelled worker still has to wake from the prior-finalization
+    # wait, run _finish_cancellation and drain its shielded finalizer.
+    # That is pure-async work, but a busy xdist worker can starve the loop
+    # past a 0.2s wall-clock deadline (CI showed the task finishing with
+    # result=None only after the timeout fired). Shield the task so a
+    # deadline can never cancel it mid-finalization, and use the same
+    # generous bound as the admission test above: a genuine hang still
+    # fails, just on a deadline scheduling cannot trip.
+    await asyncio.wait_for(asyncio.shield(record.task), timeout=10)
 
     assert outcome == CancelOutcome.cancelled
     assert prior.finalizing is True
