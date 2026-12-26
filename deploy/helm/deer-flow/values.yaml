@@ -106,6 +106,19 @@ gateway:
       cpu: "2"
       memory: 2Gi
 
+# -- Durable workflow worker deployment (consumes Workflow v2 tasks).
+workflowWorker:
+  enabled: true
+  replicas: 1
+  terminationGracePeriodSeconds: 30
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
 # -- Frontend (Next.js) deployment.
 frontend:
   replicas: 1
@@ -193,7 +206,7 @@ provisioner:
       cpu: 500m
       memory: 512Mi
   # -- AIO-compatible sandbox container image used for sandbox Pods.
-  sandboxImage: "enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest"
+  sandboxImage: "enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0"
   # -- Service type for per-sandbox Services. `ClusterIP` (default) exposes
   #    sandboxes only inside the cluster via Service DNS - correct for the
   #    in-cluster gateway and avoids binding the code-execution surface on
@@ -407,7 +420,7 @@ config: |
     # PROVISIONER_API_KEY; without a matching value the provisioner answers
     # 401 and no sandbox can be created.
     provisioner_api_key: $PROVISIONER_API_KEY
-    image: enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest
+    image: enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0
     port: 8080
     replicas: 3
 

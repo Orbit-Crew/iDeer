@@ -60,7 +60,7 @@ logging.basicConfig(
 K8S_NAMESPACE = os.environ.get("K8S_NAMESPACE", "deer-flow")
 SANDBOX_IMAGE = os.environ.get(
     "SANDBOX_IMAGE",
-    "enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest",
+    "enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0",
 )
 # Optional "lark-cli init" image (Pattern A). When set, sandbox Pods get an init
 # container + shared emptyDir that provisions the lark-cli runtime binary, instead

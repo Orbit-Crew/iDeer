@@ -1053,6 +1053,7 @@ EOF
     resolve_runtime_identity
     _data_owner_before="$(_path_owner "$RUNTIME_DIR/data")"
     migrate_data_dir_ownership "$RUNTIME_DIR/data" recursive
+    migrate_data_dir_ownership "$RUNTIME_DIR/extensions_config.json" file
     restore_secret_ownership "$_data_owner_before"
     unset _data_owner_before
 

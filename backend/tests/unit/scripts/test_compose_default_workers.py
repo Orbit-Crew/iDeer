@@ -20,14 +20,15 @@ from _gateway_shutdown_budget import HOOKS_BOUNDED_BY_SHUTDOWN_HOOK_TIMEOUT, lif
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 COMPOSE_PATH = REPO_ROOT / "docker" / "docker-compose.yaml"
+INTRANET_COMPOSE_PATH = REPO_ROOT / "docker" / "docker-compose.intranet.yaml"
 DEV_COMPOSE_PATH = REPO_ROOT / "docker" / "docker-compose-dev.yaml"
 DEV_ENTRYPOINT_PATH = REPO_ROOT / "docker" / "dev-entrypoint.sh"
 GATEWAY_APP_PATH = REPO_ROOT / "backend" / "app" / "gateway" / "app.py"
 
 
-def _gateway_command() -> str:
+def _gateway_command(compose_path: Path = COMPOSE_PATH) -> str:
     """Return the gateway service command as a single string."""
-    compose = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
     command = compose["services"]["gateway"]["command"]
     # ``command`` may load as a scalar string or a list depending on YAML style.
     if isinstance(command, list):
@@ -79,6 +80,19 @@ def test_dev_gateway_bounds_uvicorn_graceful_shutdown_and_covers_it():
     bound = _graceful_shutdown_bound(DEV_ENTRYPOINT_PATH.read_text(encoding="utf-8"))
     assert bound <= 30
     assert _stop_grace_seconds(DEV_COMPOSE_PATH) >= bound + lifespan_shutdown_seconds()
+
+
+def test_intranet_gateway_uses_init_exec_and_covers_shutdown_budget():
+    """Intranet compose must match prod signal forwarding and 90s grace period."""
+    compose = yaml.safe_load(INTRANET_COMPOSE_PATH.read_text(encoding="utf-8"))
+    gateway = compose["services"]["gateway"]
+    command = _gateway_command(INTRANET_COMPOSE_PATH)
+
+    assert gateway.get("init") is True, "intranet gateway must set init: true for signal forwarding and zombie reaping"
+    assert "exec uv run --no-sync uvicorn" in command, f"intranet gateway must exec uv so SIGTERM reaches uvicorn: {command}"
+    bound = _graceful_shutdown_bound(command)
+    assert bound <= 30
+    assert _stop_grace_seconds(INTRANET_COMPOSE_PATH) >= bound + lifespan_shutdown_seconds()
 
 
 def test_shutdown_budget_models_every_bounded_lifespan_hook():

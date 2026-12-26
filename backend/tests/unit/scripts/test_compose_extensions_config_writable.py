@@ -30,16 +30,17 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 PROD_COMPOSE = REPO_ROOT / "docker" / "docker-compose.yaml"
+INTRANET_COMPOSE = REPO_ROOT / "docker" / "docker-compose.intranet.yaml"
 
 EXTENSIONS_CONFIG_TARGET = "/app/backend/extensions_config.json"
 APP_CONFIG_TARGET = "/app/backend/config.yaml"
 
 
-def _gateway_volume_for(target: str) -> str:
-    compose = yaml.safe_load(PROD_COMPOSE.read_text(encoding="utf-8"))
+def _gateway_volume_for(target: str, compose_path: Path = PROD_COMPOSE) -> str:
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
     volumes = compose["services"]["gateway"]["volumes"]
     matches = [str(entry) for entry in volumes if str(entry).split(":")[1:2] == [target]]
-    assert len(matches) == 1, f"expected exactly one gateway mount for {target}, got {matches}"
+    assert len(matches) == 1, f"expected exactly one gateway mount for {target} in {compose_path.name}, got {matches}"
     return matches[0]
 
 
@@ -70,11 +71,18 @@ def test_mount_options_parses_comma_separated_flags(volume: str, expected: set[s
     assert _mount_options(volume) == expected
 
 
-def test_extensions_config_is_mounted_writable() -> None:
-    mount = _gateway_volume_for(EXTENSIONS_CONFIG_TARGET)
-    assert "ro" not in _mount_options(mount), f"the Gateway writes {EXTENSIONS_CONFIG_TARGET} at runtime, so it must not be mounted read-only: {mount}"
+@pytest.mark.parametrize("compose_path", [PROD_COMPOSE, INTRANET_COMPOSE], ids=["prod", "intranet"])
+def test_extensions_config_is_mounted_writable(compose_path: Path) -> None:
+    mount = _gateway_volume_for(EXTENSIONS_CONFIG_TARGET, compose_path)
+    assert "ro" not in _mount_options(mount), f"the Gateway writes {EXTENSIONS_CONFIG_TARGET} at runtime, so it must not be mounted read-only in {compose_path.name}: {mount}"
 
 
-def test_app_config_stays_read_only() -> None:
-    mount = _gateway_volume_for(APP_CONFIG_TARGET)
-    assert "ro" in _mount_options(mount), f"no API writes {APP_CONFIG_TARGET}; it must stay read-only: {mount}"
+@pytest.mark.parametrize("compose_path", [PROD_COMPOSE, INTRANET_COMPOSE], ids=["prod", "intranet"])
+def test_app_config_stays_read_only(compose_path: Path) -> None:
+    mount = _gateway_volume_for(APP_CONFIG_TARGET, compose_path)
+    assert "ro" in _mount_options(mount), f"no API writes {APP_CONFIG_TARGET}; it must stay read-only in {compose_path.name}: {mount}"
+
+
+def test_deploy_intranet_migrates_extensions_config_ownership() -> None:
+    script = (REPO_ROOT / "scripts" / "deploy-intranet.sh").read_text(encoding="utf-8")
+    assert 'migrate_data_dir_ownership "$RUNTIME_DIR/extensions_config.json"' in script

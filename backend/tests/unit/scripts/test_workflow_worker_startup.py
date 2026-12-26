@@ -33,7 +33,44 @@ def test_production_worker_has_the_same_runtime_inputs_as_gateway() -> None:
     worker = compose.split("  workflow-worker:", 1)[1].split("  # ── Sandbox", 1)[0]
     assert "extensions_config.json" in worker
     assert "../resources/skills:/app/skills:ro" in worker
-    assert "WORKFLOW_WORKER_ID" in worker
+    assert "uv run --no-sync python -m app.workflow_worker" in worker
+    assert "exec uv run --no-sync python -m app.workflow_worker" in worker
+    assert "init: true" in worker
+    assert "${WORKFLOW_WORKER_ID:-workflow-worker}" not in worker
+
+
+def test_intranet_worker_uses_no_sync_exec_init_and_no_static_worker_id() -> None:
+    compose = _read("docker/docker-compose.intranet.yaml")
+
+    worker = compose.split("  workflow-worker:", 1)[1].split("\nnetworks:", 1)[0]
+    assert "exec uv run --no-sync python -m app.workflow_worker" in worker
+    assert "init: true" in worker
+    assert "${WORKFLOW_WORKER_ID:-workflow-worker}" not in worker
+
+
+def test_production_deploy_script_starts_workflow_worker() -> None:
+    script = _read("scripts/deploy.sh")
+
+    assert 'services="frontend gateway workflow-worker nginx"' in script
+
+
+def test_workflow_worker_default_id_is_unique_across_containers(monkeypatch) -> None:
+    import os
+    import socket
+
+    from app.workflow_worker import entrypoint
+
+    monkeypatch.delenv("WORKFLOW_WORKER_ID", raising=False)
+    monkeypatch.setattr(socket, "gethostname", lambda: "replica-a")
+    monkeypatch.setattr(os, "getpid", lambda: 1)
+    id_a = entrypoint.default_worker_id()
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "replica-b")
+    id_b = entrypoint.default_worker_id()
+
+    assert id_a != id_b
+    assert "replica-a" in id_a
+    assert "replica-b" in id_b
 
 
 def test_production_workflow_worker_uses_no_sync_exec_and_init() -> None:

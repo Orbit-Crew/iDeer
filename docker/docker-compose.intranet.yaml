@@ -1,3 +1,9 @@
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${IDEER_LOG_MAX_SIZE:-50m}"
+    max-file: "${IDEER_LOG_MAX_FILE:-5}"
+
 services:
   nginx:
     # Pinned tag, not `nginx:alpine`: from 1.31.3 the alpine builds ship musl
@@ -26,6 +32,8 @@ services:
       - gateway
     networks:
       - ideer
+    mem_limit: ${NGINX_MEM_LIMIT:-256m}
+    logging: *default-logging
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://localhost:2026/health >/dev/null"]
@@ -46,6 +54,8 @@ services:
       - ${IDEER_FRONTEND_ENV_FILE:?IDEER_FRONTEND_ENV_FILE must be set}
     networks:
       - ideer
+    mem_limit: ${FRONTEND_MEM_LIMIT:-1g}
+    logging: *default-logging
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
@@ -64,13 +74,16 @@ services:
     # Runs and stream buffers are process-local while stream_bridge.type=memory.
     # Keep offline Docker single-worker by default so stream reconnect/join
     # requests hit the same worker that owns the active run.
-    command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers ${GATEWAY_WORKERS:-1}"
+    # Mirror prod signal forwarding and shutdown budget so the 30s memory flush
+    # and bounded lifespan hooks complete cleanly before SIGKILL.
+    command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers ${GATEWAY_WORKERS:-1} --timeout-graceful-shutdown 10"
+    stop_grace_period: 90s
     # `exec` + `init`: signal forwarding and zombie reaping, aligned with
     # docker-compose.yaml (#6835).
     init: true
     volumes:
       - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
-      - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro
+      - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json
       - ../resources/skills:/app/skills:ro
       - ../resources:/app/resources:ro
       - ../docs:/app/docs:ro
@@ -114,6 +127,8 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - ideer
+    mem_limit: ${GATEWAY_MEM_LIMIT:-4g}
+    logging: *default-logging
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5).read()\""]
@@ -128,8 +143,12 @@ services:
     # Same non-root runtime identity as the gateway (see the note above).
     user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
     command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync python -m app.workflow_worker"
+    stop_grace_period: 30s
     # Same signal forwarding and zombie reaping as gateway (#6835).
     init: true
+    depends_on:
+      gateway:
+        condition: service_healthy
     volumes:
       - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
       - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro
@@ -166,6 +185,8 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - ideer
+    mem_limit: ${WORKFLOW_WORKER_MEM_LIMIT:-2g}
+    logging: *default-logging
     restart: unless-stopped
 
 networks:

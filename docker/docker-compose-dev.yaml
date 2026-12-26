@@ -37,6 +37,12 @@
 #
 # Access: http://localhost:2026
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${IDEER_LOG_MAX_SIZE:-50m}"
+    max-file: "${IDEER_LOG_MAX_FILE:-5}"
+
 services:
   # ── Redis Stream Bridge ────────────────────────────────────────────────
   redis:
@@ -52,6 +58,8 @@ services:
       retries: 10
     networks:
       - deer-flow-dev
+    mem_limit: ${REDIS_MEM_LIMIT:-512m}
+    logging: *default-logging
     restart: unless-stopped
 
   # ── Sandbox Provisioner ────────────────────────────────────────────────
@@ -71,7 +79,7 @@ services:
       - ~/.kube/config:/root/.kube/config:ro
     environment:
       - K8S_NAMESPACE=deer-flow
-      - SANDBOX_IMAGE=enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest
+      - SANDBOX_IMAGE=enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0
       # Optional lark-cli init image (Pattern A). Empty ⇒ legacy runtime mount.
       # Set to a published tag (e.g. deer-flow/lark-cli-init:v1.0.65) to provision
       # the sandbox lark-cli runtime via an init container + emptyDir.
@@ -112,6 +120,8 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - deer-flow-dev
+    mem_limit: ${PROVISIONER_MEM_LIMIT:-512m}
+    logging: *default-logging
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
@@ -157,6 +167,8 @@ services:
       - gateway
     networks:
       - deer-flow-dev
+    mem_limit: ${NGINX_MEM_LIMIT:-256m}
+    logging: *default-logging
     restart: unless-stopped
 
   # Frontend - Next.js Development Server
@@ -190,6 +202,8 @@ services:
         required: false
     networks:
       - deer-flow-dev
+    mem_limit: ${FRONTEND_MEM_LIMIT:-2g}
+    logging: *default-logging
     restart: unless-stopped
 
   # Backend - Gateway API
@@ -287,6 +301,8 @@ services:
         condition: service_healthy
     networks:
       - deer-flow-dev
+    mem_limit: ${GATEWAY_MEM_LIMIT:-4g}
+    logging: *default-logging
     restart: unless-stopped
 
   # Durable workflow worker — consumes durable workflow tasks so workflow v2
@@ -341,6 +357,8 @@ services:
         condition: service_started
     networks:
       - deer-flow-dev
+    mem_limit: ${WORKFLOW_WORKER_MEM_LIMIT:-2g}
+    logging: *default-logging
     restart: unless-stopped
 
 volumes:

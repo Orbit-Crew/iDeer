@@ -47,6 +47,8 @@ jobs:
           context: .
           file: backend/Dockerfile
           push: true
+          build-args: |
+            UV_EXTRAS=postgres
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # Bake the `postgres` extra into the published image so multi-replica
