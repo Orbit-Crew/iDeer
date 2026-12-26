@@ -19,9 +19,9 @@ Options:
   --incremental           Build an incremental bundle for upgrading an existing
                           deployment: the images tar contains only
                           ideer-gateway:<version> and ideer-frontend:<version>.
-                          nginx:alpine, the sandbox image, and the sandbox
-                          network proxy image are NOT included; the target
-                          machine reuses the ones it already has.
+                          nginx:1.31.2-alpine, the sandbox image, and the
+                          sandbox network proxy image are NOT included; the
+                          target machine reuses the ones it already has.
                           Use a full bundle for fresh installs or to update
                           the nginx/sandbox/proxy images.
   --incremental-from <v>  Record the previous bundle version in the manifest
@@ -440,7 +440,7 @@ PY
 
 GATEWAY_IMAGE="ideer-gateway:$VERSION"
 FRONTEND_IMAGE="ideer-frontend:$VERSION"
-NGINX_IMAGE="nginx:alpine"
+NGINX_IMAGE="nginx:1.31.2-alpine"
 BUNDLED_SANDBOX_TAG="ideer-sandbox:$VERSION"
 BUNDLED_SANDBOX_PROXY_TAG="ideer-sandbox-network-proxy:$VERSION"
 SANDBOX_CONTEXT_DIR="$REPO_ROOT/docker/sandbox"
@@ -535,7 +535,7 @@ if [ "$BUILD_FRONTEND" -eq 1 ]; then docker build \
 
 log "[3/7] pulling nginx image..."
 if [ "$INCREMENTAL" -eq 1 ]; then
-    log "  incremental bundle: skipping nginx pull (target machine reuses its local nginx:alpine)"
+    log "  incremental bundle: skipping nginx pull (target machine reuses its local nginx:1.31.2-alpine)"
 else
     docker pull "$NGINX_IMAGE"
 fi
@@ -834,7 +834,7 @@ MANIFEST_IMAGES="  - $GATEWAY_IMAGE (digest: $GATEWAY_DIGEST)
   - $FRONTEND_IMAGE (digest: $FRONTEND_DIGEST)"
 if [ "$INCREMENTAL" -eq 1 ]; then
     MANIFEST_IMAGES+="
-  - $NGINX_IMAGE (not included; the target machine reuses its local nginx:alpine)
+  - $NGINX_IMAGE (not included; the target machine reuses its local nginx:1.31.2-alpine)
   - $BUNDLED_SANDBOX_TAG (not included; the target machine reuses its local ideer-sandbox tag; use a full bundle to ship the custom image with pinned Python deps)
   - $BUNDLED_SANDBOX_PROXY_TAG (not included; the target machine reuses its local ideer-sandbox-network-proxy tag; use a full bundle to update it)"
 else

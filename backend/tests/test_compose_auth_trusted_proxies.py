@@ -29,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_PATHS = {
     "prod": REPO_ROOT / "docker" / "docker-compose.yaml",
     "dev": REPO_ROOT / "docker" / "docker-compose-dev.yaml",
+    "intranet": REPO_ROOT / "docker" / "docker-compose.intranet.yaml",
 }
 EXPECTED_ENTRY = "AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-nginx}"
 BASH_EXECUTABLE = find_script_bash()
@@ -46,11 +47,11 @@ def test_gateway_trusts_the_bundled_nginx_service_by_default(variant: str):
 
 
 def _render(tmp_path: Path, variant: str, env_file: str | None) -> dict:
-    """Render the compose file the way deploy.sh calls it (``--env-file ../.env``)."""
+    """Render the compose file the way deploy.sh / deploy-intranet.sh calls it."""
     docker_dir = tmp_path / "docker"
     shutil.copytree(REPO_ROOT / "docker", docker_dir)
     (tmp_path / "frontend").mkdir(exist_ok=True)
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("DEER_FLOW_", "COMPOSE_", "AUTH_"))}
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("DEER_FLOW_", "IDEER_", "COMPOSE_", "AUTH_"))}
     env.update(
         DEER_FLOW_ROOT=str(tmp_path),
         DEER_FLOW_HOME=str(tmp_path / "home"),
@@ -60,6 +61,20 @@ def _render(tmp_path: Path, variant: str, env_file: str | None) -> dict:
         BETTER_AUTH_SECRET="test-secret",
         DEER_FLOW_INTERNAL_AUTH_TOKEN="test-token",
     )
+    if variant == "intranet":
+        runtime_dir = tmp_path / "runtime"
+        runtime_dir.mkdir(exist_ok=True)
+        for name in ("config.yaml", "extensions_config.json", ".env", "frontend.env"):
+            (runtime_dir / name).write_text("", encoding="utf-8")
+        env.update(
+            IDEER_REPO_ROOT=str(tmp_path),
+            IDEER_HOME=str(runtime_dir / "data"),
+            IDEER_CONFIG_PATH=str(runtime_dir / "config.yaml"),
+            IDEER_EXTENSIONS_CONFIG_PATH=str(runtime_dir / "extensions_config.json"),
+            IDEER_ENV_FILE=str(runtime_dir / ".env"),
+            IDEER_FRONTEND_ENV_FILE=str(runtime_dir / "frontend.env"),
+            IDEER_INTERNAL_AUTH_TOKEN="test-token",
+        )
     command = [DOCKER, "compose"]
     if env_file is not None:
         (tmp_path / ".env").write_text(env_file, encoding="utf-8")
