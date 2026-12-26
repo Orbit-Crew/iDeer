@@ -243,7 +243,8 @@ def test_pure_python_fallback_guards_parser_exceptions(monkeypatch, exc_type):
 
 def test_readability_js_probe_skips_have_node_when_node_modules_missing(monkeypatch):
     """SPEC-M5: must not call readabilipy.have_node() when node_modules is absent,
-    otherwise readabilipy runs npm install against the public internet."""
+    even without IDEER_NETWORK_MODE=offline, otherwise readabilipy runs npm install
+    against the public internet or hangs in container runtimes."""
     from deerflow.utils import readability
 
     probe_called = False
@@ -253,7 +254,7 @@ def test_readability_js_probe_skips_have_node_when_node_modules_missing(monkeypa
         probe_called = True
         raise AssertionError("have_node() must not be called when node_modules is missing")
 
-    monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+    monkeypatch.delenv("IDEER_NETWORK_MODE", raising=False)
     monkeypatch.setattr(readability, "_readabilipy_have_node", _fail_if_called)
     monkeypatch.setattr(readability, "_readabilipy_node_modules_present", lambda: False)
 
