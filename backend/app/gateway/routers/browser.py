@@ -129,7 +129,12 @@ async def _authenticate_ws(websocket: WebSocket):
     """
     from app.gateway.auth import decode_token
     from app.gateway.auth.errors import TokenError
-    from app.gateway.auth_disabled import get_auth_disabled_user, is_auth_disabled
+    from app.gateway.auth_disabled import (
+        AUTH_SOURCE_AUTH_DISABLED,
+        AUTH_SOURCE_SESSION,
+        get_auth_disabled_user,
+        is_auth_disabled,
+    )
     from app.gateway.deps import get_local_provider
 
     access_token = websocket.cookies.get("access_token")
@@ -147,13 +152,21 @@ async def _authenticate_ws(websocket: WebSocket):
                 from app.gateway.deps import validate_resolved_session_user_async
 
                 try:
-                    verdict = await validate_resolved_session_user_async(user, payload)
+                    verdict = await validate_resolved_session_user_async(
+                        user,
+                        payload,
+                        request=websocket if hasattr(websocket, "state") else None,
+                    )
                 except Exception:
                     logger.warning("WebSocket session RBAC check failed; denying connection", exc_info=True)
                     return None
                 if verdict is None:
+                    if hasattr(websocket, "state"):
+                        websocket.state.auth_source = AUTH_SOURCE_SESSION
                     return user
     if is_auth_disabled():
+        if hasattr(websocket, "state"):
+            websocket.state.auth_source = AUTH_SOURCE_AUTH_DISABLED
         return get_auth_disabled_user()
     return None
 
@@ -247,7 +260,19 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
     # internal-auth tokens. Both sources are non-internal, including the
     # synthetic admin used when authentication is disabled.
     try:
-        permissions = await resolve_route_permissions(user, is_internal=False)
+        from app.gateway.authz import resolve_platform_identity
+
+        identity = await resolve_platform_identity(websocket, user)
+        platform_role = identity.get("role") if identity is not None else None
+        permissions = await resolve_route_permissions(
+            user,
+            is_internal=False,
+            platform_role=platform_role,
+        )
+    except HTTPException as exc:
+        logger.warning("Browser stream authorization denied: status=%s", exc.status_code)
+        await websocket.close(code=4401 if exc.status_code == 401 else 4403 if exc.status_code == 403 else 4501)
+        return
     except Exception:
         logger.warning("Failed to resolve browser stream permissions", exc_info=True)
         await websocket.close(code=4501)
@@ -321,7 +346,7 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
     # the user's real Chrome when configured.
     from deerflow.config import get_app_config
 
-    tool_cfg = get_app_config().get_tool_config("browser_navigate")
+    tool_cfg = (await asyncio.to_thread(get_app_config)).get_tool_config("browser_navigate")
     extra = (tool_cfg.model_extra or {}) if tool_cfg is not None else {}
 
     def _cfg_int(key: str, default: int) -> int:

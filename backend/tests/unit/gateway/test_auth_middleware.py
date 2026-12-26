@@ -704,6 +704,49 @@ def test_internal_auth_owner_users_ext_disabled_and_fail_closed(tmp_path, monkey
         asyncio.run(close_engine())
 
 
+def test_internal_auth_owner_legacy_users_lookup_failure_returns_503(monkeypatch):
+    """SPEC-L1: without a users_ext row, a users.disabled lookup error must fail closed with 503."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from starlette.requests import Request as StarletteRequest
+    from starlette.responses import PlainTextResponse
+
+    from app.gateway.auth_middleware import AuthMiddleware
+    from app.gateway.internal_auth import create_internal_auth_headers
+
+    monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
+    monkeypatch.setattr(
+        "app.gateway.authz.resolve_internal_owner_platform_identity",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        "app.gateway.deps.get_local_provider",
+        lambda: SimpleNamespace(get_user=AsyncMock(side_effect=RuntimeError("users db down"))),
+    )
+
+    async def _run():
+        headers = create_internal_auth_headers(owner_user_id="legacy-owner-no-ext")
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/threads/abc/runs/stream",
+            "root_path": "",
+            "query_string": b"",
+            "headers": [(name.lower().encode(), value.encode()) for name, value in headers.items()],
+        }
+
+        async def call_next(_request):
+            return PlainTextResponse("route-reached")
+
+        middleware = AuthMiddleware(app=lambda s, r, se: None)
+        response = await middleware.dispatch(StarletteRequest(scope), call_next)
+        assert response.status_code == 503
+
+    asyncio.run(_run())
+
+
 def test_internal_auth_owner_gate_skipped_in_auth_disabled_mode(monkeypatch):
     """Auth-disabled mode sends the synthetic auth-disabled identity as the
     internal owner; deployments may have no users store at all there, so the

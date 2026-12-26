@@ -167,6 +167,7 @@ async def test_browser_stream_uses_shared_authorization_failure_policy(monkeypat
     websocket = MagicMock()
     websocket.headers = {}
     websocket.close = AsyncMock()
+    websocket.state.auth_source = "auth_disabled"
     websocket.app.state.thread_store.get = AsyncMock(return_value={"user_id": user.id})
     monkeypatch.setattr(browser, "_browser_tools_enabled", lambda: True)
     negotiate = AsyncMock(return_value=None)  # Stop before browser acquisition for allowed cases.
@@ -193,6 +194,7 @@ async def test_browser_stream_authorization_setup_error_or_cancellation_never_ac
     websocket = MagicMock()
     websocket.headers = {}
     websocket.close = AsyncMock()
+    websocket.state.auth_source = "auth_disabled"
     negotiate = AsyncMock()
     monkeypatch.setattr(browser, "_negotiate_browser_frame_format", negotiate)
 
@@ -227,6 +229,7 @@ async def test_browser_stream_rechecks_policy_on_new_connection(monkeypatch):
     websocket = MagicMock()
     websocket.headers = {}
     websocket.close = AsyncMock()
+    websocket.state.auth_source = "auth_disabled"
     websocket.app.state.thread_store.get = AsyncMock(return_value={"user_id": get_auth_disabled_user().id})
     negotiate = AsyncMock(return_value=None)
     monkeypatch.setattr(browser, "_negotiate_browser_frame_format", negotiate)
@@ -281,6 +284,7 @@ async def test_browser_stream_cancellation_during_disconnect_cleanup_releases_se
     websocket = MagicMock()
     websocket.headers = {}
     websocket.query_params = {}
+    websocket.state.auth_source = "auth_disabled"
     websocket.send_text = AsyncMock()
     websocket.close = AsyncMock()
     websocket.receive_text = AsyncMock(side_effect=WebSocketDisconnect())
@@ -352,6 +356,7 @@ async def test_browser_stream_preserves_first_cancellation_across_cleanup_cancel
     websocket = MagicMock()
     websocket.headers = {}
     websocket.query_params = {}
+    websocket.state.auth_source = "auth_disabled"
     websocket.send_text = AsyncMock()
     websocket.close = AsyncMock()
     websocket.receive_text = AsyncMock(side_effect=WebSocketDisconnect())

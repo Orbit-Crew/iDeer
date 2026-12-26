@@ -24,6 +24,10 @@ def host(monkeypatch):
     request.state.auth_source = "session"
     request.state.auth = AuthContext(user, ["threads:write", "threads:read", "runs:create", "runs:read", "runs:cancel"])
     monkeypatch.setattr("app.gateway.extension_agent_runs.resolve_route_permissions", AsyncMock(return_value=list(request.state.auth.permissions)))
+    monkeypatch.setattr(
+        "app.gateway.authz.fetch_platform_user",
+        AsyncMock(return_value=SimpleNamespace(id=str(user.id), role="user", department_id=None, disabled=False)),
+    )
     return control, request, load_user
 
 
@@ -84,6 +88,96 @@ async def test_permissions_are_intersected_with_original_grant_and_current_polic
     with pytest.raises(AgentRunError) as revoked:
         await runs.get(thread_id="thread-a", run_id="run-a")
     assert revoked.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_handle_rejects_users_ext_disabled_even_when_legacy_user_active(host, monkeypatch):
+    """SPEC-H1: users_ext.disabled=True revokes bound AgentRuns even when users.disabled is False."""
+    control, request, load_user = host
+    runs = control.bind(request)
+    load_user.return_value = request.state.user.model_copy(update={"disabled": False})
+    monkeypatch.setattr(
+        "app.gateway.authz.fetch_platform_user",
+        AsyncMock(return_value=SimpleNamespace(id=str(request.state.user.id), role="user", department_id=None, disabled=True)),
+    )
+    handler = AsyncMock(return_value=SimpleNamespace(thread_id="thread-a"))
+    monkeypatch.setattr("app.gateway.routers.threads.create_thread", handler)
+
+    with pytest.raises(AgentRunError) as exc:
+        await runs.create_thread()
+    assert exc.value.status_code == 403
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handle_rejects_legacy_disabled_when_no_users_ext_row(host, monkeypatch):
+    """SPEC-H1: without a users_ext row, users.disabled=True still revokes access."""
+    control, request, load_user = host
+    runs = control.bind(request)
+    load_user.return_value = request.state.user.model_copy(update={"disabled": True})
+    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", AsyncMock(return_value=None))
+    handler = AsyncMock(return_value=SimpleNamespace(thread_id="thread-a"))
+    monkeypatch.setattr("app.gateway.routers.threads.create_thread", handler)
+
+    with pytest.raises(AgentRunError) as exc:
+        await runs.create_thread()
+    assert exc.value.status_code == 403
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handle_fails_closed_503_on_users_ext_db_error(host, monkeypatch):
+    """SPEC-H1: RBAC lookup failure propagates 503 instead of failing open."""
+    from fastapi import HTTPException
+
+    control, request, _ = host
+    runs = control.bind(request)
+    monkeypatch.setattr(
+        "app.gateway.authz.fetch_platform_user",
+        AsyncMock(side_effect=HTTPException(status_code=503, detail="Authorization service temporarily unavailable")),
+    )
+    handler = AsyncMock(return_value=SimpleNamespace(thread_id="thread-a"))
+    monkeypatch.setattr("app.gateway.routers.threads.create_thread", handler)
+
+    with pytest.raises(AgentRunError) as exc:
+        await runs.create_thread()
+    assert exc.value.status_code == 503
+    assert "Authorization service temporarily unavailable" in str(exc.value)
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handle_passes_users_ext_platform_role_and_stamps_synthetic_request(host, monkeypatch):
+    """SPEC-H2: viewer users_ext.role is forwarded to resolve_route_permissions and stashed on request.state."""
+    control, request, _ = host
+    runs = control.bind(request)
+    monkeypatch.setattr(
+        "app.gateway.authz.fetch_platform_user",
+        AsyncMock(return_value=SimpleNamespace(id=str(request.state.user.id), role="viewer", department_id="dept-9", disabled=False)),
+    )
+    resolve = AsyncMock(return_value=["threads:read", "runs:read"])
+    monkeypatch.setattr("app.gateway.extension_agent_runs.resolve_route_permissions", resolve)
+    captured_requests = []
+
+    async def capture_create_thread(body, req):
+        captured_requests.append(req)
+        return SimpleNamespace(thread_id="thread-a")
+
+    monkeypatch.setattr("app.gateway.routers.threads.create_thread", capture_create_thread)
+
+    with pytest.raises(AgentRunError) as denied:
+        await runs.create_thread()
+    assert denied.value.status_code == 403
+    resolve.assert_awaited_once_with(request.state.user, is_internal=False, platform_role="viewer")
+
+    resolve.return_value = ["threads:write", "threads:read"]
+    await runs.create_thread()
+    assert len(captured_requests) == 1
+    assert captured_requests[0].state._ideer_rbac_user == {
+        "user_id": str(request.state.user.id),
+        "department_id": "dept-9",
+        "role": "viewer",
+    }
 
 
 def test_runtime_handle_is_host_owned_redacted_and_released():

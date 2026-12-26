@@ -861,7 +861,8 @@ async def try_acquire_sandbox_for_request(
             # attempting a database lookup that cannot succeed.
             request_state = getattr(request, "state", None)
             identity = await resolve_platform_identity(request, user) if request_state is not None else None
-            authorize_sandbox_for_request(
+            await asyncio.to_thread(
+                authorize_sandbox_for_request,
                 user,
                 is_internal=_is_internal_caller(request, user),
                 platform_role=identity.get("role") if identity is not None else None,
@@ -1502,8 +1503,7 @@ async def get_current_rbac_user(request: Request) -> UserModel:
     Raises:
         HTTPException 401 if the request is not authenticated.
     """
-    from app.agentplatform.rbac_models import UserModel, UserRole
-    from deerflow.persistence.engine import get_session_factory
+    from app.agentplatform.rbac_models import UserRole
 
     user = getattr(request.state, "user", None)
     if user is None:
@@ -1520,31 +1520,38 @@ async def get_current_rbac_user(request: Request) -> UserModel:
             disabled=False,
         )
 
-    sf = get_session_factory()
-    if sf is None:
-        raise HTTPException(status_code=500, detail="Database not initialized")
+    cached = _cached_rbac_identity(request, user_id)
+    if cached is not None:
+        return SimpleNamespace(
+            id=user_id,
+            username=getattr(user, "email", user_id),
+            role=str(cached["role"]),
+            department_id=cached.get("department_id"),
+            disabled=False,
+        )
 
-    async with sf() as session:
-        from sqlalchemy import select
+    rbac_user = await fetch_platform_user(user_id)
 
-        stmt = select(UserModel).where(UserModel.id == user_id)
-        result = await session.execute(stmt)
-        rbac_user = result.scalar_one_or_none()
+    if rbac_user is not None and rbac_user.disabled:
+        raise _account_disabled_exception()
 
-        if rbac_user is not None and rbac_user.disabled:
-            raise _account_disabled_exception()
-
-        if rbac_user is None:
-            logger.error("Authenticated user %s has no RBAC profile", user_id)
-            raise HTTPException(status_code=403, detail="Authenticated user has no RBAC profile")
+    if rbac_user is None:
+        logger.error("Authenticated user %s has no RBAC profile", user_id)
+        raise HTTPException(status_code=403, detail="Authenticated user has no RBAC profile")
 
     # P2-AUTH-05: Validate role is a valid enum value
     try:
-        UserRole(rbac_user.role)
-    except ValueError:
+        role_value = UserRole(rbac_user.role).value
+    except (TypeError, ValueError):
         logger.error("Invalid role '%s' for user %s", rbac_user.role, rbac_user.id)
         raise HTTPException(status_code=403, detail="Authenticated user has an invalid RBAC role")
 
+    _stash_rbac_identity(
+        request,
+        user_id=user_id,
+        department_id=str(rbac_user.department_id) if rbac_user.department_id is not None else None,
+        role=role_value,
+    )
     return rbac_user
 
 
