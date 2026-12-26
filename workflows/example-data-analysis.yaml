@@ -23,9 +23,6 @@ state:
   analysis_findings:
     type: object
     default: {}
-  review_feedback:
-    type: object
-    default: {}
   report_result:
     type: object
     default: {}
@@ -83,8 +80,8 @@ nodes:
   - id: review
     type: interrupt
     roles:
-      - operator
-      - admin
+      - department_admin
+      - super_admin
 
   # 步骤 4: 生成报告
   - id: generate_report
@@ -99,10 +96,9 @@ nodes:
           - "{{inputs.output_base_dir}}/report.md"
       params:
         prompt: |
-          根据以下分析结果和审核意见生成最终分析报告：
+          根据以下已通过人工审核的分析结果生成最终分析报告：
 
           分析结果: {{state.analysis_findings}}
-          审核意见: {{state.review_feedback}}
 
           将最终报告写入 {{inputs.output_base_dir}}/report.md。
     writes:

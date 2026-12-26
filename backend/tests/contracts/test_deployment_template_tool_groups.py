@@ -8,12 +8,15 @@ knowledge group, and ship no legacy v1 or dangling-agent workflow templates.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
+from app.agentplatform.rbac_models import UserRole
+from app.agentplatform.workflows.v2.file_roots import render_template, workflow_state_path
 from app.agentplatform.workflows.v2.parser import parse_workflow_v2_file
 from deerflow.config.app_config import AppConfig
 from deerflow.tools.tools import get_available_tools
@@ -142,3 +145,130 @@ def test_all_active_workflow_templates_are_valid_v2_with_existing_agents() -> No
         for node in workflow.nodes:
             if node.type == "action" and node.action is not None and node.action.kind == "agent":
                 assert node.action.name in agent_slugs, f"{workflow_path.relative_to(REPO_ROOT)} node {node.id!r} references nonexistent agent {node.action.name!r}"
+
+
+_TEMPLATE_REF = re.compile(r"{{\s*((?:\$\.)?(?:inputs|state|state_files|outputs)(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\s*}}")
+
+
+def _active_workflow_files() -> list[Path]:
+    return sorted(path for directory in ACTIVE_WORKFLOW_DIRS for path in directory.glob("*.yaml"))
+
+
+def _iter_strings(value: Any) -> Any:
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _iter_strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def _node_template_values(node: Any) -> list[Any]:
+    """Every value a node's runtime renders through ``render_template``."""
+    values: list[Any] = []
+    if node.action is not None:
+        values.append(node.action.params)
+        if node.action.file_access is not None:
+            values.append(node.action.file_access.model_dump())
+    values.extend(precondition.file for precondition in node.preconditions)
+    values.extend([schema.file, schema.schema_file] for schema in node.schemas)
+    return values
+
+
+def _template_paths(value: Any) -> set[str]:
+    return {match.removeprefix("$.") for text in _iter_strings(value) for match in _TEMPLATE_REF.findall(text)}
+
+
+def _writers_by_state_key(workflow: Any) -> dict[str, set[str]]:
+    """State keys actually written at runtime, mapped to writing action nodes.
+
+    Only action nodes may declare ``writes`` (schema rejects it elsewhere)
+    and the compiler applies exactly one ``$.state.<key>`` write per action
+    node; interrupt/control nodes write no state, so a declared-but-never-
+    written key (e.g. one an interrupt node was imagined to populate) is
+    never populated.
+    """
+    writers: dict[str, set[str]] = {}
+    for node in workflow.nodes:
+        if node.type != "action":
+            continue
+        for write in node.writes:
+            parts = write.split(".")
+            if len(parts) == 3 and parts[:2] == ["$", "state"]:
+                writers.setdefault(parts[2], set()).add(node.id)
+    return writers
+
+
+def _upstream_node_ids(workflow: Any, target_id: str) -> set[str]:
+    """Node ids that can run before ``target_id`` along the edge graph."""
+    incoming: dict[str, set[str]] = {}
+    for edge in workflow.edges:
+        incoming.setdefault(edge.to, set()).add(edge.from_)
+    upstream: set[str] = set()
+    pending = list(incoming.get(target_id, ()))
+    while pending:
+        current = pending.pop()
+        if current == target_id or current in upstream:
+            continue
+        upstream.add(current)
+        pending.extend(incoming.get(current, ()))
+    return upstream
+
+
+def test_workflow_state_template_refs_are_written_by_upstream_action_nodes() -> None:
+    # render_template() returns early on the first placeholder whose lookup
+    # returns None, leaving every later placeholder in the string unrendered.
+    # A {{state.*}} / {{state_files.*}} reference is therefore only safe when
+    # an upstream action node writes that key; declaring it under ``state:``
+    # (or an interrupt node) does not populate it at runtime.
+    for workflow_path in _active_workflow_files():
+        workflow = parse_workflow_v2_file(workflow_path)
+        writers = _writers_by_state_key(workflow)
+        for node in workflow.nodes:
+            upstream = _upstream_node_ids(workflow, node.id)
+            for value in _node_template_values(node):
+                for path in _template_paths(value):
+                    root, key = path.split(".")[:2]
+                    if root not in {"state", "state_files"}:
+                        continue
+                    assert writers.get(key, set()) & upstream, f"{workflow_path.relative_to(REPO_ROOT)} node {node.id!r} references {{{{{path}}}}} but no upstream action node writes $.state.{key} (writers: {sorted(writers.get(key, ()))})"
+
+
+def test_workflow_interrupt_roles_exist_in_user_role() -> None:
+    # Resume authorization compares the caller's UserRole value against the
+    # interrupt node's declared roles (super_admin bypass aside), so a role
+    # that does not exist in UserRole rejects every non-super_admin resume.
+    valid_roles = {role.value for role in UserRole}
+    for workflow_path in _active_workflow_files():
+        workflow = parse_workflow_v2_file(workflow_path)
+        for node in workflow.nodes:
+            if node.type != "interrupt":
+                continue
+            invalid = sorted(set(node.roles) - valid_roles)
+            assert not invalid, f"{workflow_path.relative_to(REPO_ROOT)} interrupt node {node.id!r} declares roles that do not exist in UserRole: {invalid} (valid: {sorted(valid_roles)})"
+
+
+def test_workflow_action_templates_render_fully_with_written_state() -> None:
+    # Simulate a runtime that has populated only what upstream action nodes
+    # write (plus the run's inputs) and render every templated surface with
+    # the production render_template(). No placeholder may survive: an
+    # unwritten state reference aborts rendering and leaves later
+    # {{inputs.*}} placeholders (e.g. a write path) literal.
+    for workflow_path in _active_workflow_files():
+        workflow = parse_workflow_v2_file(workflow_path)
+        writers = _writers_by_state_key(workflow)
+        inputs = {key: (spec.default if spec.default is not None else "sample") for key, spec in workflow.inputs.items()}
+        written_state = {key: {"sentinel": key} for key in writers}
+        render_state: dict[str, Any] = {
+            "inputs": inputs,
+            "state": written_state,
+            "state_files": {key: workflow_state_path(key, structured=True) for key in written_state},
+            "outputs": {},
+        }
+        for node in workflow.nodes:
+            for value in _node_template_values(node):
+                rendered = render_template(value, render_state)
+                for text in _iter_strings(rendered):
+                    assert "{{" not in text and "}}" not in text, f"{workflow_path.relative_to(REPO_ROOT)} node {node.id!r} leaves an unrendered placeholder after rendering with written state only: {text!r}"
