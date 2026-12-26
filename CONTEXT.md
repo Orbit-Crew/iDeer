@@ -471,8 +471,8 @@ A named level of verification for iDeer changes. A Test Lane specifies the requi
 _Avoid_: Test bundle, test mode
 
 **Upstream Flat Zone**:
-The set of backend test files located directly under `backend/tests/test_*.py` that originate verbatim from upstream DeerFlow and remain in place to avoid merge conflicts and duplicate-collection regressions.
-_Avoid_: Root-directory test debt, unmigrated unit tests
+The set of backend test files located directly under `backend/tests/test_*.py` that originate from upstream DeerFlow (including files carrying local iDeer adaptations) and remain in place without relocating to subdirectories; upstream merges must preserve local adaptations via conflict resolution rather than overwriting them.
+_Avoid_: Root-directory test debt, unmigrated unit tests, pure verbatim upstream tests
 
 **Deterministic Upstream Simulator**:
 An out-of-process container implementing real HTTP and SSE protocols for external model, retrieval, MCP, and OAuth upstreams, combining normalized request-hash replay with controllable chaos fault injection for the **Air-Gapped Parity Stack**.

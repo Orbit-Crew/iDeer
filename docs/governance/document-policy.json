@@ -68,17 +68,17 @@
         "path": "AGENTS.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "70f9f18e98e6fa2719ffda94db5bc3c73c8533b73d90f8fe652534cc6f20aa2a",
+        "head_sha256": "a6e489d0b3195c0bae880299a27a3dd3b29918a5d513c93065320f6e62b58e25",
         "head_lines": 63,
-        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture; M0-251 (2026-12-26): document Upstream Flat Zone and ADR-0008..0010 testing overhaul anchors"
+        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture; M0-251 (2026-12-26): document Upstream Flat Zone and ADR-0008..0010 testing overhaul anchors; M0-251 review fix (2026-12-26): compact to <=8158B safe ceiling and align Upstream Flat Zone wording"
       },
       {
         "path": "CLAUDE.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "70f9f18e98e6fa2719ffda94db5bc3c73c8533b73d90f8fe652534cc6f20aa2a",
+        "head_sha256": "a6e489d0b3195c0bae880299a27a3dd3b29918a5d513c93065320f6e62b58e25",
         "head_lines": 63,
-        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content; M0-251 (2026-12-26): mirror of AGENTS.md Upstream Flat Zone and ADR-0008..0010 anchors"
+        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content; M0-251 (2026-12-26): mirror of AGENTS.md Upstream Flat Zone and ADR-0008..0010 anchors; M0-251 review fix (2026-12-26): mirror of compacted AGENTS.md"
       },
       {
         "path": "docs/testing-guidelines.md",
@@ -95,6 +95,38 @@
         "head_sha256": "2cde189a6f58fe8cf1ee457708860d16126a8303161bfb717f50fa09dc7b6a27",
         "head_lines": 2235,
         "reason": "documented the deprecated EnterpriseSkillStorage config alias upgrade note in the Skills section (Wave 0-F PATCH-055 upgrade compatibility); baseline->head also spans develop-side doc growth since the frozen baseline snapshot (949->1100 lines), which was not registered in baseline_delta before this PR; Wave 0-D item 71 (PR #234 review fix L1): the Run-scoped Skill view GC hot-reload paragraph now names the AgentPlatform enterprise config loader (get_enterprise_config()) instead of the retired harness get_app_config() (1102->1103 lines); Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 merge resolution plus restored upstream ## Security Notes section (DooD + CLI Credential Mounts)"
+      },
+      {
+        "path": "CONTEXT.md",
+        "baseline_sha256": "2786e2918338ea28ceedcf6b270b122523c154a5823cdfcaa613d3c3021e2a5e",
+        "baseline_lines": 471,
+        "head_sha256": "9c64ccfffb79c22aab0a72802e0a871fdd004ae60eff8e1e40f97e818ee70919",
+        "head_lines": 491,
+        "reason": "M0-251 (2026-12-26): add 5 canonical testing terms under Testing; align Upstream Flat Zone definition with 110/624 locally adapted root files"
+      },
+      {
+        "path": "docs/decisions/2026-10-13-backend-test-dedup.md",
+        "baseline_sha256": "c648d7544b2c22541b952c945acf9fb46373a7cbed7f4f001806a9984a0b8b64",
+        "baseline_lines": 61,
+        "head_sha256": "ec543d1d64c3e654391cccaffae93aed47ce56683ffb8654aa9fe2f674ff67c7",
+        "head_lines": 64,
+        "reason": "M0-251 (2026-12-26): mark root-relocation roadmap superseded by ADR-0010"
+      },
+      {
+        "path": "docs/decisions/README.md",
+        "baseline_sha256": "49fe48ed9aa5cfa17617fe6299d9c76b90684bb51573da3147360e7c51f1e560",
+        "baseline_lines": 119,
+        "head_sha256": "3e80e88e1fc1631f1e6b57f2800fca9d8b40089466d2f26e74cbf68b8bd932af",
+        "head_lines": 130,
+        "reason": "M0-251 (2026-12-26): index ADR-0008..0010 with M0-M4 phased status notes and mark dedup decision superseded"
+      },
+      {
+        "path": "docs/testing/coverage-matrix.md",
+        "baseline_sha256": "3dc0edaeb2597909c7cedf5795f7a2f8a0bad1b8c900b817052822f27852b655",
+        "baseline_lines": 76,
+        "head_sha256": "c8d3616741d4359ec54f8dbaa54dbbff50f0c7cddbf3dba434519661debd4bc2",
+        "head_lines": 76,
+        "reason": "M0-251 (2026-12-26): document Upstream Flat Zone, reconcile Agent/Channels root notes and frontend-standard/PR-gate bullets, preserve 2026-10-04 last-verified scope"
       }
     ],
     "delta_rule": "verify hashes at the baseline commit, or recompute at a new candidate and record the delta here before relying on the inventory; never overwrite rows silently"
@@ -3000,7 +3032,7 @@
     "bytes": [
       {
         "path": "AGENTS.md",
-        "bytes": 8626
+        "bytes": 8108
       },
       {
         "path": "backend/AGENTS.md",
@@ -4964,7 +4996,7 @@
       {
         "path": "docs/adr/0010-test-asset-consolidation-and-upstream-flat-zone.md",
         "registration": "post-baseline-addition",
-        "sha256": "360f713faa4c99178833ee102b3d0c359572184c94a7fd2c812efde74b7cfa34",
+        "sha256": "0dbe30e9459e4b1f0ba33baf13b280731dcf32a29251590b12ba0e46057b778a",
         "lines": 29,
         "classification": "engineering-body-review",
         "protected": false,
