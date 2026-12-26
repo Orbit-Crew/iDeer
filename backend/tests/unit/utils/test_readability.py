@@ -12,6 +12,7 @@ def _reset_readability_js_state(monkeypatch):
     from deerflow.utils import readability
 
     monkeypatch.setattr(readability, "_readabilipy_have_node", lambda: True)
+    monkeypatch.setattr(readability, "_readabilipy_node_modules_present", lambda: True)
     monkeypatch.setattr(readability, "_readability_js_launch_failed", False)
     monkeypatch.setattr(readability, "_readability_js_available_cached", None)
 
@@ -200,3 +201,62 @@ def test_article_to_message_with_images():
     art_rel = Article("Test Relative Image", '<img src="/assets/pic.png">', url="https://example.com/base/")
     msg_rel = art_rel.to_message()
     assert any(block.get("type") == "image_url" and block["image_url"]["url"] == "https://example.com/assets/pic.png" for block in msg_rel)
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "",
+        "<html><body></body></html>",
+        "<!-- comment -->",
+        "<script>alert(1)</script>",
+    ],
+)
+def test_pure_python_fallback_guards_empty_or_script_html(monkeypatch, html):
+    """SPEC-M5: PATCH-032 IndexError/TypeError/ValueError guard on Python fallback."""
+    from deerflow.utils import readability
+
+    monkeypatch.setattr(readability, "_readabilipy_have_node", lambda: False)
+
+    article = ReadabilityExtractor().extract_article(html)
+
+    assert article.title == "Untitled"
+    assert article.html_content == "No content could be extracted from this page"
+
+
+@pytest.mark.parametrize("exc_type", [IndexError, TypeError, ValueError])
+def test_pure_python_fallback_guards_parser_exceptions(monkeypatch, exc_type):
+    from deerflow.utils import readability
+
+    monkeypatch.setattr(readability, "_readabilipy_have_node", lambda: False)
+
+    def _raise(_html: str, use_readability: bool = False):
+        raise exc_type("boom")
+
+    monkeypatch.setattr(readability, "simple_json_from_html_string", _raise)
+
+    article = ReadabilityExtractor().extract_article("<html><body>text</body></html>")
+
+    assert article.title == "Untitled"
+    assert article.html_content == "No content could be extracted from this page"
+
+
+def test_readability_js_probe_skips_have_node_when_node_modules_missing(monkeypatch):
+    """SPEC-M5: must not call readabilipy.have_node() when node_modules is absent,
+    even without IDEER_NETWORK_MODE=offline, otherwise readabilipy runs npm install
+    against the public internet or hangs in container runtimes."""
+    from deerflow.utils import readability
+
+    probe_called = False
+
+    def _fail_if_called():
+        nonlocal probe_called
+        probe_called = True
+        raise AssertionError("have_node() must not be called when node_modules is missing")
+
+    monkeypatch.delenv("IDEER_NETWORK_MODE", raising=False)
+    monkeypatch.setattr(readability, "_readabilipy_have_node", _fail_if_called)
+    monkeypatch.setattr(readability, "_readabilipy_node_modules_present", lambda: False)
+
+    assert readability._readability_js_available() is False
+    assert probe_called is False

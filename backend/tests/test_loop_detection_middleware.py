@@ -2623,11 +2623,12 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
         assert len(warnings) == 1
         warning_text = warnings[0].content
         assert "bash" in warning_text
-        assert "called bash 2 times" in warning_text
-        assert "Stop calling bash and wrap up now." in warning_text
+        assert "called bash 2/5 times" in warning_text
+        assert "Stop exploratory checks, repeated inspections, and new work." in warning_text
+        assert "minimal remaining build and validation steps" in warning_text
+        assert "before reaching the hard limit (5)" in warning_text
         assert "do not repeat this tool call" not in warning_text
         assert "Stop calling tools" not in warning_text
-        assert "Stop calling bash and wrap up now." in warning_text
         assert "/mnt/user-data/outputs" in warning_text
         assert "present_files" in warning_text
         assert "with one present_files call before answering" in warning_text
@@ -2644,7 +2645,7 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
 
         assert mw._apply(_make_state(tool_calls=[_bash_call("s1")]), runtime) is None
         assert mw._apply(_make_state(tool_calls=[_bash_call("s2")]), runtime) is None
-        assert "called bash 2 times" in mw._pending_warnings[_pending_key()][0]
+        assert "called bash 2/4 times" in mw._pending_warnings[_pending_key()][0]
         assert mw._apply(_make_state(tool_calls=[_bash_call("s3")]), runtime) is None
 
         stopped = mw._apply(_make_state(tool_calls=[_bash_call("s4")]), runtime)
@@ -2662,8 +2663,8 @@ class TestDefaultFrequencyThresholdsForSkillWorkflows:
             assert mw._apply(_make_state(tool_calls=[_bash_call(f"step_{i}")]), runtime) is None
 
         warning = mw._pending_warnings[_pending_key()][0]
-        assert "called bash 30 times" in warning
-        assert "Stop calling bash and wrap up now." in warning
+        assert "called bash 30/50 times" in warning
+        assert "before reaching the hard limit (50)" in warning
         assert "do not repeat this tool call" not in warning
 
         # Calls 31-49 stay below the hard limit without forcing a stop.
@@ -2708,7 +2709,7 @@ class TestWarningLetsAgentSaveResultsFirst:
         for i in range(3):
             mw._apply(_make_state(tool_calls=[self._read_call(f"/f_{i}")]), runtime)
         warning = mw._pending_warnings[_pending_key()][0]
-        assert "Stop calling read_file" in warning
+        assert "called read_file 3/10 times" in warning
         assert "Stop calling tools and produce your final answer now" not in warning
         assert "write_file" in warning
 

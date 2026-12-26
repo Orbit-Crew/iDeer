@@ -1,18 +1,20 @@
-"""Boundary check: harness layer must not import from app layer.
+"""Boundary check: harness layer must not import from app or extension packages.
 
 The deerflow-harness package (packages/harness/deerflow/) is a standalone,
-publishable agent framework. It must never depend on the app layer (app/).
+publishable agent framework. It must never depend on the app layer (app/) or
+on concrete enterprise extensions (agentplatform_extension/).
 
 This test scans all Python files in the harness package and fails if any
-``from app.`` or ``import app.`` statement is found.
+``from app.`` / ``import app.`` or ``from agentplatform_extension`` /
+``import agentplatform_extension`` statement is found.
 """
 
 import ast
 from pathlib import Path
 
-HARNESS_ROOT = Path(__file__).parent.parent / "packages" / "harness" / "deerflow"
+HARNESS_ROOT = Path(__file__).resolve().parents[3] / "packages" / "harness" / "deerflow"
 
-BANNED_PREFIXES = ("app.",)
+BANNED_PREFIXES = ("app.", "agentplatform_extension.")
 
 
 def _collect_imports(filepath: Path) -> list[tuple[int, str]]:
@@ -35,12 +37,15 @@ def _collect_imports(filepath: Path) -> list[tuple[int, str]]:
 
 
 def test_harness_does_not_import_app():
+    py_files = sorted(HARNESS_ROOT.rglob("*.py"))
+    assert py_files, f"Expected Python files under {HARNESS_ROOT}"
+
     violations: list[str] = []
 
-    for py_file in sorted(HARNESS_ROOT.rglob("*.py")):
+    for py_file in py_files:
         for lineno, module in _collect_imports(py_file):
             if any(module == prefix.rstrip(".") or module.startswith(prefix) for prefix in BANNED_PREFIXES):
                 rel = py_file.relative_to(HARNESS_ROOT.parent.parent.parent)
                 violations.append(f"  {rel}:{lineno}  imports {module}")
 
-    assert not violations, "Harness layer must not import from app layer:\n" + "\n".join(violations)
+    assert not violations, "Harness layer must not import from app or enterprise extension layers:\n" + "\n".join(violations)

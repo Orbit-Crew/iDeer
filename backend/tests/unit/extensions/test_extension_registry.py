@@ -112,9 +112,11 @@ def test_rollback_restores_all_registration_buckets_positionally():
     registry = ExtensionRegistry()
     with registry.attributed_to("keep:install"):
         registry.middlewares(_Contributor("keep"))
+        registry.tools(_Contributor("keep-tool"))
     mark = registry.mark()
     with registry.attributed_to("drop:install"):
         registry.middlewares(_Contributor("drop-middleware"))
+        registry.tools(_Contributor("drop-tool"))
         registry.task_lifecycle(_Contributor("drop-lifecycle"))
         registry.system_model_observer(_Contributor("drop-observer"))
         registry.service(_Contributor("drop-service"))
@@ -124,10 +126,53 @@ def test_rollback_restores_all_registration_buckets_positionally():
     loaded = registry.build()
 
     assert [contributor.tag for _, contributor in loaded.middleware_contributors] == ["keep"]
+    assert [contributor.tag for _, contributor in loaded.tool_contributors] == ["keep-tool"]
     assert loaded.task_lifecycle == ()
     assert loaded.system_model_observers == ()
     assert loaded.services == ()
     assert loaded.routers == ()
+
+
+def test_agentplatform_extension_install_registers_local_tool_contributor():
+    """SPEC-H5: registry.tools() must retain LocalToolContributor instead of
+    falling through to ExtensionRegistryContract's no-op stub."""
+    import agentplatform_extension
+    from agentplatform_extension.local_runtime import LocalToolContributor
+
+    registry = ExtensionRegistry()
+    with registry.attributed_to("agentplatform_extension:install"):
+        agentplatform_extension.install(
+            registry,
+            {
+                "authorization": {
+                    "caller_user_id": "u1",
+                    "effective_agent_id": "a1",
+                    "policy_revision": "r1",
+                    "allowed_tools": ["local.shell"],
+                    "device_online": True,
+                }
+            },
+        )
+
+    loaded = registry.build()
+    assert len(loaded.tool_contributors) == 1
+    source, contributor = loaded.tool_contributors[0]
+    assert source == "agentplatform_extension:install"
+    assert isinstance(contributor, LocalToolContributor)
+
+
+def test_discard_removes_tool_contributors_by_source():
+    registry = ExtensionRegistry()
+    keep = _Contributor("keep-tool")
+    drop = _Contributor("drop-tool")
+    with registry.attributed_to("keep:install"):
+        registry.tools(keep)
+    with registry.attributed_to("drop:install"):
+        registry.tools(drop)
+
+    registry.discard("drop:install")
+    loaded = registry.build()
+    assert loaded.tool_contributors == (("keep:install", keep),)
 
 
 def test_registration_order_is_preserved():

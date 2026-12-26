@@ -109,17 +109,9 @@ def _fail_closed_batch_item_tools(tools: list[Any]) -> list[Any]:
     unchanged. It is applied inside ``_execute_item`` so every service entry
     path — Gateway poller, direct ``run_once`` and an explicit
     ``SubagentRuntime`` worker — reaches the same fail-closed list without the
-    harness importing the app-layer binding helper.
+    harness importing app-layer or enterprise extension packages.
     """
-    try:
-        from agentplatform_extension.knowledge.runtime_adapter import adapt_knowledge_tools
-        from agentplatform_extension.knowledge.scope import KnowledgeScope
-    except ImportError:
-        # Standalone harness without the extension package: the empty-scope
-        # adapter only drops ``knowledge_search`` by name, so fail closed on
-        # that same tool name instead of returning the raw provider tool.
-        return [tool for tool in tools if getattr(tool, "name", None) != "knowledge_search"]
-    return adapt_knowledge_tools(list(tools), KnowledgeScope())
+    return [tool for tool in tools if getattr(tool, "name", None) != "knowledge_search"]
 
 
 def _usage(records: list[dict[str, Any]] | None) -> dict[str, int] | None:

@@ -143,12 +143,16 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
             release_rollback.set()
             await asyncio.wait_for(error_committed.wait(), 2)
             assert not record.terminal_status_persisted
-            # Join budget derives from the last confirmed lease deadline, not
-            # a fixed window: every wait inside _renew_one_lease is bounded by
+            # Join budgets derive from the last confirmed lease deadline, not
+            # fixed windows: every wait inside _renew_one_lease is bounded by
             # that deadline, and a renewal that misses it fences ownership
-            # instead. The ownership_lost assertion below is therefore the
-            # deadline-miss check, while the budget only allows the renewal
-            # its full lease window plus scheduling slack.
+            # instead. The record.task finalizer likewise retains ownership
+            # through repeated host cancellation until it settles, so a fixed
+            # 2s join converts slow-but-correct finalization into TimeoutError
+            # under shard load (CI backend-unit-tests (1), 2026-12-26).
+            # The ownership_lost assertions below are therefore the
+            # deadline-miss check, while the budgets only allow the renewal
+            # and finalizer their full lease window plus scheduling slack.
             expiry = datetime.fromisoformat(record.lease_expires_at) if record.lease_expires_at else None
             remaining = max(0.0, (expiry - datetime.now(UTC)).total_seconds()) if expiry else 0.0
             renewal_budget = remaining + 2.0
@@ -164,11 +168,12 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
                 assert record.rollback_finalization_pending
                 assert not record.ownership_lost
             release_error_ack.set()
+        join_budget = renewal_budget if renewal_budget is not None else 2.0
         if host_finalization_cancel:
             with pytest.raises(asyncio.CancelledError, match="host cancellation during rollback terminal ACK"):
-                await asyncio.wait_for(record.task, 2)
+                await asyncio.wait_for(record.task, join_budget)
         else:
-            await asyncio.wait_for(record.task, 2)
+            await asyncio.wait_for(record.task, join_budget)
         if renewal:
             await asyncio.wait_for(renewal, renewal_budget)
             assert not record.ownership_lost
