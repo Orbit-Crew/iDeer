@@ -864,6 +864,21 @@ class LocalContainerBackend(SandboxBackend):
             raise RuntimeError("sandbox.network restricted modes require a reachable Docker Engine 28 or newer") from exc
         if major < 28:
             raise RuntimeError("sandbox.network restricted modes require Docker Engine 28 or newer so both internal bridge gateway families can use isolated mode")
+        try:
+            arch_result = subprocess.run(
+                ["docker", "info", "--format", "{{.Architecture}}"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+                timeout=10,
+            )
+        except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError("sandbox.network restricted modes require a reachable x86-64 (amd64) Docker host") from exc
+        arch = arch_result.stdout.strip().lower()
+        if arch not in {"x86_64", "amd64"}:
+            raise RuntimeError(f"sandbox.network restricted modes require an x86-64 (amd64) Docker host; got {arch!r}. Non-x86-64 hosts are unsupported in this delivery baseline.")
 
     def _docker_server_is_desktop(self) -> bool:
         """Detect Desktop from the daemon, including a Linux DooD Gateway."""

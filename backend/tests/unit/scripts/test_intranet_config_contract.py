@@ -15,7 +15,9 @@ def test_intranet_config_uses_deerflow_runtime_paths_and_default_deny_network() 
         "mode": "isolated",
         "allow_domains": [],
         "approval": "deny",
+        "proxy_image": "ideer-sandbox-network-proxy:latest",
     }
+    assert "ghcr.io" not in config["sandbox"]["network"]["proxy_image"]
     platform_tool_names = {"read_document", "analyze_code_evidence"}
     runtime_tool_paths = [tool["use"] for tool in config["tools"] if tool["name"] not in platform_tool_names]
     assert runtime_tool_paths

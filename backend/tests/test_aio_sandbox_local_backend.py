@@ -169,6 +169,59 @@ def test_restricted_network_requires_docker_engine_28(monkeypatch):
         )
 
 
+@pytest.mark.parametrize("arch", ["aarch64", "arm64", "armv7l", ""])
+def test_restricted_network_requires_x86_64_docker_host(monkeypatch, arch):
+    monkeypatch.setattr(LocalContainerBackend, "_detect_runtime", lambda _self: "docker")
+    _docker_server_is_desktop.cache_clear()
+
+    def fake_run(cmd, **_kwargs):
+        if cmd[:2] == ["docker", "version"]:
+            return SimpleNamespace(stdout="28.0.0\n", stderr="", returncode=0)
+        if cmd[:2] == ["docker", "info"] and "{{.Architecture}}" in cmd:
+            return SimpleNamespace(stdout=f"{arch}\n", stderr="", returncode=0)
+        raise AssertionError(f"unexpected subprocess call: {cmd}")
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    with pytest.raises(RuntimeError, match="x86-64"):
+        LocalContainerBackend(
+            image="sandbox:latest",
+            base_port=8080,
+            container_prefix="sandbox",
+            config_mounts=[],
+            environment={},
+            network_config={"mode": "isolated"},
+        )
+
+
+def test_restricted_network_accepts_docker_engine_28_on_x86_64(monkeypatch):
+    monkeypatch.setattr(LocalContainerBackend, "_detect_runtime", lambda _self: "docker")
+    _docker_server_is_desktop.cache_clear()
+
+    def fake_run(cmd, **_kwargs):
+        if cmd[:2] == ["docker", "version"]:
+            return SimpleNamespace(stdout="28.0.0\n", stderr="", returncode=0)
+        if cmd[:2] == ["docker", "info"] and "{{.Architecture}}" in cmd:
+            return SimpleNamespace(stdout="x86_64\n", stderr="", returncode=0)
+        if cmd[:2] == ["docker", "info"] and "{{json .OperatingSystem}}" in cmd:
+            return SimpleNamespace(stdout='"Ubuntu 24.04 LTS"\n', stderr="", returncode=0)
+        raise AssertionError(f"unexpected subprocess call: {cmd}")
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    try:
+        backend = LocalContainerBackend(
+            image="sandbox:latest",
+            base_port=8080,
+            container_prefix="sandbox",
+            config_mounts=[],
+            environment={},
+            network_config={"mode": "isolated"},
+        )
+        assert backend.network_mode == "isolated"
+    finally:
+        _docker_server_is_desktop.cache_clear()
+
+
 @pytest.mark.parametrize(
     ("operating_system", "expected"),
     [

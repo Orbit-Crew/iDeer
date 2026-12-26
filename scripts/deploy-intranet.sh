@@ -548,6 +548,94 @@ patch_sandbox_image() {
     fi
 }
 
+# Mirror patch_sandbox_image for sandbox.network.proxy_image so isolated
+# intranet sandboxes never fall back to ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest.
+patch_sandbox_network_proxy_image() {
+    local config="$RUNTIME_DIR/config.yaml"
+    local proxy_image="ideer-sandbox-network-proxy:$VERSION"
+    [ -f "$config" ] || return 0
+
+    docker image inspect "$proxy_image" >/dev/null 2>&1 || return 0
+
+    local provider
+    provider="$(awk '/^sandbox:/{f=1;next} f&&/^[^[:space:]]/{exit} f&&/^[[:space:]]*use:/{sub(/^[[:space:]]*use:[[:space:]]*/,"");print;exit}' "$config" 2>/dev/null || true)"
+    [ "$provider" = "deerflow.community.aio_sandbox:AioSandboxProvider" ] || return 0
+
+    local has_network current
+    has_network="$(awk '
+        /^sandbox:/{in_s=1;next}
+        in_s&&/^[^[:space:]#]/{exit}
+        in_s&&/^[[:space:]]+network:[[:space:]]*(#.*)?$/{found=1;exit}
+        END{print found ? "1" : "0"}
+    ' "$config" 2>/dev/null || echo "0")"
+    [ "$has_network" = "1" ] || return 0
+
+    current="$(awk '
+        /^sandbox:/{in_s=1;next}
+        in_s&&/^[^[:space:]#]/{exit}
+        in_s&&/^[[:space:]]+network:[[:space:]]*(#.*)?$/{
+            in_n=1
+            match($0,/^[[:space:]]+/)
+            n_indent=RLENGTH
+            next
+        }
+        in_n&&/^[[:space:]]*($|#)/{next}
+        in_n{
+            match($0,/^[[:space:]]*/)
+            if (RLENGTH <= n_indent) { exit }
+            if ($0 ~ /^[[:space:]]+proxy_image:[[:space:]]*/) {
+                line=$0
+                sub(/^[[:space:]]+proxy_image:[[:space:]]*/, "", line)
+                gsub(/["'\'']/, "", line)
+                print line
+                exit
+            }
+        }
+    ' "$config" 2>/dev/null || true)"
+
+    if [ -z "$current" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "[dry-run] insert sandbox.network.proxy_image: $proxy_image in $config"
+            return 0
+        fi
+        log "inserting sandbox.network.proxy_image: $proxy_image"
+        local tmp_file="${config}.tmp.$$"
+        awk -v img="$proxy_image" '
+            /^sandbox:/{in_s=1; print; next}
+            in_s&&/^[^[:space:]#]/{in_s=0}
+            in_s&&/^[[:space:]]+network:[[:space:]]*(#.*)?$/{
+                print
+                match($0,/^[[:space:]]+/)
+                pad=substr($0,1,RLENGTH) "  "
+                print pad "proxy_image: " img
+                in_s=0
+                next
+            }
+            {print}
+        ' "$config" > "$tmp_file" && mv "$tmp_file" "$config"
+        set_env_value "IDEER_SANDBOX_NETWORK_PROXY_IMAGE" "$proxy_image"
+        return 0
+    fi
+
+    [ "$current" = "$proxy_image" ] && return 0
+
+    if echo "$current" | grep -qE '^ideer-sandbox-network-proxy:'; then
+        log "patching sandbox network proxy image: $current -> $proxy_image"
+        run_cmd sed -i "s|proxy_image: ${current}|proxy_image: ${proxy_image}|" "$config"
+        set_env_value "IDEER_SANDBOX_NETWORK_PROXY_IMAGE" "$proxy_image"
+        return 0
+    fi
+
+    if echo "$current" | grep -qE 'ghcr\.io|harbor\.internal\.com|cr\.volces\.com'; then
+        if docker image inspect "$current" >/dev/null 2>&1; then
+            return 0
+        fi
+        log "patching sandbox network proxy image: $current -> $proxy_image"
+        run_cmd sed -i "s|proxy_image: ${current}|proxy_image: ${proxy_image}|" "$config"
+        append_env_if_missing "IDEER_SANDBOX_NETWORK_PROXY_IMAGE" "$proxy_image"
+    fi
+}
+
 load_or_create_secret_file() {
     local secret_file="$1"
     local secret
@@ -896,6 +984,7 @@ EOF
     refresh_image_tags
 
     patch_sandbox_image
+    patch_sandbox_network_proxy_image
 }
 
 # Incremental bundles do not ship the sandbox image (it is a stable retag of
@@ -915,6 +1004,19 @@ ensure_sandbox_tag() {
     warn "reusing local $existing for $image; use a full bundle to update the sandbox image"
 }
 
+ensure_sandbox_proxy_tag() {
+    local image="ideer-sandbox-network-proxy:$VERSION"
+    if docker image inspect "$image" >/dev/null 2>&1; then
+        return 0
+    fi
+    local existing
+    existing="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^ideer-sandbox-network-proxy:' | grep -v '<none>' | head -1 || true)"
+    [ -n "$existing" ] || return 0
+    log "sandbox network proxy image $image not in this bundle; retagging local $existing"
+    run_cmd docker tag "$existing" "$image"
+    warn "reusing local $existing for $image; use a full bundle to update the sandbox network proxy image"
+}
+
 load_images() {
     if [ "$NO_LOAD" -eq 1 ]; then
         log "skipping docker load"
@@ -924,11 +1026,13 @@ load_images() {
     if [ ! -f "$IMAGES_TAR" ]; then
         log "no changed Docker images in this incremental bundle; reusing local images"
         ensure_sandbox_tag
+        ensure_sandbox_proxy_tag
         return 0
     fi
     log "loading docker images..."
     run_cmd docker load -i "$IMAGES_TAR"
     ensure_sandbox_tag
+    ensure_sandbox_proxy_tag
 }
 
 # Remove ideer-gateway:* / ideer-frontend:* image tags older than the current
