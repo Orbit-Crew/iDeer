@@ -777,7 +777,7 @@ migrate_data_dir_ownership() {
         log "migrated ownership of $target to $IDEER_UID:$IDEER_GID"
         return 0
     fi
-    for candidate in "${IDEER_GATEWAY_IMAGE:-ideer-gateway:$VERSION}" nginx:alpine busybox:latest; do
+    for candidate in "${IDEER_GATEWAY_IMAGE:-ideer-gateway:$VERSION}" nginx:1.31.2-alpine busybox:latest; do
         if docker image inspect "$candidate" >/dev/null 2>&1; then
             helper="$candidate"
             break
@@ -866,7 +866,7 @@ BETTER_AUTH_SECRET=$BETTER_AUTH_SECRET_VALUE
 IDEER_INTERNAL_AUTH_TOKEN=$IDEER_INTERNAL_AUTH_TOKEN_VALUE
 IDEER_GATEWAY_IMAGE=ideer-gateway:$VERSION
 IDEER_FRONTEND_IMAGE=ideer-frontend:$VERSION
-NGINX_IMAGE=nginx:alpine
+NGINX_IMAGE=nginx:1.31.2-alpine
 IDEER_NETWORK_MODE=offline
 EOF
         fi
@@ -934,7 +934,7 @@ load_images() {
 # Remove ideer-gateway:* / ideer-frontend:* image tags older than the current
 # version plus --keep-versions recent versions, so repeated upgrades do not
 # grow the Docker daemon without bound.  The current version is always kept;
-# nginx:alpine and ideer-sandbox:* are never touched (the sandbox tag shares
+# nginx:1.31.2-alpine and ideer-sandbox:* are never touched (the sandbox tag shares
 # its image with every version, so removing old tags frees no space).
 prune_old_images() {
     local current_version=""

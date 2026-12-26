@@ -1,6 +1,9 @@
 services:
   nginx:
-    image: ${NGINX_IMAGE:-nginx:alpine}
+    # Pinned tag, not `nginx:alpine`: from 1.31.3 the alpine builds ship musl
+    # 1.2.6, whose pwrite() issues pwritev2(RWF_NOAPPEND) — rejected by seccomp
+    # on older Docker/EOL kernels (#7615, nginx/docker-nginx#1059).
+    image: ${NGINX_IMAGE:-nginx:1.31.2-alpine}
     pull_policy: never
     container_name: ideer-nginx
     ports:
@@ -85,6 +88,13 @@ services:
       - IDEER_HOST_BASE_DIR=${IDEER_HOME}
       - IDEER_HOST_SKILLS_PATH=${IDEER_REPO_ROOT}/resources/skills
       - IDEER_SANDBOX_HOST=host.docker.internal
+      # Propagate offline mode into the container so internet-requiring skills
+      # remain hidden at runtime (env.intranet only feeds Compose interpolation).
+      - IDEER_NETWORK_MODE=${IDEER_NETWORK_MODE:-offline}
+      # Trust nginx's X-Real-IP (overwritten on every Gateway route) so login
+      # failure rate limiting tracks each client IP instead of locking out all
+      # intranet users behind the shared nginx container IP.
+      - AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-nginx}
       # The runtime (deerflow.*) resolves its state through DEER_FLOW_*;
       # these mirror the IDEER_* values so the mounted .deer-flow volume keeps
       # holding database, memory, skills views and thread data.
@@ -134,7 +144,16 @@ services:
       - IDEER_HOST_BASE_DIR=${IDEER_HOME}
       - IDEER_HOST_SKILLS_PATH=${IDEER_REPO_ROOT}/resources/skills
       - IDEER_SANDBOX_HOST=host.docker.internal
+      # Propagate offline mode into the container so internet-requiring skills
+      # remain hidden at runtime (env.intranet only feeds Compose interpolation).
+      - IDEER_NETWORK_MODE=${IDEER_NETWORK_MODE:-offline}
+      # Trust nginx's X-Real-IP (overwritten on every Gateway route) so login
+      # failure rate limiting tracks each client IP instead of locking out all
+      # intranet users behind the shared nginx container IP.
+      - AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-nginx}
       - WORKFLOW_WORKER_ID=${WORKFLOW_WORKER_ID:-workflow-worker}
+      # Propagate offline mode into the worker container (matches gateway).
+      - IDEER_NETWORK_MODE=${IDEER_NETWORK_MODE:-offline}
       # Runtime state mirrors (see gateway service note above).
       - DEER_FLOW_PROJECT_ROOT=/app
       - DEER_FLOW_HOME=/app/backend/.deer-flow

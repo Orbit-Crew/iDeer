@@ -80,7 +80,7 @@ if [ "$1" = "image" ]; then
   esac
 fi
 if [ "$1" = "images" ]; then
-  printf '%s\n' ${FAKE_DOCKER_IMAGES:-"ideer-gateway:test ideer-frontend:test nginx:alpine ideer-sandbox:test"}
+  printf '%s\n' ${FAKE_DOCKER_IMAGES:-"ideer-gateway:test ideer-frontend:test nginx:1.31.2-alpine ideer-sandbox:test"}
   exit 0
 fi
 if [ "$1" = "build" ]; then
@@ -1118,7 +1118,7 @@ def test_check_script_uses_bundle_version_images_and_runtime_env_contract(tmp_pa
     out = proc.stdout
     assert "ideer-gateway:test" in out
     assert "ideer-frontend:test" in out
-    assert "nginx:alpine" in out
+    assert "nginx:1.31.2-alpine" in out
     assert "ideer-gateway:latest" not in out
     assert "env.intranet" in out
     assert "docker/.env.intranet" not in out
@@ -1251,7 +1251,7 @@ def _prune_env(tmp_path: Path, env: dict[str, str], versions: list[str]) -> dict
     images = []
     for v in versions:
         images += [f"ideer-gateway:{v}", f"ideer-frontend:{v}"]
-    images += ["nginx:alpine", "ideer-sandbox:v1", "ideer-sandbox:v2"]
+    images += ["nginx:1.31.2-alpine", "ideer-sandbox:v1", "ideer-sandbox:v2"]
     env["FAKE_DOCKER_IMAGES"] = "\n".join(images)
     env["FAKE_DOCKER_LOG"] = str(tmp_path / "docker-calls.log")
     (tmp_path / "docker-calls.log").write_text("", encoding="utf-8")
@@ -1325,8 +1325,8 @@ def test_load_reuses_local_sandbox_tag_for_incremental_bundle(tmp_path: Path):
     must retag a locally present ideer-sandbox:* and warn."""
     bundle_root = _make_bundle(tmp_path, version="v2")
     env = _env_with_fake_docker(tmp_path)
-    env["FAKE_DOCKER_IMAGES"] = "\n".join(["ideer-gateway:v2", "ideer-frontend:v2", "nginx:alpine", "ideer-sandbox:v1"])
-    env["FAKE_DOCKER_INSPECTABLE"] = "ideer-gateway:v2\nideer-frontend:v2\nnginx:alpine\nideer-sandbox:v1"
+    env["FAKE_DOCKER_IMAGES"] = "\n".join(["ideer-gateway:v2", "ideer-frontend:v2", "nginx:1.31.2-alpine", "ideer-sandbox:v1"])
+    env["FAKE_DOCKER_INSPECTABLE"] = "ideer-gateway:v2\nideer-frontend:v2\nnginx:1.31.2-alpine\nideer-sandbox:v1"
 
     proc = _run_deploy(bundle_root, "load", env=env, version="v2")
 
@@ -1371,7 +1371,7 @@ def test_package_incremental_bundle_saves_only_gateway_and_frontend(tmp_path: Pa
     saved = save_line[0]
     assert "ideer-gateway:v2" in saved
     assert "ideer-frontend:v2" in saved
-    assert "nginx:alpine" not in saved
+    assert "nginx:1.31.2-alpine" not in saved
     assert "ideer-sandbox" not in saved
 
     manifest = (output_dir / "MANIFEST.txt").read_text(encoding="utf-8")
