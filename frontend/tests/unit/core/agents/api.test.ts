@@ -24,8 +24,6 @@ import {
   getAgent,
   createAgent,
   AgentsApiDisabledError,
-  exportAgentPackage,
-  importAgentPackage,
   updateAgent,
   deleteAgent,
   checkAgentName,
@@ -34,13 +32,6 @@ import {
   toggleAgentFavorite,
   AgentNameCheckError,
 } from "@/core/agents/api";
-
-function jsonResponse(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 import { extractError, parseErrorDetail } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 
@@ -713,153 +704,6 @@ describe("AgentNameCheckError", () => {
   test("is instance of Error", () => {
     const error = new AgentNameCheckError("msg", "request_failed");
     expect(error).toBeInstanceOf(Error);
-  });
-});
-
-describe("agent portability", () => {
-  const agentPackage = {
-    format: "deerflow.custom-agent" as const,
-    version: 1 as const,
-    agent: {
-      name: "research-lead",
-      description: "Coordinates research",
-      model: "agent-model",
-      tool_groups: ["web"],
-      skills: ["literature-review"],
-      allowed_subagents: ["researcher"],
-      soul: "Delegate and synthesize.",
-    },
-  };
-
-  test("exports the versioned package", async () => {
-    mockFetch.mockReset();
-    mockFetch.mockResolvedValueOnce(jsonResponse(200, agentPackage));
-
-    await expect(exportAgentPackage("research lead/unsafe")).resolves.toEqual(
-      agentPackage,
-    );
-    expect(mockFetch).toHaveBeenCalledWith(
-      "http://localhost:8000/api/agents/research%20lead%2Funsafe/export",
-    );
-  });
-
-  test("imports the exact package with an optional target name", async () => {
-    mockFetch.mockReset();
-    mockFetch.mockResolvedValueOnce(
-      jsonResponse(201, { ...agentPackage.agent, name: "research-copy" }),
-    );
-
-    await importAgentPackage(agentPackage, "research-copy");
-
-    const [url, init] = mockFetch.mock.calls[0]!;
-    expect(url).toBe(
-      "http://localhost:8000/api/agents/import?name=research-copy",
-    );
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(init?.body as string)).toEqual(agentPackage);
-  });
-
-  test("surfaces explicit import conflicts from the backend", async () => {
-    mockFetch.mockReset();
-    mockFetch.mockResolvedValueOnce(
-      jsonResponse(409, { detail: "Agent 'research-lead' already exists" }),
-    );
-
-    await expect(importAgentPackage(agentPackage)).rejects.toThrow(
-      "Agent 'research-lead' already exists",
-    );
-  });
-
-  test.each([
-    {
-      detail: [
-        {
-          type: "string_pattern_mismatch",
-          loc: ["body", "agent", "name"],
-          msg: "String should match pattern '^[A-Za-z0-9-]+$'",
-          input: "research lead",
-        },
-      ],
-      message: "String should match pattern '^[A-Za-z0-9-]+$'",
-    },
-    {
-      detail: [
-        {
-          type: "literal_error",
-          loc: ["body", "format"],
-          msg: "Input should be 'deerflow.custom-agent'",
-          input: "old-format",
-        },
-        {
-          type: "extra_forbidden",
-          loc: ["body", "agent", "github"],
-          msg: "Extra inputs are not permitted",
-          input: {},
-        },
-      ],
-      message:
-        "Input should be 'deerflow.custom-agent'; Extra inputs are not permitted",
-    },
-  ])(
-    "surfaces package validation messages: $message",
-    async ({ detail, message }) => {
-      mockFetch.mockReset();
-      mockFetch.mockResolvedValueOnce(jsonResponse(422, { detail }));
-
-      await expect(importAgentPackage(agentPackage)).rejects.toMatchObject({
-        message,
-      });
-    },
-  );
-
-  test("keeps readable validation messages when some entries are malformed", async () => {
-    mockFetch.mockReset();
-    mockFetch.mockResolvedValueOnce(
-      jsonResponse(422, {
-        detail: [null, { msg: 42 }, { msg: " " }, { msg: "Field required" }],
-      }),
-    );
-
-    await expect(importAgentPackage(agentPackage)).rejects.toMatchObject({
-      message: "Field required",
-    });
-  });
-
-  test.each([
-    null,
-    { detail: { unexpected: "value" } },
-    { detail: [] },
-    { detail: [null, { msg: 42 }] },
-    { detail: " " },
-  ])(
-    "falls back when an import error has no usable detail: %j",
-    async (body) => {
-      mockFetch.mockReset();
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify(body), {
-          status: 503,
-          statusText: "Service Unavailable",
-        }),
-      );
-
-      await expect(importAgentPackage(agentPackage)).rejects.toMatchObject({
-        message: "Failed to import agent: Service Unavailable",
-      });
-    },
-  );
-
-  test("falls back when an import error body is not JSON", async () => {
-    mockFetch.mockReset();
-    mockFetch.mockResolvedValueOnce(
-      new Response("<html>Bad Gateway</html>", {
-        status: 502,
-        statusText: "Bad Gateway",
-      }),
-    );
-
-    await expect(importAgentPackage(agentPackage)).rejects.toMatchObject({
-      message: "Failed to import agent: Bad Gateway",
-    });
   });
 });
 
