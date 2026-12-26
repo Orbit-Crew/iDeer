@@ -239,23 +239,37 @@ describe("InputBox skill draft hydration", () => {
     expect(screen.getByRole("textbox").textContent).toBe("✦research topic");
   });
 
-  it("degrades legacy slug and resource-id draft selections to editable slash text", async () => {
+  it("restores enabled slug draft selections and degrades legacy resource-id drafts to slash text", async () => {
     skillState.skills = [deepResearchSkill()];
 
-    for (const saved of ["deep-research", DEEP_RESEARCH_ID]) {
-      window.sessionStorage.setItem(
-        draftKey,
-        JSON.stringify({ version: 1, text: "topic", skillName: saved }),
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ version: 1, text: "topic", skillName: "deep-research" }),
+    );
+    renderComposer();
+    await waitFor(() => {
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
+    });
+    expect(screen.getByRole("textbox").textContent).toBe(
+      "✦deep-research topic",
+    );
+    cleanup();
+
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({
+        version: 1,
+        text: "topic",
+        skillName: DEEP_RESEARCH_ID,
+      }),
+    );
+    renderComposer();
+    await waitFor(() => {
+      expect(screen.getByRole("textbox").textContent).toBe(
+        `/${DEEP_RESEARCH_ID} topic`,
       );
-
-      renderComposer();
-
-      await waitFor(() => {
-        expect(screen.getByRole("textbox").textContent).toBe(`/${saved} topic`);
-      });
-      expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
-      cleanup();
-    }
+    });
+    expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
   });
 
   it("degrades a disabled saved skill using the saved reference", async () => {
