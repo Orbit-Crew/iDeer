@@ -9,9 +9,11 @@ allowed-tools:
   - read_file
   - read_document
   - write_file
+  - str_replace
   - present_files
   - task
   - ask_clarification
+  - list_uploaded_files
   - analyze_code_evidence
   - read_binary_hex
   - code_interpreter

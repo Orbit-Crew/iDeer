@@ -19,7 +19,8 @@ from deerflow.config.loop_detection_config import LoopDetectionConfig
 from deerflow.config.model_config import ModelConfig
 from deerflow.config.sandbox_config import SandboxConfig
 from deerflow.config.tool_config import ToolConfig, ToolGroupConfig
-from deerflow.skills.parser import _PORTABLE_TOOL_ALIASES
+from deerflow.skills.frontmatter import split_skill_markdown
+from deerflow.skills.parser import _PORTABLE_TOOL_ALIASES, _split_portable_allowed_tools
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SKILLS_ROOT = REPO_ROOT / "resources" / "skills"
@@ -78,8 +79,13 @@ AFFECTED_AGENT_REQUIRED_TOOLS: dict[str, set[str]] = {
         "write_file",
         "str_replace",
         "bash",
+        "ls",
         "glob",
         "grep",
+        "read_document",
+        "present_files",
+        "ask_clarification",
+        "list_uploaded_files",
     },
     "office-docs": {
         "read_file",
@@ -136,9 +142,11 @@ AFFECTED_AGENT_REQUIRED_TOOLS: dict[str, set[str]] = {
         "read_file",
         "read_document",
         "write_file",
+        "str_replace",
         "present_files",
         "task",
         "ask_clarification",
+        "list_uploaded_files",
         "analyze_code_evidence",
         "read_binary_hex",
         "code_interpreter",
@@ -153,11 +161,26 @@ AFFECTED_AGENT_REQUIRED_TOOLS: dict[str, set[str]] = {
 
 def _read_raw_allowed_tools(skill_md: Path) -> list[str] | str | None:
     text = skill_md.read_text(encoding="utf-8")
-    parts = text.split("---", 2)
-    assert len(parts) >= 3, f"Missing YAML frontmatter in {skill_md}"
-    frontmatter = yaml.safe_load(parts[1])
-    assert isinstance(frontmatter, dict), f"Frontmatter must be mapping in {skill_md}"
-    return frontmatter.get("allowed-tools")
+    parts, error = split_skill_markdown(text)
+    assert error is None and parts is not None, f"Invalid frontmatter in {skill_md}: {error}"
+    return parts.metadata.get("allowed-tools")
+
+
+def _raw_allowed_tool_entries(raw: object, skill_md: Path) -> list[str]:
+    if isinstance(raw, str):
+        items: list[object] = _split_portable_allowed_tools(raw, skill_md)
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise AssertionError(f"allowed-tools in {skill_md} must be a string or list of strings, got {type(raw).__name__}")
+
+    entries: list[str] = []
+    for item in items:
+        assert isinstance(item, str), f"allowed-tools entry in {skill_md} must be a string, got {type(item).__name__}"
+        entry = item.strip()
+        assert entry, f"allowed-tools entry in {skill_md} cannot be empty"
+        entries.append(entry)
+    return entries
 
 
 def _make_app_config() -> AppConfig:
@@ -211,7 +234,7 @@ def test_no_bundled_skill_declares_uppercase_aliases_or_invalid_tool_names() -> 
         raw = _read_raw_allowed_tools(skill_md)
         if raw is None:
             continue
-        entries = raw.split() if isinstance(raw, str) else list(raw)
+        entries = _raw_allowed_tool_entries(raw, skill_md)
         slug = skill_md.parent.name
         for entry in entries:
             if entry in _PORTABLE_TOOL_ALIASES:
@@ -225,8 +248,12 @@ def test_no_bundled_skill_declares_uppercase_aliases_or_invalid_tool_names() -> 
 
 def test_repaired_skill_frontmatter_declarations() -> None:
     expected_lowercase = ["read_file", "grep", "glob", "bash", "write_file", "str_replace"]
-    for slug in ("summarize", "wps-gongwen", "wps-proofread"):
+    for slug in ("wps-gongwen", "wps-proofread"):
         assert _read_raw_allowed_tools(SKILLS_ROOT / slug / "SKILL.md") == expected_lowercase
+
+    summarize_tools = _read_raw_allowed_tools(SKILLS_ROOT / "summarize" / "SKILL.md")
+    assert isinstance(summarize_tools, list)
+    assert set(expected_lowercase) | {"ls", "read_document", "present_files", "ask_clarification", "list_uploaded_files"} <= set(summarize_tools)
 
     officecli_tools = _read_raw_allowed_tools(SKILLS_ROOT / "officecli" / "SKILL.md")
     assert isinstance(officecli_tools, list)
@@ -236,7 +263,7 @@ def test_repaired_skill_frontmatter_declarations() -> None:
 
     fault_zeroing_tools = _read_raw_allowed_tools(SKILLS_ROOT / "fault-zeroing" / "SKILL.md")
     assert isinstance(fault_zeroing_tools, list)
-    assert "ls" in fault_zeroing_tools
+    assert {"ls", "str_replace", "list_uploaded_files"} <= set(fault_zeroing_tools)
 
 
 @pytest.mark.parametrize("agent_name", sorted(AFFECTED_AGENT_REQUIRED_TOOLS))

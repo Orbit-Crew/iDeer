@@ -66,9 +66,9 @@ class TestParseAllowedToolsEmptyName:
 
 
 class TestParseAllowedToolsAliasNormalization:
-    """Canonical parser normalizes portable aliases identically for lists and strings."""
+    """Canonical parser normalizes YAML list aliases and refuses non-list values."""
 
-    def test_list_and_string_normalize_identically(self, tmp_path):
+    def test_list_normalizes_portable_aliases_and_preserves_custom_names(self, tmp_path):
         skill_file = tmp_path / "SKILL.md"
         expected = [
             "mcp__arxiv__SearchPapers",
@@ -94,12 +94,17 @@ class TestParseAllowedToolsAliasNormalization:
             "WebSearch",
             "Bash(tvly *)",
         ]
-        str_raw = "mcp__arxiv__SearchPapers Read Write Edit Glob Grep Bash WebFetch WebSearch Bash(tvly *)"
 
-        assert parse_allowed_tools(list_raw, skill_file) == expected
-        assert parse_allowed_tools(str_raw, skill_file) == expected
-        assert isinstance(parse_allowed_tools(list_raw, skill_file), list)
-        assert isinstance(parse_allowed_tools(str_raw, skill_file), list)
+        result = parse_allowed_tools(list_raw, skill_file)
+        assert result == expected
+        assert isinstance(result, list)
+
+    @pytest.mark.parametrize("raw", ["Bash", "Read Write", 42, {"bash": True}])
+    def test_rejects_scalar_and_non_list_values(self, tmp_path, raw):
+        """Ticket 42 API contract: canonical parser refuses scalar strings and non-lists."""
+        skill_file = tmp_path / "SKILL.md"
+        with pytest.raises(ValueError, match="must be a list of strings"):
+            parse_allowed_tools(raw, skill_file)
 
 
 # ---------------------------------------------------------------------------

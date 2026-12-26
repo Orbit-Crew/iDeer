@@ -73,12 +73,17 @@ def split_frontmatter(content: str) -> FrontmatterBlock:
 def parse_allowed_tools(raw: object, skill_file: Path) -> list[str] | None:
     """Parse the optional allowed-tools frontmatter field.
 
-    Delegates to :func:`deerflow.skills.parser.parse_allowed_tools` so
-    canonical and harness parsers normalize portable aliases identically for
-    both YAML sequences and space-separated strings. Returns None when the
-    field is omitted, a list (possibly empty) otherwise, and raises
-    ValueError for malformed values.
+    Returns None when the field is omitted. Accepts only a YAML sequence of
+    strings (including an empty list for explicit no-tool skills); scalar
+    strings and other non-list values are rejected to preserve the enterprise
+    import API contract (Ticket 42). Delegates element validation and portable
+    alias normalization to :func:`deerflow.skills.parser.parse_allowed_tools`.
+    Raises ValueError for malformed values.
     """
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError(f"allowed-tools in {skill_file} must be a list of strings")
     parsed = _harness_parse_allowed_tools(raw, skill_file)
     return None if parsed is None else list(parsed)
 

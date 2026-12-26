@@ -44,9 +44,9 @@
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
         "baseline_sha256": "3581f608112b201e61dee784f157b4534f9617b209753f9227a142ca5b2160f3",
         "baseline_lines": 40,
-        "head_sha256": "949e6b6871601148bd302111cec4c5d632bf1978887bd48f1cfdc527cbda99d3",
+        "head_sha256": "d5f831d57ca5794c680107905e8e0751163d291fb702af90772f71397b659b6f",
         "head_lines": 83,
-        "reason": "Wave 0-F (item 60/68, PATCH-055) extends the Loading bullet with the unified offline skill policy (requires-internet filtered under IDEER_NETWORK_MODE=offline) and flat resources/skills discovery documentation; the protected fingerprint is re-registered in the same change and the inventory row stays the frozen baseline snapshot; Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 harness guidance absorbed"
+        "reason": "Wave 0-F (item 60/68, PATCH-055) extends the Loading bullet with the unified offline skill policy (requires-internet filtered under IDEER_NETWORK_MODE=offline) and flat resources/skills discovery documentation; the protected fingerprint is re-registered in the same change and the inventory row stays the frozen baseline snapshot; Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 harness guidance absorbed; Issue #257 (2026-12-26, PATCH-058): updated Format bullet to reflect portable alias normalization for both scalar strings and YAML-list entries"
       },
       {
         "path": "frontend/src/AGENTS.md",
@@ -669,7 +669,7 @@
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
         "classification": "agent-guidance",
         "protected": true,
-        "sha256": "949e6b6871601148bd302111cec4c5d632bf1978887bd48f1cfdc527cbda99d3",
+        "sha256": "d5f831d57ca5794c680107905e8e0751163d291fb702af90772f71397b659b6f",
         "lines": 83
       },
       {
@@ -2882,7 +2882,7 @@
       },
       {
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
-        "sha256": "949e6b6871601148bd302111cec4c5d632bf1978887bd48f1cfdc527cbda99d3"
+        "sha256": "d5f831d57ca5794c680107905e8e0751163d291fb702af90772f71397b659b6f"
       },
       {
         "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",

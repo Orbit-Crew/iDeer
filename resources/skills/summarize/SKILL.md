@@ -11,6 +11,11 @@ allowed-tools:
   - bash
   - write_file
   - str_replace
+  - ls
+  - read_document
+  - present_files
+  - ask_clarification
+  - list_uploaded_files
 metadata:
   author: ideer-bundled
   title: 智能摘要

@@ -1023,7 +1023,7 @@
 ### PATCH-060: 技能 allowed-tools 列表/字符串统一归一化（skills/parser.py）
 
 - **文件**: `backend/packages/harness/deerflow/skills/parser.py`（既有上游文件，v2.2.0 仅在字符串形式做可移植别名归一化）。
-- **修改**: 移除 `parse_allowed_tools` 中 `normalize_tools` 对 YAML 列表分支的跳过，使列表与空格分隔字符串两种声明形式均通过 `_normalize_unscoped_allowed_tool` 统一将已知可移植别名（`Read`/`Write`/`Edit`/`Glob`/`Grep`/`Bash`/`WebFetch`/`WebSearch`）映射为 DeerFlow 运行时工具名，同时保留带括号作用域模式（如 `Bash(tvly *)`）和自定义/MCP 工具名原样。`app.agentplatform.resources.skill_parser.parse_allowed_tools` 直接委托本函数，确保 canonical 与 harness 解析器完全一致。
+- **修改**: 移除 `parse_allowed_tools` 中 `normalize_tools` 对 YAML 列表分支的跳过，使列表与空格分隔字符串两种声明形式均通过 `_normalize_unscoped_allowed_tool` 统一将已知可移植别名（`Read`/`Write`/`Edit`/`Glob`/`Grep`/`Bash`/`WebFetch`/`WebSearch`）映射为 DeerFlow 运行时工具名，同时保留带括号作用域模式（如 `Bash(tvly *)`）和自定义/MCP 工具名原样。`app.agentplatform.resources.skill_parser.parse_allowed_tools` 保留 Ticket 42 的标量字符串拒绝契约（仅接受 YAML 列表），并委托本函数完成元素校验与可移植别名归一化。
 - **原因**: Issue #257（P0-10）发现 YAML 列表声明的大写别名未被归一化，导致 `summarize`、`wps-gongwen`、`wps-proofread` 在 frozen 执行下与小写工具名零匹配而工具清零。
 - **上游替代方案**: 上游 `deerflow.skills.parser` 仅对字符串标量做归一化；在 app 层重复归一化会导致 harness 直接加载的技能与 canonical 技能语义分叉。
 - **测试**: `UV_CACHE_DIR=/tmp/deer-flow-uv-cache backend/.venv/bin/pytest backend/tests/unit/workflows/test_skills_parser.py backend/tests/unit/workflows/test_parser_edge_cases.py backend/tests/contracts/test_bundled_skill_allowed_tools.py -q`：60 passed（与 `test_frozen_agent_inputs.py` 等关联用例共 305 passed）。
@@ -1630,7 +1630,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "UV_CACHE_DIR=/tmp/deer-flow-uv-cache backend/.venv/bin/pytest backend/tests/unit/workflows/test_skills_parser.py backend/tests/unit/workflows/test_parser_edge_cases.py backend/tests/contracts/test_bundled_skill_allowed_tools.py -q",
-        "result": "Passed (Issue #257 / P0-10, 2026-12-26). Portable tool aliases normalize identically for both YAML list and space-separated string declarations across harness and canonical skill parsers."
+        "result": "Passed (Issue #257 / P0-10, 2026-12-26). Portable tool aliases normalize identically for both YAML list and space-separated string declarations in harness; canonical skill_parser rejects scalar strings per Ticket 42 API contract and delegates list normalization to harness."
       }
     },
     {
