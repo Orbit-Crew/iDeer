@@ -109,15 +109,15 @@ verified-against: worktree Neowyh/m0-251 @ 0af890af6
 - [0008 Production testability and zero-silence baseline](../adr/0008-production-testability-and-zero-silence-baseline.md) — 生产可测性与零静默基线作为一等架构不变量：全栈强制 **Runtime Zero-Silence Guard**，迁移至 `BackgroundTaskSupervisor` 与启动 fail-fast/外部 `degraded`，iDeer 控制面强类型 OpenAPI/Zod，沙箱统一异常与 GB18030 解码，禁止认证绕过与全局 import-time mock。
   - scope：全栈测试守卫、生产错误处理与任务监管、控制面契约、沙箱契约与认证测试 seam。
   - trigger：调整测试守卫、错误处理/后台任务监管、OpenAPI/SSE 契约或认证测试方式时读全文。
-  - 实现/验证：权威术语见 [CONTEXT.md · Testing](../../CONTEXT.md#testing)；验证入口 [testing-guidelines](../testing-guidelines.md)。
+  - 实现/验证：已接受目标架构，按 M0–M4 分期落地（现行指南仍含过渡期做法，候选实现/验证状态见[项目状态页](../project-state.md)）；权威术语见 [CONTEXT.md · Testing](../../CONTEXT.md#testing)；现行操作入口 [testing-guidelines](../testing-guidelines.md)。
 - [0009 Air-gapped production-parity verification](../adr/0009-airgapped-production-parity-verification.md) — 采用 **Air-Gapped Parity Stack** + 进程外 **Deterministic Upstream Simulator** 作为权威 E2E 架构，离线交付基线锁定为 `x86-64 + Docker Engine >= 28`，交付 **On-Site Acceptance Gate**（`ideer doctor --strict`），CI 收敛为 4 条权威流水线。
   - scope：E2E 环境、外部协议仿真、离线交付平台基线、现场验收门禁与 CI 流水线收敛。
   - trigger：修改 E2E 架构、离线打包/部署基线、现场健康检查或 CI 流水线路由时读全文。
-  - 实现/验证：权威术语见 [CONTEXT.md · Testing](../../CONTEXT.md#testing)；验证入口 [test-lane-runbook](../testing/test-lane-runbook.md)。
-- [0010 Test asset consolidation and Upstream Flat Zone](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md) — 上游原版 `backend/tests/test_*.py` 划为 **Upstream Flat Zone** 原地保留，前端单测统一至 Vitest 5（`@rstest/core` 兼容适配器），清理自证式凑覆盖率文件并逐步退役假后端 Mock E2E 与 `mock-api.ts`。**supersedes: [2026-10-13-backend-test-dedup](2026-10-13-backend-test-dedup.md)** 的根目录迁移路线。
+  - 实现/验证：已接受目标架构，按 M0–M4 分期落地（现行手册仍记录过渡期车道，候选实现/验证状态见[项目状态页](../project-state.md)）；权威术语见 [CONTEXT.md · Testing](../../CONTEXT.md#testing)；现行入口 [test-lane-runbook](../testing/test-lane-runbook.md)。
+- [0010 Test asset consolidation and Upstream Flat Zone](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md) — 源于上游 DeerFlow 的 `backend/tests/test_*.py`（含携带本地适配的文件）划为 **Upstream Flat Zone** 原位保留不迁出，前端单测统一至 Vitest 5（`@rstest/core` 兼容适配器），清理自证式凑覆盖率文件并逐步退役假后端 Mock E2E 与 `mock-api.ts`。**supersedes: [2026-10-13-backend-test-dedup](2026-10-13-backend-test-dedup.md)** 的根目录迁移路线。
   - scope：后端测试目录布局、前端单测引擎收敛、低信号测试清理与重复收集守卫。
   - trigger：移动/删除测试文件、调整前端单测 runner 或处理上游测试合并冲突时读全文。
-  - 实现/验证：[coverage-matrix](../testing/coverage-matrix.md)；[test-migration-ledger](../testing/test-migration-ledger.md)；守卫为 `scripts/check_test_collection_duplicates.py`。
+  - 实现/验证：已接受目标架构，**Upstream Flat Zone** 目录口径即刻生效，其余按 M0–M4 分期落地（候选实现/验证状态见[项目状态页](../project-state.md)）；[coverage-matrix](../testing/coverage-matrix.md)；[test-migration-ledger](../testing/test-migration-ledger.md)；守卫为 `scripts/check_test_collection_duplicates.py`。
 - [backend/tests 双目录同名副本去重：采纳迁移收尾](2026-10-13-backend-test-dedup.md) — **superseded**：历史 148 对同名副本去重执行记录保留，但其"根目录独有上游测试迁入子目录"路线已被 [ADR 0010](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md) 替代（replacement）。
   - scope：仅历史执行记录；现行目录口径以 [ADR 0010](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md) 的 **Upstream Flat Zone** 为准。
   - trigger：仅在追溯 2026-10-13 去重史与 #66/#85 背景时读全文。

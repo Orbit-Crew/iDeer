@@ -4,8 +4,8 @@ kind: reference
 status: current
 owner: test maintainers
 scope: authority for the capability-to-test-layer responsibility mapping and current migration rules; the manual guardrail to update when moving or deleting tests
-last-verified: 2026-12-26
-verified-against: worktree Neowyh/m0-251 @ 0af890af6
+last-verified: 2026-10-04
+verified-against: worktree docs/agent-doc-disclosure @ c55cd37de (Upstream Flat Zone rules, Agent/Channels root notes, and frontend-standard/PR-gate bullets checked against origin/develop @ 0af890af6 on 2026-12-26)
 ---
 
 # Test Coverage Matrix
@@ -13,10 +13,10 @@ verified-against: worktree Neowyh/m0-251 @ 0af890af6
 > audience: testers, developers, release maintainers<br>
 > status: current<br>
 > owner: test maintainers<br>
-> last-verified: 2026-12-26<br>
+> last-verified: 2026-10-04<br>
 > canonical-path: `docs/testing/coverage-matrix.md`
 
-This matrix is the manual guardrail for the test-suite reorganization. Update it when moving or deleting tests, and do not delete a file until the same or stronger behavior assertion is listed in the target bucket.
+This matrix is the manual guardrail for the test-suite reorganization. Update it when moving or deleting tests, and do not delete a file until the same or stronger behavior assertion is listed in the target bucket. Note: only the **Upstream Flat Zone** rules, `Agent`/`Channels` root-location notes, and `frontend-standard`/PR-gate bullets were re-checked against `0af890af6` on 2026-12-26; the remaining capability-table rows remain anchored to `2026-10-04` (see [project-state.md §7](../project-state.md)).
 
 ## Coverage Quality Policy
 
@@ -27,7 +27,7 @@ This matrix is the manual guardrail for the test-suite reorganization. Update it
 
 | Capability | Unit | Integration | Contract | E2E | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Agent | `backend/tests/unit/gateway/*agent*` | `backend/tests/integration/api/*agents*`, `test_agents_same_name.py` | `backend/tests/contracts/test_visibility_applications*.py`, `backend/tests/contracts/test_user_isolation.py`, `backend/tests/contracts/test_setup_agent_e2e_user_isolation.py`, `backend/tests/contracts/test_update_agent_e2e_user_isolation.py` | `frontend/tests/e2e/workflows/*agent*`, `frontend/tests/e2e/workflows/cross-feature-contracts.spec.ts` | Router, visibility, setup/update, same-name owner isolation, and frontend API-shape consumption are no longer in the backend root. |
+| Agent | `backend/tests/unit/gateway/*agent*` | `backend/tests/integration/api/*agents*`, `test_agents_same_name.py` | `backend/tests/contracts/test_visibility_applications*.py`, `backend/tests/contracts/test_user_isolation.py`, `backend/tests/contracts/test_setup_agent_e2e_user_isolation.py`, `backend/tests/contracts/test_update_agent_e2e_user_isolation.py` | `frontend/tests/e2e/workflows/*agent*`, `frontend/tests/e2e/workflows/cross-feature-contracts.spec.ts` | iDeer-owned router, visibility, setup/update, same-name owner isolation, and frontend API-shape consumption live in subdirectories; upstream-origin root `*agent*` tests (19 files at `0af890af6`, e.g. `test_agent_knowledge_scope.py`, `test_agent_tool_groups_router.py`, `test_agents_router_write_drain.py`) remain in place in the **Upstream Flat Zone**. |
 | Auth/RBAC/Admin | `backend/tests/unit/gateway/*auth*`, admin helpers | `backend/tests/integration/api/*auth*`, `*admin*`, `test_audit_logs.py`, `test_user_deletion.py` | `backend/tests/contracts/test_rbac_matrix.py`, `test_rbac_permission_matrix_extended.py`, `test_permission_model_edge_cases.py`, `test_rbac_security.py` | `frontend/tests/e2e/auth/`, admin workflow specs, `frontend/tests/e2e/real/role-access-boundaries.spec.ts` | The real lane is the primary browser-to-persistence responsibility for seeded super-admin, user, viewer, and department-admin boundaries; it verifies UI results against the isolated SQLite state. |
 | Runs/Threads/SSE | `backend/tests/unit/runtime/*run*`, `*thread*`, `*sse*` | `backend/tests/integration/api/test_runs_lifecycle.py`, `*runs*`, `*threads*` | `backend/tests/contracts/test_user_isolation.py`, `backend/tests/contracts/test_memory_thread_meta_isolation.py` | Chat/thread workflow specs | Lifecycle assertions cover run creation, SSE events, checkpoints, persisted run/thread state, cancel, and rollback recovery. |
 | Memory | `backend/tests/unit/memory/` | `backend/tests/integration/api/*memory*` | `backend/tests/contracts/test_memory_*isolation.py`, `backend/tests/contracts/test_user_isolation.py` | `frontend/tests/e2e/workflows/memory-management.spec.ts`, `frontend/tests/e2e/workflows/cross-feature-contracts.spec.ts`, `frontend/tests/e2e/real/memory-persistence.spec.ts` | The real lane is the primary UI persistence check: create, reload, and delete are verified against the isolated user's memory files. Memory persistence is not asserted as SQLite state. |
@@ -36,7 +36,7 @@ This matrix is the manual guardrail for the test-suite reorganization. Update it
 | Skills | `backend/tests/unit/skills/`, `backend/tests/unit/skills/test_public_skill_catalog.py` | `backend/tests/integration/api/*skills*` | `backend/tests/unit/skills/test_public_skill_catalog.py` | Skill workflow specs, `frontend/tests/e2e/workflows/cross-feature-contracts.spec.ts` | Public catalog checks validate required fields, offline readability, and dangerous-instruction patterns. |
 | Workflows | `backend/tests/unit/workflows/` | `backend/tests/integration/api/*workflow*` | `backend/tests/contracts/test_user_isolation.py`, path/user isolation contracts | Workflow workflow specs, `frontend/tests/e2e/workflows/cross-feature-contracts.spec.ts` | Frontend specs now live in `e2e/workflows/`; API-shape contract uses shared mock fixture. |
 | Uploads/Artifacts | `backend/tests/unit/gateway/*upload*`, artifact helpers | `backend/tests/integration/api/*uploads*`, `*artifacts*` | `backend/tests/contracts/test_paths_user_isolation.py`, `backend/tests/contracts/test_user_isolation.py` | Artifact and file-upload workflow specs | Upload path isolation and artifact preview/download are covered by concrete contract, integration, and E2E files. |
-| Channels | `test_channel_base.py` owns generic Channel behavior; `test_channel_file_attachments.py` owns attachment-specific upload and failure behavior | `backend/tests/integration/api/*channels*` | Not planned | None | Channel tests are no longer in the backend root; generic base behavior is not duplicated in attachment tests. Small channel modules are covered indirectly: `app/channels/buzz_run_policy.py` via `test_buzz_channel.py::test_registered_in_framework_registries` (asserts the registered `CHANNEL_RUN_POLICY["buzz"]`); `app/channels/connection_identity.py` via each channel's `_attach_connection_identity` tests (`test_discord_channel_connections.py`, `test_telegram_channel_connections.py`, `test_additional_channel_connections.py`, `test_buzz_channel.py` — repo-miss and repo-None paths run on every standard channel test without a repo); `app/channels/sandbox_files.py` additionally has direct unit tests in `backend/tests/unit/channels/test_sandbox_files.py` (lease lifecycle/release and local/thread-data-mount short-circuit branches). |
+| Channels | `test_channel_base.py` owns generic Channel behavior; `test_channel_file_attachments.py` owns attachment-specific upload and failure behavior | `backend/tests/integration/api/*channels*` | Not planned | None | Upstream-origin root `*channel*` tests (38 files at `0af890af6`, including `backend/tests/test_channel_file_attachments.py`) remain in place in the **Upstream Flat Zone**; generic base behavior is not duplicated in attachment tests. Small channel modules are covered indirectly: `app/channels/buzz_run_policy.py` via `test_buzz_channel.py::test_registered_in_framework_registries` (asserts the registered `CHANNEL_RUN_POLICY["buzz"]`); `app/channels/connection_identity.py` via each channel's `_attach_connection_identity` tests (`test_discord_channel_connections.py`, `test_telegram_channel_connections.py`, `test_additional_channel_connections.py`, `test_buzz_channel.py` — repo-miss and repo-None paths run on every standard channel test without a repo); `app/channels/sandbox_files.py` additionally has direct unit tests in `backend/tests/unit/channels/test_sandbox_files.py` (lease lifecycle/release and local/thread-data-mount short-circuit branches). |
 | Persistence/Migrations | `backend/tests/unit/persistence/`, runtime persistence tests | `backend/tests/integration/persistence/test_migration_schema.py`, migration helper tests | `backend/tests/integration/persistence/test_migration_schema.py` | None | Migration workflow runs Alembic up/down/re-upgrade and the schema test entrypoint. |
 | Deployment/Scripts | `backend/tests/unit/scripts/`, `test_reconcile_user_state.py` | Intranet deploy script tests in unit/scripts use subprocess fakes | Not planned | None | Includes stale runtime-user inventory and guarded cleanup. |
 
@@ -45,18 +45,17 @@ This matrix is the manual guardrail for the test-suite reorganization. Update it
 - A Test Lane is the canonical verification level. `scripts/run-test-lane.sh`
   owns lane selection; Make and GitHub Actions invoke it as adapters.
 - Standard PR verification runs parallel backend tests without coverage,
-  frontend Vitest without coverage, and mock browser smoke. Real E2E remains
-  selected only by high-risk paths.
+  frontend Rstest + Vitest without coverage (per `scripts/run-test-lane.sh`),
+  and mock browser smoke. Real E2E remains selected only by high-risk paths.
 - Core deterministic full verification includes backend serial tests, frontend
   coverage and static checks, and full mock E2E. Tests requiring a real LLM
   stay in an explicit credentialed lane.
 - Blocking-I/O, visual regression, and accessibility remain nightly specialty
   verification.
-- The PR standard lane is initially a non-blocking shadow job for two weeks.
-  After its coverage and timing are accepted, its workflow sets
-  `TEST_LANE_MAX_SECONDS=600` and removes `continue-on-error` to make the
-  10-minute test-execution budget a blocking gate.
-- Backend root-level test files (`backend/tests/test_*.py`) originating verbatim from upstream DeerFlow form the **Upstream Flat Zone** (per [ADR-0010](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md)) and remain in place to avoid merge conflicts and duplicate-collection regressions. iDeer-authored backend tests live under `backend/tests/{unit,integration,contracts}` and `backend/tests/blocking_io/`. `scripts/check_test_collection_duplicates.py` remains mandatory to prevent re-introducing dual copies across the root zone and structured subdirectories.
+- The `PR Standard Gate` job in `.github/workflows/test-lane-shadow.yml` runs
+  without `continue-on-error` or `TEST_LANE_MAX_SECONDS` and exits with the
+  status reported by `scripts/report_test_lane_summary.py`.
+- Backend root-level test files (`backend/tests/test_*.py`) originating from upstream DeerFlow—including files carrying local iDeer adaptations (110 of 624 at `0af890af6`)—form the **Upstream Flat Zone** (per [ADR-0010](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md)) and remain in place without relocating to subdirectories; upstream merges must preserve local adaptations via conflict resolution. New iDeer-authored backend tests live under `backend/tests/{unit,integration,contracts}` and `backend/tests/blocking_io/`. `scripts/check_test_collection_duplicates.py` remains mandatory to prevent re-introducing dual copies across the root zone and structured subdirectories.
 - Default backend tests include the **Upstream Flat Zone** and structured `unit/`, `integration/`, and `contracts/` directories without duplicating root/subdirectory pairs; `blocking_io/` runs in its own lane.
 - Backend CI shards test execution and publishes a combined coverage report;
   it does not enforce a global percentage gate.
