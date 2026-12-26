@@ -192,6 +192,75 @@ def test_assemble_lead_agent_keeps_builtin_read_file_when_frozen_skill_restricts
     assert tool_names == {"bash", "read_file"}
 
 
+def test_assemble_lead_agent_unrestricted_sibling_prevents_narrow_skill_stripping_tools(monkeypatch):
+    """A narrow-policy skill beside an unrestricted sibling must not strip sibling core tools."""
+    import deerflow.tools.tools as tools_module
+
+    app_config = _make_app_config()
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+    tools = [type("T", (), {"name": name})() for name in ("read_file", "write_file", "bash", "ask_clarification")]
+    monkeypatch.setattr(tools_module, "BUILTIN_TOOLS", tools)
+
+    unrestricted_sibling = _make_skill("translate", allowed_tools=None)
+    narrow_skill = _make_skill("humanizer-zh", allowed_tools=("read_file", "write_file"))
+
+    result = assemble_lead_agent(
+        {"configurable": {}},
+        app_config=app_config,
+        frozen=_frozen_inputs(skills=[unrestricted_sibling, narrow_skill]),
+    )
+
+    tool_names = {tool.name for tool in result.graph["tools"]}
+    assert {"read_file", "write_file", "bash", "ask_clarification", "list_uploaded_files"} <= tool_names
+
+
+def test_assemble_lead_agent_unrestricted_sibling_prevents_empty_policy_zeroing_tools(monkeypatch):
+    """An explicit empty allowed-tools skill beside an unrestricted sibling must not zero tools."""
+    import deerflow.tools.tools as tools_module
+
+    app_config = _make_app_config()
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+    tools = [type("T", (), {"name": name})() for name in ("read_file", "write_file", "bash")]
+    monkeypatch.setattr(tools_module, "BUILTIN_TOOLS", tools)
+
+    empty_skill = _make_skill("no-tools-skill", allowed_tools=())
+    unrestricted_sibling = _make_skill("unrestricted-sibling", allowed_tools=None)
+
+    result = assemble_lead_agent(
+        {"configurable": {}},
+        app_config=app_config,
+        frozen=_frozen_inputs(skills=[empty_skill, unrestricted_sibling]),
+    )
+
+    tool_names = {tool.name for tool in result.graph["tools"]}
+    assert {"read_file", "write_file", "bash", "list_uploaded_files"} <= tool_names
+
+
+def test_assemble_lead_agent_unions_explicit_only_skills(monkeypatch):
+    """When every bound skill declares allowed-tools, assembly keeps their union plus builtins."""
+    import deerflow.tools.tools as tools_module
+
+    app_config = _make_app_config()
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+    tools = [type("T", (), {"name": name})() for name in ("read_file", "write_file", "bash", "grep")]
+    monkeypatch.setattr(tools_module, "BUILTIN_TOOLS", tools)
+
+    skill_a = _make_skill("skill-a", allowed_tools=("bash",))
+    skill_b = _make_skill("skill-b", allowed_tools=("write_file",))
+
+    result = assemble_lead_agent(
+        {"configurable": {}},
+        app_config=app_config,
+        frozen=_frozen_inputs(skills=[skill_a, skill_b]),
+    )
+
+    tool_names = {tool.name for tool in result.graph["tools"]}
+    assert tool_names == {"bash", "write_file", "read_file"}
+
+
 def test_assemble_lead_agent_records_resource_identity_in_policies(monkeypatch):
     """The assembly descriptor policies carry the frozen resource identity."""
     app_config = _make_app_config()

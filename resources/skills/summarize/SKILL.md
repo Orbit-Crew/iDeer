@@ -5,12 +5,12 @@ description: |
 description_zh: "离线长文本/本地文档摘要（LLM 分级，禁公网），含文档摘要/会议纪要/要点提炼三模版，输出摘要+要点+关键词，支持 short/medium/long 与 text/markdown/json。"
 requires-internet: false
 allowed-tools:
-  - Read
-  - Grep
-  - Glob
-  - Bash
-  - Write
-  - Edit
+  - read_file
+  - grep
+  - glob
+  - bash
+  - write_file
+  - str_replace
 metadata:
   author: ideer-bundled
   title: 智能摘要
