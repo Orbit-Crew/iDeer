@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager, nullcontext
 from typing import override
 
 from langchain.agents import AgentState
@@ -113,17 +114,24 @@ class ToolReceiptMiddleware(AgentMiddleware[AgentState]):
                 self._stamp_message(message, request)
         return result
 
+    @staticmethod
+    def _bind_tool_call_evidence(tool_call_id: str | None) -> AbstractContextManager[None]:
+        from deerflow.extensions import (
+            get_loaded_extensions,
+            resolve_runtime_evidence_hooks,
+        )
+
+        hooks = resolve_runtime_evidence_hooks(get_loaded_extensions())
+        binder = getattr(hooks, "bind_tool_call_evidence", None) if hooks is not None else None
+        return binder(tool_call_id) if callable(binder) else nullcontext()
+
     @override
     def wrap_tool_call(
         self,
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolMessage | Command],
     ) -> ToolMessage | Command:
-        try:
-            from agentplatform_extension.evidence import bind_tool_call_evidence
-        except ImportError:
-            return self._stamp(handler(request), request)
-        with bind_tool_call_evidence(request.tool_call.get("id")):
+        with self._bind_tool_call_evidence(request.tool_call.get("id")):
             return self._stamp(handler(request), request)
 
     @override
@@ -132,11 +140,7 @@ class ToolReceiptMiddleware(AgentMiddleware[AgentState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
     ) -> ToolMessage | Command:
-        try:
-            from agentplatform_extension.evidence import bind_tool_call_evidence
-        except ImportError:
-            return self._stamp(await handler(request), request)
-        with bind_tool_call_evidence(request.tool_call.get("id")):
+        with self._bind_tool_call_evidence(request.tool_call.get("id")):
             return self._stamp(await handler(request), request)
 
     def _should_render(self, request: ModelRequest) -> bool:

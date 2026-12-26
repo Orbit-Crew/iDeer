@@ -379,3 +379,53 @@ def test_factory_registers_receipt_middleware_outer_of_short_circuiting_layers()
 def test_factory_omits_receipt_middleware_when_disabled():
     middlewares = _build({"sandbox": {"use": "test"}, "verification": {"receipts_enabled": False}})
     assert "ToolReceiptMiddleware" not in [type(m).__name__ for m in middlewares]
+
+
+def test_wrap_tool_call_binds_evidence_through_runtime_hooks(monkeypatch):
+    """STD-M10: ToolReceiptMiddleware binds tool_call_id via registered
+    RuntimeEvidenceHooks instead of importing agentplatform_extension directly."""
+    import asyncio
+    from contextlib import contextmanager
+
+    from deerflow.extensions import registry as registry_module
+
+    events: list[tuple[str, str | None]] = []
+
+    class _Hooks:
+        def record_tool_receipt(self, _receipt) -> None:
+            pass
+
+        @contextmanager
+        def bind_tool_call_evidence(self, tool_call_id: str | None):
+            events.append(("enter", tool_call_id))
+            try:
+                yield
+            finally:
+                events.append(("exit", tool_call_id))
+
+    reg = registry_module.ExtensionRegistry()
+    with reg.attributed_to("test:evidence"):
+        reg.runtime_evidence(_Hooks())
+    loaded = reg.build()
+
+    monkeypatch.setattr("deerflow.extensions.get_loaded_extensions", lambda: loaded)
+
+    mw = ToolReceiptMiddleware()
+    req = SimpleNamespace(tool_call={"name": "bash", "id": "call-sync", "args": {"cmd": "ls"}})
+    mw.wrap_tool_call(req, lambda _r: ToolMessage(content="ok", tool_call_id="call-sync", name="bash"))
+
+    async def _run_async():
+        async_req = SimpleNamespace(tool_call={"name": "bash", "id": "call-async", "args": {"cmd": "ls"}})
+
+        async def _handler(_r):
+            return ToolMessage(content="ok", tool_call_id="call-async", name="bash")
+
+        await mw.awrap_tool_call(async_req, _handler)
+
+    asyncio.run(_run_async())
+    assert events == [
+        ("enter", "call-sync"),
+        ("exit", "call-sync"),
+        ("enter", "call-async"),
+        ("exit", "call-async"),
+    ]

@@ -438,3 +438,38 @@ def test_legacy_slash_activation_resolves_flat_catalog_and_hides_offline_skills(
     blocked = middleware._resolve_activation("/image-generation 生成图片")
     assert blocked is not None and blocked.failure_message is not None
     assert "not installed" in blocked.failure_message
+
+
+def test_skills_override_registry_applies_offline_skill_policy(tmp_path: Path, monkeypatch) -> None:
+    """SPEC-L2: _load_skill_registry_by_path must drop requires-internet skills
+    from skills_override when IDEER_NETWORK_MODE=offline."""
+    local_skill = _harness_skill(tmp_path, "local-report", body="# Local\n")
+    internet_dir = tmp_path / "custom" / "internet-tool"
+    internet_dir.mkdir(parents=True)
+    internet_file = internet_dir / "SKILL.md"
+    internet_file.write_text(
+        "---\nname: internet-tool\ndescription: Needs internet\nrequires-internet: true\n---\n\n# Internet\n",
+        encoding="utf-8",
+    )
+    internet_skill = Skill(
+        name="internet-tool",
+        description="Needs internet",
+        license=None,
+        skill_dir=internet_dir,
+        skill_file=internet_file,
+        relative_path=Path("custom/internet-tool"),
+        category=SkillCategory.CUSTOM,
+        enabled=True,
+    )
+
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+    middleware = SkillActivationMiddleware(
+        app_config=_app_config(tmp_path),
+        slash_source_owner_token=_SLASH_OWNER_TOKEN,
+        skills_override=[local_skill, internet_skill],
+    )
+
+    registry = middleware._load_skill_registry_by_path()
+    assert registry is not None
+    names = {skill.name for skill in registry.values()}
+    assert names == {"local-report"}

@@ -268,6 +268,9 @@ class RuntimeEvidenceHooks:
     def bind_delegation_evidence(self, parent_tool_receipt_id: str, child_agent_id: str | None = None):
         return bind_delegation_evidence(DelegationEvidenceContext(parent_tool_receipt_id, child_agent_id))
 
+    def bind_tool_call_evidence(self, tool_call_id: str | None):
+        return bind_tool_call_evidence(tool_call_id)
+
     def record_delegated_retrieval_receipts(
         self,
         receipts: Iterable[Mapping[str, Any]],

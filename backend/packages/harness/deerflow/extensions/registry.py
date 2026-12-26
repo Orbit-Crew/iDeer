@@ -25,6 +25,7 @@ from deerflow_extension_api import (
     SubagentMiddlewareSource,
     SystemModelCallObserver,
     TaskLifecycleContributor,
+    ToolContributor,
     ToolScopeAdapter,
 )
 from deerflow_extension_api import ExtensionRegistry as ExtensionRegistryContract
@@ -45,6 +46,7 @@ class LoadedExtensions:
 
     app_store: ExtensionData
     middleware_contributors: tuple[tuple[str, MiddlewareContributor], ...] = ()
+    tool_contributors: tuple[tuple[str, ToolContributor], ...] = ()
     # Single-provider host seams (02-M6): exactly one adapter/source/override
     # set resolves per call site, so these buckets carry at most one entry —
     # a second registration is refused by the registry (see the registration
@@ -92,6 +94,7 @@ class ExtensionRegistry(ExtensionRegistryContract):
 
     def __init__(self) -> None:
         self._middlewares: list[_Entry] = []
+        self._tools: list[_Entry] = []
         self._tool_scopes: list[_Entry] = []
         self._subagent_middlewares: list[_Entry] = []
         self._builtin_tool_overrides: list[_Entry] = []
@@ -169,6 +172,9 @@ class ExtensionRegistry(ExtensionRegistryContract):
     def middlewares(self, contributor: MiddlewareContributor) -> None:
         self._middlewares.append((self._source(), contributor))
 
+    def tools(self, contributor: ToolContributor) -> None:
+        self._tools.append((self._source(), contributor))
+
     def _register_single(self, bucket: list[_Entry], label: str, provider: Any) -> None:
         """Append to a single-provider bucket, refusing a second registrant.
 
@@ -240,6 +246,7 @@ class ExtensionRegistry(ExtensionRegistryContract):
         """
         for bucket in (
             self._middlewares,
+            self._tools,
             self._tool_scopes,
             self._subagent_middlewares,
             self._builtin_tool_overrides,
@@ -259,6 +266,7 @@ class ExtensionRegistry(ExtensionRegistryContract):
         """Snapshot bucket lengths so one install() can be undone positionally."""
         return (
             len(self._middlewares),
+            len(self._tools),
             len(self._tool_scopes),
             len(self._subagent_middlewares),
             len(self._builtin_tool_overrides),
@@ -283,6 +291,7 @@ class ExtensionRegistry(ExtensionRegistryContract):
         for bucket, size in zip(
             (
                 self._middlewares,
+                self._tools,
                 self._tool_scopes,
                 self._subagent_middlewares,
                 self._builtin_tool_overrides,
@@ -305,6 +314,7 @@ class ExtensionRegistry(ExtensionRegistryContract):
         return LoadedExtensions(
             app_store=ExtensionData("app"),
             middleware_contributors=tuple(self._middlewares),
+            tool_contributors=tuple(self._tools),
             tool_scopes=tuple(self._tool_scopes),
             subagent_middlewares=tuple(self._subagent_middlewares),
             builtin_tool_overrides=tuple(self._builtin_tool_overrides),

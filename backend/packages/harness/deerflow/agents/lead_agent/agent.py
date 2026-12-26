@@ -1223,7 +1223,13 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             existing = list(existing)
         config["callbacks"] = [*existing, *tracing_callbacks]
 
-    frozen_skills = list(frozen.skills) if frozen is not None and frozen.skills is not None else None
+    raw_frozen_skills = list(frozen.skills) if frozen is not None and frozen.skills is not None else None
+    if raw_frozen_skills is not None:
+        from deerflow.skills.storage.skill_storage import apply_offline_skill_policy
+
+        frozen_skills = apply_offline_skill_policy(raw_frozen_skills)
+    else:
+        frozen_skills = None
     enabled_skills = frozen_skills if frozen_skills is not None else _load_enabled_available_skills(available_skills, app_config=resolved_app_config, user_id=resolved_user_id)
 
     # Build skill search setup (deferred skill discovery).
@@ -1408,19 +1414,22 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         app_config=resolved_app_config,
         chat_model=chat_model,
     )
-    if frozen is not None and frozen.skills:
+    frozen_skill_allowed_names: frozenset[str] | None = None
+    if raw_frozen_skills:
         # Frozen skills carry their own allowed-tool policy; a tool may be
-        # installed but not executable through this resource closure.
+        # installed but not executable through this resource closure. Once any
+        # frozen skill declared allowed-tools, dropping an offline-denied skill
+        # must fail closed (empty allowlist) instead of reverting to allow-all.
         from deerflow.skills.tool_policy import (
             ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES,
-            filter_tools_by_skill_allowed_tools,
+            allowed_tool_names_for_skills,
         )
 
-        raw_tools = filter_tools_by_skill_allowed_tools(
-            raw_tools,
-            frozen.skills,
-            always_allowed_tool_names=ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES,
-        )
+        allowed = allowed_tool_names_for_skills(frozen_skills or [])
+        if allowed is None and any(skill.allowed_tools is not None for skill in raw_frozen_skills):
+            allowed = set()
+        if allowed is not None:
+            frozen_skill_allowed_names = frozenset(allowed | ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES)
     selected_child_model = cfg.get("subagent_model_name")
     if selected_child_model is not None:
         from deerflow.models.selection import authorize_selected_model, bind_selected_task_model
@@ -1438,6 +1447,8 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         _append_memory_tools_without_name_conflicts(authorization_candidates)
     _append_project_document_tools_if_pinned(authorization_candidates, cfg)
     append_task_continuity_tools(authorization_candidates, resolved_app_config)
+    if frozen_skill_allowed_names is not None:
+        authorization_candidates = [tool for tool in authorization_candidates if tool.name in frozen_skill_allowed_names]
     configured_tool_ids = {id(tool) for tool in configured_tools}
     authorized_tools, _authz_provider = apply_tool_authorization(
         authorization_candidates,
@@ -1477,6 +1488,11 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         app_config=resolved_app_config,
         authorization_provider=_authz_provider,
     )
+    if frozen_skill_allowed_names is not None:
+        from deerflow.agents.middlewares.tool_declarations import apply_declared_tool_view
+
+        declared_authorized = frozen_skill_allowed_names if declared_authorized is None else frozenset(declared_authorized & frozen_skill_allowed_names)
+        middlewares = apply_declared_tool_view(middlewares, authorized_names=declared_authorized)
     system_prompt = apply_prompt_template(
         subagent_enabled=subagent_enabled,
         max_concurrent_subagents=max_concurrent_subagents,
