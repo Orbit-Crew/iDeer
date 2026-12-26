@@ -230,7 +230,7 @@ it("serves the canonical capability catalog locally and rejects writes", async (
   const response = await apiFetch("/api/capabilities/catalog");
   expect(response.status).toBe(200);
   const catalog = (await response.json()) as { id: string }[];
-  expect(catalog).toEqual(
+  const expected = (
     JSON.parse(
       readFileSync(
         path.resolve(
@@ -239,8 +239,18 @@ it("serves the canonical capability catalog locally and rejects writes", async (
         ),
         "utf8",
       ),
-    ),
-  );
+    ) as Array<Record<string, unknown>>
+  ).map((entry) => ({
+    ...entry,
+    source:
+      typeof entry.source === "string" &&
+      /^https?:\/\/github\.com\/bytedance\/deer-flow(?:\/|$)/i.test(
+        entry.source,
+      )
+        ? ""
+        : entry.source,
+  }));
+  expect(catalog).toEqual(expected);
   expect(network).not.toHaveBeenCalled();
   const write = await apiFetch("/api/capabilities/installations", {
     method: "POST",
