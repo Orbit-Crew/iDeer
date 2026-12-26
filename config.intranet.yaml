@@ -61,7 +61,9 @@ tool_groups:
 - name: file:write
 - name: bash
 - name: document
+- name: fault-zeroing
 - name: code
+- name: telemetry
 tools:
 - name: ls
   group: file:read
@@ -89,9 +91,35 @@ tools:
 - name: read_document
   group: document
   use: app.agentplatform.community.doc_reader.tools:read_document_tool
+- name: start_zeroing_run
+  group: fault-zeroing
+  use: app.agentplatform.tools.zeroing_run_tool:start_zeroing_run_tool
+- name: confirm_zeroing_run
+  group: fault-zeroing
+  use: app.agentplatform.tools.zeroing_run_tool:confirm_zeroing_run_tool
+- name: check_zeroing_run
+  group: fault-zeroing
+  use: app.agentplatform.tools.zeroing_run_tool:check_zeroing_run_tool
 - name: analyze_code_evidence
   group: code
   use: app.agentplatform.tools.analyze_code_evidence_tool:analyze_code_evidence_tool
+- name: read_binary_hex
+  group: code
+  use: app.agentplatform.tools.read_binary_hex_tool:read_binary_hex_tool
+- name: code_interpreter
+  group: code
+  use: app.agentplatform.community.code_interpreter.tools:code_interpreter_tool
+# Placed in `code` rather than `knowledge` so local file analysis stays
+# available when upstream knowledge_base.enabled is false.
+- name: data_analyzer
+  group: code
+  use: app.agentplatform.community.data_analyzer.tools:data_analyzer_tool
+- name: read_dat
+  group: telemetry
+  use: app.agentplatform.tools.read_dat_tool:read_dat_tool
+- name: parse_dat
+  group: telemetry
+  use: app.agentplatform.tools.parse_dat_tool:parse_dat_tool
 tool_search:
   enabled: false
   auto_promote_top_k: 3
