@@ -1936,6 +1936,166 @@ describe("InputBox", () => {
       expect(overlay).toHaveClass("left-0", "right-0", "w-full", "mb-2");
       expect(overlay).not.toHaveClass("w-auto", "max-w-none");
     });
+
+    test("uses the same allowed skills for slash and toolbar selection", async () => {
+      const user = userEvent.setup();
+      const skills = [
+        skill,
+        {
+          ...skill,
+          name: "restricted",
+          slug: "private-research",
+        },
+      ];
+      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+        skills,
+        isLoading: false,
+        error: null,
+      });
+      mockTextInputContext.value = "/";
+
+      const props = {
+        ...defaultProps(),
+        threadId: "allowed-skill-filter-test",
+        allowedSkillNames: ["research"],
+      };
+      const { rerender } = render(<InputBox {...props} />);
+      fireEvent.focus(screen.getByTestId("chat-input"));
+
+      expect(screen.getByTestId("slash-option-research")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("slash-option-restricted"),
+      ).not.toBeInTheDocument();
+
+      mockTextInputContext.value = "";
+      rerender(<InputBox {...props} />);
+      const skillButton = screen
+        .getAllByTestId("skill-selector-trigger")
+        .find((element) => element.tagName === "BUTTON");
+      await user.click(skillButton!);
+
+      expect(screen.getByTestId("slash-option-research")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("slash-option-restricted"),
+      ).not.toBeInTheDocument();
+    });
+
+    test("offers the full skill catalog from the slash overlay without a six-item cap", () => {
+      const skills = Array.from({ length: 8 }, (_, index) => ({
+        ...skill,
+        name: `skill-${index + 1}`,
+        description: `Skill ${index + 1}`,
+      }));
+      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+        skills,
+        isLoading: false,
+        error: null,
+      });
+      mockTextInputContext.value = "/";
+
+      render(<InputBox {...defaultProps()} />);
+      fireEvent.focus(screen.getByTestId("chat-input"));
+
+      const options = screen
+        .getByTestId("slash-overlay")
+        .querySelectorAll('[role="option"]');
+      expect(options).toHaveLength(skills.length + 2);
+      expect(screen.getByTestId("slash-option-skill-8")).toBeInTheDocument();
+      expect(screen.getByTestId("slash-option-skill-1")).toBeInTheDocument();
+      expect(screen.getByTestId("slash-option-goal")).toBeInTheDocument();
+      expect(screen.getByTestId("slash-option-compact")).toBeInTheDocument();
+    });
+
+    test("hides the skill button and ignores slash invocation when disabled", async () => {
+      const user = userEvent.setup();
+      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+        skills: [skill],
+        isLoading: false,
+        error: null,
+      });
+
+      render(<InputBox {...defaultProps()} skillInvocationEnabled={false} />);
+
+      expect(
+        screen.queryByTestId("skill-selector-trigger"),
+      ).not.toBeInTheDocument();
+      const textarea = screen.getByTestId("chat-input");
+      await user.type(textarea, "/");
+      expect(screen.queryByTestId("slash-overlay")).not.toBeInTheDocument();
+    });
+
+    test("filters out a skill named compact and gates slash suggestions on focus and enabled state", () => {
+      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+        skills: [
+          {
+            ...skill,
+            name: "compact",
+            slug: "compact",
+            description: "Shadow compact skill",
+          },
+          skill,
+        ],
+        isLoading: false,
+        error: null,
+      });
+      mockTextInputContext.value = "/";
+
+      const { rerender } = render(<InputBox {...defaultProps()} />);
+      // Unfocused: must stay hidden.
+      expect(screen.queryByTestId("slash-overlay")).not.toBeInTheDocument();
+
+      fireEvent.focus(screen.getByTestId("chat-input"));
+      expect(screen.getByTestId("slash-option-research")).toBeInTheDocument();
+      expect(screen.getByTestId("slash-option-compact")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Shadow compact skill"),
+      ).not.toBeInTheDocument();
+
+      // Disabled: must hide even while focused.
+      rerender(<InputBox {...defaultProps()} disabled />);
+      expect(screen.queryByTestId("slash-overlay")).not.toBeInTheDocument();
+    });
+
+    test("respects agentSkillNames and agentSkillsLoading in SkillPicker", async () => {
+      const user = userEvent.setup();
+      const otherSkill = {
+        ...skill,
+        name: "other",
+        slug: "other",
+        description: "Other skill",
+      };
+      (useSkills as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+        skills: [skill, otherSkill],
+        isLoading: false,
+        error: null,
+      });
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="agent-picker-scope-test"
+          agentSkillNames={["research"]}
+        />,
+      );
+      const skillButton = screen
+        .getAllByTestId("skill-selector-trigger")
+        .find((element) => element.tagName === "BUTTON");
+      await user.click(skillButton!);
+      expect(screen.getByTestId("slash-option-research")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("slash-option-other"),
+      ).not.toBeInTheDocument();
+
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="agent-picker-scope-test"
+          agentSkillNames={["research"]}
+          agentSkillsLoading
+        />,
+      );
+      expect(screen.queryByTestId("slash-overlay")).not.toBeInTheDocument();
+    });
   });
 
   // ----- Disabled and welcome mode combined -----
@@ -2002,6 +2162,37 @@ describe("InputBox", () => {
           }),
         );
       });
+    });
+
+    test("routes through turnSubmit with draft and onPreuploadError even when onSubmit is passed", async () => {
+      const { controller: turnSubmit, requests } =
+        makeTurnSubmitTestController();
+      const legacyOnSubmit = vi.fn();
+      mockTextInputContext.value = "Hello via turnSubmit";
+
+      render(
+        <InputBox
+          {...defaultProps()}
+          turnSubmit={turnSubmit}
+          onSubmit={legacyOnSubmit}
+          context={makeContext({
+            model_name: "gpt-4o",
+            mode: "flash",
+          })}
+        />,
+      );
+
+      const form = screen.getByTestId("prompt-input");
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+
+      await waitFor(() => {
+        expect(requests).toHaveLength(1);
+      });
+      expect(legacyOnSubmit).not.toHaveBeenCalled();
+      expect(requests[0]?.draft).toBeDefined();
+      expect(requests[0]?.onPreuploadError).toEqual(expect.any(Function));
     });
 
     test("resets followup state on new submit", async () => {

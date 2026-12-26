@@ -108,6 +108,7 @@ import {
 } from "@/core/sidecar";
 import { parseSlashSkillReference } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
+import { skillInvocationName } from "@/core/skills/identity";
 import {
   matchSkills,
   offerableSkills,
@@ -130,7 +131,10 @@ import {
 } from "@/core/threads/composer-draft";
 import { prepareTaskInputInsertion } from "@/core/threads/task-input";
 import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
-import type { TurnSubmitController } from "@/core/threads/turn-submit";
+import type {
+  TurnDispatchOptions,
+  TurnSubmitController,
+} from "@/core/threads/turn-submit";
 import { textOfMessage } from "@/core/threads/utils";
 import {
   formatUploadSize,
@@ -355,6 +359,7 @@ export function InputBox({
   onFollowupsVisibilityChange,
   onGoalChange,
   onPrepareThread,
+  onPrepareSubmit,
   onReferenceFileAttached,
   onSubmit,
   onStop,
@@ -444,6 +449,15 @@ export function InputBox({
   onPrepareThread?: () => void | Promise<void>;
   /** Move a prepared new project chat to its durable URL after file ingestion. */
   onReferenceFileAttached?: () => void;
+  /** Optional page-level pre-submit hook (model control / extra context) before turnSubmit dispatches. */
+  onPrepareSubmit?: (
+    message: PromptInputMessage,
+    options?: InputBoxSubmitOptions,
+  ) => Promise<{
+    message: PromptInputMessage;
+    options?: TurnDispatchOptions & { onSent?: () => void };
+    extraContext?: Record<string, unknown>;
+  } | null>;
   onSubmit?: (
     message: PromptInputMessage,
     options?: InputBoxSubmitOptions,
@@ -757,6 +771,47 @@ export function InputBox({
     [t.uploads],
   );
 
+  const notifyUploadError = useCallback(
+    (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to upload attachment.",
+        { id: `upload-error-${threadId}` },
+      );
+    },
+    [threadId],
+  );
+
+  useEffect(() => {
+    if (!turnSubmit) {
+      return;
+    }
+    if (threadId === "new") {
+      turnSubmit.syncPreuploads({ threadId, files: [] });
+      return;
+    }
+    if (!uploadLimits) {
+      return;
+    }
+
+    const files = attachmentParts
+      .map((part) => part.file)
+      .filter((file): file is File => file instanceof File);
+    const validation = validateUploadLimits([], files, uploadLimits);
+    const rejectedFiles = new Set(validation.rejected);
+    turnSubmit.syncPreuploads({ threadId, files });
+
+    void Promise.all(
+      files
+        .filter((file) => !rejectedFiles.has(file))
+        .map((file) => turnSubmit.preupload(file, threadId)),
+    ).catch((error) => {
+      if (turnSubmit.hasPendingSubmission()) {
+        return;
+      }
+      notifyUploadError(error);
+    });
+  }, [attachmentParts, notifyUploadError, threadId, turnSubmit, uploadLimits]);
+
   useEffect(() => {
     if (!uploadLimits) {
       return;
@@ -942,15 +997,17 @@ export function InputBox({
         : [],
     [agentScopedSkills, skillInvocationEnabled],
   );
-  const enabledSkillNames = useMemo(
-    () =>
-      new Set(
-        mentionSkills
-          .filter((skill) => skill.enabled)
-          .map((skill) => skill.name),
-      ),
-    [mentionSkills],
-  );
+  const enabledSkillNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const skill of agentScopedSkills) {
+      if (!skill.enabled) continue;
+      const invocation = skillInvocationName(skill);
+      if (invocation) names.add(invocation);
+      if (skill.name) names.add(skill.name);
+      if (skill.slug) names.add(skill.slug);
+    }
+    return names;
+  }, [agentScopedSkills]);
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const [skillPickerIndex, setSkillPickerIndex] = useState(0);
   const [selectedSlashSkillName, setSelectedSlashSkillName] = useState<
@@ -962,12 +1019,9 @@ export function InputBox({
   const skillPickerSuggestions = useMemo(
     () =>
       skillInvocationEnabled
-        ? matchSkills(
-            { skills: offerableSkills(skills, allowedSkillNames), locale },
-            "",
-          )
+        ? matchSkills({ skills: agentScopedSkills, locale }, "")
         : [],
-    [allowedSkillNames, locale, skillInvocationEnabled, skills],
+    [agentScopedSkills, locale, skillInvocationEnabled],
   );
   const slashSkillMatch = useMemo(() => {
     if (!skillInvocationEnabled) return null;
@@ -976,9 +1030,26 @@ export function InputBox({
   }, [skillInvocationEnabled, textInput.value]);
   const slashSkillSuggestions = useMemo(() => {
     if (slashSkillMatch === null || !skillInvocationEnabled) return [];
-    return matchSkills({ skills: agentScopedSkills, locale }, slashSkillMatch);
-  }, [agentScopedSkills, locale, skillInvocationEnabled, slashSkillMatch]);
+    const builtins: SkillSuggestion[] = builtinSlashCommands.map((command) => ({
+      name: command.name,
+      description: command.description,
+      kind: "builtin",
+    }));
+    return matchSkills(
+      { skills: agentScopedSkills, locale, builtins },
+      slashSkillMatch,
+      builtinSlashCommands.map((command) => command.name),
+    );
+  }, [
+    agentScopedSkills,
+    builtinSlashCommands,
+    locale,
+    skillInvocationEnabled,
+    slashSkillMatch,
+  ]);
   const showSlashSkillSuggestions =
+    !disabled &&
+    textareaFocused &&
     skillInvocationEnabled &&
     !skillPickerOpen &&
     slashSkillMatch !== null &&
@@ -994,6 +1065,21 @@ export function InputBox({
   }, [skillInvocationEnabled]);
   const applySlashSkillSelection = useCallback(
     (suggestion: SkillSuggestion) => {
+      if (suggestion.kind === "builtin") {
+        const nextValue = `/${suggestion.name} `;
+        flushSync(() => {
+          textInput.setInput(nextValue);
+          setDismissedCommandSuggestionValue(nextValue);
+          setDismissedSlashSuggestionValue(nextValue);
+        });
+        const editor = inlineSkillTextRef.current;
+        if (editor) {
+          focusReferenceAt(editor, nextValue.length);
+        } else {
+          textareaRef.current?.focus();
+        }
+        return;
+      }
       setSelectedSlashSkillName(suggestion.name);
       setSkillPickerOpen(false);
       setSkillPickerIndex(0);
@@ -1788,34 +1874,49 @@ export function InputBox({
           );
         },
       };
-      const submit = () => {
-        if (onSubmit) return onSubmit(message, submitOptions);
-        if (!turnSubmit) return;
+      const submit = async () => {
+        if (!turnSubmit) {
+          if (onSubmit) return onSubmit(message, submitOptions);
+          return;
+        }
+        const prepared = onPrepareSubmit
+          ? await onPrepareSubmit(message, submitOptions)
+          : undefined;
+        if (prepared === null) return;
+        const effectiveMessage = prepared?.message ?? message;
+        const effectiveOptions = prepared?.options ?? submitOptions;
+        const { onSent: effectiveOnSent, ...dispatchOptions } =
+          effectiveOptions;
         // Route through the shared turn-submit controller (duplicate fence,
         // attachment pre-uploads, draft policy) while keeping the composer's
         // own draft state as the controller's live ports.
         return turnSubmit.submit({
           threadId,
-          message,
+          message: effectiveMessage,
+          ...(prepared?.extraContext
+            ? { extraContext: prepared.extraContext }
+            : {}),
           options: {
-            ...(submitOptions.additionalKwargs
-              ? { additionalKwargs: submitOptions.additionalKwargs }
+            ...(dispatchOptions.additionalKwargs
+              ? { additionalKwargs: dispatchOptions.additionalKwargs }
               : {}),
-            ...(submitOptions.additionalInputMessages
+            ...(dispatchOptions.additionalInputMessages
               ? {
                   additionalInputMessages:
-                    submitOptions.additionalInputMessages,
+                    dispatchOptions.additionalInputMessages,
                 }
               : {}),
-            ...(submitOptions.conversationReferences
+            ...(dispatchOptions.conversationReferences
               ? {
-                  conversationReferences: submitOptions.conversationReferences,
+                  conversationReferences:
+                    dispatchOptions.conversationReferences,
                 }
               : {}),
           },
           lifecycle: {
-            onSent: () => submitOptions.onSent?.(),
+            onSent: () => (effectiveOnSent ?? submitOptions.onSent)?.(),
           },
+          onPreuploadError: notifyUploadError,
           draft: {
             key: draftKey,
             pending: {
@@ -1877,7 +1978,9 @@ export function InputBox({
       draftKey,
       invalidateDraftSaveTimer,
       onContextChange,
+      onPrepareSubmit,
       onSubmit,
+      notifyUploadError,
       turnSubmit,
       projectAttachments,
       setProjectAttachments,
@@ -2349,7 +2452,7 @@ export function InputBox({
         });
         writeComposerDraft(storage, nextKey, {
           text: nextText,
-          skillName: null,
+          skillName: selectedSlashSkillName,
           ...(conversationReferences.length ? { conversationReferences } : {}),
         });
         invalidateDraftSaveTimer();
@@ -2384,6 +2487,7 @@ export function InputBox({
       polishingInput,
       projectAttachments,
       projectId,
+      selectedSlashSkillName,
       setProjectAttachments,
       t,
       textInput,
@@ -2889,13 +2993,14 @@ export function InputBox({
       promptHistoryDraftRef.current = "";
       scheduleDraftSave({
         text: event.currentTarget.value,
-        skillName: null,
+        skillName: selectedSlashSkillName,
       });
     },
     [
       abortInputPolishRequest,
       abortVoiceInput,
       scheduleDraftSave,
+      selectedSlashSkillName,
       updateMentionQuery,
       voiceListening,
     ],
@@ -2945,7 +3050,7 @@ export function InputBox({
       // overwrite the caret set by a subsequently selected command.
       scheduleDraftSave({
         text: nextText,
-        skillName: null,
+        skillName: selectedSlashSkillName,
       });
     },
     [
@@ -2955,6 +3060,7 @@ export function InputBox({
       abortInputPolishRequest,
       setProjectAttachments,
       scheduleDraftSave,
+      selectedSlashSkillName,
       textInput,
       updateMentionQuery,
       voiceListening,
@@ -3300,8 +3406,7 @@ export function InputBox({
       )}
       {skillInvocationEnabled && skillPickerOpen && (
         <SkillPicker
-          skills={skills}
-          allowedSkillNames={allowedSkillNames}
+          skills={agentScopedSkills}
           locale={locale}
           query=""
           activeIndex={skillPickerIndex}

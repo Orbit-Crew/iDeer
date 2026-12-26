@@ -512,22 +512,23 @@ describe("unified composer mentions", () => {
     }
   });
 
-  it("shows SlashSkillSuggestions and builtin command menu mutually exclusively", () => {
+  it("merges builtin commands into SlashSkillSuggestions without duplicate command menu", () => {
     const { container } = renderComposer("builtin-slash-menu");
     enterMention(container, "/");
     expect(screen.getByTestId("slash-option-research")).toBeTruthy();
     expect(
       screen.queryByRole("listbox", { name: "Command suggestions" }),
     ).toBeNull();
-    expect(screen.queryByRole("option", { name: /^\/goal / })).toBeNull();
-    expect(screen.queryByRole("option", { name: /^\/compact / })).toBeNull();
+    expect(screen.getByRole("option", { name: /^\/goal / })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /^\/compact / })).toBeTruthy();
 
     enterMention(container, "/go");
     expect(screen.queryByTestId("slash-option-research")).toBeNull();
     expect(
-      screen.getByRole("listbox", { name: "Command suggestions" }),
-    ).toBeTruthy();
+      screen.queryByRole("listbox", { name: "Command suggestions" }),
+    ).toBeNull();
     expect(screen.getByRole("option", { name: /^\/goal / })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /^\/compact / })).toBeNull();
   });
 
   it("selects a slash skill from suggestions, serializes /<skill> on submit, and clears on send", async () => {

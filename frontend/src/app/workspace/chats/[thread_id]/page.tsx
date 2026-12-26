@@ -15,6 +15,7 @@ import {
   useThreadChat,
 } from "@/components/workspace/chats";
 import { KnowledgeScopeSelector } from "@/components/workspace/chats/knowledge-scope-selector";
+import { ContextUsageBadge } from "@/components/workspace/context-usage-badge";
 import { ExportTrigger } from "@/components/workspace/export-trigger";
 import { GoalStatus } from "@/components/workspace/goal-status";
 import {
@@ -38,6 +39,7 @@ import { ThreadArchiveStatus } from "@/components/workspace/thread-archive-statu
 import { ThreadBackgroundTasks } from "@/components/workspace/thread-background-tasks";
 import { ThreadExtensionActions } from "@/components/workspace/thread-extension-actions";
 import { ThreadScheduledTasksLink } from "@/components/workspace/thread-scheduled-tasks-link";
+import { ThreadSubagentBatches } from "@/components/workspace/thread-subagent-batches";
 import { ThreadTitle } from "@/components/workspace/thread-title";
 import { TodoList } from "@/components/workspace/todo-list";
 import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicator";
@@ -57,7 +59,12 @@ import { presentSkill } from "@/core/capabilities/presentation";
 import { useBrowserControlEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { useAgentKnowledgeScope } from "@/core/library";
-import { hasOpenHumanInputRequest } from "@/core/messages/human-input";
+import {
+  buildHumanInputResponseText,
+  hasOpenHumanInputRequest,
+  type HumanInputRequest,
+  type HumanInputResponse,
+} from "@/core/messages/human-input";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import {
@@ -77,7 +84,10 @@ import {
   useThreadTokenUsage,
   useThreads,
 } from "@/core/threads/hooks";
-import { threadTokenUsageToTokenUsage } from "@/core/threads/token-usage";
+import {
+  selectContextUsage,
+  threadTokenUsageToTokenUsage,
+} from "@/core/threads/token-usage";
 import { useThreadPage } from "@/core/threads/use-thread-page";
 import {
   pathOfThread,
@@ -409,11 +419,12 @@ export default function ChatPage() {
     { enabled: tokenUsageEnabled && !isMock },
   );
   const backendTokenUsage = threadTokenUsageToTokenUsage(threadTokenUsage.data);
-  const mountedRef = useRef(false);
+  const contextUsage = selectContextUsage(threadTokenUsage.data);
+  const [mounted, setMounted] = useState(false);
   useSpecificChatMode();
 
   useEffect(() => {
-    mountedRef.current = true;
+    setMounted(true);
   }, []);
 
   // The page-level wiring seam (stream, welcome state, redirect, stop/
@@ -423,6 +434,7 @@ export default function ChatPage() {
   const {
     thread,
     pendingUsageMessages,
+    sendMessage,
     isUploading,
     isHistoryLoading,
     hasMoreHistory,
@@ -436,6 +448,7 @@ export default function ChatPage() {
     prepareModelSubmission,
     scheduledTaskEvents,
     handleStop,
+    handleRegenerate,
     handleEditAndRegenerate,
     handleBranchTurn,
   } = useThreadPage({
@@ -472,23 +485,36 @@ export default function ChatPage() {
     userId: user?.id ?? null,
   });
 
-  const handleSubmit = useCallback(
-    async (
-      message: PromptInputMessage,
-      options?: InputBoxSubmitOptions,
-    ): Promise<void> => {
-      const prepared = await prepareModelSubmission(message, options);
-      if (!prepared) return;
-      const { onSent, ...dispatchOptions } = prepared.options ?? {};
-      await turnSubmit.submit({
-        threadId,
-        message: prepared.message,
-        extraContext: prepared.extraContext,
-        options: dispatchOptions,
-        lifecycle: { onSent },
-      });
+  const handlePrepareSubmit = useCallback(
+    async (message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
+      return prepareModelSubmission(message, options);
     },
-    [prepareModelSubmission, threadId, turnSubmit],
+    [prepareModelSubmission],
+  );
+
+  const handleSubmitHumanInput = useCallback(
+    async (request: HumanInputRequest, response: HumanInputResponse) => {
+      let sent = false;
+      await sendMessage(
+        threadId,
+        {
+          text: buildHumanInputResponseText(request, response),
+          files: [],
+        },
+        undefined,
+        {
+          additionalKwargs: {
+            hide_from_ui: true,
+            human_input_response: response,
+          },
+          onSent: () => {
+            sent = true;
+          },
+        },
+      );
+      return sent;
+    },
+    [sendMessage, threadId],
   );
 
   const affiliatedProjectId =
@@ -560,20 +586,30 @@ export default function ChatPage() {
                   )}
               </div>
               <div className="flex items-center gap-2">
-                <TokenUsageIndicator
-                  threadId={isNewThread ? undefined : threadId}
-                  backendUsage={backendTokenUsage}
-                  enabled={tokenUsageEnabled}
-                  messages={thread.messages}
-                  pendingMessages={pendingUsageMessages}
-                  preferences={localSettings.tokenUsage}
-                  onPreferencesChange={(preferences) =>
-                    setLocalSettings("tokenUsage", preferences)
-                  }
-                />
+                {tokenUsageEnabled ? (
+                  <TokenUsageIndicator
+                    threadId={isNewThread ? undefined : threadId}
+                    backendUsage={backendTokenUsage}
+                    contextUsage={contextUsage}
+                    enabled={tokenUsageEnabled}
+                    messages={thread.messages}
+                    pendingMessages={pendingUsageMessages}
+                    preferences={localSettings.tokenUsage}
+                    onPreferencesChange={(preferences) =>
+                      setLocalSettings("tokenUsage", preferences)
+                    }
+                  />
+                ) : (
+                  <ContextUsageBadge contextUsage={contextUsage} />
+                )}
                 {!isNewThread && !isMock && (
                   <ThreadBackgroundTasks threadId={threadId} />
                 )}
+                {!isNewThread &&
+                  !isMock &&
+                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                    <ThreadSubagentBatches threadId={threadId} />
+                  )}
                 {!isNewThread && !isMock && (
                   <ThreadScheduledTasksLink threadId={threadId} />
                 )}
@@ -593,6 +629,9 @@ export default function ChatPage() {
               {!isWelcomeMode && (
                 <div className="flex min-h-0 flex-1 justify-center">
                   <MessageList
+                    archiveDownloadsEnabled={
+                      isNewThread || isMock || threadMetadata.data != null
+                    }
                     className="size-full pt-10"
                     testId="main-message-list"
                     threadId={threadId}
@@ -604,9 +643,22 @@ export default function ChatPage() {
                     loadMoreHistory={loadMoreHistory}
                     isHistoryLoading={isHistoryLoading}
                     tokenUsageInlineMode={tokenUsageInlineMode}
+                    canRegenerate={
+                      !isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                      !isUploading &&
+                      !thread.isLoading
+                    }
+                    onRegenerateMessage={handleRegenerate}
                     canEdit={editBase && !hasGoal}
                     editLockedByGoal={editBase && hasGoal}
                     onEditAndRegenerateMessage={handleEditAndRegenerate}
+                    onSubmitHumanInput={
+                      isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+                        ? undefined
+                        : handleSubmitHumanInput
+                    }
                     canBranch={
                       !isNewThread &&
                       !isMock &&
@@ -700,7 +752,7 @@ export default function ChatPage() {
                       {modelChoiceSummary}
                     </p>
                   )}
-                  {mountedRef.current ? (
+                  {mounted ? (
                     <>
                       {isWelcomeMode && (
                         <p className="workbench-module-guide workbench-input-guide">
@@ -712,7 +764,8 @@ export default function ChatPage() {
                           </span>
                         </p>
                       )}
-                      {knowledgeScopeSources.length > 0 && (
+                      {(knowledgeScopeError ||
+                        knowledgeScopeSources.length > 0) && (
                         <div className="mb-2 w-full">
                           <KnowledgeScopeSelector
                             scope={agentKnowledgeScope}
@@ -732,6 +785,7 @@ export default function ChatPage() {
                         isWelcomeMode={isWelcomeMode}
                         showDisclaimer={!isWelcomeMode}
                         threadId={threadId}
+                        draftThreadId={isNewThread ? "new" : threadId}
                         projectId={projectParam ?? affiliatedProjectId}
                         autoFocus={isWelcomeMode}
                         status={
@@ -754,7 +808,8 @@ export default function ChatPage() {
                           isMock ||
                           env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
                           isUploading ||
-                          modelControl.busy
+                          modelControl.busy ||
+                          (!isNewThread && isHistoryLoading)
                         }
                         onContextChange={(context, options) => {
                           if (options?.automatic) {
@@ -775,7 +830,8 @@ export default function ChatPage() {
                           setThreadId(threadId);
                           setIsNewThread(false);
                         }}
-                        onSubmit={handleSubmit}
+                        turnSubmit={turnSubmit}
+                        onPrepareSubmit={handlePrepareSubmit}
                         onStop={handleStop}
                         canStopStreaming={canStopStreaming}
                         canCreateRuns={canCreateRuns}

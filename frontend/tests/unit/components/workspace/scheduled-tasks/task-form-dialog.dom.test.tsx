@@ -38,12 +38,14 @@ const {
   updateTask,
   listConnections,
   connectProvider,
+  listAgents,
   groupNotifications,
 } = rs.hoisted(() => ({
   createTask: rs.fn(),
   updateTask: rs.fn(),
   listConnections: rs.fn(async (): Promise<ChannelConnection[]> => []),
   connectProvider: rs.fn(),
+  listAgents: rs.fn(async (): Promise<Array<{ name: string }>> => []),
   groupNotifications: { value: true as boolean | undefined, isLoading: false },
 }));
 
@@ -53,7 +55,7 @@ rs.mock("@/core/scheduled-tasks/api", () => ({
 }));
 rs.mock("@/core/agents/api", () => ({
   fetchAgentsApiEnabled: async () => false,
-  listAgents: async () => [],
+  listAgents,
 }));
 rs.mock("@/core/channels/api", () => ({
   listChannelConnections: listConnections,
@@ -77,6 +79,8 @@ afterEach(() => {
   updateTask.mockReset();
   listConnections.mockReset();
   listConnections.mockResolvedValue([]);
+  listAgents.mockReset();
+  listAgents.mockResolvedValue([]);
   connectProvider.mockReset();
   groupNotifications.value = true;
   groupNotifications.isLoading = false;
@@ -922,5 +926,13 @@ describe("form payload helpers", () => {
     expect(
       validateForm({ ...state, contextMode: "reuse_thread", chatId: "c-1" }),
     ).toEqual({ ok: false, error: "goalNeedsFresh" });
+  });
+
+  test("loads canonical agents even when legacy agents_api.enabled is false", async () => {
+    listAgents.mockResolvedValueOnce([{ name: "custom-analyst" }]);
+    renderForm({ mode: "create" });
+    await waitFor(() => {
+      expect(listAgents).toHaveBeenCalledTimes(1);
+    });
   });
 });

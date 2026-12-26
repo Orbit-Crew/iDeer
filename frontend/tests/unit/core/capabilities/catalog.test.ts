@@ -69,4 +69,20 @@ describe("curated capability copy catalog", () => {
 
     expect(emptyCopy).toEqual([]);
   });
+
+  it("builtin.demo.json does not expose upstream deer-flow GitHub source URLs", () => {
+    const demoCatalog = JSON.parse(
+      readFileSync(
+        join(process.cwd(), "src/core/capabilities/builtin.demo.json"),
+        "utf8",
+      ),
+    ) as Array<{ id: string; source?: string }>;
+    const offending = demoCatalog
+      .filter((entry) =>
+        (entry.source ?? "").includes("github.com/bytedance/deer-flow"),
+      )
+      .map((entry) => entry.id);
+
+    expect(offending).toEqual([]);
+  });
 });
