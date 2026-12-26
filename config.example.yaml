@@ -910,14 +910,17 @@ tool_groups:
   - name: file:read
   - name: file:write
   - name: bash
-  - name: browser
-  - name: knowledge
+  # 文档读取工具组：全部预置智能体共用 read_document。
+  - name: document
+  # - name: browser  # Uncomment together with the browser_* tools below (requires `uv sync --extra browser`).
+  # - name: knowledge  # Enable with the RAGFlow/LightRAG tools below (gated by knowledge_base.enabled).
   # 归零执行内核的聊天闭环工具组：仅注册给声明本组的归零 Expert。
   - name: fault-zeroing
-  # 代码证据工具组：归零代码包静态分析（analyze_code_evidence）与
-  # 沙箱代码执行（code_interpreter）。
+  # 代码与数据分析工具组：归零代码包静态分析（analyze_code_evidence）、
+  # 二进制查看（read_binary_hex）、沙箱代码执行（code_interpreter）与
+  # 本地结构化数据分析（data_analyzer，避免受 knowledge_base.enabled=false 误隐藏）。
   - name: code
-  # 遥测工具组：输入区 .dat 遥测文件只读检查（read_dat），后续帧统计/解码工具同组接入。
+  # 遥测工具组：输入区 .dat 遥测文件只读检查（read_dat）与帧解码（parse_dat）。
   - name: telemetry
 
 # ============================================================================
@@ -926,6 +929,11 @@ tool_groups:
 # Configure available tools for the agent to use
 
 tools:
+  # 文档读取（PDF/Word/Excel/PPT 转 Markdown，只读）：供所有预置智能体共用。
+  - name: read_document
+    group: document
+    use: app.agentplatform.community.doc_reader.tools:read_document_tool
+
   # 归零聊天闭环（Fault-zeroing Execution Kernel 入口工具，ticket 04）：
   # 真实归零分析经 start_zeroing_run 转正为正式 Run；缺侧确认与产物回桥
   # 分别走 confirm_zeroing_run / check_zeroing_run。仅声明 fault-zeroing
@@ -984,8 +992,9 @@ tools:
     use: app.agentplatform.tools.parse_dat_tool:parse_dat_tool
 
   # 结构化数据分析（只读）：仅可读取 /mnt/user-data 与 /tmp 下的文件。
+  # 归入 `code` 而非 `knowledge`，避免 knowledge_base.enabled=false 时被整组过滤。
   - name: data_analyzer
-    group: knowledge
+    group: code
     use: app.agentplatform.community.data_analyzer.tools:data_analyzer_tool
 
   # Read explicitly referenced conversations (Gateway API only, opt-in).
