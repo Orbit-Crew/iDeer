@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from support.compose import DOCKER, requires_docker_compose
-from support.nginx_conf import NGINX_CONFIGS, read_config
+from support.compose import DOCKER, render_intranet_compose, requires_docker_compose
+from support.nginx_conf import NGINX_CONFIGS, iter_proxied_locations, read_config
 from support.shell import find_script_bash
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -48,10 +48,19 @@ def test_gateway_trusts_the_bundled_nginx_service_by_default(variant: str):
 
 def _render(tmp_path: Path, variant: str, env_file: str | None) -> dict:
     """Render the compose file the way deploy.sh / deploy-intranet.sh calls it."""
+    if variant == "intranet":
+        return render_intranet_compose(
+            tmp_path,
+            COMPOSE_PATHS[variant],
+            env_file,
+            repo_root=REPO_ROOT,
+            project_name="deer-flow-trusted-proxies-test",
+        )["gateway"]["environment"]
+
     docker_dir = tmp_path / "docker"
     shutil.copytree(REPO_ROOT / "docker", docker_dir)
     (tmp_path / "frontend").mkdir(exist_ok=True)
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("DEER_FLOW_", "IDEER_", "COMPOSE_", "AUTH_"))}
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("DEER_FLOW_", "COMPOSE_", "AUTH_"))}
     env.update(
         DEER_FLOW_ROOT=str(tmp_path),
         DEER_FLOW_HOME=str(tmp_path / "home"),
@@ -61,20 +70,6 @@ def _render(tmp_path: Path, variant: str, env_file: str | None) -> dict:
         BETTER_AUTH_SECRET="test-secret",
         DEER_FLOW_INTERNAL_AUTH_TOKEN="test-token",
     )
-    if variant == "intranet":
-        runtime_dir = tmp_path / "runtime"
-        runtime_dir.mkdir(exist_ok=True)
-        for name in ("config.yaml", "extensions_config.json", ".env", "frontend.env"):
-            (runtime_dir / name).write_text("", encoding="utf-8")
-        env.update(
-            IDEER_REPO_ROOT=str(tmp_path),
-            IDEER_HOME=str(runtime_dir / "data"),
-            IDEER_CONFIG_PATH=str(runtime_dir / "config.yaml"),
-            IDEER_EXTENSIONS_CONFIG_PATH=str(runtime_dir / "extensions_config.json"),
-            IDEER_ENV_FILE=str(runtime_dir / ".env"),
-            IDEER_FRONTEND_ENV_FILE=str(runtime_dir / "frontend.env"),
-            IDEER_INTERNAL_AUTH_TOKEN="test-token",
-        )
     command = [DOCKER, "compose"]
     if env_file is not None:
         (tmp_path / ".env").write_text(env_file, encoding="utf-8")
@@ -156,22 +151,7 @@ def test_make_docker_start_keeps_a_dotenv_override(tmp_path, env_file: str, shel
 
 def _gateway_locations(content: str) -> list[tuple[str, str]]:
     """``(selector, block)`` for every location whose ``proxy_pass`` targets the Gateway."""
-    locations = []
-    for match in re.finditer(r"^\s*location\s+([^{#\n]+?)\s*\{", content, re.MULTILINE):
-        start = match.end() - 1
-        depth = 0
-        for index in range(start, len(content)):
-            if content[index] == "{":
-                depth += 1
-            elif content[index] == "}":
-                depth -= 1
-                if depth == 0:
-                    block = content[start : index + 1]
-                    break
-        proxy_pass = re.search(r"proxy_pass\s+([^;]+);", block)
-        if proxy_pass and "gateway" in proxy_pass.group(1):
-            locations.append((match.group(1), block))
-    return locations
+    return [(selector, block) for selector, block in iter_proxied_locations(content) if "gateway" in re.search(r"proxy_pass\s+([^;]+);", block).group(1)]
 
 
 @pytest.mark.parametrize("path", NGINX_CONFIGS)

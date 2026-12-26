@@ -51,6 +51,31 @@ def extract_location_block(content: str, location_selector: str) -> str:
     raise AssertionError(f"unbalanced braces in `location {location_selector}` block")
 
 
+def iter_locations(content: str) -> list[tuple[str, str]]:
+    """Return ``(selector, block)`` for every ``location`` block via brace matching."""
+    locations: list[tuple[str, str]] = []
+    for match in re.finditer(r"^\s*location\s+([^{#\n]+?)\s*\{", content, re.MULTILINE):
+        start = match.end() - 1
+        depth = 0
+        block = ""
+        for idx in range(start, len(content)):
+            if content[idx] == "{":
+                depth += 1
+            elif content[idx] == "}":
+                depth -= 1
+                if depth == 0:
+                    block = content[start : idx + 1]
+                    break
+        assert block, f"unbalanced braces in location {match.group(1)!r}"
+        locations.append((match.group(1).strip(), block))
+    return locations
+
+
+def iter_proxied_locations(content: str) -> list[tuple[str, str]]:
+    """Return ``(selector, block)`` for every ``location`` containing ``proxy_pass``."""
+    return [(selector, block) for selector, block in iter_locations(content) if re.search(r"^\s*proxy_pass\s+", block, re.MULTILINE)]
+
+
 def parse_body_size_bytes(block: str) -> int:
     match = re.search(r"client_max_body_size\s+(\d+)\s*([mMkKgG]?)\s*;", block)
     assert match, "client_max_body_size value not found or not parseable"

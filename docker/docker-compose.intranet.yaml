@@ -144,13 +144,6 @@ services:
       - IDEER_HOST_BASE_DIR=${IDEER_HOME}
       - IDEER_HOST_SKILLS_PATH=${IDEER_REPO_ROOT}/resources/skills
       - IDEER_SANDBOX_HOST=host.docker.internal
-      # Propagate offline mode into the container so internet-requiring skills
-      # remain hidden at runtime (env.intranet only feeds Compose interpolation).
-      - IDEER_NETWORK_MODE=${IDEER_NETWORK_MODE:-offline}
-      # Trust nginx's X-Real-IP (overwritten on every Gateway route) so login
-      # failure rate limiting tracks each client IP instead of locking out all
-      # intranet users behind the shared nginx container IP.
-      - AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-nginx}
       - WORKFLOW_WORKER_ID=${WORKFLOW_WORKER_ID:-workflow-worker}
       # Propagate offline mode into the worker container (matches gateway).
       - IDEER_NETWORK_MODE=${IDEER_NETWORK_MODE:-offline}

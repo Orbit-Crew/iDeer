@@ -926,10 +926,114 @@ NGINX_IMAGE=nginx:alpine
     assert "PORT=3001" in env_text
     assert "IDEER_GATEWAY_IMAGE=ideer-gateway:test" in env_text
     assert "IDEER_FRONTEND_IMAGE=ideer-frontend:test" in env_text
+    assert "NGINX_IMAGE=nginx:1.31.2-alpine" in env_text
     assert f"BETTER_AUTH_SECRET={better_secret}" in env_text
     assert f"IDEER_INTERNAL_AUTH_TOKEN={internal_token}" in env_text
     assert env_text.count("BETTER_AUTH_SECRET=") == 1
     assert env_text.count("IDEER_INTERNAL_AUTH_TOKEN=") == 1
+
+
+def test_prepare_preserves_custom_nginx_image_and_incremental_skips_nginx_upgrade(tmp_path: Path):
+    custom_root = tmp_path / "custom"
+    bundle_custom = _make_bundle(custom_root)
+    env = _env_with_fake_docker(custom_root)
+    (bundle_custom / "env.intranet").write_text(
+        "PORT=3001\nNGINX_IMAGE=harbor.internal.com/nginx:1.29\n",
+        encoding="utf-8",
+    )
+    proc = _run_deploy(bundle_custom, "prepare", env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "NGINX_IMAGE=harbor.internal.com/nginx:1.29" in (bundle_custom / "env.intranet").read_text(encoding="utf-8")
+
+    inc_root = tmp_path / "incremental"
+    bundle_inc = _make_bundle(inc_root)
+    env_inc = _env_with_fake_docker(inc_root)
+    (bundle_inc / "source").mkdir(parents=True, exist_ok=True)
+    (bundle_inc / "bundle-manifest.json").write_text(
+        json.dumps({"bundle_type": "incremental", "changed_images": ["gateway"]}),
+        encoding="utf-8",
+    )
+    (bundle_inc / "env.intranet").write_text(
+        "PORT=3001\nIDEER_GATEWAY_IMAGE=ideer-gateway:old\nNGINX_IMAGE=nginx:alpine\n",
+        encoding="utf-8",
+    )
+    inc_script = f"""
+set -euo pipefail
+ENV_FILE='{bundle_inc}/env.intranet'
+BUNDLE_MANIFEST='{bundle_inc}/bundle-manifest.json'
+VERSION=test
+DRY_RUN=0
+log() {{ :; }}
+run_cmd() {{ "$@"; }}
+append_env_if_missing() {{ printf '%s=%s\\n' "$1" "$2" >> "$ENV_FILE"; }}
+eval "$(sed -n '/^refresh_image_tags()/,/^}}/p' '{DEPLOY_SCRIPT}')"
+refresh_image_tags
+"""
+    proc_inc = subprocess.run(["bash", "-c", inc_script], env=env_inc, capture_output=True, text=True, check=False)
+    assert proc_inc.returncode == 0, proc_inc.stderr
+    assert "NGINX_IMAGE=nginx:alpine" in (bundle_inc / "env.intranet").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("env_intranet", "runtime_dotenv", "shell_value", "expected"),
+    [
+        ("", "", None, "nginx"),
+        ("", "AUTH_TRUSTED_PROXIES=10.0.0.0/8,edge-proxy\n", None, "10.0.0.0/8,edge-proxy"),
+        ("AUTH_TRUSTED_PROXIES=192.168.0.0/16\n", "AUTH_TRUSTED_PROXIES=10.0.0.0/8\n", None, "192.168.0.0/16"),
+        ("AUTH_TRUSTED_PROXIES=192.168.0.0/16\n", "AUTH_TRUSTED_PROXIES=10.0.0.0/8\n", "172.16.0.1", "172.16.0.1"),
+    ],
+    ids=["default-nginx", "runtime-dotenv-wins-over-default", "env-intranet-wins-over-runtime-dotenv", "shell-wins-over-all"],
+)
+def test_deploy_intranet_compose_bridges_auth_trusted_proxies_from_runtime_dotenv(tmp_path: Path, env_intranet: str, runtime_dotenv: str, shell_value: str | None, expected: str):
+    """deploy-intranet.sh must bridge runtime/.env AUTH_TRUSTED_PROXIES so Compose does not clobber it."""
+    from support.compose import DOCKER
+
+    if DOCKER is None:
+        pytest.skip("docker compose unavailable")
+
+    bundle_root = _make_bundle(tmp_path)
+    env = _env_with_fake_docker(tmp_path)
+    env.pop("AUTH_TRUSTED_PROXIES", None)
+    prep = _run_deploy(bundle_root, "prepare", env=env)
+    assert prep.returncode == 0, prep.stderr
+
+    runtime_env_path = bundle_root / "runtime" / ".env"
+    runtime_env_path.write_text(runtime_dotenv, encoding="utf-8")
+    if env_intranet:
+        with (bundle_root / "env.intranet").open("a", encoding="utf-8") as handle:
+            handle.write("\n" + env_intranet)
+
+    rendered = tmp_path / "rendered.json"
+    probe_env = {k: v for k, v in env.items() if k != "AUTH_TRUSTED_PROXIES"}
+    if shell_value is not None:
+        probe_env["AUTH_TRUSTED_PROXIES"] = shell_value
+
+    script_body = f"""
+set -euo pipefail
+BUNDLE_ROOT='{bundle_root}'
+ENV_FILE='{bundle_root}/env.intranet'
+SOURCE_DIR='{bundle_root}/source'
+RUNTIME_DIR='{bundle_root}/runtime'
+COMPOSE_FILE='{REPO_ROOT}/docker/docker-compose.intranet.yaml'
+VERSION=test
+DRY_RUN=0
+log() {{ :; }}
+run_cmd() {{ "$@"; }}
+detect_sandbox_mode() {{ echo local; }}
+docker() {{ command '{DOCKER}' "$@"; }}
+env_value() {{
+    local key="$1" default="${{2:-}}" val=""
+    [ -f "$ENV_FILE" ] && val="$(grep -E "^${{key}}=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
+    [ -n "$val" ] && printf '%s' "$val" || printf '%s' "$default"
+}}
+eval "$(sed -n '/^load_auth_trusted_proxies_from_runtime_env()/,/^}}/p' '{DEPLOY_SCRIPT}')"
+eval "$(sed -n '/^compose_cmd()/,/^}}/p' '{DEPLOY_SCRIPT}')"
+compose_cmd config --format json > '{rendered}'
+"""
+    proc = subprocess.run(["bash", "-c", script_body], env=probe_env, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    doc = json.loads(rendered.read_text(encoding="utf-8"))
+    assert doc["services"]["gateway"]["environment"]["AUTH_TRUSTED_PROXIES"] == expected
 
 
 def test_prepare_reports_missing_seed_source_with_actionable_error(tmp_path: Path):

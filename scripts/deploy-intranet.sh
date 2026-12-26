@@ -705,6 +705,21 @@ refresh_image_tags() {
             run_cmd sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
         fi
     done
+
+    # Full bundles ship the pinned nginx:1.31.2-alpine image instead of the
+    # floating nginx:alpine tag (#7615). Migrate legacy default entries on full
+    # upgrades while preserving any custom registry/tag and skipping incremental
+    # bundles (which do not ship nginx).
+    if [ "$bundle_type" != "incremental" ]; then
+        local pinned_nginx="nginx:1.31.2-alpine"
+        current="$(grep -E '^NGINX_IMAGE=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
+        if [ -z "$current" ]; then
+            append_env_if_missing "NGINX_IMAGE" "$pinned_nginx"
+        elif [ "$current" = "nginx:alpine" ]; then
+            log "refreshing NGINX_IMAGE: $current -> $pinned_nginx"
+            run_cmd sed -i "s|^NGINX_IMAGE=.*|NGINX_IMAGE=${pinned_nginx}|" "$ENV_FILE"
+        fi
+    fi
 }
 
 # ── Runtime identity + data-dir ownership migration (08-M5, issue #83) ───────
@@ -868,6 +883,7 @@ IDEER_GATEWAY_IMAGE=ideer-gateway:$VERSION
 IDEER_FRONTEND_IMAGE=ideer-frontend:$VERSION
 NGINX_IMAGE=nginx:1.31.2-alpine
 IDEER_NETWORK_MODE=offline
+# AUTH_TRUSTED_PROXIES=nginx (defaults to nginx; override here or in runtime/.env)
 EOF
         fi
     fi
@@ -1031,7 +1047,32 @@ detect_sandbox_mode() {
     fi
 }
 
+# Bridge AUTH_TRUSTED_PROXIES from runtime/.env when neither the shell nor
+# env.intranet sets it, because docker-compose.intranet.yaml declares
+# `AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-nginx}` under `environment:`
+# (which otherwise outranks `env_file:` and would replace the operator's value).
+# Priority: shell > env.intranet > runtime/.env > default (nginx).
+load_auth_trusted_proxies_from_runtime_env() {
+    [ -z "${AUTH_TRUSTED_PROXIES+x}" ] || return 0
+    if [ -f "$ENV_FILE" ] && [ -n "$(grep -E '^AUTH_TRUSTED_PROXIES=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)" ]; then
+        return 0
+    fi
+    local runtime_env_file line value
+    runtime_env_file="$(env_value IDEER_ENV_FILE "$RUNTIME_DIR/.env")"
+    [ -f "$runtime_env_file" ] || return 0
+    line="$(grep -E '^[[:space:]]*AUTH_TRUSTED_PROXIES=' "$runtime_env_file" | tail -n 1 || true)"
+    [ -n "$line" ] || return 0
+    value="${line#*=}"
+    value="${value%$'\r'}"
+    value="${value%\"}"
+    value="${value#\"}"
+    value="${value%\'}"
+    value="${value#\'}"
+    [ -n "$value" ] && export "AUTH_TRUSTED_PROXIES=${value}" || true
+}
+
 compose_cmd() {
+    load_auth_trusted_proxies_from_runtime_env
     local compose_files=(-f "$COMPOSE_FILE")
     if [ "$(detect_sandbox_mode)" = "aio" ]; then
         # Opt-in DooD overlay: the only path that exposes the host Docker
