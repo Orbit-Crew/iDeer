@@ -473,7 +473,7 @@
 - **修改**: ① `simple_json_from_html_string(html, use_readability=False)` 捕获 `(IndexError, TypeError, ValueError)`，记告警并回退空文章；② `_readability_js_available()` 在调用 `_readabilipy_have_node()` 前先校验 `readabilipy/javascript/node_modules` 存在，缺失时直接回退纯 Python 避免触发 `npm install`。
 - **原因**: 引入提交 `7ae6b5907`，并在 v2.2.0 全量审查 SPEC-M5 复现空/脚本/注释 HTML 必抛 `IndexError` 与离线缺 `node_modules` 触发外网 `npm install`。
 - **上游替代方案**: 上游 `utils/readability.py` 直接透传 `readabilipy.simple_json.have_node()` 且未包裹纯 Python 回退异常；在 app 层包裹无法覆盖 harness 工具内部直接调用 `ReadabilityExtractor`。
-- **测试**: `backend/tests/unit/utils/test_readability.py`（含 `test_pure_python_fallback_guards_empty_or_script_html`、`test_pure_python_fallback_guards_parser_exceptions`、`test_readability_js_probe_skips_have_node_when_node_modules_missing`）、`backend/tests/unit/tools/test_readability_edge_cases.py`。
+- **测试**: `backend/tests/unit/utils/test_readability.py::test_extract_article_falls_back_when_readability_js_fails`、`::test_extract_article_re_raises_unexpected_exception`、`::test_pure_python_fallback_guards_empty_or_script_html`、`::test_pure_python_fallback_guards_parser_exceptions`、`::test_readability_js_probe_skips_have_node_when_node_modules_missing`、`backend/tests/unit/tools/test_readability_edge_cases.py`。
 - **Owner**: tools 域维护者
 - **移除条件**: 上游 `utils/readability.py` 原生捕获纯 Python 回退异常并避免无 `node_modules` 时触发 `npm install` 时移除。
 
