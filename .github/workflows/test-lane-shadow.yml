@@ -75,6 +75,8 @@ jobs:
         env:
           HEAD_SHA: ${{ github.sha }}
         run: python3 scripts/sync_agent_guidance.py --check --revision "$HEAD_SHA"
+      - name: Check every label applied by triage.yml is declared in labels.yml
+        run: python3 scripts/check_label_declarations.py
       # Read-only, full-inventory check of the PR merge commit (the actual
       # candidate revision). The checker never repairs files; a non-zero
       # exit fails this job and with it the PR Standard Gate.
@@ -238,6 +240,9 @@ jobs:
       - name: Check frontend lint and types
         working-directory: frontend
         run: pnpm check
+      - name: Architecture boundary check
+        working-directory: frontend
+        run: npx depcruise src/ --config .dependency-cruiser.cjs
       - name: Build frontend
         working-directory: frontend
         env:
