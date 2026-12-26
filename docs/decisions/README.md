@@ -4,8 +4,8 @@ kind: index
 status: current
 owner: repository maintainers
 scope: topic index for ADRs and dated decisions giving each record's one-line conclusion, scope, full-record trigger, and implementation/validation pointers; the linked decision bodies remain the authority for their content
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ b9e0ca1c3
+last-verified: 2026-12-26
+verified-against: worktree Neowyh/m0-251 @ 0af890af6
 ---
 
 # 设计决策
@@ -13,7 +13,7 @@ verified-against: worktree docs/agent-doc-disclosure @ b9e0ca1c3
 > audience: developers, architects, maintainers<br>
 > status: current<br>
 > owner: repository maintainers<br>
-> last-verified: 2026-10-04<br>
+> last-verified: 2026-12-26<br>
 > canonical-path: `docs/decisions/README.md`
 
 决策状态使用 `current`、`draft`、`superseded` 或 `archived`。新 ADR 放在 `docs/adr/`，按 `NNNN-topic-name.md` 编号命名（这是全仓库统一的 ADR 命名规则，其他文档引用本约定）；既有 dated decision 保留在本目录。新增或变更决策时，同时更新本索引。
@@ -106,10 +106,21 @@ verified-against: worktree docs/agent-doc-disclosure @ b9e0ca1c3
 
 ### 测试资产治理（test suite governance）
 
-- [backend/tests 双目录同名副本去重：采纳迁移收尾](2026-10-13-backend-test-dedup.md) — 148 对根/子目录同名测试副本按"根副本为合并基、子目录为规范位置"完成迁移收尾（选项 a），拒绝把双跑登记为已知状态；`tests/blocking_io/` 与根目录独有文件不在去重范围。
-  - scope：backend/tests 同名测试副本的去重口径、冲突裁决规则与守卫机制；不改产品代码与用例语义归属。
-  - trigger：移动/删除 backend 测试文件、解释 test-migration-ledger 2026-07-09 批次与现状的矛盾、或收到重复收集守卫报红时读全文。
-  - 实现/验证：批次记录见 [test-migration-ledger](../testing/test-migration-ledger.md)；守卫为 `scripts/check_test_collection_duplicates.py`。
+- [0008 Production testability and zero-silence baseline](../adr/0008-production-testability-and-zero-silence-baseline.md) — 生产可测性与零静默基线作为一等架构不变量：全栈强制 **Runtime Zero-Silence Guard**，迁移至 `BackgroundTaskSupervisor` 与启动 fail-fast/外部 `degraded`，iDeer 控制面强类型 OpenAPI/Zod，沙箱统一异常与 GB18030 解码，禁止认证绕过与全局 import-time mock。
+  - scope：全栈测试守卫、生产错误处理与任务监管、控制面契约、沙箱契约与认证测试 seam。
+  - trigger：调整测试守卫、错误处理/后台任务监管、OpenAPI/SSE 契约或认证测试方式时读全文。
+  - 实现/验证：权威术语见 [CONTEXT.md · Testing](../../CONTEXT.md#testing)；验证入口 [testing-guidelines](../testing-guidelines.md)。
+- [0009 Air-gapped production-parity verification](../adr/0009-airgapped-production-parity-verification.md) — 采用 **Air-Gapped Parity Stack** + 进程外 **Deterministic Upstream Simulator** 作为权威 E2E 架构，离线交付基线锁定为 `x86-64 + Docker Engine >= 28`，交付 **On-Site Acceptance Gate**（`ideer doctor --strict`），CI 收敛为 4 条权威流水线。
+  - scope：E2E 环境、外部协议仿真、离线交付平台基线、现场验收门禁与 CI 流水线收敛。
+  - trigger：修改 E2E 架构、离线打包/部署基线、现场健康检查或 CI 流水线路由时读全文。
+  - 实现/验证：权威术语见 [CONTEXT.md · Testing](../../CONTEXT.md#testing)；验证入口 [test-lane-runbook](../testing/test-lane-runbook.md)。
+- [0010 Test asset consolidation and Upstream Flat Zone](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md) — 上游原版 `backend/tests/test_*.py` 划为 **Upstream Flat Zone** 原地保留，前端单测统一至 Vitest 5（`@rstest/core` 兼容适配器），清理自证式凑覆盖率文件并逐步退役假后端 Mock E2E 与 `mock-api.ts`。**supersedes: [2026-10-13-backend-test-dedup](2026-10-13-backend-test-dedup.md)** 的根目录迁移路线。
+  - scope：后端测试目录布局、前端单测引擎收敛、低信号测试清理与重复收集守卫。
+  - trigger：移动/删除测试文件、调整前端单测 runner 或处理上游测试合并冲突时读全文。
+  - 实现/验证：[coverage-matrix](../testing/coverage-matrix.md)；[test-migration-ledger](../testing/test-migration-ledger.md)；守卫为 `scripts/check_test_collection_duplicates.py`。
+- [backend/tests 双目录同名副本去重：采纳迁移收尾](2026-10-13-backend-test-dedup.md) — **superseded**：历史 148 对同名副本去重执行记录保留，但其"根目录独有上游测试迁入子目录"路线已被 [ADR 0010](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md) 替代（replacement）。
+  - scope：仅历史执行记录；现行目录口径以 [ADR 0010](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md) 的 **Upstream Flat Zone** 为准。
+  - trigger：仅在追溯 2026-10-13 去重史与 #66/#85 背景时读全文。
 
 ## 历史与专项设计
 

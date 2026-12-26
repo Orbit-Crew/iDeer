@@ -68,17 +68,17 @@
         "path": "AGENTS.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
+        "head_sha256": "70f9f18e98e6fa2719ffda94db5bc3c73c8533b73d90f8fe652534cc6f20aa2a",
         "head_lines": 63,
-        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture"
+        "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture; M0-251 (2026-12-26): document Upstream Flat Zone and ADR-0008..0010 testing overhaul anchors"
       },
       {
         "path": "CLAUDE.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "4a950c2d020b60987dbb80f6ea99a2dc7aa5815c335c0357fec68e4254765626",
+        "head_sha256": "70f9f18e98e6fa2719ffda94db5bc3c73c8533b73d90f8fe652534cc6f20aa2a",
         "head_lines": 63,
-        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content"
+        "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content; M0-251 (2026-12-26): mirror of AGENTS.md Upstream Flat Zone and ADR-0008..0010 anchors"
       },
       {
         "path": "docs/testing-guidelines.md",
@@ -3000,7 +3000,7 @@
     "bytes": [
       {
         "path": "AGENTS.md",
-        "bytes": 8137
+        "bytes": 8626
       },
       {
         "path": "backend/AGENTS.md",
@@ -4940,6 +4940,36 @@
         "classification": "inventory-only-supplement",
         "protected": false,
         "role": "frontend scoped guidance mirror"
+      },
+      {
+        "path": "docs/adr/0008-production-testability-and-zero-silence-baseline.md",
+        "registration": "post-baseline-addition",
+        "sha256": "597600e23604177e52c879d69ab3d39b6e25d06127e4eb45a8734d43081b25ff",
+        "lines": 25,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "ADR-0008: production testability invariants and Runtime Zero-Silence Guard baseline (issue #251)",
+        "referenced_by": "docs/decisions/README.md"
+      },
+      {
+        "path": "docs/adr/0009-airgapped-production-parity-verification.md",
+        "registration": "post-baseline-addition",
+        "sha256": "d887080e81e98ca595536e9ad642c9c235f331d2f2c81a4e01378f8a2d5514eb",
+        "lines": 26,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "ADR-0009: air-gapped production-parity verification, Deterministic Upstream Simulator, and x86-64 + Docker >= 28 baseline (issue #251)",
+        "referenced_by": "docs/decisions/README.md"
+      },
+      {
+        "path": "docs/adr/0010-test-asset-consolidation-and-upstream-flat-zone.md",
+        "registration": "post-baseline-addition",
+        "sha256": "360f713faa4c99178833ee102b3d0c359572184c94a7fd2c812efde74b7cfa34",
+        "lines": 29,
+        "classification": "engineering-body-review",
+        "protected": false,
+        "role": "ADR-0010: test asset consolidation and Upstream Flat Zone, superseding 2026-10-13-backend-test-dedup relocation roadmap (issue #251)",
+        "referenced_by": "docs/decisions/README.md"
       }
     ]
   },

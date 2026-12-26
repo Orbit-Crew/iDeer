@@ -4,8 +4,8 @@ kind: reference
 status: current
 owner: test maintainers
 scope: authority for the capability-to-test-layer responsibility mapping and current migration rules; the manual guardrail to update when moving or deleting tests
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ c55cd37de
+last-verified: 2026-12-26
+verified-against: worktree Neowyh/m0-251 @ 0af890af6
 ---
 
 # Test Coverage Matrix
@@ -13,7 +13,7 @@ verified-against: worktree docs/agent-doc-disclosure @ c55cd37de
 > audience: testers, developers, release maintainers<br>
 > status: current<br>
 > owner: test maintainers<br>
-> last-verified: 2026-10-04<br>
+> last-verified: 2026-12-26<br>
 > canonical-path: `docs/testing/coverage-matrix.md`
 
 This matrix is the manual guardrail for the test-suite reorganization. Update it when moving or deleting tests, and do not delete a file until the same or stronger behavior assertion is listed in the target bucket.
@@ -56,7 +56,8 @@ This matrix is the manual guardrail for the test-suite reorganization. Update it
   After its coverage and timing are accepted, its workflow sets
   `TEST_LANE_MAX_SECONDS=600` and removes `continue-on-error` to make the
   10-minute test-execution budget a blocking gate.
-- Default backend tests include migrated `unit/`, `integration/`, and `contracts/`; the root `tests/*.py` transition glob has been removed.
+- Backend root-level test files (`backend/tests/test_*.py`) originating verbatim from upstream DeerFlow form the **Upstream Flat Zone** (per [ADR-0010](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md)) and remain in place to avoid merge conflicts and duplicate-collection regressions. iDeer-authored backend tests live under `backend/tests/{unit,integration,contracts}` and `backend/tests/blocking_io/`. `scripts/check_test_collection_duplicates.py` remains mandatory to prevent re-introducing dual copies across the root zone and structured subdirectories.
+- Default backend tests include the **Upstream Flat Zone** and structured `unit/`, `integration/`, and `contracts/` directories without duplicating root/subdirectory pairs; `blocking_io/` runs in its own lane.
 - Backend CI shards test execution and publishes a combined coverage report;
   it does not enforce a global percentage gate.
 - Default frontend Chromium E2E collects only `e2e/smoke/**/*.spec.ts` and `e2e/workflows/**/*.spec.ts`.
