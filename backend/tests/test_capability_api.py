@@ -260,3 +260,36 @@ def test_delete_recovers_multiple_legacy_identity_collisions(capability_client):
         assert len(ambiguous) == {"unrelated": 4, "legacy-peer": 2, "pair-two-b": 0}[removed]
     assert client.patch("/api/mcp/config", json={"server_name": "legacy", "enabled": False}).status_code == 200
     assert client.post("/api/mcp/config/servers", json={"mcp_servers": {"recovered": {"type": "http", "url": "https://example.test"}}}).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_skill_adapter_filters_internet_skills_in_offline_mode(monkeypatch):
+    """SPEC-M4: SkillAdapter.list_installations must load via _load_user_skills so offline policy applies."""
+    from unittest.mock import AsyncMock
+
+    from app.gateway.routers import skills
+
+    offline_skill = SimpleNamespace(
+        name="local-skill",
+        description="Works offline",
+        category="public",
+        enabled=True,
+        requires_internet=False,
+    )
+    online_skill = SimpleNamespace(
+        name="internet-skill",
+        description="Needs internet",
+        category="public",
+        enabled=True,
+        requires_internet=True,
+    )
+
+    fake_storage = SimpleNamespace(load_skills=lambda enabled_only=False: [offline_skill, online_skill])
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+    monkeypatch.setattr(skills, "_get_user_skill_storage", lambda _config: fake_storage)
+    monkeypatch.setattr(skills, "_filter_visible_skills", AsyncMock(side_effect=lambda _req, _cfg, items: items))
+
+    context = capabilities.AdapterContext(request=SimpleNamespace(), config=SimpleNamespace(), user_id="user-1")
+    items = await capabilities.SkillAdapter().list_installations(context)
+
+    assert [item.name for item in items] == ["local-skill"]
