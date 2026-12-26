@@ -2716,6 +2716,54 @@ describe("PromptInput handleSubmit with provider", () => {
     });
   });
 
+  test("does not clear provider text or attachments when submit rejects with turn-admission-rejected", async () => {
+    // SPEC-H8: turn-submit rejects with a controlled error when the page
+    // admission guard refuses the submission. PromptInput must keep both
+    // the composer text and the selected attachments for a retry.
+    const rejected = Promise.reject(new Error("turn-admission-rejected"));
+    rejected.catch(() => {}); // PromptInput attaches its own catch handler
+    const onSubmit = vi.fn().mockReturnValue(rejected);
+    const user = userEvent.setup();
+
+    render(
+      <PromptInputProvider initialInput="keep me">
+        <PromptInput onSubmit={onSubmit} multiple>
+          <PromptInputBody>
+            <PromptInputTextarea />
+          </PromptInputBody>
+          <PromptInputFooter>
+            <PromptInputSubmit />
+          </PromptInputFooter>
+          <PromptInputAttachments>
+            {(file) => <span data-testid="att">{file.filename}</span>}
+          </PromptInputAttachments>
+        </PromptInput>
+      </PromptInputProvider>,
+    );
+
+    const fileInput = screen.getByTestId("file-input");
+    const file = createMockFile("keep.txt", "text/plain");
+    Object.defineProperty(fileInput, "files", { value: [file] });
+    fireEvent.change(fileInput);
+    expect(screen.getByTestId("att")).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Submit"));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "keep me" }),
+        expect.anything(),
+      );
+    });
+    // Flush the rejection handler (a microtask) before asserting retention:
+    // an implementation that cleared on rejection would already have done so.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByRole("textbox")).toHaveValue("keep me");
+    expect(screen.getByTestId("att")).toBeInTheDocument();
+  });
+
   test("does not clear provider text when user typed different text during async submit", async () => {
     let resolveSubmit: () => void;
     const submitPromise = new Promise<void>((resolve) => {
