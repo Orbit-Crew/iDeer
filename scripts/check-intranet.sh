@@ -48,9 +48,9 @@ else
     fi
 fi
 echo "[3/8] Docker images (version $VERSION)..."
-REQUIRED_IMAGES=("ideer-frontend:$VERSION" "ideer-gateway:$VERSION" "nginx:alpine")
+REQUIRED_IMAGES=("ideer-frontend:$VERSION" "ideer-gateway:$VERSION" "nginx:1.31.2-alpine")
 if [ -f "bundle-manifest.json" ] && python3 -c 'import json; import sys; sys.exit(0 if json.load(open("bundle-manifest.json", encoding="utf-8")).get("bundle_type") == "incremental" else 1)' 2>/dev/null; then
-    REQUIRED_IMAGES=("nginx:alpine")
+    REQUIRED_IMAGES=("nginx:1.31.2-alpine")
     while IFS= read -r component; do
         case "$component" in
             gateway|frontend) REQUIRED_IMAGES+=("ideer-$component:$VERSION") ;;

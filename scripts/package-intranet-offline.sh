@@ -19,7 +19,7 @@ Options:
   --incremental           Build an incremental bundle for upgrading an existing
                           deployment: the images tar contains only
                           ideer-gateway:<version> and ideer-frontend:<version>.
-                          nginx:alpine and the sandbox image are NOT included;
+                          nginx:1.31.2-alpine and the sandbox image are NOT included;
                           the target machine reuses the ones it already has.
                           Use a full bundle for fresh installs or to update
                           the nginx/sandbox images.
@@ -313,7 +313,7 @@ fi
 
 GATEWAY_IMAGE="ideer-gateway:$VERSION"
 FRONTEND_IMAGE="ideer-frontend:$VERSION"
-NGINX_IMAGE="nginx:alpine"
+NGINX_IMAGE="nginx:1.31.2-alpine"
 BUNDLED_SANDBOX_TAG="ideer-sandbox:$VERSION"
 SANDBOX_CONTEXT_DIR="$REPO_ROOT/docker/sandbox"
 SANDBOX_DOCKERFILE="$SANDBOX_CONTEXT_DIR/Dockerfile"
@@ -404,7 +404,7 @@ if [ "$BUILD_FRONTEND" -eq 1 ]; then docker build \
 
 log "[3/7] pulling nginx image..."
 if [ "$INCREMENTAL" -eq 1 ]; then
-    log "  incremental bundle: skipping nginx pull (target machine reuses its local nginx:alpine)"
+    log "  incremental bundle: skipping nginx pull (target machine reuses its local nginx:1.31.2-alpine)"
 else
     docker pull "$NGINX_IMAGE"
 fi
@@ -676,7 +676,7 @@ MANIFEST_IMAGES="  - $GATEWAY_IMAGE (digest: $GATEWAY_DIGEST)
   - $FRONTEND_IMAGE (digest: $FRONTEND_DIGEST)"
 if [ "$INCREMENTAL" -eq 1 ]; then
     MANIFEST_IMAGES+="
-  - $NGINX_IMAGE (not included; the target machine reuses its local nginx:alpine)
+  - $NGINX_IMAGE (not included; the target machine reuses its local nginx:1.31.2-alpine)
   - $BUNDLED_SANDBOX_TAG (not included; the target machine reuses its local ideer-sandbox tag; use a full bundle to ship the custom image with pinned Python deps)"
 else
     MANIFEST_IMAGES+="

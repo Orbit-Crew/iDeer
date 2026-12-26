@@ -313,7 +313,7 @@ def test_compose_config_merged_intranet_resolves_the_runtime_identity(tmp_path: 
         "IDEER_FRONTEND_ENV_FILE": str(runtime_dir / "frontend.env"),
         "IDEER_GATEWAY_IMAGE": "ideer-gateway:contract",
         "IDEER_FRONTEND_IMAGE": "ideer-frontend:contract",
-        "NGINX_IMAGE": "nginx:alpine",
+        "NGINX_IMAGE": "nginx:1.31.2-alpine",
         "IDEER_UID": "4321",
         "IDEER_GID": "4321",
     }
