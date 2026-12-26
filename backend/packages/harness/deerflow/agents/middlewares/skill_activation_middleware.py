@@ -819,7 +819,7 @@ Follow this skill before choosing a general workflow. Load supporting resources 
         """
         if self._skills_override is not None:
             return build_snapshot_skill_registry(
-                list(self._skills_override),
+                apply_offline_skill_policy(self._skills_override),
                 container_base_path=self._container_base_path(),
             )
         try:

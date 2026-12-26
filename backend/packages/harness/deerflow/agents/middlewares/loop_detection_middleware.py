@@ -252,7 +252,13 @@ _WRAP_UP_INSTRUCTIONS = (
 
 _WARNING_MSG = "[LOOP DETECTED] You are repeating the same tool calls. Stop repeating them and wrap up now. " + _WRAP_UP_INSTRUCTIONS
 
-_TOOL_FREQ_WARNING_MSG = "[LOOP DETECTED] You have called {tool_name} {count} times without producing a final answer. Stop calling {tool_name} and wrap up now. " + _WRAP_UP_INSTRUCTIONS
+_TOOL_FREQ_WARNING_MSG = (
+    "[LOOP DETECTED] You have called {tool_name} {count}/{hard_limit} times without producing a final answer. "
+    "Stop exploratory checks, repeated inspections, and new work. "
+    "If you are finishing an in-progress deliverable that has not yet been written under "
+    "`/mnt/user-data/outputs`, run only the minimal remaining build and validation steps "
+    "needed to materialize it before reaching the hard limit ({hard_limit}). " + _WRAP_UP_INSTRUCTIONS
+)
 
 _HARD_STOP_MSG = "[FORCED STOP] Repeated tool calls exceeded the safety limit. Producing final answer with results collected so far."
 
@@ -705,7 +711,7 @@ class LoopDetectionMiddleware(AgentMiddleware[AgentState]):
                     freq_warned = self._tool_freq_warned[scope_key]
                     if warning is None and name not in freq_warned:
                         warning = _LoopDecision(
-                            message=_TOOL_FREQ_WARNING_MSG.format(tool_name=name, count=freq_count),
+                            message=_TOOL_FREQ_WARNING_MSG.format(tool_name=name, count=freq_count, hard_limit=eff_hard),
                             action="warn",
                             detection_layer="tool_frequency",
                             tool_names=(name,),

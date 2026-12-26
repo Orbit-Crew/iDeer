@@ -1434,5 +1434,24 @@ def test_workflow_subagent_runtime_avoids_non_terminating_after_model_hooks() ->
         "ToolErrorHandlingMiddleware",
         "ToolReceiptMiddleware",
         "SafetyFinishReasonMiddleware",
+        "ModelContentCompatibilityMiddleware",
         "SubagentDateContextMiddleware",
+        "SystemMessageCoalescingMiddleware",
     }
+
+
+def test_workflow_subagent_runtime_retains_pii_redaction_when_enabled() -> None:
+    """SPEC-M6: enabling pii_redaction must keep PiiRedactionMiddleware in workflow subagents."""
+    from deerflow.config.pii_redaction_config import PiiRedactionConfig
+
+    app_config = _make_app_config().model_copy(update={"pii_redaction": PiiRedactionConfig(enabled=True, token_secret="test-secret-key-16chars")})
+    token = workflow_subagent_runtime()
+    try:
+        middlewares = build_subagent_runtime_middlewares(app_config=app_config)
+    finally:
+        reset_workflow_subagent_runtime(token)
+
+    names = {type(middleware).__name__ for middleware in middlewares}
+    assert "PiiRedactionMiddleware" in names
+    assert "SystemMessageCoalescingMiddleware" in names
+    assert "ModelContentCompatibilityMiddleware" in names
