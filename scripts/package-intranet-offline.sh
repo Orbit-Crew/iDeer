@@ -368,7 +368,15 @@ component_fingerprint() {
     python3 "$REPO_ROOT/scripts/intranet_bundle_manifest.py" fingerprint --root "$REPO_ROOT" "$@"
 }
 
-GATEWAY_FINGERPRINT="$(printf '%s\n%s' "$(component_fingerprint backend backend/Dockerfile .dockerignore)" "gateway|$PLATFORM|${UV_IMAGE:-ghcr.io/astral-sh/uv:0.7.20}|${UV_INDEX_URL:-https://pypi.org/simple}|${UV_EXTRAS:-}|${APT_MIRROR:-}" | sha256sum | awk '{print "sha256:" $1}')"
+GATEWAY_UV_IMAGE="${UV_IMAGE:-ghcr.io/astral-sh/uv:0.11.1}"
+GATEWAY_UV_INDEX_URL="${UV_INDEX_URL:-https://pypi.org/simple}"
+GATEWAY_UV_EXTRAS="${UV_EXTRAS:-}"
+GATEWAY_APT_MIRROR="${APT_MIRROR:-}"
+GATEWAY_NODE_IMAGE="${NODE_IMAGE:-node:22-bookworm-slim}"
+GATEWAY_NPM_REGISTRY="${NPM_REGISTRY:-}"
+GATEWAY_LARK_CLI_NPM_VERSION="${LARK_CLI_NPM_VERSION:-1.0.65}"
+
+GATEWAY_FINGERPRINT="$(printf '%s\n%s' "$(component_fingerprint backend backend/Dockerfile .dockerignore)" "gateway|$PLATFORM|$GATEWAY_UV_IMAGE|$GATEWAY_UV_INDEX_URL|$GATEWAY_UV_EXTRAS|$GATEWAY_APT_MIRROR|$GATEWAY_NODE_IMAGE|$GATEWAY_NPM_REGISTRY|$GATEWAY_LARK_CLI_NPM_VERSION" | sha256sum | awk '{print "sha256:" $1}')"
 FRONTEND_FINGERPRINT="$(printf '%s\n%s' "$(component_fingerprint frontend frontend/Dockerfile .dockerignore)" "frontend|$PLATFORM|${PNPM_STORE_PATH:-/root/.local/share/pnpm/store}|${NPM_REGISTRY:-}" | sha256sum | awk '{print "sha256:" $1}')"
 BUILD_GATEWAY=1
 BUILD_FRONTEND=1
@@ -383,10 +391,13 @@ log "[1/7] building gateway image..."
 if [ "$BUILD_GATEWAY" -eq 1 ]; then docker build \
     "${BUILD_CACHE_ARGS[@]}" \
     --platform "$PLATFORM" \
-    --build-arg UV_IMAGE="${UV_IMAGE:-ghcr.io/astral-sh/uv:0.7.20}" \
-    --build-arg UV_INDEX_URL="${UV_INDEX_URL:-https://pypi.org/simple}" \
-    --build-arg UV_EXTRAS="${UV_EXTRAS:-}" \
-    --build-arg APT_MIRROR="${APT_MIRROR:-}" \
+    --build-arg UV_IMAGE="$GATEWAY_UV_IMAGE" \
+    --build-arg UV_INDEX_URL="$GATEWAY_UV_INDEX_URL" \
+    --build-arg UV_EXTRAS="$GATEWAY_UV_EXTRAS" \
+    --build-arg APT_MIRROR="$GATEWAY_APT_MIRROR" \
+    --build-arg NODE_IMAGE="$GATEWAY_NODE_IMAGE" \
+    --build-arg NPM_REGISTRY="$GATEWAY_NPM_REGISTRY" \
+    --build-arg LARK_CLI_NPM_VERSION="$GATEWAY_LARK_CLI_NPM_VERSION" \
     -f "$REPO_ROOT/backend/Dockerfile" \
     -t "$GATEWAY_IMAGE" \
     "$REPO_ROOT"; else log "  unchanged from base bundle; reusing gateway image"; fi
