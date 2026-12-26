@@ -65,6 +65,43 @@ class TestParseAllowedToolsEmptyName:
             parse_allowed_tools([""], skill_file)
 
 
+class TestParseAllowedToolsAliasNormalization:
+    """Canonical parser normalizes portable aliases identically for lists and strings."""
+
+    def test_list_and_string_normalize_identically(self, tmp_path):
+        skill_file = tmp_path / "SKILL.md"
+        expected = [
+            "mcp__arxiv__SearchPapers",
+            "read_file",
+            "write_file",
+            "str_replace",
+            "glob",
+            "grep",
+            "bash",
+            "web_fetch",
+            "web_search",
+            "Bash(tvly *)",
+        ]
+        list_raw = [
+            "mcp__arxiv__SearchPapers",
+            "Read",
+            "Write",
+            "Edit",
+            "Glob",
+            "Grep",
+            "Bash",
+            "WebFetch",
+            "WebSearch",
+            "Bash(tvly *)",
+        ]
+        str_raw = "mcp__arxiv__SearchPapers Read Write Edit Glob Grep Bash WebFetch WebSearch Bash(tvly *)"
+
+        assert parse_allowed_tools(list_raw, skill_file) == expected
+        assert parse_allowed_tools(str_raw, skill_file) == expected
+        assert isinstance(parse_allowed_tools(list_raw, skill_file), list)
+        assert isinstance(parse_allowed_tools(str_raw, skill_file), list)
+
+
 # ---------------------------------------------------------------------------
 # 2. parse_skill_file – front-matter is not a YAML mapping  (lines 67-68)
 # ---------------------------------------------------------------------------

@@ -5,10 +5,12 @@ description_zh: "当用户要求使用 OfficeCLI 命令行工具创建、读取�
 allowed-tools:
   - bash
   - read_file
+  - write_file
   - ls
   - glob
   - grep
-  - list_dir
+  - present_files
+  - read_document
 ---
 
 # OfficeCLI 使用技能

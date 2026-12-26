@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from app.agentplatform.resources.skill_types import SKILL_MD_FILE, Skill, SkillCategory
+from deerflow.skills.parser import parse_allowed_tools as _harness_parse_allowed_tools
 
 logger = logging.getLogger(__name__)
 
@@ -72,24 +73,14 @@ def split_frontmatter(content: str) -> FrontmatterBlock:
 def parse_allowed_tools(raw: object, skill_file: Path) -> list[str] | None:
     """Parse the optional allowed-tools frontmatter field.
 
-    Returns None when the field is omitted. Returns a list when the field is a
-    YAML sequence of strings, including an empty list for explicit no-tool
-    skills. Raises ValueError for malformed values.
+    Delegates to :func:`deerflow.skills.parser.parse_allowed_tools` so
+    canonical and harness parsers normalize portable aliases identically for
+    both YAML sequences and space-separated strings. Returns None when the
+    field is omitted, a list (possibly empty) otherwise, and raises
+    ValueError for malformed values.
     """
-    if raw is None:
-        return None
-    if not isinstance(raw, list):
-        raise ValueError(f"allowed-tools in {skill_file} must be a list of strings")
-
-    allowed_tools: list[str] = []
-    for item in raw:
-        if not isinstance(item, str):
-            raise ValueError(f"allowed-tools in {skill_file} must contain only strings")
-        tool_name = item.strip()
-        if not tool_name:
-            raise ValueError(f"allowed-tools in {skill_file} cannot contain empty tool names")
-        allowed_tools.append(tool_name)
-    return allowed_tools
+    parsed = _harness_parse_allowed_tools(raw, skill_file)
+    return None if parsed is None else list(parsed)
 
 
 def parse_skill_file(skill_file: Path, category: SkillCategory, relative_path: Path | None = None) -> Skill | None:
