@@ -5981,7 +5981,7 @@ async def test_agent_knowledge_default_reaches_run_and_idempotent_retry_keeps_or
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
-                "knowledge_base": {"enabled": True},
+                "knowledge_base": {"enabled": True, "scope_selection_enabled": True},
                 "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
             }
         )
@@ -6000,6 +6000,7 @@ async def test_agent_knowledge_default_reaches_run_and_idempotent_retry_keeps_or
         patch("app.gateway.services.resolve_agent_factory", return_value=object()),
         patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
         patch("app.gateway.services._load_scope_agent_config", new=load),
+        patch("app.gateway.services.resolve_visible_knowledge_dataset_ids", new=AsyncMock(return_value=frozenset({"policies", "other"}))),
         patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
     ):
         record = await start_run(body, "thread-default-scope", request, idempotency_key="request-1")
@@ -6041,7 +6042,7 @@ async def test_initially_unbound_agent_retry_preserves_original_run(_stub_app_co
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
-                "knowledge_base": {"enabled": True},
+                "knowledge_base": {"enabled": True, "scope_selection_enabled": True},
                 "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
             }
         )
@@ -6061,6 +6062,7 @@ async def test_initially_unbound_agent_retry_preserves_original_run(_stub_app_co
             patch("app.gateway.services.resolve_agent_factory", return_value=object()),
             patch("app.gateway.services.run_agent", new=worker),
             patch("app.gateway.services._load_scope_agent_config", new=load),
+            patch("app.gateway.services.resolve_visible_knowledge_dataset_ids", new=AsyncMock(return_value=frozenset({"policies"}))),
             patch("app.gateway.services._resolve_canonical_alias", new=AsyncMock(return_value=None)),
         ):
             if record_format == "current":

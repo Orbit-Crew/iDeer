@@ -18,24 +18,25 @@ from collections import Counter
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
 
-def _require(module_name: str) -> None:
-    """Fail fast with an actionable message when a dependency is missing."""
-    try:
-        __import__(module_name)
-    except ImportError:
-        logger.error(
-            f"缺少依赖模块 '{module_name}'，且当前环境禁止联网安装。\n"
-            f"请在内网 Python 环境预装后重试：pip install --no-index --find-links <离线wheel目录> "
-            f"duckdb openpyxl"
-        )
-        sys.exit(1)
+try:
+    import duckdb
+except ImportError:
+    logger.error(
+        "缺少依赖模块 'duckdb'，且当前环境禁止联网安装。\n"
+        "请在内网 Python 环境预装后重试：pip install --no-index --find-links <离线wheel目录> "
+        "duckdb openpyxl"
+    )
+    sys.exit(1)
 
-
-_require("duckdb")
-_require("openpyxl")
-
-import duckdb  # noqa: E402
-import openpyxl  # noqa: E402
+try:
+    import openpyxl
+except ImportError:
+    logger.error(
+        "缺少依赖模块 'openpyxl'，且当前环境禁止联网安装。\n"
+        "请在内网 Python 环境预装后重试：pip install --no-index --find-links <离线wheel目录> "
+        "duckdb openpyxl"
+    )
+    sys.exit(1)
 
 # Cache directory for persistent DuckDB databases
 CACHE_DIR = os.path.join(tempfile.gettempdir(), ".data-analysis-cache")

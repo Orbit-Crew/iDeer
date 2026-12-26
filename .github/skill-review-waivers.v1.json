@@ -26,18 +26,6 @@
       "expires_on": "2027-02-28"
     },
     {
-      "package": "resources/skills/data-analysis",
-      "source": "skillscan",
-      "rule_id": "python-dynamic-import",
-      "path": "scripts/analyze.py",
-      "line": 23,
-      "evidence": "__import__",
-      "file_sha256": "sha256:a1d4c7ed23eebb6ed856fe25dff24861333e728c6d3cfee9787dbd51ad68b475",
-      "preapproved_file_sha256s": [],
-      "reason": "Deliberate offline adaptation (doc-disclosure ticket 16): the _require() helper probes duckdb/openpyxl via __import__ with fixed internal module names and fails fast with offline install guidance instead of pip-installing over the network.",
-      "expires_on": "2027-04-06"
-    },
-    {
       "package": "resources/skills/skill-creator",
       "source": "skillscan",
       "rule_id": "python-subprocess",
