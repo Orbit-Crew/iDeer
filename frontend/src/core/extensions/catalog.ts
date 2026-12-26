@@ -83,7 +83,6 @@ export function extensionDirectory(
     id: item.namespace ?? `catalog/${item.key}`,
     ...copy[item.key],
     package: item.package,
-    guide: `https://github.com/bytedance/deer-flow/tree/main/examples/${item.package}#readme`,
     icon: "icon" in item ? item.icon : undefined,
     loaded: loaded.find((entry) => entry.namespace === item.namespace),
   }));

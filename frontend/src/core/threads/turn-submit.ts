@@ -488,7 +488,9 @@ export function createTurnSubmitController(
       try {
         gate.armDraftHold(request.draft?.key ?? "");
         if (ports.admit && !ports.admit()) {
-          return;
+          // Reject so PromptInput preserves composer text and attachments
+          // instead of calling clearSubmittedState() on a resolved Promise.
+          throw new Error("turn-admission-rejected");
         }
         const hasFiles = (request.message.files?.length ?? 0) > 0;
         const canPreupload = hasFiles && request.threadId !== "new";

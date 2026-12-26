@@ -823,7 +823,9 @@ describe("AgentChatPage", () => {
     mockUseThreadPage.mockReturnValue(fixture);
     renderPage();
 
-    expect(lastInputBoxProps.onSubmit).toEqual(expect.any(Function));
+    expect(lastInputBoxProps.turnSubmit).toBe(fixture.turnSubmit);
+    expect(lastInputBoxProps.onPrepareSubmit).toEqual(expect.any(Function));
+    expect(lastInputBoxProps.onSubmit).toBeUndefined();
     expect(lastInputBoxProps.onStop).toBe(fixture.handleStop);
   });
 

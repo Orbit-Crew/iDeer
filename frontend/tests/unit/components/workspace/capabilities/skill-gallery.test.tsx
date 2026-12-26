@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 const state = vi.hoisted(() => ({
   locale: "zh-CN" as "zh-CN" | "en-US",
   enableSkill: vi.fn(),
+  importSkill: vi.fn(),
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
   skills: [] as Array<Record<string, unknown>>,
 }));
 
@@ -56,7 +59,7 @@ vi.mock("next/dynamic", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: state.toastError, success: state.toastSuccess },
 }));
 
 vi.mock("@/core/auth/AuthProvider", () => ({
@@ -64,11 +67,51 @@ vi.mock("@/core/auth/AuthProvider", () => ({
 }));
 
 vi.mock("@/core/skills/api", () => ({
-  importSkill: vi.fn(),
+  MAX_SKILL_ARCHIVE_UPLOAD_BYTES: 100 * 1024 * 1024,
+  formatSkillSecurityFindings: (
+    findings: Array<{
+      rule_id: string;
+      file?: string | null;
+      line?: number | null;
+      message: string;
+    }>,
+  ) =>
+    findings
+      .map(
+        (f) =>
+          `${f.rule_id} · ${f.file ?? "archive"}${f.line == null ? "" : `:${f.line}`}: ${f.message}`,
+      )
+      .join("\n"),
+  importSkill: state.importSkill,
   reloadSkills: vi.fn(),
   SkillRequestError: class SkillRequestError extends Error {
-    isAdminRequired = false;
-    status = 0;
+    status: number;
+    findings: Array<{
+      rule_id: string;
+      file?: string | null;
+      line?: number | null;
+      message: string;
+    }>;
+    constructor(
+      status: number,
+      message: string,
+      options: {
+        findings?: Array<{
+          rule_id: string;
+          file?: string | null;
+          line?: number | null;
+          message: string;
+        }>;
+      } = {},
+    ) {
+      super(message);
+      this.name = "SkillRequestError";
+      this.status = status;
+      this.findings = options.findings ?? [];
+    }
+    get isAdminRequired() {
+      return this.status === 403;
+    }
   },
 }));
 
@@ -366,5 +409,53 @@ describe("SkillGallery presentation", () => {
     expect(
       screen.queryByRole("button", { name: "Export skill" }),
     ).not.toBeInTheDocument();
+  });
+
+  test("rejects archives larger than 100 MiB before uploading", async () => {
+    const user = userEvent.setup();
+    renderGallery();
+    const input =
+      document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const huge = new File(["x"], "huge.skill", {
+      type: "application/octet-stream",
+    });
+    Object.defineProperty(huge, "size", { value: 100 * 1024 * 1024 + 1 });
+
+    await user.upload(input, huge);
+
+    expect(state.importSkill).not.toHaveBeenCalled();
+    expect(state.toastError).toHaveBeenCalledWith("Archive too large");
+  });
+
+  test("displays formatted security findings when importSkill throws SkillRequestError", async () => {
+    const { SkillRequestError } = await import("@/core/skills/api");
+    state.importSkill.mockRejectedValueOnce(
+      new SkillRequestError(400, "Blocked by scan", {
+        findings: [
+          {
+            rule_id: "shell-exec",
+            severity: "HIGH",
+            file: "scripts/run.py",
+            line: 3,
+            message: "Uses shell.",
+            remediation: null,
+          },
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    renderGallery();
+    const input =
+      document.querySelector<HTMLInputElement>('input[type="file"]')!;
+
+    await user.upload(
+      input,
+      new File(["x"], "bad.skill", { type: "application/octet-stream" }),
+    );
+
+    expect(state.importSkill).toHaveBeenCalledTimes(1);
+    expect(state.toastError).toHaveBeenCalledWith(
+      expect.stringContaining("shell-exec · scripts/run.py:3: Uses shell."),
+    );
   });
 });

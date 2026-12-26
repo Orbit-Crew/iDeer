@@ -6,8 +6,6 @@ import {
   SettingsDialog,
   type SettingsSection,
 } from "@/components/workspace/settings/settings-dialog";
-import type * as AdminUsers from "@/core/auth/admin-users";
-import { loadAdminUsers, type AdminUser } from "@/core/auth/admin-users";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
@@ -19,20 +17,7 @@ rs.mock("next/navigation", () => ({
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: rs.fn() }));
 rs.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ t: enUS }) }));
-rs.mock("@/core/auth/admin-users", () => ({
-  ...(rs.requireActual<typeof AdminUsers>("@/core/auth/admin-users") as object),
-  loadAdminUsers: rs.fn(),
-}));
 rs.mock("@/core/static-mode", () => ({ isStaticWebsiteOnly: rs.fn() }));
-
-const admin: AdminUser = {
-  id: "u-admin",
-  email: "admin@example.com",
-  system_role: "super_admin",
-  needs_setup: false,
-  disabled: false,
-  oauth_provider: null,
-};
 
 const auth = (role: "super_admin" | "user") =>
   ({ user: { id: "u-admin", system_role: role } }) as ReturnType<
@@ -42,7 +27,6 @@ const auth = (role: "super_admin" | "user") =>
 beforeEach(() => {
   rs.mocked(useAuth).mockReturnValue(auth("super_admin"));
   rs.mocked(isStaticWebsiteOnly).mockReturnValue(false);
-  rs.mocked(loadAdminUsers).mockResolvedValue([admin]);
 });
 afterEach(() => {
   cleanup();
@@ -70,10 +54,9 @@ test("a non-admin `?settings=users` deep link falls back to the first section", 
   expect(screen.queryByText(enUS.settings.users.adminOnly)).toBeNull();
 });
 
-test("an admin `?settings=users` deep link lands on user management", async () => {
+test("an admin `?settings=users` deep link keeps the Users entry hidden", async () => {
   mountDialog("users");
   expect(screen.queryByRole("button", { name: "Users" })).toBeNull();
-  expect(loadAdminUsers).not.toHaveBeenCalled();
   expect(screen.queryByText(enUS.settings.models.adminOnly)).toBeNull();
 });
 
@@ -81,5 +64,4 @@ test("a static-website admin deep link hides the Users entry and loads nothing",
   rs.mocked(isStaticWebsiteOnly).mockReturnValue(true);
   mountDialog("users");
   expect(screen.queryByRole("button", { name: "Users" })).toBeNull();
-  expect(loadAdminUsers).not.toHaveBeenCalled();
 });

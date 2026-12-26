@@ -165,7 +165,10 @@ export async function importSkill(archive: File): Promise<void> {
       body,
     },
   );
-  if (!response.ok) await extractError(response, "Failed to import Skill");
+  if (!response.ok) {
+    const detail = await readErrorDetail(response);
+    throw new SkillRequestError(response.status, detail.message, detail);
+  }
 }
 
 export async function archiveSkill(resourceId: string): Promise<void> {
@@ -413,37 +416,4 @@ export async function installSkill(
     message:
       "Skill installation is not available in canonical mode; use resource workflows to create a Skill",
   };
-}
-
-export async function uploadSkillArchive(
-  archive: File,
-): Promise<InstallSkillResponse> {
-  const formData = new FormData();
-  formData.append("archive", archive);
-
-  const response = await fetch(
-    `${getBackendBaseURL()}/api/skills/install/upload`,
-    {
-      method: "POST",
-      body: formData,
-    },
-  );
-
-  if (!response.ok) {
-    const detail = await readErrorDetail(response);
-    if (
-      response.status === 403 ||
-      response.status === 413 ||
-      detail.findings.length > 0
-    ) {
-      throw new SkillRequestError(response.status, detail.message, detail);
-    }
-    return {
-      success: false,
-      skill_name: "",
-      message: detail.message,
-    };
-  }
-
-  return response.json();
 }

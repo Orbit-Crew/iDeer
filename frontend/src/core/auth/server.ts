@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 
 import { isStaticWebsiteOnly } from "../static-mode";
 
+import { isAuthDisabledMode } from "./auth-disabled-user";
 import { getGatewayConfig } from "./gateway-config";
 import { STATIC_WEBSITE_USER } from "./static-user";
 import { type AuthResult, parseAuthError, userSchema } from "./types";
@@ -45,11 +46,7 @@ export async function getServerSideUser(): Promise<AuthResult> {
     };
   }
 
-  const authDisabled =
-    process.env.DEER_FLOW_AUTH_DISABLED === "1" ||
-    // Legacy env name kept for pre-convergence deploy scripts.
-    process.env.IDEER_AUTH_DISABLED === "1";
-  if (authDisabled) {
+  if (isAuthDisabledMode()) {
     console.info(
       "[SSR auth] auth-disabled bypass — returning stub super_admin",
     );
@@ -60,6 +57,7 @@ export async function getServerSideUser(): Promise<AuthResult> {
         email: "e2e@test.local",
         system_role: "super_admin",
         needs_setup: false,
+        disabled: false,
         oauth_provider: null,
       },
     };

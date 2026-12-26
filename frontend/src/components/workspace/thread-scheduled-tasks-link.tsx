@@ -15,6 +15,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { useScheduledTasksFeature } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { fetchScheduledTaskRuns } from "@/core/scheduled-tasks/api";
 import { useThreadScheduledTasks } from "@/core/scheduled-tasks/hooks";
@@ -131,10 +132,18 @@ function ScheduledTaskSummary({ task }: { task: ScheduledTask }) {
 }
 
 export function ThreadScheduledTasksLink({ threadId }: { threadId: string }) {
+  if (threadId === "new" || isStaticWebsiteOnly()) return null;
+  return <ThreadScheduledTasksLinkInner threadId={threadId} />;
+}
+
+function ThreadScheduledTasksLinkInner({ threadId }: { threadId: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const enabled = threadId !== "new" && !isStaticWebsiteOnly();
-  const query = useThreadScheduledTasks(enabled ? threadId : null);
+  const feature = useScheduledTasksFeature();
+  const enabled = !feature.isLoading && feature.available;
+  const query = useThreadScheduledTasks(threadId, {
+    enabled,
+  });
   const tasks = query.data ?? [];
   const labels = t.scheduledTasks.threadSummary;
   if (!enabled) return null;

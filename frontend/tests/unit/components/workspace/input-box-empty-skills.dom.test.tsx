@@ -111,7 +111,7 @@ describe("InputBox command suggestions with an empty (denied) catalog", () => {
     // The dropdown survives the empty catalog and offers exactly the builtin
     // commands (/goal, /compact) — no phantom skill rows, no crash.
     const listbox = screen.getByRole("listbox", {
-      name: "Command suggestions",
+      name: "Skill suggestions",
     });
     const options = Array.from(listbox.querySelectorAll('[role="option"]'));
     const names = options.map((option) => option.textContent ?? "");
@@ -128,7 +128,7 @@ describe("InputBox command suggestions with an empty (denied) catalog", () => {
     typeSlashQuery(container, "/nosuch");
 
     expect(
-      screen.queryByRole("listbox", { name: "Command suggestions" }),
+      screen.queryByRole("listbox", { name: "Skill suggestions" }),
     ).toBeNull();
   });
 });
