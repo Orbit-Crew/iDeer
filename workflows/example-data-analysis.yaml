@@ -1,56 +1,117 @@
+schema_version: 2
 name: example-data-analysis
-description: 示例数据分析工作流 — 收集数据、分析、生成报告
-version: "1.0"
+description: 示例数据分析工作流 — 收集数据、分析、人工审核并生成报告
 
 inputs:
   data_source:
     type: string
     required: true
-    description: "数据来源（如：数据库名、文件路径）"
+    description: "数据来源文件或目录（沙箱虚拟路径，如 /mnt/user-data/uploads）"
   analysis_type:
     type: string
     default: "summary"
     description: "分析类型：summary / trend / anomaly"
+  output_base_dir:
+    type: string
+    default: "/mnt/user-data/outputs"
+    description: "产物输出基础目录（沙箱虚拟路径）"
 
-steps:
+state:
+  data_summary:
+    type: object
+    default: {}
+  analysis_findings:
+    type: object
+    default: {}
+  review_feedback:
+    type: object
+    default: {}
+  report_result:
+    type: object
+    default: {}
+
+entrypoint: collect_data
+
+nodes:
   # 步骤 1: 收集数据
   - id: collect_data
-    type: agent
-    agent: data-analyst
-    prompt: |
-      请从以下数据源收集数据：
-      数据来源: {{inputs.data_source}}
-      分析类型: {{inputs.analysis_type}}
+    type: action
+    action:
+      kind: agent
+      name: data-analysis
+      file_access:
+        read:
+          - "{{inputs.data_source}}"
+        write:
+          - "{{inputs.output_base_dir}}/data_summary.md"
+      params:
+        prompt: |
+          请从以下数据源收集并检查数据：
+          数据来源: {{inputs.data_source}}
+          分析类型: {{inputs.analysis_type}}
 
-      输出原始数据的概要统计。
+          将原始数据的概要统计写入 {{inputs.output_base_dir}}/data_summary.md。
+    writes:
+      - "$.state.data_summary"
 
   # 步骤 2: 数据分析
   - id: analyze
-    type: agent
-    agent: data-analyst
-    prompt: |
-      基于以下数据进行 {{inputs.analysis_type}} 分析：
+    type: action
+    action:
+      kind: agent
+      name: data-analysis
+      file_access:
+        read:
+          - "{{inputs.data_source}}"
+          - "{{inputs.output_base_dir}}/data_summary.md"
+        write:
+          - "{{inputs.output_base_dir}}/analysis_findings.md"
+      params:
+        prompt: |
+          基于 {{inputs.output_base_dir}}/data_summary.md 中的概要统计，对 {{inputs.data_source}} 执行 {{inputs.analysis_type}} 分析：
 
-      {{steps.collect_data.output}}
+          {{state.data_summary}}
 
-      请提供详细的分析结果和关键发现。
+          将详细分析结果和关键发现写入 {{inputs.output_base_dir}}/analysis_findings.md。
     retry:
-      max: 2
-      backoff: 5
+      max_attempts: 2
+      backoff_seconds: 5
+    writes:
+      - "$.state.analysis_findings"
 
   # 步骤 3: 人工审核
   - id: review
-    type: human_review
-    message: "请审核分析结果"
+    type: interrupt
+    roles:
+      - operator
+      - admin
 
-  # 步骤 4: 生成报告（仅在审核通过后执行）
+  # 步骤 4: 生成报告
   - id: generate_report
-    type: agent
-    agent: report-writer
-    prompt: |
-      根据以下分析结果生成最终报告：
+    type: action
+    action:
+      kind: agent
+      name: data-analysis
+      file_access:
+        read:
+          - "{{inputs.output_base_dir}}/analysis_findings.md"
+        write:
+          - "{{inputs.output_base_dir}}/report.md"
+      params:
+        prompt: |
+          根据以下分析结果和审核意见生成最终分析报告：
 
-      {{analyze.output}}
+          分析结果: {{state.analysis_findings}}
+          审核意见: {{state.review_feedback}}
 
-      审核意见: {{steps.review.data}}
-    condition: "{{steps.review.approved}}"
+          将最终报告写入 {{inputs.output_base_dir}}/report.md。
+    writes:
+      - "$.state.report_result"
+
+edges:
+  - from: collect_data
+    to: analyze
+  - from: analyze
+    to: review
+  - from: review
+    to: generate_report
