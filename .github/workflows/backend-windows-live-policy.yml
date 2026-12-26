@@ -13,7 +13,7 @@ on:
       - '.github/workflows/backend-windows-live-policy.yml'
       - 'backend/packages/harness/deerflow/workspace_changes/**'
       - 'backend/tests/test_client_live_policy.py'
-      - 'backend/tests/test_client_live.py'
+      - 'backend/tests/unit/models/test_client_live.py'
       - 'backend/tests/test_scanner_text_cache_atomic.py'
       - 'backend/tests/unit/runtime/test_workspace_changes.py'
       - 'backend/pyproject.toml'

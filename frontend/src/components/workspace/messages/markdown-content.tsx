@@ -13,6 +13,11 @@ import {
   useState,
 } from "react";
 
+import {
+  SafeMessageResponse,
+  type StreamdownComponentOverrides,
+  toStreamdownComponents,
+} from "@/components/ai-elements/safe-streamdown";
 import { type ClipboardSafeStreamdownProps } from "@/components/ai-elements/streamdown";
 import {
   preprocessStreamdownMarkdown,
@@ -20,11 +25,6 @@ import {
   streamdownPluginsWithoutRawHtml,
   streamdownSmoothStreamingAnimation,
 } from "@/core/streamdown";
-import {
-  SafeMessageResponse,
-  type StreamdownComponentOverrides,
-  toStreamdownComponents,
-} from "@/core/streamdown/components";
 import { cn } from "@/lib/utils";
 
 import { createMarkdownLinkComponent } from "./markdown-link";

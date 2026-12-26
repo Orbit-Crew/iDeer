@@ -1,0 +1,120 @@
+"""Contract tests for GitHub Actions workflow alignment (F6 deploy/CI convergence)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
+
+
+def _load_workflow(filename: str) -> dict:
+    return yaml.safe_load((WORKFLOWS_DIR / filename).read_text(encoding="utf-8")) or {}
+
+
+def _triggers(workflow: dict) -> dict:
+    # PyYAML 1.1 parses bare ``on:`` as boolean ``True``.
+    return workflow.get("on") or workflow.get(True) or {}
+
+
+def _all_run_commands(workflow: dict) -> str:
+    parts: list[str] = []
+    for job in (workflow.get("jobs") or {}).values():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if isinstance(step, dict) and isinstance(step.get("run"), str):
+                parts.append(step["run"])
+    return "\n".join(parts)
+
+
+def test_container_workflow_bakes_postgres_extra_and_publishes_provisioner() -> None:
+    """STD-H2: container.yaml must match chart.yaml / nightly.yaml release images."""
+    workflow = _load_workflow("container.yaml")
+    jobs = workflow.get("jobs") or {}
+
+    backend_steps = jobs["backend-container"]["steps"]
+    build_step = next(step for step in backend_steps if str(step.get("uses", "")).startswith("docker/build-push-action@"))
+    build_args = str((build_step.get("with") or {}).get("build-args", ""))
+    assert "UV_EXTRAS=postgres" in build_args
+
+    assert "provisioner-container" in jobs, "container.yaml must publish the provisioner image referenced by the Helm chart"
+    prov_steps = jobs["provisioner-container"]["steps"]
+    prov_build = next(step for step in prov_steps if str(step.get("uses", "")).startswith("docker/build-push-action@"))
+    assert prov_build["with"]["context"] == "docker/provisioner"
+    assert prov_build["with"]["file"] == "docker/provisioner/Dockerfile"
+
+
+@pytest.mark.parametrize(
+    "workflow_name",
+    [
+        "backend-blocking-io-tests.yml",
+        "replay-e2e.yml",
+        "skill-review-ci.yml",
+    ],
+)
+def test_security_and_contract_workflows_run_on_team_branch_pushes(workflow_name: str) -> None:
+    """STD-H3: push triggers must cover develop and product/offline-*."""
+    workflow = _load_workflow(workflow_name)
+    branches = _triggers(workflow)["push"]["branches"]
+    assert "develop" in branches
+    assert "product/offline-*" in branches
+
+
+def test_windows_live_policy_watches_existing_paths() -> None:
+    """STD-M2: path filter must point to backend/tests/unit/models/test_client_live.py."""
+    workflow = _load_workflow("backend-windows-live-policy.yml")
+    paths = _triggers(workflow)["pull_request"]["paths"]
+    assert "backend/tests/unit/models/test_client_live.py" in paths
+    assert "backend/tests/test_client_live.py" not in paths
+    for entry in paths:
+        if any(char in entry for char in "*?["):
+            continue
+        assert (REPO_ROOT / entry).exists(), f"workflow path filter points to missing path: {entry}"
+
+
+def test_pr_and_push_ci_gates_are_symmetric() -> None:
+    """STD-M3: PR runs label-declarations + depcruise; push runs sync_agent_guidance --check."""
+    pr_workflow = _load_workflow("test-lane-shadow.yml")
+    push_workflow = _load_workflow("lint-check.yml")
+
+    pr_runs = _all_run_commands(pr_workflow)
+    push_runs = _all_run_commands(push_workflow)
+
+    assert "scripts/check_label_declarations.py" in pr_runs
+    assert "depcruise src/ --config .dependency-cruiser.cjs" in pr_runs
+    assert "scripts/sync_agent_guidance.py --check" in push_runs
+
+
+def test_replay_e2e_uses_node_22() -> None:
+    """STD-L2: align replay-e2e.yml Node version with the rest of CI (22)."""
+    workflow = _load_workflow("replay-e2e.yml")
+    versions = [
+        str((step.get("with") or {}).get("node-version"))
+        for job in (workflow.get("jobs") or {}).values()
+        if isinstance(job, dict)
+        for step in (job.get("steps") or [])
+        if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/setup-node@")
+    ]
+    assert versions, "expected at least one actions/setup-node step in replay-e2e.yml"
+    assert all(version == "22" for version in versions), f"expected Node 22 everywhere, got {versions}"
+
+
+def test_verify_versions_comments_reference_existing_files() -> None:
+    """STD-L2: verify-versions.yml comments must point to the actual test path and script."""
+    text = (WORKFLOWS_DIR / "verify-versions.yml").read_text(encoding="utf-8")
+    assert "backend/tests/unit/scripts/test_ci_uv_version_pin.py" in text
+    assert "backend/tests/test_ci_uv_version_pin.py" not in text
+    assert "scripts/check_product_release.sh" in text
+    assert "Logic lives in scripts/check_product_release.sh" in text
+
+
+def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
+    """CI invokes ``npx depcruise``; without dependency-cruiser declared, npx resolves a placeholder stub."""
+    package_json = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    dev_deps = package_json.get("devDependencies") or {}
+    assert "dependency-cruiser" in dev_deps, "frontend/package.json devDependencies must declare dependency-cruiser"

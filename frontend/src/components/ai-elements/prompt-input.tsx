@@ -34,7 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { PromptInputFilePart } from "@/core/uploads";
+import type { PromptInputFilePart, PromptInputMessage } from "@/core/uploads";
 import { splitUnsupportedUploadFiles } from "@/core/uploads";
 import { isCompositionConfirmEnter, isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
@@ -439,10 +439,7 @@ export const PromptInputActionAddAttachments = ({
   );
 };
 
-export type PromptInputMessage = {
-  text: string;
-  files: PromptInputFilePart[];
-};
+export type { PromptInputMessage };
 
 export type PromptInputProps = Omit<
   HTMLAttributes<HTMLFormElement>,

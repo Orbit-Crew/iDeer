@@ -29,6 +29,12 @@ export type CronParts = {
 
 export type ScheduleType = "once" | "cron" | "interval";
 
+export type ScheduleValue = {
+  schedule_type: ScheduleType;
+  schedule_spec: { cron?: string; run_at?: string; every_seconds?: number };
+  timezone: string;
+};
+
 export type IntervalUnit = "seconds" | "minutes" | "hours";
 
 export const MAX_INTERVAL_SECONDS = 30 * 24 * 60 * 60;

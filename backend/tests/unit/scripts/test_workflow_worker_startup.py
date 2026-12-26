@@ -36,6 +36,21 @@ def test_production_worker_has_the_same_runtime_inputs_as_gateway() -> None:
     assert "WORKFLOW_WORKER_ID" in worker
 
 
+def test_production_workflow_worker_uses_no_sync_exec_and_init() -> None:
+    """Match gateway shutdown and offline-runtime contract (exec, --no-sync, init: true)."""
+    import yaml
+
+    doc = yaml.safe_load(_read("docker/docker-compose.yaml"))
+    worker = doc["services"]["workflow-worker"]
+    command = worker["command"]
+    if isinstance(command, list):
+        command = " ".join(str(part) for part in command)
+
+    assert worker.get("init") is True, "workflow-worker must set init: true so SIGTERM reaches python"
+    assert "exec " in command, f"workflow-worker command must exec uv so sh does not swallow SIGTERM: {command!r}"
+    assert "uv run --no-sync" in command, f"workflow-worker command must use uv run --no-sync: {command!r}"
+
+
 def test_docker_dev_launcher_starts_the_core_dev_stack() -> None:
     """The Docker dev launcher boots the core stack; the workflow worker is
     provisioned separately through the compose service + dev-entrypoint."""
