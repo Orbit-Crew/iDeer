@@ -132,8 +132,14 @@ if [ -n "$ACTIVE_CONFIG" ]; then
                     ((WARNINGS += 1))
                 fi
                 if ! docker image inspect "$NET_PROXY_IMAGE" &>/dev/null; then
-                    echo "  - ERROR: effective sandbox.network.proxy_image '$NET_PROXY_IMAGE' is not loaded in the local Docker daemon (sandbox.network.mode=$NET_MODE); load a full bundle containing ideer-sandbox-network-proxy:<version>"
-                    ((ERRORS += 1))
+                    # Warning, not an error: this pre-check runs before
+                    # `deploy-intranet.sh up`, whose load_images step brings
+                    # the image in from the bundle. An empty proxy_image
+                    # above stays an error; a merely not-yet-loaded one
+                    # must not block a fresh install (deploy-intranet.sh
+                    # enforces it fail-fast after loading).
+                    echo "  - WARNING: effective sandbox.network.proxy_image '$NET_PROXY_IMAGE' is not loaded in the local Docker daemon (sandbox.network.mode=$NET_MODE); 'deploy-intranet.sh up' loads it from the bundle, or load a full bundle containing ideer-sandbox-network-proxy:<version> first"
+                    ((WARNINGS += 1))
                 elif [ "$NET_PROXY_IMAGE" != "$CHECKED_PROXY_IMAGE" ]; then
                     echo "  - effective sandbox.network.proxy_image ($NET_PROXY_IMAGE)... OK"
                 fi

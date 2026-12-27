@@ -68,12 +68,6 @@ def test_posix_run_shell_script_names_an_interpreter() -> None:
 
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 
-# Any reference to a shell script, however the path is spelled: "./scripts/x.sh",
-# "$REPO_ROOT/scripts/x.sh", "$SCRIPT_DIR/x.sh".
-_SCRIPT_REFERENCE = re.compile(r"\S*[\w.-]+\.sh\b")
-
-# A script name inside a usage string or hint is prose, not an invocation.
-_MESSAGE_COMMAND = re.compile(r"\b(echo|printf|cat)\b")
 _SERVE_MODE_FLAG = re.compile(r"--(?:dev|prod|daemon)\b")
 
 
@@ -98,25 +92,191 @@ def test_start_daemon_wrapper_uses_production_mode() -> None:
     assert '"$@"' in wrapper_invocations[0], "the compatibility wrapper must pass optional arguments through to serve.sh"
 
 
-def _sibling_script_invocations() -> list[tuple[str, int, str]]:
-    """Every line in scripts/*.sh that actually runs another shell script."""
+# Keywords / prefixes that may precede the real command in a segment.
+_COMMAND_KEYWORDS = {"if", "elif", "then", "else", "do", "while", "until", "!", "time", "sudo", "env", "command", "builtin"}
+_INTERPRETERS = {"bash", "sh", "zsh", "dash"}
+# Commands that run their argument as a script even when the argument is not
+# itself in command position.
+_EXEC_WRAPPERS = {"source", ".", "exec", "eval"}
+
+_HEREDOC_START = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _is_script_reference(token: str) -> bool:
+    return re.search(r"[\w.-]+\.sh$", token.strip("\"'").rstrip(")")) is not None
+
+
+def _shell_words(text: str) -> list[str]:
+    """Split on unquoted whitespace, keeping ``${...}``/``$(...)``/quoted
+    spans whole so a default value like ``${1:?Usage: x.sh ...}`` is one word."""
+    words: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    brace_depth = paren_depth = 0
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote == "'":
+            current.append(char)
+            if char == "'":
+                quote = None
+            i += 1
+            continue
+        if char == "\\" and i + 1 < len(text):
+            current.extend(text[i : i + 2])
+            i += 2
+            continue
+        if quote == '"':
+            current.append(char)
+            if char == '"':
+                quote = None
+            i += 1
+            continue
+        if char in "'\"":
+            quote = char
+            current.append(char)
+            i += 1
+            continue
+        if char == "$" and i + 1 < len(text) and text[i + 1] == "{":
+            brace_depth += 1
+            current.extend(text[i : i + 2])
+            i += 2
+            continue
+        if char == "{":
+            brace_depth += 1
+        elif char == "}" and brace_depth:
+            brace_depth -= 1
+        elif char == "(":
+            paren_depth += 1
+        elif char == ")" and paren_depth:
+            paren_depth -= 1
+        if char.isspace() and brace_depth == 0 and paren_depth == 0:
+            if current:
+                words.append("".join(current))
+                current = []
+            i += 1
+            continue
+        current.append(char)
+        i += 1
+    if current:
+        words.append("".join(current))
+    return words
+
+
+def _split_command_segments(line: str) -> list[str]:
+    """Split on ``;``/``&&``/``||``/``|``/``$(`` outside single quotes.
+
+    Separators inside double quotes are literal, but ``$(`` inside them is
+    still a command substitution, so it splits there too.
+    """
+    segments: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if quote == "'":
+            current.append(char)
+            if char == "'":
+                quote = None
+            i += 1
+            continue
+        if char == "\\" and i + 1 < len(line):
+            current.extend(line[i : i + 2])
+            i += 2
+            continue
+        if quote == '"':
+            if char == '"':
+                quote = None
+                current.append(char)
+                i += 1
+                continue
+            if line.startswith("$(", i):
+                segments.append("".join(current))
+                current = []
+                i += 2
+                continue
+            current.append(char)
+            i += 1
+            continue
+        if char in "'\"":
+            quote = char
+            current.append(char)
+            i += 1
+            continue
+        if line.startswith(("&&", "||"), i) or char in ";|":
+            segments.append("".join(current))
+            current = []
+            i += 2 if line.startswith(("&&", "||"), i) else 1
+            continue
+        if line.startswith("$(", i):
+            segments.append("".join(current))
+            current = []
+            i += 2
+            continue
+        current.append(char)
+        i += 1
+    segments.append("".join(current))
+    return segments
+
+
+def _segment_runs_bare_script(segment: str) -> bool:
+    """True when a command segment runs a ``.sh`` file without an interpreter.
+
+    Only command position counts: a ``.sh`` path used as an argument (``cp``,
+    ``[ -f ... ]``, ``die "..."``, a heredoc manifest line) names the file
+    but does not execute it. ``source``/``.``/``exec``/``eval`` still count,
+    because they run the argument as a script.
+    """
+    words = _shell_words(segment)
+    while words and (words[0].strip("\"'") in _COMMAND_KEYWORDS or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0])):
+        words = words[1:]
+    if not words or "://" in words[0]:
+        return False
+    first = words[0].strip("\"'")
+    if first in _INTERPRETERS:
+        return False
+    if first in _EXEC_WRAPPERS:
+        if first == "exec" and len(words) > 1 and words[1].strip("\"'") in _INTERPRETERS:
+            return False
+        return any(_is_script_reference(token) for token in words[1:])
+    return _is_script_reference(first)
+
+
+def _sibling_script_invocations(scripts=None) -> list[tuple[str, int, str]]:
+    """Every line in scripts/*.sh that actually runs another shell script.
+
+    ``scripts`` may be an iterable of ``(name, text)`` pairs for unit tests;
+    by default every ``*.sh`` file under ``scripts/`` is scanned. Lines inside
+    heredoc bodies and array literals are data, not commands, so they are
+    skipped as a whole.
+    """
+    if scripts is None:
+        scripts = [(script.name, script.read_text(encoding="utf-8")) for script in sorted(SCRIPTS_DIR.glob("*.sh"))]
     found = []
-    for script in sorted(SCRIPTS_DIR.glob("*.sh")):
-        for number, raw in enumerate(script.read_text(encoding="utf-8").splitlines(), start=1):
+    for name, text in scripts:
+        in_array = False
+        heredoc_delimiter = None
+        for number, raw in enumerate(text.splitlines(), start=1):
             line = raw.strip()
+            if heredoc_delimiter is not None:
+                if line == heredoc_delimiter:
+                    heredoc_delimiter = None
+                continue
             if not line or line.startswith("#"):
                 continue
-            for match in _SCRIPT_REFERENCE.finditer(line):
-                reference = match.group(0)
-                before = line[: match.start()]
-                if "://" in reference:  # a download URL, not a local script
-                    continue
-                if reference.endswith(script.name):  # usage string / log prefix
-                    continue
-                if _MESSAGE_COMMAND.search(before):  # a hint printed to the user
-                    continue
-                if not re.search(r"\bbash\s+$", before):
-                    found.append((script.name, number, line))
+            if in_array:
+                if re.fullmatch(r"\)\s*(#.*)?", line):
+                    in_array = False
+                continue
+            heredoc = _HEREDOC_START.search(line)
+            if heredoc:
+                heredoc_delimiter = heredoc.group(1)
+            if "=(" in line and ")" not in line.split("=(", 1)[1]:
+                in_array = True
+            for segment in _split_command_segments(line):
+                if _segment_runs_bare_script(segment):
+                    found.append((name, number, line))
                     break
     return found
 
@@ -130,3 +290,53 @@ def test_scripts_never_invoke_sibling_scripts_bare() -> None:
     """
     bare = [f"scripts/{name}:{number}: {line}" for name, number, line in _sibling_script_invocations()]
     assert not bare, "these lines run another shell script without an interpreter, so they fail with 'Permission denied' in checkouts that lost the executable bit; prefix them with 'bash':\n  " + "\n  ".join(bare)
+
+
+def test_sibling_detector_flags_bare_invocations_in_command_position() -> None:
+    """A ``.sh`` path that is the command itself (not an argument) is bare.
+
+    Covers a plain invocation, one guarded by ``if``, ``source``, and an
+    assignment prefix: none of these names an interpreter for the script.
+    """
+    flagged = _sibling_script_invocations(
+        [
+            (
+                "demo.sh",
+                "./other.sh\nbash ./other.sh\nif ./other.sh; then :; fi\nsource ./other.sh\nHELPER=./other.sh\nFOO=1 ./other.sh\n$(./other.sh)\n",
+            )
+        ]
+    )
+    assert [(name, number) for name, number, _line in flagged] == [
+        ("demo.sh", 1),
+        ("demo.sh", 3),
+        ("demo.sh", 4),
+        ("demo.sh", 6),
+        ("demo.sh", 7),
+    ]
+
+
+def test_sibling_detector_ignores_non_execution_references() -> None:
+    """Assignments, file tests, copies, messages, arrays and heredocs name
+    a script without running it, so they must not trip the bare-invocation
+    rule (the ``_sandbox_config.sh`` helper references added for #252)."""
+    flagged = _sibling_script_invocations(
+        [
+            (
+                "demo.sh",
+                'SANDBOX_CONFIG_HELPER="$SCRIPT_DIR/_sandbox_config.sh"\n'
+                'if [ -f "$SCRIPT_DIR/_sandbox_config.sh" ]; then\n'
+                "    printf '%s\\n' \"$SCRIPT_DIR/_sandbox_config.sh\"\n"
+                "fi\n"
+                'die "missing sandbox config helper: _sandbox_config.sh"\n'
+                'cp "$REPO_ROOT/scripts/_sandbox_config.sh" "$OUTPUT_DIR/_sandbox_config.sh"\n'
+                "CHECKSUM_FILES=(\n"
+                '    "_sandbox_config.sh" \\\n'
+                ")\n"
+                "cat <<EOF\n"
+                "  - _sandbox_config.sh (Shared sandbox config parser)\n"
+                "EOF\n"
+                'bash "$SANDBOX_CONFIG_HELPER" has-network config.yaml\n',
+            )
+        ]
+    )
+    assert flagged == []

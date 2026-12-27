@@ -3607,7 +3607,13 @@ def test_prepare_deduplicates_duplicate_proxy_image_keys_in_sandbox_network(tmp_
     assert cfg["sandbox"]["network"]["proxy_image"] == "ideer-sandbox-network-proxy:v2"
 
 
-def test_prepare_validate_runtime_fails_fast_when_effective_proxy_image_missing_locally(tmp_path: Path) -> None:
+def test_prepare_validate_runtime_warns_when_effective_proxy_image_not_loaded_yet(tmp_path: Path) -> None:
+    """Pre-load ``prepare`` must not die on a missing local proxy image.
+
+    The image only arrives with ``docker load`` (run by ``up`` after
+    ``prepare_bundle``), so a missing local copy here is a warning, not a
+    fatal error; the strict check runs after loading instead.
+    """
     bundle_root = _make_bundle(tmp_path)
     _write_sandbox_network_runtime(
         bundle_root,
@@ -3618,7 +3624,46 @@ def test_prepare_validate_runtime_fails_fast_when_effective_proxy_image_missing_
 
     proc = _run_deploy(bundle_root, "prepare", env=env)
 
+    assert proc.returncode == 0, proc.stderr
+    assert "ideer-sandbox-network-proxy:latest" in proc.stderr
+    assert "warning" in proc.stderr.lower()
+
+
+def test_up_dry_run_reaches_load_images_before_proxy_image_check(tmp_path: Path) -> None:
+    """A fresh deploy whose proxy image is not yet loaded must reach
+    ``load_images`` instead of dying in ``prepare_bundle``/pre-check."""
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_network_runtime(
+        bundle_root,
+        sandbox_image="ideer-sandbox:latest",
+        proxy_image="ideer-sandbox-network-proxy:latest",
+        env_proxy_image="ideer-sandbox-network-proxy:latest",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test"])
+
+    proc = _run_deploy(bundle_root, "--dry-run", "up", env=env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "[dry-run] docker load -i" in proc.stdout
+    assert "ideer-sandbox-network-proxy:latest" in proc.stderr
+
+
+def test_up_with_no_load_fails_fast_on_missing_proxy_image_after_load_step(tmp_path: Path) -> None:
+    """Once the load step has run, a genuinely missing proxy image must
+    still fail fast before ``compose up`` starts services."""
+    bundle_root = _make_bundle(tmp_path)
+    _write_sandbox_network_runtime(
+        bundle_root,
+        sandbox_image="ideer-sandbox:test",
+        proxy_image="ideer-sandbox-network-proxy:latest",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-sandbox:test"])
+
+    proc = _run_deploy(bundle_root, "--no-load", "up", env=env)
+
     assert proc.returncode != 0
+    assert "skipping docker load" in proc.stdout
+    assert "starting services..." not in proc.stdout
     assert "ideer-sandbox-network-proxy:latest" in proc.stderr
 
 
@@ -3637,7 +3682,10 @@ def test_prepare_validate_runtime_fails_fast_when_effective_proxy_image_empty(tm
     assert "proxy_image" in proc.stderr
 
 
-def test_check_script_handles_inline_comments_and_fails_when_effective_proxy_image_missing(tmp_path: Path) -> None:
+def test_check_script_handles_inline_comments_and_warns_when_effective_proxy_image_not_loaded(tmp_path: Path) -> None:
+    """A pre-load pre-check must not fail just because the proxy image has
+    not been loaded yet: ``deploy-intranet.sh up`` loads it. The public
+    registry warning is preserved."""
     bundle_root = _make_bundle(tmp_path)
     (bundle_root / "config.intranet.yaml").write_text(
         'models: []\nsandbox:\n  network:\n    mode: isolated # intranet default\n    proxy_image: "ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest" # public\n',
@@ -3654,14 +3702,15 @@ def test_check_script_handles_inline_comments_and_fails_when_effective_proxy_ima
         check=False,
     )
 
-    assert proc.returncode != 0
+    assert proc.returncode == 0, proc.stderr
     combined = proc.stdout + proc.stderr
     assert "public registry" in combined
     assert "ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest" in combined
-    assert "FAILED" in combined
+    assert "WARNING" in combined
+    assert "PASSED" in combined
 
 
-def test_check_script_fails_fast_when_local_proxy_image_tag_not_loaded(tmp_path: Path) -> None:
+def test_check_script_warns_when_local_proxy_image_tag_not_loaded_yet(tmp_path: Path) -> None:
     bundle_root = _make_bundle(tmp_path)
     (bundle_root / "config.intranet.yaml").write_text(
         "models: []\nsandbox:\n  network:\n    mode: isolated\n    proxy_image: ideer-sandbox-network-proxy:latest\n",
@@ -3678,9 +3727,35 @@ def test_check_script_fails_fast_when_local_proxy_image_tag_not_loaded(tmp_path:
         check=False,
     )
 
-    assert proc.returncode != 0
+    assert proc.returncode == 0, proc.stderr
     combined = proc.stdout + proc.stderr
     assert "ideer-sandbox-network-proxy:latest" in combined
+    assert "WARNING" in combined
+    assert "PASSED" in combined
+
+
+def test_check_script_fails_when_isolated_proxy_image_is_empty(tmp_path: Path) -> None:
+    """An empty ``proxy_image`` is a configuration error, not a load-order
+    issue, so the pre-check still fails on it."""
+    bundle_root = _make_bundle(tmp_path)
+    (bundle_root / "config.intranet.yaml").write_text(
+        'models: []\nsandbox:\n  network:\n    mode: isolated\n    proxy_image: ""\n',
+        encoding="utf-8",
+    )
+    env = _sandbox_env(tmp_path, ["ideer-gateway:test", "ideer-frontend:test", "nginx:alpine"])
+
+    proc = subprocess.run(
+        ["bash", str(CHECK_SCRIPT)],
+        cwd=bundle_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    combined = proc.stdout + proc.stderr
+    assert "proxy_image" in combined
     assert "FAILED" in combined
 
 

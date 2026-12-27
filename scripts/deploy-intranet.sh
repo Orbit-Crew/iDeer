@@ -735,9 +735,48 @@ validate_runtime() {
                 if [ -z "$net_proxy_image" ]; then
                     die "sandbox.network.proxy_image is empty while sandbox.network.mode='$net_mode'; load a full bundle containing ideer-sandbox-network-proxy:<version> or set sandbox.network.proxy_image to a locally loaded image tag"
                 fi
+                # Soft check only: validate_runtime runs via prepare_bundle,
+                # before load_images (and for prepare/stop/status, which never
+                # load). A fresh host legitimately lacks the image until
+                # `docker load` runs, so warn like sandbox.image above and
+                # let require_sandbox_network_proxy_image_loaded enforce
+                # fail-fast after load_images in up/start/restart.
                 if ! docker image inspect "$net_proxy_image" >/dev/null 2>&1; then
-                    die "sandbox.network.proxy_image '${net_proxy_image}' is not present in the local Docker daemon (sandbox.network.mode='$net_mode'); load a full bundle containing ideer-sandbox-network-proxy:<version> before starting"
+                    warn "sandbox.network.proxy_image '${net_proxy_image}' is not present in the local Docker daemon (sandbox.network.mode='$net_mode'); it will be loaded from the bundle by 'up'/'restart' or must be loaded before starting"
                 fi
+            fi
+        fi
+    fi
+}
+
+# Fail-fast proxy-image check for up/start/restart, run only after
+# load_images has had a chance to load the bundle. Re-patches the config to
+# the bundled tag first (the pre-load patch in seed_runtime no-ops on a
+# fresh host, where ideer-sandbox-network-proxy:$VERSION is not yet local),
+# then dies when the effective proxy_image is still empty or not loaded.
+require_sandbox_network_proxy_image_loaded() {
+    [ "$DRY_RUN" -eq 1 ] && return 0
+    patch_sandbox_network_proxy_image
+
+    local config_path
+    config_path="$(env_value IDEER_CONFIG_PATH "$RUNTIME_DIR/config.yaml")"
+    [ -f "$config_path" ] || return 0
+
+    local sandbox_provider
+    sandbox_provider="$(awk '/^sandbox:/{f=1;next} f&&/^[^[:space:]]/{exit} f&&/^[[:space:]]*use:/{sub(/^[[:space:]]*use:[[:space:]]*/,"");print;exit}' "$config_path" 2>/dev/null || true)"
+    [ "$sandbox_provider" = "deerflow.community.aio_sandbox:AioSandboxProvider" ] || return 0
+
+    local helper net_mode net_proxy_image
+    helper="$(sandbox_config_helper)"
+    if [ -n "$helper" ] && bash "$helper" has-network "$config_path"; then
+        net_mode="$(bash "$helper" network-field "$config_path" mode 2>/dev/null || true)"
+        if [ "$net_mode" = "isolated" ] || [ "$net_mode" = "allowlist" ]; then
+            net_proxy_image="$(bash "$helper" network-field "$config_path" proxy_image 2>/dev/null || true)"
+            if [ -z "$net_proxy_image" ]; then
+                die "sandbox.network.proxy_image is empty while sandbox.network.mode='$net_mode'; load a full bundle containing ideer-sandbox-network-proxy:<version> or set sandbox.network.proxy_image to a locally loaded image tag"
+            fi
+            if ! docker image inspect "$net_proxy_image" >/dev/null 2>&1; then
+                die "sandbox.network.proxy_image '${net_proxy_image}' is not present in the local Docker daemon (sandbox.network.mode='$net_mode'); load a full bundle containing ideer-sandbox-network-proxy:<version> before starting"
             fi
         fi
     fi
@@ -1702,6 +1741,7 @@ case "$COMMAND" in
             print_rollback_instructions
             die "prepare step failed"
         fi
+        require_sandbox_network_proxy_image_loaded
         log "starting services..."
         if ! compose_cmd up -d $(compose_update_args); then
             print_rollback_instructions
@@ -1725,6 +1765,7 @@ case "$COMMAND" in
             print_rollback_instructions
             die "prepare step failed"
         fi
+        require_sandbox_network_proxy_image_loaded
         log "restarting services..."
         if ! compose_cmd up -d $(compose_update_args); then
             print_rollback_instructions
