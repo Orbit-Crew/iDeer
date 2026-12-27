@@ -131,12 +131,7 @@ spec:
                 secretKeyRef:
                   name: {{ include "deer-flow.appSecret" . }}
                   key: DEER_FLOW_INTERNAL_AUTH_TOKEN
-            - name: DEER_FLOW_CREDENTIALS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "deer-flow.appSecret" . }}
-                  key: DEER_FLOW_CREDENTIALS_KEY
-                  optional: true
+            # DEER_FLOW_CREDENTIALS_KEY is gateway-only; the worker never reads it.
             {{- if .Values.provisioner.enabled }}
             - name: PROVISIONER_API_KEY
               valueFrom:

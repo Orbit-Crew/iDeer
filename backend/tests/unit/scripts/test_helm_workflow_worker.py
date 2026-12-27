@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,6 +14,39 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 CHART = REPO_ROOT / "deploy" / "helm" / "deer-flow"
 VALUES_PATH = CHART / "values.yaml"
 TEMPLATE_PATH = CHART / "templates" / "workflow-worker-deployment.yaml"
+GATEWAY_TEMPLATE_PATH = CHART / "templates" / "gateway-deployment.yaml"
+
+
+def _parse_template_container_env(template_path: Path) -> dict[str, dict]:
+    """Parse the container ``env:`` list from a Helm Deployment template as YAML.
+
+    Strips Helm template comments and standalone control directives so every
+    unconditional and conditional ``env`` entry is validated structurally even
+    when the ``helm`` CLI binary is unavailable locally.
+    """
+    text = re.sub(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", "", template_path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    lines = text.splitlines()
+
+    env_index = next((idx for idx, line in enumerate(lines) if re.fullmatch(r"\s*env:\s*", line)), None)
+    assert env_index is not None, f"missing env: block in {template_path}"
+    env_indent = len(lines[env_index]) - len(lines[env_index].lstrip())
+
+    block_lines: list[str] = []
+    for line in lines[env_index + 1 :]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent <= env_indent:
+            break
+        if re.fullmatch(r"\{\{.*\}\}", stripped):
+            continue
+        sanitized = re.sub(r"\{\{.*?\}\}", '"<helm-expr>"', line)
+        block_lines.append(sanitized)
+
+    parsed = yaml.safe_load("\n".join(block_lines))
+    assert isinstance(parsed, list), f"failed to parse env: list from {template_path}"
+    return {item["name"]: item for item in parsed}
 
 
 def _render_chart(*settings: str) -> list[dict]:
@@ -101,6 +135,23 @@ def _workflow_worker_deployment(documents: list[dict]) -> dict:
     return deployments[0]
 
 
+def _gateway_deployment(documents: list[dict]) -> dict:
+    deployments = [d for d in documents if d.get("kind") == "Deployment" and d["metadata"]["name"].endswith("-gateway")]
+    assert len(deployments) == 1
+    return deployments[0]
+
+
+def test_helm_workflow_worker_template_omits_gateway_credentials_key() -> None:
+    """DEER_FLOW_CREDENTIALS_KEY is gateway-only; workflow-worker must not mount it."""
+    worker_env = _parse_template_container_env(TEMPLATE_PATH)
+    gateway_env = _parse_template_container_env(GATEWAY_TEMPLATE_PATH)
+
+    assert "DEER_FLOW_CREDENTIALS_KEY" not in worker_env
+    assert "DEER_FLOW_INTERNAL_AUTH_TOKEN" in worker_env
+    assert "DEER_FLOW_CREDENTIALS_KEY" in gateway_env
+    assert gateway_env["DEER_FLOW_CREDENTIALS_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "DEER_FLOW_CREDENTIALS_KEY"
+
+
 def test_helm_rendered_workflow_worker() -> None:
     documents = _render_chart()
     deployments = [_workflow_worker_deployment(documents)]
@@ -108,9 +159,25 @@ def test_helm_rendered_workflow_worker() -> None:
     container = next(c for c in pod_spec["containers"] if c["name"] == "workflow-worker")
     env = {item["name"]: item for item in container["env"]}
     assert env["WORKFLOW_WORKER_ID"]["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.name"
+    assert "DEER_FLOW_CREDENTIALS_KEY" not in env
     assert "exec uv run --no-sync python -m app.workflow_worker" in " ".join(container["args"])
     assert "readinessProbe" in container
     assert "livenessProbe" in container
+
+
+def test_helm_rendered_credentials_key_is_gateway_only() -> None:
+    documents = _render_chart()
+    gateway_container = next(c for c in _gateway_deployment(documents)["spec"]["template"]["spec"]["containers"] if c["name"] == "gateway")
+    gateway_env = {item["name"]: item for item in gateway_container["env"]}
+    assert "DEER_FLOW_CREDENTIALS_KEY" in gateway_env
+    assert gateway_env["DEER_FLOW_CREDENTIALS_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "DEER_FLOW_CREDENTIALS_KEY"
+
+    for doc in documents:
+        if doc.get("kind") != "Deployment" or doc["metadata"]["name"].endswith("-gateway"):
+            continue
+        for container in doc["spec"]["template"]["spec"]["containers"]:
+            env_names = {item["name"] for item in container.get("env") or []}
+            assert "DEER_FLOW_CREDENTIALS_KEY" not in env_names, f"{doc['metadata']['name']}/{container['name']} must not receive DEER_FLOW_CREDENTIALS_KEY"
 
 
 def test_helm_rendered_workflow_worker_colocates_with_gateway_by_default() -> None:
