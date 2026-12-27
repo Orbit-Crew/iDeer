@@ -293,6 +293,22 @@ validate_bundle_platform() {
 
 validate_bundle_platform
 
+# Bind-mounted source trees (resources/, workflows/, docs/, vendor/) are
+# read by the non-root gateway/workflow-worker (UID 10001) via read-only
+# bind mounts. Extraction or incremental deltas performed under a
+# restrictive host umask (such as 077) would otherwise leave them 0700/0600
+# and break gateway startup and bundled-resource seeding. Force
+# world-readable, traversable modes on those trees after every extraction.
+make_source_tree_container_readable() {
+    [ "${DRY_RUN:-0}" -eq 0 ] || return 0
+    local dir
+    for dir in resources workflows docs vendor; do
+        if [ -d "$SOURCE_DIR/$dir" ]; then
+            chmod -R a+rX "$SOURCE_DIR/$dir" || die "failed to make extracted source tree readable: $SOURCE_DIR/$dir"
+        fi
+    done
+}
+
 extract_source() {
     local marker="$SOURCE_DIR/.bundle-version"
     local bundle_type="full"
@@ -326,11 +342,15 @@ PY
             --deleted "$SOURCE_DELETED" --manifest "$BUNDLE_MANIFEST" \
             || die "incremental source update failed; use a full bundle"
         cp "$BUNDLE_MANIFEST" "$SOURCE_DIR/.bundle-manifest.json"
+        make_source_tree_container_readable
         printf '%s\n' "$VERSION" > "$marker"
         return 0
     fi
     if [ -d "$SOURCE_DIR/backend" ] && [ -d "$SOURCE_DIR/frontend" ] && [ -d "$SOURCE_DIR/docker" ]; then
         if [ -f "$marker" ] && [ "$(cat "$marker")" = "$VERSION" ]; then
+            # A tree extracted by an older deploy under umask 077 may still
+            # carry 0700/0600 bind-mounted trees; repair before reusing it.
+            make_source_tree_container_readable
             return 0
         fi
         log "source tree is from bundle version $(cat "$marker" 2>/dev/null || echo unknown); extracting $VERSION"
@@ -338,17 +358,20 @@ PY
 
     log "extracting source tar..."
     run_cmd rm -rf "$SOURCE_DIR"
-    run_cmd mkdir -p "$SOURCE_DIR"
     # up/restart invoke prepare_bundle inside `if !`, which suppresses errexit
     # for this whole call tree (08-M3): a plain `run_cmd tar` failure would be
     # swallowed and the marker below would still be written, making later
     # invocations skip re-extracting the broken tree. Fail explicitly instead,
     # and mint the version marker only after the archive fully extracted.
+    # Extract under umask 022 so bind-mounted trees stay readable by the
+    # non-root gateway even when the host operator runs with umask 077.
     if [ "$DRY_RUN" -eq 1 ]; then
-        log "[dry-run] tar -xzf $SOURCE_TAR -C $SOURCE_DIR"
+        log "[dry-run] (umask 022; mkdir -p $SOURCE_DIR; tar -xzf $SOURCE_TAR -C $SOURCE_DIR)"
         log "[dry-run] write $marker = $VERSION"
     else
-        tar -xzf "$SOURCE_TAR" -C "$SOURCE_DIR" || die "failed to extract source archive: $SOURCE_TAR"
+        ( umask 022; mkdir -p "$SOURCE_DIR"; tar -xzf "$SOURCE_TAR" -C "$SOURCE_DIR" ) \
+            || die "failed to extract source archive: $SOURCE_TAR"
+        make_source_tree_container_readable
         printf '%s\n' "$VERSION" > "$marker"
     fi
     if [ -f "$BUNDLE_MANIFEST" ]; then
@@ -1185,6 +1208,9 @@ initialize_super_admin() {
 # staged file is owned by the container's non-root runtime UID with mode 0644,
 # avoiding permission failures when the host operates under a restrictive
 # umask (such as 077) where `docker cp` would preserve root-only 0600 modes.
+# Callers must stage into a per-run directory from make_gateway_seed_dir:
+# fixed /tmp paths collide with root-owned leftovers from old `docker cp`
+# runs, which a non-root UID cannot overwrite or unlink in sticky /tmp.
 stage_file_in_gateway() {
     local src="$1"
     local dest="$2"
@@ -1196,6 +1222,60 @@ stage_file_in_gateway() {
         sh -c "umask 022 && cat > '$dest'" < "$src"
 }
 
+# Create a fresh, runtime-UID-owned staging directory inside the gateway
+# container and print its path. Using a per-run unique directory (instead of
+# fixed /tmp/seed_bundled_resources.py and /tmp/bundled-resources.json) means
+# root-owned leftovers from pre-PR `docker cp` deployments in sticky /tmp can
+# never block an incremental or --no-recreate upgrade.
+make_gateway_seed_dir() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        printf '%s\n' "/tmp/ideer-seed.dry-run"
+        return 0
+    fi
+    local seed_dir
+    seed_dir="$(docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
+        sh -c 'umask 022 && mktemp -d /tmp/ideer-seed.XXXXXX' \
+        | tr -d '\r' | awk 'NF{last=$0} END{if (last!="") print last}')" || return 1
+    case "$seed_dir" in
+        /tmp/ideer-seed.*) printf '%s\n' "$seed_dir" ;;
+        *) return 1 ;;
+    esac
+}
+
+# Remove a staging directory created by make_gateway_seed_dir. Only paths
+# matching the mktemp template are removed; anything else is ignored so a
+# malformed exec result can never turn into an arbitrary `rm -rf`.
+cleanup_gateway_seed_dir() {
+    local seed_dir="$1"
+    case "$seed_dir" in
+        /tmp/ideer-seed.*) ;;
+        *) return 0 ;;
+    esac
+    [ "$DRY_RUN" -eq 1 ] && return 0
+    docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
+        sh -c "rm -rf '$seed_dir'" >/dev/null 2>&1 || true
+}
+
+# Run --print-super-admin-id against the seeder already staged at
+# "$1/seed_bundled_resources.py". Prints the id when one exists and returns
+# the exec pipeline's status. Caller owns staging and cleanup of "$1".
+lookup_super_admin_id_in_dir() {
+    local seed_dir="$1"
+    local admin_id
+    local lookup_rc=0
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "[dry-run] docker compose -p ideer -f $COMPOSE_FILE --env-file $ENV_FILE exec -T gateway sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python $seed_dir/seed_bundled_resources.py --print-super-admin-id'"
+        return 0
+    fi
+    admin_id="$(docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
+        sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python '"$seed_dir"'/seed_bundled_resources.py --print-super-admin-id' \
+        | tr -d '\r' | awk 'NF{last=$0} END{if (last!="") print last}')" || lookup_rc=$?
+    if [ -n "$admin_id" ]; then
+        printf '%s\n' "$admin_id"
+    fi
+    return "$lookup_rc"
+}
+
 # Resolve the active super admin user id through the running gateway container
 # using SQLAlchemy ORM so lookup works identically on SQLite and PostgreSQL
 # and never opens SQLite files from the host (avoiding WAL/SHM ownership drift).
@@ -1203,10 +1283,20 @@ stage_file_in_gateway() {
 find_super_admin_id() {
     [ -f "$SOURCE_DIR/scripts/seed_bundled_resources.py" ] || return 0
     docker container inspect ideer-gateway >/dev/null 2>&1 || return 0
-    stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "/tmp/seed_bundled_resources.py" || return 1
-    docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
-        sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python /tmp/seed_bundled_resources.py --print-super-admin-id' \
-        | tr -d '\r' | awk 'NF{last=$0} END{if (last!="") print last}'
+    local seed_dir
+    seed_dir="$(make_gateway_seed_dir)" || return 1
+    if ! stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "$seed_dir/seed_bundled_resources.py"; then
+        cleanup_gateway_seed_dir "$seed_dir"
+        return 1
+    fi
+    local admin_id
+    local lookup_rc=0
+    admin_id="$(lookup_super_admin_id_in_dir "$seed_dir")" || lookup_rc=$?
+    cleanup_gateway_seed_dir "$seed_dir"
+    if [ -n "$admin_id" ]; then
+        printf '%s\n' "$admin_id"
+    fi
+    return "$lookup_rc"
 }
 
 # Seed the complete bundled manifest as public canonical resources. Runs after
@@ -1243,28 +1333,40 @@ install_admin_bundled_resources() {
         return 1
     fi
 
+    # Stage into one per-run unique directory, reused for the admin lookup
+    # and the seeding run, so the seeder is staged exactly once and any
+    # root-owned fixed-/tmp leftovers cannot block the upgrade.
+    local seed_dir
+    seed_dir="$(make_gateway_seed_dir)" || {
+        warn "failed to create staging directory in gateway container"
+        return 1
+    }
+    if ! stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "$seed_dir/seed_bundled_resources.py"; then
+        cleanup_gateway_seed_dir "$seed_dir"
+        warn "failed to stage bundled resource seeder in gateway container"
+        return 1
+    fi
+
     local admin_id
-    admin_id="$(find_super_admin_id)" || {
+    admin_id="$(lookup_super_admin_id_in_dir "$seed_dir")" || {
+        cleanup_gateway_seed_dir "$seed_dir"
         warn "failed to query active super admin from runtime DB"
         return 1
     }
     if [ -z "$admin_id" ]; then
+        cleanup_gateway_seed_dir "$seed_dir"
         warn "no active super admin found in runtime DB; bundled resources cannot be initialized"
         return 1
     fi
     log "installing bundled resources for super admin $admin_id (public)..."
 
-    if ! stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "/tmp/seed_bundled_resources.py" \
-        || ! stage_file_in_gateway "$SOURCE_DIR/bundled-resources.json" "/tmp/bundled-resources.json" \
+    if ! stage_file_in_gateway "$SOURCE_DIR/bundled-resources.json" "$seed_dir/bundled-resources.json" \
         || ! run_cmd docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
-            sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python /tmp/seed_bundled_resources.py --manifest /tmp/bundled-resources.json --source-root /app --owner '"$admin_id"' --conflict-policy '"$BUNDLED_CONFLICT"; then
+            sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python '"$seed_dir"'/seed_bundled_resources.py --manifest '"$seed_dir"'/bundled-resources.json --source-root /app --owner '"$admin_id"' --conflict-policy '"$BUNDLED_CONFLICT"; then
         warn "canonical bundled resource seeding failed"
         resource_install_failed=1
     fi
-    if [ "$DRY_RUN" -eq 0 ]; then
-        docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
-            sh -c 'rm -f /tmp/seed_bundled_resources.py /tmp/bundled-resources.json' >/dev/null 2>&1 || true
-    fi
+    cleanup_gateway_seed_dir "$seed_dir"
 
     return "$resource_install_failed"
 }

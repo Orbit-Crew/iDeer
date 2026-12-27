@@ -251,6 +251,11 @@ sandbox:
         "# SRS Writing\n",
         encoding="utf-8",
     )
+    (root / "resources" / "skills" / "demo").mkdir(parents=True)
+    (root / "resources" / "skills" / "demo" / "SKILL.md").write_text(
+        "# Demo skill\n",
+        encoding="utf-8",
+    )
     (root / "workflows").mkdir()
     (root / "workflows" / "fault-zeroing.yaml").write_text(
         "name: fault-zeroing\nversion: 1\n",
@@ -323,10 +328,17 @@ def test_bundled_resource_seed_runs_inside_gateway_container(tmp_path: Path):
     assert 'docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway' in script
     assert '--db "$runtime_home/data/ideer.db"' not in script
     assert "docker cp " not in script
-    assert 'stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "/tmp/seed_bundled_resources.py"' in script
-    assert 'stage_file_in_gateway "$SOURCE_DIR/bundled-resources.json" "/tmp/bundled-resources.json"' in script
-    assert "--manifest /tmp/bundled-resources.json --source-root /app --owner" in script
+    # Staging must use a per-run unique directory inside the gateway, never
+    # fixed /tmp paths: root-owned leftovers from old `docker cp` runs in a
+    # sticky /tmp make fixed-path overwrites fail with Permission denied on
+    # non-recreate upgrades.
+    assert "mktemp -d /tmp/ideer-seed.XXXXXX" in script
+    assert 'stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "$seed_dir/seed_bundled_resources.py"' in script
+    assert 'stage_file_in_gateway "$SOURCE_DIR/bundled-resources.json" "$seed_dir/bundled-resources.json"' in script
+    assert "--manifest '\"$seed_dir\"'/bundled-resources.json --source-root /app --owner" in script or "--manifest '\"$seed_dir\"'/bundled-resources.json" in script
     assert '--conflict-policy \'"$BUNDLED_CONFLICT"' in script
+    assert '"/tmp/seed_bundled_resources.py"' not in script
+    assert '"/tmp/bundled-resources.json"' not in script
 
 
 def test_bundled_conflict_option_is_validated_and_parsed(tmp_path: Path):
@@ -2578,7 +2590,7 @@ def test_find_super_admin_id_runs_inside_gateway_not_host_sqlite() -> None:
     """Super-admin lookup must work on both SQLite and PostgreSQL without
     opening runtime DB files from the host or preserving host 0600 modes."""
     script = DEPLOY_SCRIPT.read_text(encoding="utf-8")
-    start = script.index("find_super_admin_id() {")
+    start = script.index("make_gateway_seed_dir() {")
     end = script.index("\n# Seed the complete bundled manifest", start)
     lookup_fn = script[start:end]
 
@@ -2588,6 +2600,11 @@ def test_find_super_admin_id_runs_inside_gateway_not_host_sqlite() -> None:
     assert "--print-super-admin-id" in lookup_fn
     assert "stage_file_in_gateway" in script
     assert "umask 022 && cat >" in script
+    # Lookup must stage into a per-run unique directory, not a fixed /tmp
+    # path that a root-owned leftover in sticky /tmp would block.
+    assert "mktemp -d /tmp/ideer-seed.XXXXXX" in lookup_fn or "make_gateway_seed_dir" in lookup_fn
+    assert '"/tmp/seed_bundled_resources.py"' not in lookup_fn
+    assert '"/tmp/bundled-resources.json"' not in lookup_fn
 
 
 def test_seed_bundled_resources_active_super_admin_query_compiles_for_sqlite_and_postgres() -> None:
@@ -2700,7 +2717,9 @@ async def test_seed_bundled_resources_print_super_admin_id_real_sqlite_and_postg
 def test_install_admin_bundled_resources_succeeds_under_restrictive_umask_077(tmp_path: Path) -> None:
     """Under host umask 077 and 0600 host source files, staging into the
     non-root gateway container must produce 0644 files owned by the container
-    process and never read a host SQLite DB."""
+    process and never read a host SQLite DB. Root-owned leftovers at the old
+    fixed /tmp paths (pre-PR `docker cp` in a sticky /tmp) must not block
+    staging: the seeder must go into a per-run unique directory instead."""
     bundle_root = _make_bundle(tmp_path)
     runtime_dir = bundle_root / "runtime"
     runtime_dir.mkdir(parents=True)
@@ -2721,6 +2740,11 @@ def test_install_admin_bundled_resources_succeeds_under_restrictive_umask_077(tm
 
     container_tmp = tmp_path / "container-tmp"
     container_tmp.mkdir()
+    # Root-owned leftovers from a pre-PR `docker cp` deployment, still in
+    # sticky /tmp: overwriting these fixed paths as UID 10001 would fail.
+    # The fake docker below rejects any `cat >` onto an existing mapped file.
+    (container_tmp / "seed_bundled_resources.py").write_text("root-owned leftover from pre-PR docker cp\n", encoding="utf-8")
+    (container_tmp / "bundled-resources.json").write_text("root-owned leftover from pre-PR docker cp\n", encoding="utf-8")
     exec_log = tmp_path / "exec.log"
 
     env = _env_with_fake_docker(tmp_path)
@@ -2731,6 +2755,9 @@ def test_install_admin_bundled_resources_succeeds_under_restrictive_umask_077(tm
 set -eu
 CTMP="{container_tmp}"
 LOG="{exec_log}"
+map_tmp() {{
+  printf '%s%s' "$CTMP" "${{1#/tmp}}"
+}}
 if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
   echo "Docker version 29.0.0, build fake"
   exit 0
@@ -2756,26 +2783,51 @@ if [ "$1" = "compose" ]; then
   cmd="${{3:-}}"
   printf '%s\\n' "$cmd" >> "$LOG"
   case "$cmd" in
-    *"cat > '/tmp/"*)
-      dest="$(printf '%s' "$cmd" | sed -E "s|.*cat > '/tmp/([^']+)'.*|\\1|")"
+    *"mktemp -d /tmp/ideer-seed.XXXXXX"*)
+      case "$cmd" in
+        "umask 022 && mktemp -d "*) ;;
+        *) echo "mktemp without umask 022: $cmd" >&2; exit 1 ;;
+      esac
+      count_file="$CTMP/.mktemp-count"
+      n="$(cat "$count_file" 2>/dev/null || echo 0)"
+      n=$((n + 1))
+      printf '%s' "$n" > "$count_file"
+      mkdir -p "$CTMP/ideer-seed.$n"
+      printf '/tmp/ideer-seed.%s\\n' "$n"
+      exit 0
+      ;;
+    "umask 022 && cat > '/tmp/"*)
+      dest="$(printf '%s' "$cmd" | sed -E "s|.*cat > '(/tmp/[^']+)'.*|\\1|")"
+      mapped="$(map_tmp "$dest")"
+      if [ -e "$mapped" ]; then
+        echo "sh: can't create $dest: Permission denied" >&2
+        exit 1
+      fi
+      mkdir -p "$(dirname "$mapped")"
       umask 022
-      cat > "$CTMP/$dest"
+      cat > "$mapped"
+      printf 'staged %s mode=%s\\n' "$dest" "$(stat -c '%a' "$mapped")" >> "$LOG"
       exit 0
       ;;
     *"--print-super-admin-id"*)
-      test -r "$CTMP/seed_bundled_resources.py"
+      test -r "$CTMP"/ideer-seed.*/seed_bundled_resources.py
       echo "pg-super-admin-id"
       exit 0
       ;;
-    *"--manifest /tmp/bundled-resources.json"*)
-      test -r "$CTMP/seed_bundled_resources.py"
-      test -r "$CTMP/bundled-resources.json"
+    *"--manifest /tmp/ideer-seed."*"/bundled-resources.json"*)
+      test -r "$CTMP"/ideer-seed.*/seed_bundled_resources.py
+      test -r "$CTMP"/ideer-seed.*/bundled-resources.json
       printf 'seed_cmd=%s\\n' "$cmd" >> "$LOG"
       exit 0
       ;;
-    *"rm -f /tmp/"*)
-      rm -f "$CTMP/seed_bundled_resources.py" "$CTMP/bundled-resources.json"
+    *"rm -rf '/tmp/ideer-seed."*)
+      dest="$(printf '%s' "$cmd" | sed -E "s|.*rm -rf '(/tmp/[^']+)'.*|\\1|")"
+      rm -rf "$(map_tmp "$dest")"
       exit 0
+      ;;
+    *"cat > '/tmp/"*)
+      echo "stage without umask 022: $cmd" >&2
+      exit 1
       ;;
   esac
   exit 0
@@ -2795,6 +2847,9 @@ exit 99
             "env_value",
             "run_cmd",
             "stage_file_in_gateway",
+            "make_gateway_seed_dir",
+            "cleanup_gateway_seed_dir",
+            "lookup_super_admin_id_in_dir",
             "find_super_admin_id",
             "install_admin_bundled_resources",
         )
@@ -2829,8 +2884,19 @@ install_admin_bundled_resources
     log_text = exec_log.read_text(encoding="utf-8")
     assert "--owner pg-super-admin-id" in log_text, log_text
     assert "--conflict-policy keep" in log_text, log_text
-    assert not (container_tmp / "seed_bundled_resources.py").exists()
-    assert not (container_tmp / "bundled-resources.json").exists()
+    # Staging used a per-run unique directory, never the fixed /tmp paths
+    # that hold root-owned leftovers, and staged each file exactly once
+    # (seeder + manifest) with 0644 modes.
+    assert "mktemp -d /tmp/ideer-seed.XXXXXX" in log_text, log_text
+    assert "--manifest /tmp/ideer-seed." in log_text, log_text
+    assert "/tmp/seed_bundled_resources.py" not in log_text, log_text
+    assert "/tmp/bundled-resources.json" not in log_text, log_text
+    assert log_text.count("staged /tmp/ideer-seed.") == 2, log_text
+    assert log_text.count("mode=644") == 2, log_text
+    # Leftovers are untouched and the per-run seed dir is cleaned up.
+    assert (container_tmp / "seed_bundled_resources.py").read_text(encoding="utf-8") == ("root-owned leftover from pre-PR docker cp\n")
+    assert (container_tmp / "bundled-resources.json").read_text(encoding="utf-8") == ("root-owned leftover from pre-PR docker cp\n")
+    assert not list(container_tmp.glob("ideer-seed-*")), list(container_tmp.iterdir())
 
 
 def test_prepare_creates_container_readable_config_files_under_umask_077(tmp_path: Path) -> None:
@@ -2858,3 +2924,32 @@ def test_prepare_creates_container_readable_config_files_under_umask_077(tmp_pat
     assert (bundle_root / "runtime" / "extensions_config.json").stat().st_mode & 0o777 == 0o644
     assert (bundle_root / "runtime" / "data" / ".better-auth-secret").stat().st_mode & 0o777 == 0o600
     assert (bundle_root / "runtime" / "data" / ".internal-auth-token").stat().st_mode & 0o777 == 0o600
+    # Bind-mounted source trees (resources/workflows/docs/vendor) are read by
+    # the non-root gateway (UID 10001): extraction under host umask 077 must
+    # not leave them 0700/0600.
+    source_dir = bundle_root / "source"
+    for directory in (
+        source_dir,
+        source_dir / "resources",
+        source_dir / "resources" / "skills",
+        source_dir / "resources" / "skills" / "demo",
+        source_dir / "workflows",
+        source_dir / "docs",
+        source_dir / "vendor",
+    ):
+        mode = directory.stat().st_mode & 0o777
+        assert mode & 0o005 == 0o005, f"{directory} mode {mode:o} is not traversable/readable by other users"
+        assert mode & 0o444 == 0o444, f"{directory} mode {mode:o} is not world-readable"
+    for file in (
+        source_dir / "resources" / "skills" / "demo" / "SKILL.md",
+        source_dir / "workflows" / "fault-zeroing.yaml",
+        source_dir / "docs" / "fault-zeroing-agent" / "agent" / "SOUL.md",
+        source_dir / "docker" / "nginx" / "nginx.conf",
+        source_dir / "vendor" / "officecli" / "officecli",
+    ):
+        mode = file.stat().st_mode & 0o777
+        assert mode & 0o444 == 0o444, f"{file} mode {mode:o} is not world-readable"
+    # The incremental path must repair permissions the same way.
+    script = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+    incremental_branch = script[script.index('if [ "$bundle_type" = "incremental" ]; then') : script.index('    if [ -d "$SOURCE_DIR/backend" ]')]
+    assert "make_source_tree_container_readable" in incremental_branch, incremental_branch
