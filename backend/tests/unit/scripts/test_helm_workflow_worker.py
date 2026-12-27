@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -14,10 +15,10 @@ VALUES_PATH = CHART / "values.yaml"
 TEMPLATE_PATH = CHART / "templates" / "workflow-worker-deployment.yaml"
 
 
-def _render_chart_if_available(*settings: str) -> list[dict] | None:
+def _render_chart(*settings: str) -> list[dict]:
     helm = shutil.which("helm")
     if helm is None:
-        return None
+        pytest.skip("helm is unavailable")
     command = [helm, "template", "deer-flow", str(CHART)]
     for setting in settings:
         command.extend(["--set", setting])
@@ -34,6 +35,11 @@ def test_helm_values_declare_workflow_worker_defaults() -> None:
     assert worker.get("terminationGracePeriodSeconds", 0) >= 30
     assert "requests" in worker["resources"]
     assert "limits" in worker["resources"]
+    # Scheduling knobs so operators on ReadWriteMany / multi-node clusters can
+    # override the default RWO co-location affinity.
+    assert worker.get("affinity") == {}
+    assert worker.get("nodeSelector") == {}
+    assert worker.get("tolerations") == []
 
 
 def test_helm_workflow_worker_template_defines_safe_replica_workload() -> None:
@@ -67,12 +73,37 @@ def test_helm_workflow_worker_template_defines_safe_replica_workload() -> None:
     assert "resources:" in text
 
 
-def test_helm_rendered_workflow_worker_when_helm_available() -> None:
-    documents = _render_chart_if_available()
-    if documents is None:
-        return
+def test_helm_workflow_worker_template_colocates_with_gateway_on_rwo_home() -> None:
+    """Default-enabled workflow-worker shares the home PVC with gateway.
+
+    With persistence.home.accessMode ReadWriteOnce (the default), the
+    scheduler must co-locate the worker with a gateway Pod on the same node
+    or the volume attach controller deadlocks the worker in ContainerCreating
+    with Multi-Attach. An explicit workflowWorker.affinity overrides the
+    default, and nodeSelector/tolerations must be renderable.
+    """
+    text = TEMPLATE_PATH.read_text(encoding="utf-8")
+    assert ".Values.persistence.home.enabled" in text
+    assert ".Values.persistence.home.accessMode" in text
+    assert '"ReadWriteOnce"' in text
+    assert "podAffinity:" in text
+    assert "requiredDuringSchedulingIgnoredDuringExecution" in text
+    assert "topologyKey: kubernetes.io/hostname" in text
+    assert "app.kubernetes.io/component: gateway" in text
+    assert ".Values.workflowWorker.affinity" in text
+    assert ".Values.workflowWorker.nodeSelector" in text
+    assert ".Values.workflowWorker.tolerations" in text
+
+
+def _workflow_worker_deployment(documents: list[dict]) -> dict:
     deployments = [d for d in documents if d.get("kind") == "Deployment" and d["metadata"]["name"].endswith("-workflow-worker")]
     assert len(deployments) == 1
+    return deployments[0]
+
+
+def test_helm_rendered_workflow_worker() -> None:
+    documents = _render_chart()
+    deployments = [_workflow_worker_deployment(documents)]
     pod_spec = deployments[0]["spec"]["template"]["spec"]
     container = next(c for c in pod_spec["containers"] if c["name"] == "workflow-worker")
     env = {item["name"]: item for item in container["env"]}
@@ -80,3 +111,17 @@ def test_helm_rendered_workflow_worker_when_helm_available() -> None:
     assert "exec uv run --no-sync python -m app.workflow_worker" in " ".join(container["args"])
     assert "readinessProbe" in container
     assert "livenessProbe" in container
+
+
+def test_helm_rendered_workflow_worker_colocates_with_gateway_by_default() -> None:
+    pod_spec = _workflow_worker_deployment(_render_chart())["spec"]["template"]["spec"]
+    pod_affinity = (pod_spec.get("affinity") or {}).get("podAffinity") or {}
+    terms = pod_affinity.get("requiredDuringSchedulingIgnoredDuringExecution") or []
+    assert len(terms) == 1, f"default RWO home must pin workflow-worker to a gateway node, got affinity={pod_spec.get('affinity')!r}"
+    assert terms[0]["podAffinityTerm"]["topologyKey"] == "kubernetes.io/hostname"
+    assert terms[0]["podAffinityTerm"]["labelSelector"]["matchLabels"]["app.kubernetes.io/component"] == "gateway"
+
+
+def test_helm_rendered_workflow_worker_needs_no_affinity_on_rwx_home() -> None:
+    pod_spec = _workflow_worker_deployment(_render_chart("persistence.home.accessMode=ReadWriteMany"))["spec"]["template"]["spec"]
+    assert not (pod_spec.get("affinity") or {}).get("podAffinity"), "ReadWriteMany home attaches on any node, so no gateway co-location affinity is needed"

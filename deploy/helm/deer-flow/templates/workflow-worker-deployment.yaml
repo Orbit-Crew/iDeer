@@ -22,8 +22,35 @@ spec:
         checksum/config: {{ include "deer-flow.configChecksum" . }}
         checksum/extensions: {{ include "deer-flow.extensionsChecksum" . }}
     spec:
+      {{- $homeRWO := and .Values.persistence.home.enabled (eq .Values.persistence.home.accessMode "ReadWriteOnce") -}}
       {{- include "deer-flow.imagePullSecrets" . | nindent 6 }}
       terminationGracePeriodSeconds: {{ .Values.workflowWorker.terminationGracePeriodSeconds | default 30 }}
+      {{- with .Values.workflowWorker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.workflowWorker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if or .Values.workflowWorker.affinity $homeRWO }}
+      affinity:
+        {{- if .Values.workflowWorker.affinity }}
+        {{- toYaml .Values.workflowWorker.affinity | nindent 8 }}
+        {{- else }}
+        # The home volume is ReadWriteOnce and shared with gateway: schedule
+        # on a gateway Pod's node, or the volume attach controller rejects
+        # the second mount (Multi-Attach) and this Pod never starts.
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "deer-flow.selectorLabels" . | nindent 20 }}
+                    app.kubernetes.io/component: gateway
+        {{- end }}
+      {{- end }}
       securityContext:
         # Match gateway Pod identity so the worker reads config/skills and
         # accesses the shared home volume with the same uid/gid/fsGroup.

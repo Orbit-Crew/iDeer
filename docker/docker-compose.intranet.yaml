@@ -83,7 +83,10 @@ services:
     init: true
     volumes:
       - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
-      - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json
+      # No single-file mount at /app/backend/extensions_config.json: the image
+      # owns /app/backend as 10001:10001 0755, so a non-10001 runtime UID
+      # cannot create the lock/temp files beside it. The config lives under
+      # the runtime-owned IDEER_HOME mount instead (same pattern as Helm).
       - ../resources/skills:/app/skills:ro
       - ../resources:/app/resources:ro
       - ../docs:/app/docs:ro
@@ -99,7 +102,8 @@ services:
       - IDEER_PROJECT_ROOT=/app
       - IDEER_HOME=/app/backend/.deer-flow
       - IDEER_CONFIG_PATH=/app/backend/config.yaml
-      - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
+      - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/.deer-flow/extensions-config/extensions_config.json
+      - DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/.deer-flow/extensions-config/extensions_config.json
       - IDEER_CHANNELS_LANGGRAPH_URL=${IDEER_CHANNELS_LANGGRAPH_URL:-http://gateway:8001/api}
       - IDEER_CHANNELS_GATEWAY_URL=${IDEER_CHANNELS_GATEWAY_URL:-http://gateway:8001}
       - IDEER_INTERNAL_AUTH_TOKEN=${IDEER_INTERNAL_AUTH_TOKEN}
@@ -151,7 +155,8 @@ services:
         condition: service_healthy
     volumes:
       - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
-      - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro
+      # See gateway: extensions config lives under the runtime-owned home
+      # mount, never as a single file in the 10001-owned /app/backend.
       - ../resources/skills:/app/skills:ro
       - ../resources:/app/resources:ro
       - ../docs:/app/docs:ro
@@ -165,7 +170,8 @@ services:
       - IDEER_PROJECT_ROOT=/app
       - IDEER_HOME=/app/backend/.deer-flow
       - IDEER_CONFIG_PATH=/app/backend/config.yaml
-      - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
+      - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/.deer-flow/extensions-config/extensions_config.json
+      - DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/.deer-flow/extensions-config/extensions_config.json
       - IDEER_INTERNAL_AUTH_TOKEN=${IDEER_INTERNAL_AUTH_TOKEN}
       - IDEER_HOST_BASE_DIR=${IDEER_HOME}
       - IDEER_HOST_SKILLS_PATH=${IDEER_REPO_ROOT}/resources/skills

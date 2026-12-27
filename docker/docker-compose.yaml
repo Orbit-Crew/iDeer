@@ -267,6 +267,8 @@ services:
         UV_IMAGE: ${UV_IMAGE:-ghcr.io/astral-sh/uv:0.11.1}
         UV_INDEX_URL: ${UV_INDEX_URL:-https://pypi.org/simple}
         UV_EXTRAS: ${UV_EXTRAS:-}
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+        LARK_CLI_NPM_VERSION: ${LARK_CLI_NPM_VERSION:-1.0.65}
     container_name: ideer-workflow-worker
     # Same non-root runtime identity as the gateway (see the note above).
     user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
@@ -294,11 +296,29 @@ services:
       - IDEER_CONFIG_PATH=/app/backend/config.yaml
       - DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
       - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
+      # Same internal auth / credentials parity as gateway: deploy.sh resolves
+      # and exports these, so a shell-exported credentials key or auth token
+      # must reach the worker too.
+      - DEER_FLOW_INTERNAL_AUTH_TOKEN=${DEER_FLOW_INTERNAL_AUTH_TOKEN}
+      - IDEER_INTERNAL_AUTH_TOKEN=${IDEER_INTERNAL_AUTH_TOKEN}
+      - DEER_FLOW_CREDENTIALS_KEY=${DEER_FLOW_CREDENTIALS_KEY:-}
+      # DooD path/network translation (same as gateway): in aio mode the
+      # worker provisions sandboxes through the host Docker socket and must
+      # reach them at host.docker.internal, not its own loopback.
+      - IDEER_HOST_BASE_DIR=${DEER_FLOW_HOME}
+      - DEER_FLOW_SANDBOX_HOST=host.docker.internal
+      - IDEER_SANDBOX_HOST=host.docker.internal
+      # Only NO_PROXY is declared here so internal service hostnames are
+      # always exempt from the proxy (same list as gateway).
+      - NO_PROXY=${NO_PROXY:-}${NO_PROXY:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,openviking,host.docker.internal
+      - no_proxy=${no_proxy:-}${no_proxy:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,openviking,host.docker.internal
     env_file:
       # Optional long form (Compose 2.24+): a fresh checkout has no root .env,
       # and deploy.sh may select a different dotenv via DEER_FLOW_COMPOSE_ENV_FILE.
       - path: ${DEER_FLOW_COMPOSE_ENV_FILE:-../.env}
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - ideer
     mem_limit: ${WORKFLOW_WORKER_MEM_LIMIT:-2g}

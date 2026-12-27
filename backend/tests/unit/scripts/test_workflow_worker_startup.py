@@ -4,11 +4,26 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 def _read(relative_path: str) -> str:
     return (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+
+
+def _compose(relative_path: str) -> dict:
+    return yaml.safe_load(_read(relative_path))
+
+
+def _env_map(service: dict) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for entry in service.get("environment") or []:
+        if isinstance(entry, str) and "=" in entry:
+            key, value = entry.split("=", 1)
+            env[key] = value
+    return env
 
 
 def test_docker_dev_declares_a_workflow_worker_service() -> None:
@@ -28,15 +43,36 @@ def test_intranet_compose_declares_a_workflow_worker_service() -> None:
 
 
 def test_production_worker_has_the_same_runtime_inputs_as_gateway() -> None:
-    compose = _read("docker/docker-compose.yaml")
+    compose = _compose("docker/docker-compose.yaml")
+    gateway = compose["services"]["gateway"]
+    worker = compose["services"]["workflow-worker"]
 
-    worker = compose.split("  workflow-worker:", 1)[1].split("  # ── Sandbox", 1)[0]
-    assert "extensions_config.json" in worker
-    assert "../resources/skills:/app/skills:ro" in worker
-    assert "uv run --no-sync python -m app.workflow_worker" in worker
-    assert "exec uv run --no-sync python -m app.workflow_worker" in worker
-    assert "init: true" in worker
-    assert "${WORKFLOW_WORKER_ID:-workflow-worker}" not in worker
+    # Build inputs: a restricted-mirror build must not fail (and must not
+    # rebuild the backend image a second time) for the worker alone.
+    assert worker["build"]["args"]["NPM_REGISTRY"] == gateway["build"]["args"]["NPM_REGISTRY"]
+    assert worker["build"]["args"]["LARK_CLI_NPM_VERSION"] == gateway["build"]["args"]["LARK_CLI_NPM_VERSION"]
+    # DooD/aio sandbox reachability: host.docker.internal must resolve and
+    # the worker must point sandbox traffic at it, exactly like gateway.
+    assert worker["extra_hosts"] == gateway["extra_hosts"] == ["host.docker.internal:host-gateway"]
+    worker_env = _env_map(worker)
+    gateway_env = _env_map(gateway)
+    assert worker_env["DEER_FLOW_SANDBOX_HOST"] == gateway_env["DEER_FLOW_SANDBOX_HOST"] == "host.docker.internal"
+    assert worker_env["IDEER_SANDBOX_HOST"] == gateway_env["IDEER_SANDBOX_HOST"] == "host.docker.internal"
+    # Proxy exemption and credential/token parity with gateway.
+    for key in ("NO_PROXY", "no_proxy"):
+        assert key in worker_env, f"workflow-worker must set {key} like gateway"
+        assert "host.docker.internal" in worker_env[key]
+        assert "provisioner" in worker_env[key]
+    assert "DEER_FLOW_CREDENTIALS_KEY" in worker_env
+    assert worker_env["DEER_FLOW_CREDENTIALS_KEY"] == gateway_env["DEER_FLOW_CREDENTIALS_KEY"]
+    assert "DEER_FLOW_INTERNAL_AUTH_TOKEN" in worker_env
+    assert "IDEER_INTERNAL_AUTH_TOKEN" in worker_env
+    # Pre-existing startup invariants.
+    assert any("extensions_config.json" in str(volume) for volume in worker["volumes"])
+    assert "../resources/skills:/app/skills:ro" in [str(volume) for volume in worker["volumes"]]
+    assert "exec uv run --no-sync python -m app.workflow_worker" in worker["command"]
+    assert worker["init"] is True
+    assert "${WORKFLOW_WORKER_ID:-workflow-worker}" not in str(worker)
 
 
 def test_intranet_worker_uses_no_sync_exec_init_and_no_static_worker_id() -> None:

@@ -477,6 +477,49 @@ def test_prepare_seeds_valid_runtime_config_and_stable_auth_files(tmp_path: Path
     assert "IDEER_INTERNAL_AUTH_TOKEN=" in env_text
 
 
+def test_prepare_seeds_extensions_config_under_runtime_owned_home(tmp_path: Path):
+    """The extensions config must live under IDEER_HOME (runtime/data), not as
+    a single file next to /app/backend in the container: the image owns that
+    directory as 10001:10001 0755, so a non-10001 runtime UID cannot create
+    the lock/temp files the Gateway writes beside the config."""
+    bundle_root = _make_bundle(tmp_path)
+
+    proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
+
+    assert proc.returncode == 0, proc.stderr
+    runtime_dir = bundle_root / "runtime"
+    seeded = runtime_dir / "data" / "extensions-config" / "extensions_config.json"
+    assert seeded.is_file()
+    assert json.loads(seeded.read_text(encoding="utf-8")) == {"mcpServers": {}, "skills": {}}
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert f"IDEER_EXTENSIONS_CONFIG_PATH={seeded}" in env_text
+    assert f"IDEER_EXTENSIONS_CONFIG_PATH={runtime_dir}/extensions_config.json" not in env_text
+
+
+def test_prepare_migrates_legacy_extensions_config_into_runtime_home(tmp_path: Path):
+    """Upgrading a deployment seeded with the old $RUNTIME_DIR/extensions_config.json
+    location must preserve the operator's file and repoint env.intranet."""
+    bundle_root = _make_bundle(tmp_path)
+    runtime_dir = bundle_root / "runtime"
+    runtime_dir.mkdir(parents=True)
+    legacy = runtime_dir / "extensions_config.json"
+    legacy.write_text('{"mcpServers":{"site":{"type":"http","url":"http://example.invalid/mcp"}},"skills":{}}\n', encoding="utf-8")
+    (bundle_root / "env.intranet").write_text(
+        f"IDEER_EXTENSIONS_CONFIG_PATH={legacy}\n",
+        encoding="utf-8",
+    )
+
+    proc = _run_deploy(bundle_root, "prepare", env=_env_with_fake_docker(tmp_path))
+
+    assert proc.returncode == 0, proc.stderr
+    migrated = runtime_dir / "data" / "extensions-config" / "extensions_config.json"
+    assert migrated.is_file()
+    assert migrated.read_text(encoding="utf-8") == legacy.read_text(encoding="utf-8"), "legacy extensions config edits must survive the migration"
+    env_text = (bundle_root / "env.intranet").read_text(encoding="utf-8")
+    assert f"IDEER_EXTENSIONS_CONFIG_PATH={migrated}" in env_text
+    assert f"IDEER_EXTENSIONS_CONFIG_PATH={legacy}" not in env_text
+
+
 def test_prepare_seeds_bind_host_so_the_intranet_entry_reaches_other_hosts(tmp_path: Path):
     """An intranet bundle exists to serve other hosts.
 
@@ -2095,8 +2138,9 @@ def _write_sandbox_runtime(
     )
     (runtime_dir / ".env").write_text("", encoding="utf-8")
     (runtime_dir / "frontend.env").write_text("", encoding="utf-8")
-    (runtime_dir / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
-    (runtime_dir / "data").mkdir(exist_ok=True)
+    extensions_dir = runtime_dir / "data" / "extensions-config"
+    extensions_dir.mkdir(parents=True, exist_ok=True)
+    (extensions_dir / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
     (runtime_dir / "data" / "SOUL.md").write_text("existing soul\n", encoding="utf-8")
     if env_image is not None:
         (bundle_root / "env.intranet").write_text(f"IDEER_SANDBOX_IMAGE={env_image}\n", encoding="utf-8")

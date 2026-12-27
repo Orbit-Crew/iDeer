@@ -111,6 +111,16 @@ workflowWorker:
   enabled: true
   replicas: 1
   terminationGracePeriodSeconds: 30
+  # Scheduling. The worker shares the `persistence.home` PVC with the
+  # gateway, so with the default `persistence.home.accessMode:
+  # ReadWriteOnce` the chart pins it to a gateway Pod's node (podAffinity on
+  # kubernetes.io/hostname) to avoid a Multi-Attach deadlock. Set `affinity`
+  # explicitly to override that default (e.g. on ReadWriteMany storage, where
+  # multi-node/multi-replica workers are safe). `nodeSelector` and
+  # `tolerations` are rendered when non-empty.
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
   resources:
     requests:
       cpu: 100m
@@ -332,7 +342,7 @@ persistence:
   home:
     enabled: true
     storageClass: ""         # "" = cluster default
-    accessMode: ReadWriteOnce  # Use ReadWriteMany (NFS/etc.) for multi-node
+    accessMode: ReadWriteOnce  # Use ReadWriteMany (NFS/etc.) for multi-node; the workflow-worker is pinned to a gateway node while this is ReadWriteOnce
     size: 10Gi
 
 # -- Skills library mounted at /app/skills. Default: emptyDir (skills disabled).
