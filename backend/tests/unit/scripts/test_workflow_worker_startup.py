@@ -58,13 +58,14 @@ def test_production_worker_has_the_same_runtime_inputs_as_gateway() -> None:
     gateway_env = _env_map(gateway)
     assert worker_env["DEER_FLOW_SANDBOX_HOST"] == gateway_env["DEER_FLOW_SANDBOX_HOST"] == "host.docker.internal"
     assert worker_env["IDEER_SANDBOX_HOST"] == gateway_env["IDEER_SANDBOX_HOST"] == "host.docker.internal"
-    # Proxy exemption and credential/token parity with gateway.
+    # Proxy exemption and internal-auth-token parity with gateway.
     for key in ("NO_PROXY", "no_proxy"):
         assert key in worker_env, f"workflow-worker must set {key} like gateway"
         assert "host.docker.internal" in worker_env[key]
         assert "provisioner" in worker_env[key]
-    assert "DEER_FLOW_CREDENTIALS_KEY" in worker_env
-    assert worker_env["DEER_FLOW_CREDENTIALS_KEY"] == gateway_env["DEER_FLOW_CREDENTIALS_KEY"]
+    # Gateway-only secret: the worker must not receive the credentials key
+    # (tests/test_compose_credentials_key.py pins this for both stacks).
+    assert "DEER_FLOW_CREDENTIALS_KEY" not in worker_env
     assert "DEER_FLOW_INTERNAL_AUTH_TOKEN" in worker_env
     assert "IDEER_INTERNAL_AUTH_TOKEN" in worker_env
     # Pre-existing startup invariants.

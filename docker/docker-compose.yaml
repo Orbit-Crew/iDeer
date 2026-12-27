@@ -296,12 +296,12 @@ services:
       - IDEER_CONFIG_PATH=/app/backend/config.yaml
       - DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
       - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
-      # Same internal auth / credentials parity as gateway: deploy.sh resolves
-      # and exports these, so a shell-exported credentials key or auth token
-      # must reach the worker too.
+      # Same internal auth parity as gateway: deploy.sh resolves and exports
+      # these, so a shell-exported auth token must reach the worker too.
+      # DEER_FLOW_CREDENTIALS_KEY is gateway-only (see
+      # tests/test_compose_credentials_key.py); the worker never reads it.
       - DEER_FLOW_INTERNAL_AUTH_TOKEN=${DEER_FLOW_INTERNAL_AUTH_TOKEN}
       - IDEER_INTERNAL_AUTH_TOKEN=${IDEER_INTERNAL_AUTH_TOKEN}
-      - DEER_FLOW_CREDENTIALS_KEY=${DEER_FLOW_CREDENTIALS_KEY:-}
       # DooD path/network translation (same as gateway): in aio mode the
       # worker provisions sandboxes through the host Docker socket and must
       # reach them at host.docker.internal, not its own loopback.
