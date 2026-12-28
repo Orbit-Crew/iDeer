@@ -3609,7 +3609,7 @@ def test_start_run_preserves_internal_injection_markers(_stub_app_config):
 def test_start_run_uses_internal_owner_header_for_persistence(_stub_app_config):
     import asyncio
     from types import SimpleNamespace
-    from unittest.mock import patch
+    from unittest.mock import AsyncMock, patch
 
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.store.memory import InMemoryStore
@@ -3663,6 +3663,7 @@ def test_start_run_uses_internal_owner_header_for_persistence(_stub_app_config):
             task_context["user_id"] = get_effective_user_id()
 
         with (
+            patch("app.gateway.authz.fetch_platform_user", new_callable=AsyncMock, return_value=SimpleNamespace(id="owner-1", role="user", department_id=None, disabled=False)),
             patch("app.gateway.services.resolve_agent_factory", return_value=object()),
             patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
         ):
@@ -3690,7 +3691,7 @@ def test_start_run_uses_internal_owner_header_for_persistence(_stub_app_config):
 def test_start_run_stamps_internal_owner_guardrail_attribution(_stub_app_config):
     import asyncio
     from types import SimpleNamespace
-    from unittest.mock import patch
+    from unittest.mock import AsyncMock, patch
 
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.store.memory import InMemoryStore
@@ -3760,6 +3761,7 @@ def test_start_run_stamps_internal_owner_guardrail_attribution(_stub_app_config)
 
         with (
             patch("app.gateway.services.get_local_provider", return_value=_Provider()),
+            patch("app.gateway.authz.fetch_platform_user", new_callable=AsyncMock, return_value=SimpleNamespace(id="owner-1", role="user", department_id=None, disabled=False)),
             patch("app.gateway.services.resolve_agent_factory", return_value=object()),
             patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
         ):
@@ -6233,3 +6235,119 @@ def test_strip_internal_context_keys_scrubs_config_smuggled_non_interactive():
     via_configurable = build_run_config("thread-1", {"configurable": {"non_interactive": True}}, None)
     strip_internal_context_keys(via_configurable)
     assert "non_interactive" not in via_configurable["configurable"]
+
+
+@pytest.mark.asyncio
+async def test_start_run_internal_owner_users_ext_db_failure_returns_503(_stub_app_config):
+    """Spec-2: internal owner users_ext lookup error fails closed with 503."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from fastapi import HTTPException
+
+    from app.gateway.internal_auth import INTERNAL_OWNER_USER_ID_HEADER_NAME, get_internal_user
+    from app.gateway.run_models import RunCreateRequest
+    from app.gateway.services import start_run
+    from deerflow.runtime import RunManager
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    manager = RunManager(store=MemoryRunStore())
+    request = _make_start_run_request(
+        manager,
+        auth_source=AUTH_SOURCE_INTERNAL,
+        state_user=get_internal_user(),
+        headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: "owner-db-fail"},
+    )
+    with (
+        patch("app.gateway.services.get_local_provider", return_value=SimpleNamespace(get_user=AsyncMock(return_value=None))),
+        patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock(side_effect=RuntimeError("DB down"))),
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", new_callable=AsyncMock) as worker,
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            await start_run(RunCreateRequest(input={"messages": [{"role": "user", "content": "hi"}]}), "t-db-fail", request)
+        worker.assert_not_awaited()
+    assert exc_info.value.status_code == 503
+
+
+def test_inject_authenticated_user_context_internal_owner_does_not_fallback_to_legacy_role():
+    """Spec-2: internal_owner_user without users_ext cache must not inherit legacy users.system_role."""
+    from types import SimpleNamespace
+
+    from app.gateway.services import inject_authenticated_user_context
+
+    config = {"configurable": {}, "context": {}}
+    request = SimpleNamespace(
+        state=SimpleNamespace(
+            auth_source=AUTH_SOURCE_INTERNAL,
+            user=SimpleNamespace(id="internal-service", system_role="internal"),
+        )
+    )
+    legacy_admin_owner = SimpleNamespace(id="owner-legacy", system_role="admin", oauth_provider=None, oauth_id=None)
+
+    inject_authenticated_user_context(config, request, internal_owner_user=legacy_admin_owner)
+
+    assert config["context"]["user_id"] == "owner-legacy"
+    assert "user_role" not in config["context"]
+
+
+@pytest.mark.asyncio
+async def test_start_run_external_session_does_not_requery_users_ext_when_cached(_stub_app_config):
+    """Standards-5: external session request with cached _ideer_rbac_user skips redundant users_ext SELECT."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from app.gateway.run_models import RunCreateRequest
+    from app.gateway.services import start_run
+    from deerflow.runtime import RunManager
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    manager = RunManager(store=MemoryRunStore())
+    request = _make_start_run_request(
+        manager,
+        auth_source="session",
+        state_user=SimpleNamespace(id="ext-user-1", system_role="user", oauth_provider=None, oauth_id=None),
+    )
+    request.state._ideer_rbac_user = {"user_id": "ext-user-1", "department_id": "dept-1", "role": "viewer"}
+
+    with (
+        patch("deerflow.persistence.engine.get_session_factory", side_effect=AssertionError("must not requery users_ext")) as get_sf,
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", new_callable=AsyncMock),
+    ):
+        record = await start_run(RunCreateRequest(input={"messages": [{"role": "user", "content": "hi"}]}), "t-ext-cached", request)
+        assert record.run_id
+    get_sf.assert_not_called()
+    assert request.state._ideer_rbac_user == {"user_id": "ext-user-1", "department_id": "dept-1", "role": "viewer"}
+
+
+@pytest.mark.asyncio
+async def test_start_run_internal_owner_with_cached_identity_does_not_requery_users_ext(_stub_app_config):
+    """Standards-5: internal request already resolved by AuthMiddleware reuses cached _ideer_rbac_user."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from app.gateway.internal_auth import INTERNAL_OWNER_USER_ID_HEADER_NAME, get_internal_user
+    from app.gateway.run_models import RunCreateRequest
+    from app.gateway.services import start_run
+    from deerflow.runtime import RunManager
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    manager = RunManager(store=MemoryRunStore())
+    request = _make_start_run_request(
+        manager,
+        auth_source=AUTH_SOURCE_INTERNAL,
+        state_user=get_internal_user(),
+        headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: "owner-cached"},
+    )
+    request.state._ideer_rbac_user = {"user_id": "owner-cached", "department_id": None, "role": "user"}
+
+    with (
+        patch("app.gateway.services.get_local_provider", return_value=SimpleNamespace(get_user=AsyncMock(return_value=None))),
+        patch("deerflow.persistence.engine.get_session_factory", side_effect=AssertionError("must not requery users_ext")) as get_sf,
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", new_callable=AsyncMock),
+    ):
+        record = await start_run(RunCreateRequest(input={"messages": [{"role": "user", "content": "hi"}]}), "t-int-cached", request)
+        assert record.run_id
+    get_sf.assert_not_called()

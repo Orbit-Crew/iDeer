@@ -78,8 +78,10 @@ async def knowledge_capabilities(
 ) -> dict[str, Any]:
     capabilities = await _scope_capabilities(config, agent_name, getattr(request.app.state, "extensions", None))
     return {
-        "operations": sorted(capabilities.operations),
-        "scope_selection_enabled": config.knowledge_base.scope_selection_enabled and capabilities.supports("catalog") and capabilities.supports("dataset_filter"),
+        # Fail closed until retrieval-catalog routes enforce Resource Governance
+        # visibility filtering (use /api/resources instead).
+        "operations": sorted(capabilities.operations - {"catalog", "documents"}),
+        "scope_selection_enabled": False,
     }
 
 

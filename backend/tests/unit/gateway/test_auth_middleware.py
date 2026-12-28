@@ -307,6 +307,73 @@ def test_disabled_platform_identity_is_returned_as_forbidden_response(monkeypatc
     assert response.status_code == 403
 
 
+def test_session_cookie_disabled_in_users_ext_returns_401_account_disabled(monkeypatch):
+    """Spec-R2-2: online SPA gets HTTP 401 code=account_disabled from deps/AuthMiddleware so AuthProvider and fetcher redirect immediately."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.gateway.auth.config import AuthConfig, set_auth_config
+    from app.gateway.auth.jwt import create_access_token
+
+    set_auth_config(AuthConfig(jwt_secret="test-secret-for-spec-r2-2-minimum-32-chars"))
+    user = SimpleNamespace(
+        id="ext-disabled-user",
+        email="disabled@example.com",
+        system_role="user",
+        needs_setup=False,
+        token_version=0,
+        disabled=False,
+    )
+    provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    ext_row = SimpleNamespace(id="ext-disabled-user", role="user", department_id=None, disabled=True)
+
+    monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "")
+    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: provider)
+    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", AsyncMock(return_value=ext_row))
+    token = create_access_token("ext-disabled-user", token_version=0)
+    client = TestClient(_make_app(), raise_server_exceptions=False)
+    client.cookies.set("access_token", token)
+
+    response = client.get("/api/models")
+
+    assert response.status_code == 401
+    assert response.json()["detail"]["code"] == "account_disabled"
+
+
+def test_session_cookie_active_caches_users_ext_for_middleware(monkeypatch):
+    """Spec-R2-1/R2-2: active session resolves users_ext once in deps and reuses cache in AuthMiddleware."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.gateway.auth.config import AuthConfig, set_auth_config
+    from app.gateway.auth.jwt import create_access_token
+
+    set_auth_config(AuthConfig(jwt_secret="test-secret-for-spec-r2-2-cache-32-chars"))
+    user = SimpleNamespace(
+        id="ext-active-user",
+        email="active@example.com",
+        system_role="user",
+        needs_setup=False,
+        token_version=0,
+        disabled=False,
+    )
+    provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    ext_row = SimpleNamespace(id="ext-active-user", role="user", department_id="dept-1", disabled=False)
+    fetch = AsyncMock(return_value=ext_row)
+
+    monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "")
+    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: provider)
+    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", fetch)
+    token = create_access_token("ext-active-user", token_version=0)
+    client = TestClient(_make_app(), raise_server_exceptions=False)
+    client.cookies.set("access_token", token)
+
+    response = client.get("/api/models")
+
+    assert response.status_code == 200
+    assert fetch.await_count == 1
+
+
 def test_auth_disabled_allows_protected_path_without_cookie(monkeypatch):
     monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "1")
     client = TestClient(_make_app())
@@ -548,6 +615,85 @@ def test_internal_auth_owner_header_of_suspended_account_rejected(tmp_path):
             await repo.set_disabled(str(owner.id), False)
             status_code, body = await _dispatch(str(owner.id))
             assert status_code == 200
+        finally:
+            deps_module._cached_repo = saved_repo
+            deps_module._cached_local_provider = saved_provider
+
+    try:
+        asyncio.run(_run())
+    finally:
+        asyncio.run(close_engine())
+
+
+def test_internal_auth_owner_users_ext_disabled_and_fail_closed(tmp_path, monkeypatch):
+    """Spec-2: internal owner checks users_ext authoritatively and returns 503 on DB failure."""
+    import asyncio
+    import json
+
+    from sqlalchemy import update
+    from starlette.requests import Request as StarletteRequest
+    from starlette.responses import PlainTextResponse
+
+    from app.agentplatform.rbac_models import UserModel, UserRole
+    from app.gateway.auth.models import User
+    from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+    from app.gateway.auth_middleware import AuthMiddleware
+    from app.gateway.internal_auth import create_internal_auth_headers
+    from deerflow.persistence.engine import close_engine, get_session_factory, init_engine
+
+    async def _dispatch(owner_user_id: str):
+        headers = create_internal_auth_headers(owner_user_id=owner_user_id)
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/threads/abc/runs/stream",
+            "root_path": "",
+            "query_string": b"",
+            "headers": [(name.lower().encode(), value.encode()) for name, value in headers.items()],
+        }
+
+        async def call_next(_request):
+            return PlainTextResponse("route-reached")
+
+        response = await AuthMiddleware(None).dispatch(StarletteRequest(scope), call_next)
+        body = json.loads(response.body) if response.status_code != 200 else {}
+        return response.status_code, body
+
+    async def _run():
+        await init_engine("sqlite", url=f"sqlite+aiosqlite:///{tmp_path}/users.db", sqlite_dir=str(tmp_path))
+        sf = get_session_factory()
+        repo = SQLiteUserRepository(sf)
+        owner = await repo.create_user(User(email="ext-owner@example.com", system_role="user"))
+        async with sf() as session:
+            session.add(UserModel(id=str(owner.id), username="ext-owner@example.com", role=UserRole.USER.value, disabled=True))
+            await session.commit()
+
+        import app.gateway.deps as deps_module
+
+        saved_repo, saved_provider = deps_module._cached_repo, deps_module._cached_local_provider
+        deps_module._cached_repo = repo
+        deps_module._cached_local_provider = None
+        try:
+            # users_ext.disabled=True rejects even though users.disabled=False.
+            status_code, body = await _dispatch(str(owner.id))
+            assert status_code == 401
+            assert body["detail"]["code"] == "account_disabled"
+
+            # users_ext.disabled=False wins even if legacy users.disabled=True.
+            await repo.set_disabled(str(owner.id), True)
+            async with sf() as session:
+                await session.execute(update(UserModel).where(UserModel.id == str(owner.id)).values(disabled=False))
+                await session.commit()
+            status_code, _ = await _dispatch(str(owner.id))
+            assert status_code == 200
+
+            # DB lookup failure fails closed with 503.
+            monkeypatch.setattr(
+                "deerflow.persistence.engine.get_session_factory",
+                lambda: (_ for _ in ()).throw(RuntimeError("DB down")),
+            )
+            status_code, _ = await _dispatch(str(owner.id))
+            assert status_code == 503
         finally:
             deps_module._cached_repo = saved_repo
             deps_module._cached_local_provider = saved_provider

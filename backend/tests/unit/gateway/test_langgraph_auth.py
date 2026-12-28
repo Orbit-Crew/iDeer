@@ -112,7 +112,10 @@ def test_token_version_mismatch_raises_401():
 def test_valid_token_returns_user_id():
     user = _user(token_version=0)
     token = create_access_token(str(user.id), token_version=0)
-    with patch("app.gateway.langgraph_auth.get_local_provider", return_value=_mock_provider(user)):
+    with (
+        patch("app.gateway.langgraph_auth.get_local_provider", return_value=_mock_provider(user)),
+        patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=False),
+    ):
         result = asyncio.run(authenticate(_req({"access_token": token})))
     assert result == str(user.id)
 
@@ -120,7 +123,10 @@ def test_valid_token_returns_user_id():
 def test_valid_token_matching_version():
     user = _user(token_version=5)
     token = create_access_token(str(user.id), token_version=5)
-    with patch("app.gateway.langgraph_auth.get_local_provider", return_value=_mock_provider(user)):
+    with (
+        patch("app.gateway.langgraph_auth.get_local_provider", return_value=_mock_provider(user)),
+        patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=False),
+    ):
         result = asyncio.run(authenticate(_req({"access_token": token})))
     assert result == str(user.id)
 
@@ -145,7 +151,10 @@ def test_jwt_missing_ver_defaults_to_zero():
     uid = str(uuid4())
     raw = pyjwt.encode({"sub": uid, "exp": 9999999999, "iat": 1000000000}, _JWT_SECRET, algorithm="HS256")
     user = _user(user_id=uid, token_version=0)
-    with patch("app.gateway.langgraph_auth.get_local_provider", return_value=_mock_provider(user)):
+    with (
+        patch("app.gateway.langgraph_auth.get_local_provider", return_value=_mock_provider(user)),
+        patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=False),
+    ):
         result = asyncio.run(authenticate(_req({"access_token": raw})))
     assert result == uid
 
@@ -828,3 +837,36 @@ def test_csrf_delete_requires_token():
     with pytest.raises(Auth.exceptions.HTTPException) as exc:
         asyncio.run(authenticate(_req(method="DELETE", cookies={"access_token": "jwt"})))
     assert exc.value.status_code == 403
+
+
+def test_authenticate_rejects_users_ext_disabled_even_when_legacy_user_active():
+    """Spec-R2-1: LangGraph authenticate rejects users_ext.disabled=True even if users.disabled is False."""
+    user = _user()
+    token = create_access_token(str(user.id), token_version=user.token_version)
+    with (
+        patch("app.gateway.langgraph_auth.get_local_provider", return_value=_mock_provider(user)),
+        patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=True),
+    ):
+        with pytest.raises(Auth.exceptions.HTTPException) as exc:
+            asyncio.run(authenticate(_req({"access_token": token})))
+    assert exc.value.status_code == 401
+    assert "disabled" in str(exc.value.detail).lower()
+
+
+def test_authenticate_fails_closed_503_on_users_ext_db_error():
+    """Spec-R2-1: LangGraph authenticate fails closed with 503 when users_ext lookup fails."""
+    from fastapi import HTTPException as FastAPIHTTPException
+
+    user = _user()
+    token = create_access_token(str(user.id), token_version=user.token_version)
+    with (
+        patch("app.gateway.langgraph_auth.get_local_provider", return_value=_mock_provider(user)),
+        patch(
+            "app.gateway.authz.is_platform_user_disabled",
+            new_callable=AsyncMock,
+            side_effect=FastAPIHTTPException(status_code=503, detail="Authorization service temporarily unavailable"),
+        ),
+    ):
+        with pytest.raises(Auth.exceptions.HTTPException) as exc:
+            asyncio.run(authenticate(_req({"access_token": token})))
+    assert exc.value.status_code == 503

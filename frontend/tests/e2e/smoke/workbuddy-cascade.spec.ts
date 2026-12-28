@@ -513,6 +513,50 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     await expect(page.getByTestId("slash-option-data-analysis")).toHaveCount(0);
   });
 
+  test("submits a skill selected from SkillPicker with its /<skill> prefix and clears the chip", async ({
+    page,
+  }) => {
+    mockLangGraphAPI(page);
+    await page.goto("/workspace/chats/new");
+
+    await page.getByTestId("skill-selector-trigger").click();
+    await expect(page.getByTestId("slash-overlay")).toBeVisible();
+    await page
+      .getByTestId("slash-overlay")
+      .getByTestId("slash-option-frontend-design")
+      .click();
+    const chip = page.getByRole("button", { name: "Remove /frontend-design" });
+    await expect(chip).toBeVisible();
+
+    const textarea = page.getByTestId("chat-input");
+    await textarea.fill("build landing page");
+    const runRequest = page.waitForRequest((request) =>
+      request.url().includes("/runs/stream"),
+    );
+    await textarea.press("Enter");
+    const body = (await runRequest).postDataJSON() as {
+      input?: {
+        messages?: Array<{
+          content?: string | Array<{ type?: string; text?: string }>;
+        }>;
+      };
+    };
+    const lastMessage = body.input?.messages?.at(-1);
+    const contentText =
+      typeof lastMessage?.content === "string"
+        ? lastMessage.content
+        : Array.isArray(lastMessage?.content)
+          ? lastMessage.content
+              .filter(
+                (part) => part.type === "text" && typeof part.text === "string",
+              )
+              .map((part) => part.text)
+              .join("")
+          : "";
+    expect(contentText).toBe("/frontend-design build landing page");
+    await expect(chip).toBeHidden();
+  });
+
   test("keeps the caret after newly typed text when an Agent Pill is selected", async ({
     page,
   }) => {

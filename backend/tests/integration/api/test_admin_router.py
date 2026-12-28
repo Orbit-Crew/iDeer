@@ -409,6 +409,36 @@ class TestAdminUserManagement:
         assert resp.json()["success"] is True
 
     @patch("app.gateway.routers.admin.get_session_factory")
+    def test_toggle_user_status_syncs_legacy_users_disabled(self, mock_sf):
+        """Spec-R2-1 defense-in-depth: toggle_user_status syncs users.disabled in the same transaction."""
+        from deerflow.persistence.user.model import UserRow
+
+        target_user = MagicMock()
+        target_user.id = "target-sync"
+        target_user.role = UserRole.USER
+        target_user.disabled = False
+        auth_row = MagicMock(spec=UserRow)
+        auth_row.id = "target-sync"
+        auth_row.disabled = False
+
+        session = _mock_session(user_model_results=target_user, count_results=[0])
+        session.get = AsyncMock(return_value=auth_row)
+        sf_mock = MagicMock()
+        sf_mock.return_value.__aenter__ = AsyncMock(return_value=session)
+        sf_mock.return_value.__aexit__ = AsyncMock(return_value=False)
+        mock_sf.return_value = sf_mock
+
+        app = _make_app()
+        client = TestClient(app)
+        resp = client.patch("/api/admin/users/target-sync/status")
+
+        assert resp.status_code == 200
+        assert target_user.disabled is True
+        assert auth_row.disabled is True
+        session.get.assert_awaited_once_with(UserRow, "target-sync")
+        session.commit.assert_awaited_once()
+
+    @patch("app.gateway.routers.admin.get_session_factory")
     def test_toggle_user_status_can_toggle_self(self, mock_sf):
         """Toggling yourself succeeds (no self-check in endpoint)."""
         admin_user = _make_rbac_user(user_id="admin-1")

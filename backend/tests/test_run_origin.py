@@ -169,6 +169,7 @@ async def gateway(monkeypatch, tmp_path):
 
     monkeypatch.setattr("app.gateway.services.resolve_agent_factory", lambda _: factory)
     monkeypatch.setattr("app.gateway.services.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=_USER)))
+    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", AsyncMock(return_value=SimpleNamespace(id=OWNER, role="user", department_id=None, disabled=False)))
     host = GatewayAgentRunsHost(app, load_user=AsyncMock(return_value=_USER))
     state.agent_runs_host = host
     try:

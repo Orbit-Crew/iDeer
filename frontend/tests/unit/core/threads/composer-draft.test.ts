@@ -5,6 +5,7 @@ import {
   clearComposerDraft,
   getSessionComposerDraftStorage,
   readComposerDraft,
+  retireSentComposerDraft,
   writeComposerDraft,
   type ComposerDraftStorage,
 } from "@/core/threads/composer-draft";
@@ -139,5 +140,54 @@ describe("composer draft storage", () => {
         value: originalWindow,
       });
     }
+  });
+
+  it("retires a stored skill draft only when both text and skillName match what was sent", () => {
+    const storage = new MemoryStorage();
+    const key = "draft-key";
+
+    writeComposerDraft(storage, key, {
+      text: "analyze report",
+      skillName: "research",
+    });
+    retireSentComposerDraft(storage, key, ["analyze report"], "research");
+    expect(readComposerDraft(storage, key)).toBeNull();
+
+    writeComposerDraft(storage, key, {
+      text: "analyze report",
+      skillName: "summary",
+    });
+    retireSentComposerDraft(storage, key, ["analyze report"], "research");
+    expect(readComposerDraft(storage, key)).toEqual({
+      text: "analyze report",
+      skillName: "summary",
+    });
+
+    writeComposerDraft(storage, key, {
+      text: "edited draft",
+      skillName: "research",
+    });
+    retireSentComposerDraft(storage, key, ["analyze report"], "research");
+    expect(readComposerDraft(storage, key)).toEqual({
+      text: "edited draft",
+      skillName: "research",
+    });
+
+    writeComposerDraft(storage, key, {
+      text: "analyze report",
+      skillName: "research",
+    });
+    retireSentComposerDraft(storage, key, ["analyze report"]);
+    expect(readComposerDraft(storage, key)).toEqual({
+      text: "analyze report",
+      skillName: "research",
+    });
+
+    writeComposerDraft(storage, key, {
+      text: "analyze report",
+      skillName: null,
+    });
+    retireSentComposerDraft(storage, key, ["analyze report"], null);
+    expect(readComposerDraft(storage, key)).toBeNull();
   });
 });

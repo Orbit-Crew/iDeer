@@ -51,7 +51,8 @@ class TestLocalAuthProviderAuthenticate:
         repo = MagicMock()
         repo.get_user_by_email = AsyncMock(return_value=user)
         provider = LocalAuthProvider(repo)
-        result = await provider.authenticate({"email": "test@test.com", "password": "pass"})
+        with patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=False):
+            result = await provider.authenticate({"email": "test@test.com", "password": "pass"})
         assert result is None
 
     @pytest.mark.asyncio
@@ -64,7 +65,10 @@ class TestLocalAuthProviderAuthenticate:
         repo = MagicMock()
         repo.get_user_by_email = AsyncMock(return_value=user)
         provider = LocalAuthProvider(repo)
-        with patch("app.gateway.auth.local_provider.verify_password_async", new_callable=AsyncMock, return_value=False):
+        with (
+            patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=False),
+            patch("app.gateway.auth.local_provider.verify_password_async", new_callable=AsyncMock, return_value=False),
+        ):
             result = await provider.authenticate({"email": "test@test.com", "password": "wrong"})
         assert result is None
 
@@ -82,6 +86,7 @@ class TestLocalAuthProviderAuthenticate:
         repo.update_user = AsyncMock(side_effect=RuntimeError("db error"))
         provider = LocalAuthProvider(repo)
         with (
+            patch("app.gateway.authz.is_platform_user_disabled", new_callable=AsyncMock, return_value=False),
             patch("app.gateway.auth.local_provider.verify_password_async", new_callable=AsyncMock, return_value=True),
             patch("app.gateway.auth.local_provider.needs_rehash", return_value=True),
             patch("app.gateway.auth.local_provider.hash_password_async", new_callable=AsyncMock, return_value="new_hash"),
@@ -139,3 +144,59 @@ class TestLocalAuthProviderDelegates:
         provider = LocalAuthProvider(repo)
         result = await provider.get_user_by_email("test@test.com")
         assert result == "user"
+
+    @pytest.mark.asyncio
+    async def test_authenticate_rejects_user_disabled_in_users_ext_even_when_legacy_false(self):
+        """Spec-2: users_ext.disabled=True rejects local login even when users.disabled is False."""
+        from app.gateway.auth.local_provider import LocalAuthProvider
+
+        user = MagicMock()
+        user.id = "user-ext-disabled"
+        user.email = "disabled@test.com"
+        user.password_hash = "hashed"
+        user.disabled = False
+        repo = MagicMock()
+        repo.get_user_by_email = AsyncMock(return_value=user)
+        provider = LocalAuthProvider(repo)
+
+        ext_row = MagicMock(disabled=True)
+        result_mock = MagicMock()
+        result_mock.scalar_one_or_none.return_value = ext_row
+        session = AsyncMock()
+        session.execute = AsyncMock(return_value=result_mock)
+        session.__aenter__ = AsyncMock(return_value=session)
+        session.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock(return_value=session)),
+            patch("app.gateway.auth.local_provider.verify_password_async", new_callable=AsyncMock, return_value=True) as verify,
+        ):
+            result = await provider.authenticate({"email": "disabled@test.com", "password": "secret"})
+
+        assert result is None
+        verify.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_authenticate_fails_closed_when_users_ext_lookup_fails(self):
+        """Spec-2: users_ext DB error raises 503 instead of issuing a session."""
+        from fastapi import HTTPException
+
+        from app.gateway.auth.local_provider import LocalAuthProvider
+
+        user = MagicMock()
+        user.id = "user-db-down"
+        user.email = "user@test.com"
+        user.password_hash = "hashed"
+        user.disabled = False
+        repo = MagicMock()
+        repo.get_user_by_email = AsyncMock(return_value=user)
+        provider = LocalAuthProvider(repo)
+
+        with (
+            patch("deerflow.persistence.engine.get_session_factory", side_effect=RuntimeError("DB down")),
+            patch("app.gateway.auth.local_provider.verify_password_async", new_callable=AsyncMock, return_value=True),
+        ):
+            with pytest.raises(HTTPException) as exc_info:
+                await provider.authenticate({"email": "user@test.com", "password": "secret"})
+
+        assert exc_info.value.status_code == 503

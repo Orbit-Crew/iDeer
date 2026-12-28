@@ -195,7 +195,8 @@ class TestDisabledUserEdgeCases:
             with pytest.raises(HTTPException) as exc_info:
                 await get_current_rbac_user(req)
         assert exc_info.value.status_code == 403
-        assert "disabled" in exc_info.value.detail.lower()
+        assert exc_info.value.detail["code"] == "account_disabled"
+        assert "disabled" in exc_info.value.detail["message"].lower()
 
     @pytest.mark.asyncio
     async def test_disabled_super_admin_still_denied(self):

@@ -1411,9 +1411,16 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
     if frozen is not None and frozen.skills:
         # Frozen skills carry their own allowed-tool policy; a tool may be
         # installed but not executable through this resource closure.
-        from deerflow.skills.tool_policy import filter_tools_by_skill_allowed_tools
+        from deerflow.skills.tool_policy import (
+            ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES,
+            filter_tools_by_skill_allowed_tools,
+        )
 
-        raw_tools = filter_tools_by_skill_allowed_tools(raw_tools, frozen.skills)
+        raw_tools = filter_tools_by_skill_allowed_tools(
+            raw_tools,
+            frozen.skills,
+            always_allowed_tool_names=ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES,
+        )
     selected_child_model = cfg.get("subagent_model_name")
     if selected_child_model is not None:
         from deerflow.models.selection import authorize_selected_model, bind_selected_task_model

@@ -124,7 +124,8 @@ def test_features_reports_conversation_references_when_the_tool_is_configured() 
     assert response.json()["conversation_references"] == {"enabled": True, "max_references": 3}
 
 
-def test_features_enables_scope_selection_only_for_exact_ragflow_provider() -> None:
+def test_features_disables_scope_selection_for_ragflow_until_governance() -> None:
+    """Fail closed until retrieval-catalog routes enforce Resource Governance."""
     with TestClient(
         _app_with_config(
             agents_api_enabled=True,
@@ -136,7 +137,7 @@ def test_features_enables_scope_selection_only_for_exact_ragflow_provider() -> N
         response = client.get("/api/features")
 
     assert response.status_code == 200
-    assert response.json()["knowledge_base"]["scope_selection_enabled"] is True
+    assert response.json()["knowledge_base"]["scope_selection_enabled"] is False
 
 
 @pytest.mark.parametrize(

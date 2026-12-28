@@ -146,17 +146,22 @@ export function clearComposerDraft(
 }
 
 /**
- * Clear a stored draft only while it still holds the text that was sent.
- * A send can be dispatched after its composer is gone, by which time another
- * composer may have saved a different draft under the same key.
+ * Clear a stored draft only while it still holds the text and selected slash
+ * skill that were sent. A send can be dispatched after its composer is gone, by
+ * which time another composer may have saved a different draft under the same
+ * key.
  */
 export function retireSentComposerDraft(
   storage: ComposerDraftStorage | null | undefined,
   key: string,
   sentTexts: readonly string[],
+  sentSkillName: string | null = null,
 ) {
   const stored = readComposerDraft(storage, key);
-  if (stored && (stored.skillName || !sentTexts.includes(stored.text))) {
+  if (
+    stored &&
+    (stored.skillName !== sentSkillName || !sentTexts.includes(stored.text))
+  ) {
     return;
   }
   clearComposerDraft(storage, key);

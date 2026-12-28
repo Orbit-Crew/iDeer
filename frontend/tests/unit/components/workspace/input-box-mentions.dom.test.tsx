@@ -512,24 +512,288 @@ describe("unified composer mentions", () => {
     }
   });
 
-  it("offers only builtin commands after a leading slash", () => {
+  it("shows SlashSkillSuggestions and builtin command menu mutually exclusively", () => {
     const { container } = renderComposer("builtin-slash-menu");
     enterMention(container, "/");
-    // iDeer restores SlashSkillSuggestions alongside builtin /goal and /compact commands.
-    expect(screen.getAllByRole("option")).toHaveLength(3);
-    expect(screen.getByRole("option", { name: /^\/goal / })).toBeTruthy();
-    expect(screen.getByRole("option", { name: /^\/compact / })).toBeTruthy();
     expect(screen.getByTestId("slash-option-research")).toBeTruthy();
+    expect(
+      screen.queryByRole("listbox", { name: "Command suggestions" }),
+    ).toBeNull();
+    expect(screen.queryByRole("option", { name: /^\/goal / })).toBeNull();
+    expect(screen.queryByRole("option", { name: /^\/compact / })).toBeNull();
+
+    enterMention(container, "/go");
+    expect(screen.queryByTestId("slash-option-research")).toBeNull();
+    expect(
+      screen.getByRole("listbox", { name: "Command suggestions" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("option", { name: /^\/goal / })).toBeTruthy();
   });
 
-  it("keeps a legacy skill query as text without selecting a skill", async () => {
-    const { container } = renderComposer("literal-slash-skill");
-    enterMention(container, "/res");
-    // iDeer's restored SlashSkillSuggestions opens for leading /<skill> queries.
-    const overlay = screen.getByTestId("slash-overlay");
-    expect(overlay).toBeTruthy();
+  it("selects a slash skill from suggestions, serializes /<skill> on submit, and clears on send", async () => {
+    const submit = rs.fn();
+    const { container } = renderComposer("slash-skill-submit", submit);
+    const input = enterMention(container, "/res");
+    expect(screen.getByTestId("slash-overlay")).toBeTruthy();
     expect(screen.getByTestId("slash-option-research")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
     expect(screen.queryByTestId("inline-skill-reference")).toBeNull();
+
+    fireEvent.change(input, { target: { value: "quarterly report" } });
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toBe("/research quarterly report");
+    expect(
+      submit.mock.calls[0]![1].additionalKwargs?.skill_references,
+    ).toBeUndefined();
+
+    act(() => {
+      submit.mock.calls[0]![1].onSent();
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Remove /research" }),
+      ).toBeNull(),
+    );
+  });
+
+  it("submits a skill-only selection via SkillPicker click and clears on send", async () => {
+    const submit = rs.fn();
+    const { container } = renderComposer("skill-picker-empty-submit", submit);
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toBe("/research ");
+
+    act(() => {
+      submit.mock.calls[0]![1].onSent();
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Remove /research" }),
+      ).toBeNull(),
+    );
+  });
+
+  it("persists the selected slash skill in the thread draft and clears it on thread switch", async () => {
+    const draftKey = buildComposerDraftKey({
+      userId: "user-1",
+      agentName: null,
+      threadId: "skill-draft-a",
+    });
+    const { rerenderThread } = renderComposer("skill-draft-a");
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+    await waitFor(() => {
+      const saved = window.sessionStorage.getItem(draftKey);
+      expect(saved).not.toBeNull();
+      expect(JSON.parse(saved!).skillName).toBe("research");
+    });
+
+    rerenderThread("skill-draft-b");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Remove /research" }),
+      ).toBeNull(),
+    );
+  });
+
+  it("dismisses SlashSkillSuggestions on Escape without opening builtin commands", async () => {
+    const { container } = renderComposer("slash-escape");
+    const input = enterMention(container, "/");
+    expect(screen.getByTestId("slash-overlay")).toBeTruthy();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("slash-overlay")).toBeNull(),
+    );
+    expect(
+      screen.queryByRole("listbox", { name: "Command suggestions" }),
+    ).toBeNull();
+  });
+
+  it("navigates SkillPicker with ArrowDown, ArrowUp, Enter, and Escape", async () => {
+    skillCatalog.push({
+      ...skillCatalog[0]!,
+      name: "summary",
+      description: "Summarize content",
+    });
+    const { container } = renderComposer("skill-picker-keyboard");
+    const input = container.querySelector("textarea")!;
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    expect(screen.getByTestId("slash-overlay")).toBeTruthy();
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /summary" }),
+      ).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("slash-overlay")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    expect(screen.getByTestId("slash-overlay")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("slash-overlay")).toBeNull(),
+    );
+  });
+
+  it("includes both selected slash skill and inline @skill in skill_references on submit", async () => {
+    skillCatalog.push({
+      ...skillCatalog[0]!,
+      name: "summary",
+      description: "Summarize content",
+    });
+    const submit = rs.fn();
+    const { container } = renderComposer("combined-skill-submit", submit);
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+
+    const input = enterMention(container, "with @sum");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
+    );
+    const editor = container.querySelector('[contenteditable="true"]')!;
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toContain("/research ");
+    expect(submit.mock.calls[0]![1].additionalKwargs.skill_references).toEqual([
+      "research",
+      "summary",
+    ]);
+  });
+
+  it("preserves plain body text when selecting a skill from SkillPicker", async () => {
+    const submit = rs.fn();
+    const { container } = renderComposer("skill-picker-preserve-text", submit);
+    const input = container.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "quarterly report" } });
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+    expect(input.value).toBe("quarterly report");
+    expect(document.activeElement).toBe(input);
+
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toBe("/research quarterly report");
+  });
+
+  it("preserves inline @skill references and focuses the inline editor when selecting from SkillPicker", async () => {
+    skillCatalog.push({
+      ...skillCatalog[0]!,
+      name: "summary",
+      description: "Summarize content",
+    });
+    const submit = rs.fn();
+    const { container } = renderComposer(
+      "skill-picker-preserve-inline",
+      submit,
+    );
+    const input = enterMention(container, "with @sum");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.getByTestId("inline-skill-reference")).toBeTruthy(),
+    );
+    const editor = container.querySelector('[contenteditable="true"]')!;
+
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByTestId("inline-skill-reference")).toBeTruthy();
+    expect(editor.textContent).toContain("with ✦summary");
+    expect(document.activeElement).toBe(editor);
+
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0].text).toContain("/research ");
+    expect(submit.mock.calls[0]![1].additionalKwargs.skill_references).toEqual([
+      "research",
+      "summary",
+    ]);
+  });
+
+  it("retires the sent skill draft when onSent arrives after switching threads", async () => {
+    const draftKey = buildComposerDraftKey({
+      userId: "user-1",
+      agentName: null,
+      threadId: "late-onsent-a",
+    });
+    // Keep submit pending to model an in-flight attachment upload where
+    // PromptInput retains the draft until dispatch settles.
+    let lateOnSent: (() => void) | undefined;
+    const submit = rs.fn(
+      (_message: unknown, options: { onSent?: () => void }) => {
+        lateOnSent = options.onSent;
+        return new Promise<void>(() => undefined);
+      },
+    );
+    const { container, rerenderThread } = renderComposer(
+      "late-onsent-a",
+      submit,
+    );
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+    const input = container.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "analyze report" } });
+    await waitFor(() => {
+      const saved = window.sessionStorage.getItem(draftKey);
+      expect(saved).not.toBeNull();
+      expect(JSON.parse(saved!)).toMatchObject({
+        text: "analyze report",
+        skillName: "research",
+      });
+    });
+
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(lateOnSent).toBeDefined();
+
+    rerenderThread("late-onsent-b");
+    act(() => {
+      lateOnSent?.();
+    });
+    expect(window.sessionStorage.getItem(draftKey)).toBeNull();
   });
 
   it("keeps a skill inline in the middle and sends its explicit activation metadata", async () => {

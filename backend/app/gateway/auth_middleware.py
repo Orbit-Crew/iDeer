@@ -126,56 +126,38 @@ class AuthMiddleware(BaseHTTPMiddleware):
             internal_user = get_internal_user(owner_user_id=owner_user_id or None)
             if owner_user_id and not is_auth_disabled():
                 # The internal principal is synthesized from trusted headers
-                # without a users-row lookup, so suspension has no other chance
-                # to bite on this surface (#3462 gap 3): enforce it here, the
-                # one gate every owner-bound internal HTTP call (IM channel
-                # dispatch above all) passes through. Auth-disabled mode is
-                # exempt — its owner header carries the synthetic
-                # auth-disabled identity and no suspendable account exists.
-                # Owner ids without a users row stay allowed (a nonexistent
-                # account cannot be suspended), and a store that cannot be
-                # read cannot hold a suspension verdict either; run admission
-                # re-asserts the check when the row is readable.
-                from app.gateway.deps import get_local_provider
+                # without a users-row lookup, so enforce suspension here via
+                # the shared fail-closed users_ext resolver. A DB failure
+                # returns 503 instead of failing open. Only when no users_ext
+                # profile exists do we check the legacy users.disabled column.
+                from app.gateway.authz import resolve_internal_owner_platform_identity
 
                 try:
-                    owner = await get_local_provider().get_user(owner_user_id)
-                except Exception:
-                    logger.warning("Internal-owner suspension check skipped: users lookup failed", exc_info=True)
-                    owner = None
-                if owner is not None and getattr(owner, "disabled", False):
+                    ext_identity = await resolve_internal_owner_platform_identity(request, owner_user_id)
+                except HTTPException as exc:
                     return JSONResponse(
-                        status_code=401,
-                        content={
-                            "detail": AuthErrorResponse(
-                                code=AuthErrorCode.ACCOUNT_DISABLED,
-                                message="Account disabled",
-                            ).model_dump()
-                        },
+                        status_code=exc.status_code,
+                        content={"detail": exc.detail},
+                        headers=exc.headers,
                     )
-                try:
-                    from sqlalchemy import select
+                if ext_identity is None:
+                    from app.gateway.deps import get_local_provider
 
-                    from app.agentplatform.rbac_models import UserModel
-                    from deerflow.persistence.engine import get_session_factory
-
-                    sf = get_session_factory()
-                    if sf is not None:
-                        async with sf() as session:
-                            ext_result = await session.execute(select(UserModel).where(UserModel.id == owner_user_id))
-                            ext_owner = ext_result.scalar_one_or_none()
-                        if ext_owner is not None and getattr(ext_owner, "disabled", False):
-                            return JSONResponse(
-                                status_code=401,
-                                content={
-                                    "detail": AuthErrorResponse(
-                                        code=AuthErrorCode.ACCOUNT_DISABLED,
-                                        message="Account disabled",
-                                    ).model_dump()
-                                },
-                            )
-                except Exception:
-                    logger.warning("Internal-owner suspension check skipped: users_ext lookup failed", exc_info=True)
+                    try:
+                        owner = await get_local_provider().get_user(owner_user_id)
+                    except Exception:
+                        logger.warning("Internal-owner suspension check skipped: users lookup failed", exc_info=True)
+                        owner = None
+                    if owner is not None and getattr(owner, "disabled", False):
+                        return JSONResponse(
+                            status_code=401,
+                            content={
+                                "detail": AuthErrorResponse(
+                                    code=AuthErrorCode.ACCOUNT_DISABLED,
+                                    message="Account disabled",
+                                ).model_dump()
+                            },
+                        )
 
         auth_source = AUTH_SOURCE_SESSION
         access_token = request.cookies.get("access_token")

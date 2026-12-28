@@ -140,12 +140,18 @@ async def _authenticate_ws(websocket: WebSocket):
             user = await provider.get_user(payload.sub)
             if user is not None:
                 # Same post-lookup verdicts as every other JWT surface —
-                # including account suspension: WebSockets bypass
+                # including users_ext account suspension: WebSockets bypass
                 # AuthMiddleware, so a disabled user's still-valid cookie
-                # must not open a streaming/browser session.
-                from app.gateway.deps import validate_resolved_session_user
+                # must not open a streaming/browser session. Store failures
+                # fail closed by returning None (WS close 4401).
+                from app.gateway.deps import validate_resolved_session_user_async
 
-                if validate_resolved_session_user(user, payload) is None:
+                try:
+                    verdict = await validate_resolved_session_user_async(user, payload)
+                except Exception:
+                    logger.warning("WebSocket session RBAC check failed; denying connection", exc_info=True)
+                    return None
+                if verdict is None:
                     return user
     if is_auth_disabled():
         return get_auth_disabled_user()

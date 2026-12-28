@@ -80,6 +80,7 @@ def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS,
     monkeypatch.setattr(access, "get_scheduled_task_service", lambda _request: service)
     monkeypatch.setattr(access, "get_thread_store", lambda _request: threads)
     monkeypatch.setattr(access, "get_local_provider", lambda: provider)
+    monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=False))
     resolve = AsyncMock(return_value=list(permissions))
     monkeypatch.setattr(access, "resolve_route_permissions", resolve)
 
@@ -152,6 +153,33 @@ async def test_deleted_changed_or_revoked_owner_cannot_use_an_existing_grant(mon
     prepare, repo, _, _, _, provider, _, _ = _setup(monkeypatch)
     capability = await prepare()
     provider.get_user.return_value = owner
+    result = await capability.manage(action="list", request={})
+    assert result["status_code"] == 401
+    repo.list_manageable_from_thread.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_owner_disabled_in_users_ext_cannot_use_existing_grant(monkeypatch):
+    """Spec-R2-1: scheduler tool capability denies users_ext.disabled=True even when users.disabled is False."""
+    prepare, repo, *_ = _setup(monkeypatch)
+    capability = await prepare()
+    monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=True))
+    result = await capability.manage(action="list", request={})
+    assert result["status_code"] == 401
+    repo.list_manageable_from_thread.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_owner_users_ext_db_error_fails_closed(monkeypatch):
+    """Spec-R2-1: scheduler tool capability fails closed when users_ext lookup raises 503."""
+    from fastapi import HTTPException
+
+    prepare, repo, *_ = _setup(monkeypatch)
+    capability = await prepare()
+    monkeypatch.setattr(
+        "app.gateway.authz.is_platform_user_disabled",
+        AsyncMock(side_effect=HTTPException(status_code=503, detail="Authorization service temporarily unavailable")),
+    )
     result = await capability.manage(action="list", request={})
     assert result["status_code"] == 401
     repo.list_manageable_from_thread.assert_not_awaited()

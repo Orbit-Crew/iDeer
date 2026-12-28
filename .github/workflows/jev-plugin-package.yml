@@ -9,7 +9,7 @@ on:
       - 'backend/packages/harness/deerflow/extensions/**'
       - '.github/workflows/jev-plugin-package.yml'
   push:
-    branches: [main, "*-dev"]
+    branches: [main, develop, "*-dev"]
     paths:
       - 'examples/deerflow-extension-jev-context/**'
       - 'backend/packages/extension-api/**'
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   installed-package:
-    if: github.event.pull_request.draft == false
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

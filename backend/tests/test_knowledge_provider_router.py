@@ -62,7 +62,7 @@ def test_catalog_uses_app_snapshot_and_authenticated_identity():
     with TestClient(app) as client:
         cap = client.get("/api/knowledge/capabilities?agent_name=lead_agent")
         response = client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent&user_id=mallory")
-    assert cap.json() == {"operations": ["catalog", "dataset_filter", "search"], "scope_selection_enabled": True}
+    assert cap.json() == {"operations": ["dataset_filter", "search"], "scope_selection_enabled": False}
     # The catalog itself is governance-denied before identity is projected
     # into a provider context, so a client-supplied user_id never reaches
     # the provider at all.
@@ -76,6 +76,17 @@ def test_search_only_provider_is_available_without_catalog():
         assert response.json() == {"operations": ["search"], "scope_selection_enabled": False}
         catalog = client.get("/api/knowledge/retrieval-catalog/datasets?agent_name=lead_agent")
     _assert_catalog_governance_denied(catalog, provider)
+
+
+def test_capabilities_exclude_catalog_and_documents_until_governance():
+    app, _, _ = setup_provider({"search", "catalog", "documents", "dataset_filter", "document_filter"})
+    with TestClient(app) as client:
+        response = client.get("/api/knowledge/capabilities?agent_name=lead_agent")
+    assert response.status_code == 200
+    assert response.json() == {
+        "operations": ["dataset_filter", "document_filter", "search"],
+        "scope_selection_enabled": False,
+    }
 
 
 def test_catalog_without_document_capability_never_calls_documents():

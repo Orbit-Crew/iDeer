@@ -1251,10 +1251,11 @@ def inject_authenticated_user_context(
     cached_identity = getattr(getattr(request, "state", None), "_ideer_rbac_user", None)
     resolved_role = cached_identity.get("role") if isinstance(cached_identity, dict) else None
     # Direct embedded callers and focused contract tests do not pass the
-    # middleware's RBAC cache. Preserve the authenticated user's role there;
-    # requests that went through middleware always use the server-resolved
-    # cache above.
-    if resolved_role is None and cached_identity is None and (auth_source is None or internal_owner_user is not None):
+    # middleware's RBAC cache. Internal owner-attributed callers must rely
+    # solely on the server-resolved users_ext cache — never falling back to
+    # legacy users.system_role, which would re-escalate a downgraded or
+    # unprovisioned account.
+    if resolved_role is None and cached_identity is None and auth_source is None:
         resolved_role = getattr(user, "system_role", None)
     if resolved_role is not None:
         runtime_context["user_role"] = resolved_role
@@ -2682,7 +2683,23 @@ async def start_run(
     internal_owner_user = await resolve_trusted_internal_owner_for_attribution(request, owner_user_id)
     if internal_owner_user is None and owner_user_id == AUTH_DISABLED_USER_ID and is_auth_disabled():
         internal_owner_user = get_auth_disabled_user()
-    if getattr(internal_owner_user, "disabled", False):
+    if owner_user_id and is_internal_caller and not is_auth_disabled():
+        # External Session/PAT requests already resolved users_ext inside
+        # AuthMiddleware; internal callers reuse the cached identity when
+        # present and otherwise resolve fail-closed here (503 on store errors,
+        # 401 when disabled). Only when no users_ext profile exists do we fall
+        # back to legacy users.disabled.
+        from app.gateway.authz import resolve_internal_owner_platform_identity
+
+        ext_identity = await resolve_internal_owner_platform_identity(request, owner_user_id)
+        if ext_identity is None and getattr(internal_owner_user, "disabled", False):
+            from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
+
+            raise HTTPException(
+                status_code=401,
+                detail=AuthErrorResponse(code=AuthErrorCode.ACCOUNT_DISABLED, message="Account disabled").model_dump(),
+            )
+    elif getattr(internal_owner_user, "disabled", False):
         # The scheduler's in-process launches (and MCP task-event delivery)
         # fabricate requests that skip AuthMiddleware, where the internal-auth
         # suspension gate lives. Re-assert it at run admission (#3462 gap 3).
@@ -2692,37 +2709,6 @@ async def start_run(
             status_code=401,
             detail=AuthErrorResponse(code=AuthErrorCode.ACCOUNT_DISABLED, message="Account disabled").model_dump(),
         )
-    if owner_user_id and not is_auth_disabled():
-        try:
-            from sqlalchemy import select
-
-            from app.agentplatform.rbac_models import UserModel
-            from deerflow.persistence.engine import get_session_factory
-
-            sf = get_session_factory()
-            if sf is not None:
-                async with sf() as session:
-                    ext_result = await session.execute(select(UserModel).where(UserModel.id == owner_user_id))
-                    ext_owner = ext_result.scalar_one_or_none()
-                if ext_owner is not None:
-                    if getattr(ext_owner, "disabled", False):
-                        from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
-
-                        raise HTTPException(
-                            status_code=401,
-                            detail=AuthErrorResponse(code=AuthErrorCode.ACCOUNT_DISABLED, message="Account disabled").model_dump(),
-                        )
-                    ext_role = getattr(ext_owner, "role", None)
-                    ext_dept = getattr(ext_owner, "department_id", None)
-                    request.state._ideer_rbac_user = {
-                        "user_id": owner_user_id,
-                        "role": ext_role.value if hasattr(ext_role, "value") else str(ext_role),
-                        "department_id": str(ext_dept) if ext_dept is not None else None,
-                    }
-        except HTTPException:
-            raise
-        except Exception:
-            logger.warning("Internal-owner users_ext lookup failed during run admission", exc_info=True)
     inject_authenticated_user_context(
         config,
         request,

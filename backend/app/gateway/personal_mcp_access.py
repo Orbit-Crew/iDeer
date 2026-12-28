@@ -3,16 +3,25 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+from app.agentplatform.rbac_models import UserRole
 from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, is_auth_disabled
-from app.gateway.deps import get_local_provider
+from app.gateway.authz import fetch_platform_user
 from deerflow.mcp.personal_access import set_personal_mcp_admin_checker
+
+_PERSONAL_MCP_ADMIN_ROLES = frozenset({"admin", UserRole.SUPER_ADMIN.value})
 
 
 async def _is_current_admin(owner: str) -> bool:
     if is_auth_disabled() and owner == AUTH_DISABLED_USER_ID:
         return True
-    user = await get_local_provider().get_user(owner)
-    return user is not None and user.system_role == "admin"
+    try:
+        ext_user = await fetch_platform_user(owner)
+    except Exception:
+        return False
+    if ext_user is None or getattr(ext_user, "disabled", True) is not False:
+        return False
+    role = ext_user.role.value if hasattr(ext_user.role, "value") else ext_user.role
+    return role in _PERSONAL_MCP_ADMIN_ROLES
 
 
 @asynccontextmanager

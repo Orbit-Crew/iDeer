@@ -1049,3 +1049,41 @@ def test_oidc_callback_redirects_sso_failed_when_token_response_is_an_html_page(
 
     assert response.status_code == 302
     assert response.headers["location"] == "/login?error=sso_failed"
+
+
+@pytest.mark.asyncio
+async def test_oidc_existing_user_disabled_in_users_ext_rejected_403(monkeypatch):
+    """Spec-2: OIDC callback refuses existing user disabled in users_ext even if users.disabled is False."""
+    from unittest.mock import MagicMock
+
+    existing = User(email="sso@example.com", oauth_provider="keycloak", oauth_id="oidc-subject", disabled=False)
+    provider = SimpleNamespace(get_user_by_oauth=AsyncMock(return_value=existing))
+
+    ext_row = MagicMock(disabled=True)
+    result_mock = MagicMock()
+    result_mock.scalar_one_or_none.return_value = ext_row
+    session = AsyncMock()
+    session.execute = AsyncMock(return_value=result_mock)
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: MagicMock(return_value=session))
+
+    with pytest.raises(HTTPException) as exc_info:
+        await get_or_provision_oidc_user("keycloak", _provider_config(), _identity(email="sso@example.com"), provider)
+    assert exc_info.value.status_code == 403
+    assert "disabled" in str(exc_info.value.detail).lower()
+
+
+@pytest.mark.asyncio
+async def test_oidc_existing_user_users_ext_lookup_failure_fails_closed_503(monkeypatch):
+    """Spec-2: failing users_ext store fails closed with 503 during OIDC login."""
+    existing = User(email="sso@example.com", oauth_provider="keycloak", oauth_id="oidc-subject", disabled=False)
+    provider = SimpleNamespace(get_user_by_oauth=AsyncMock(return_value=existing))
+
+    monkeypatch.setattr(
+        "deerflow.persistence.engine.get_session_factory",
+        lambda: (_ for _ in ()).throw(RuntimeError("DB down")),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await get_or_provision_oidc_user("keycloak", _provider_config(), _identity(email="sso@example.com"), provider)
+    assert exc_info.value.status_code == 503
