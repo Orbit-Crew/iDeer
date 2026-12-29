@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import socket
 from functools import partial
 from typing import Any
 
@@ -118,6 +119,11 @@ def build_record_sink(store: WorkflowV2Store, lifecycle: Any) -> Any:
     return record_sink
 
 
+def default_worker_id() -> str:
+    """Return a worker lease owner ID unique across containers and processes."""
+    return os.getenv("WORKFLOW_WORKER_ID") or f"workflow-worker-{socket.gethostname()}-{os.getpid()}"
+
+
 async def run_worker() -> None:
     config = get_app_config()
     if config.database.backend == "memory":
@@ -140,12 +146,13 @@ async def run_worker() -> None:
     )
     try:
         runtime = get_workflow_runtime_config()
-        # Default to a per-process id: two workers on one machine must never
-        # share the default lease owner, or they race to claim the same task.
+        # Default to a per-host, per-process id: two workers on one machine or
+        # container replicas running as PID 1 must never share the default
+        # lease owner, or they race to claim the same task.
         await WorkflowWorker(
             store,
             partial(execute, store=store, config=config),
-            os.getenv("WORKFLOW_WORKER_ID") or f"workflow-worker-{os.getpid()}",
+            default_worker_id(),
             lease_seconds=runtime.lease_seconds,
             heartbeat_seconds=runtime.heartbeat_seconds,
             max_attempts=runtime.max_attempts,

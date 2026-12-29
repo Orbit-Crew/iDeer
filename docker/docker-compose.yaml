@@ -40,6 +40,12 @@
 #
 # Access: http://localhost:${PORT:-2026}
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${IDEER_LOG_MAX_SIZE:-50m}"
+    max-file: "${IDEER_LOG_MAX_FILE:-5}"
+
 services:
   # ── Reverse Proxy ──────────────────────────────────────────────────────────
   nginx:
@@ -90,6 +96,8 @@ services:
         condition: service_healthy
     networks:
       - ideer
+    mem_limit: ${NGINX_MEM_LIMIT:-256m}
+    logging: *default-logging
     restart: unless-stopped
 
   # ── Frontend: Next.js Production ───────────────────────────────────────────
@@ -112,6 +120,8 @@ services:
         required: false
     networks:
       - ideer
+    mem_limit: ${FRONTEND_MEM_LIMIT:-1g}
+    logging: *default-logging
     restart: unless-stopped
 
   # ── Gateway API ────────────────────────────────────────────────────────────
@@ -244,6 +254,8 @@ services:
       start_period: 20s
     networks:
       - ideer
+    mem_limit: ${GATEWAY_MEM_LIMIT:-4g}
+    logging: *default-logging
     restart: unless-stopped
 
   workflow-worker:
@@ -255,12 +267,18 @@ services:
         UV_IMAGE: ${UV_IMAGE:-ghcr.io/astral-sh/uv:0.11.1}
         UV_INDEX_URL: ${UV_INDEX_URL:-https://pypi.org/simple}
         UV_EXTRAS: ${UV_EXTRAS:-}
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+        LARK_CLI_NPM_VERSION: ${LARK_CLI_NPM_VERSION:-1.0.65}
     container_name: ideer-workflow-worker
     # Same non-root runtime identity as the gateway (see the note above).
     user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
     command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync python -m app.workflow_worker"
+    stop_grace_period: 30s
     # Same signal forwarding and zombie reaping as gateway (#6835).
     init: true
+    depends_on:
+      gateway:
+        condition: service_healthy
     volumes:
       - ${DEER_FLOW_CONFIG_PATH}:/app/backend/config.yaml:ro
       - ${DEER_FLOW_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro
@@ -278,14 +296,33 @@ services:
       - IDEER_CONFIG_PATH=/app/backend/config.yaml
       - DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
       - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
-      - WORKFLOW_WORKER_ID=${WORKFLOW_WORKER_ID:-workflow-worker}
+      # Same internal auth parity as gateway: deploy.sh resolves and exports
+      # these, so a shell-exported auth token must reach the worker too.
+      # DEER_FLOW_CREDENTIALS_KEY is gateway-only (see
+      # tests/test_compose_credentials_key.py); the worker never reads it.
+      - DEER_FLOW_INTERNAL_AUTH_TOKEN=${DEER_FLOW_INTERNAL_AUTH_TOKEN}
+      - IDEER_INTERNAL_AUTH_TOKEN=${IDEER_INTERNAL_AUTH_TOKEN}
+      # DooD path/network translation (same as gateway): in aio mode the
+      # worker provisions sandboxes through the host Docker socket and must
+      # reach them at host.docker.internal, not its own loopback.
+      - IDEER_HOST_BASE_DIR=${DEER_FLOW_HOME}
+      - DEER_FLOW_SANDBOX_HOST=host.docker.internal
+      - IDEER_SANDBOX_HOST=host.docker.internal
+      # Only NO_PROXY is declared here so internal service hostnames are
+      # always exempt from the proxy (same list as gateway).
+      - NO_PROXY=${NO_PROXY:-}${NO_PROXY:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,openviking,host.docker.internal
+      - no_proxy=${no_proxy:-}${no_proxy:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,openviking,host.docker.internal
     env_file:
       # Optional long form (Compose 2.24+): a fresh checkout has no root .env,
       # and deploy.sh may select a different dotenv via DEER_FLOW_COMPOSE_ENV_FILE.
       - path: ${DEER_FLOW_COMPOSE_ENV_FILE:-../.env}
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - ideer
+    mem_limit: ${WORKFLOW_WORKER_MEM_LIMIT:-2g}
+    logging: *default-logging
     restart: unless-stopped
 
   # ── Sandbox Provisioner (optional, Kubernetes mode) ────────────────────────
@@ -301,7 +338,7 @@ services:
       - ~/.kube/config:/root/.kube/config:ro
     environment:
       - K8S_NAMESPACE=ideer
-      - SANDBOX_IMAGE=enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest
+      - SANDBOX_IMAGE=enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0
       - SKILLS_HOST_PATH=${DEER_FLOW_REPO_ROOT}/resources/skills
       - THREADS_HOST_PATH=${DEER_FLOW_HOME}/threads
       - DEER_FLOW_HOST_BASE_DIR=${DEER_FLOW_HOME}
@@ -324,6 +361,8 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - ideer
+    mem_limit: ${PROVISIONER_MEM_LIMIT:-512m}
+    logging: *default-logging
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8002/health"]

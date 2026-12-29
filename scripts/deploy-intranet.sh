@@ -672,7 +672,7 @@ validate_runtime() {
     local frontend_env_path
     frontend_env_path="$(env_value IDEER_FRONTEND_ENV_FILE "$RUNTIME_DIR/frontend.env")"
     local extensions_config_path
-    extensions_config_path="$(env_value IDEER_EXTENSIONS_CONFIG_PATH "$RUNTIME_DIR/extensions_config.json")"
+    extensions_config_path="$(env_value IDEER_EXTENSIONS_CONFIG_PATH "$RUNTIME_DIR/data/extensions-config/extensions_config.json")"
 
     require_file "$config_path"
     require_file "$backend_env_path"
@@ -944,10 +944,10 @@ migrate_data_dir_ownership() {
         fi
     done
     if [ -z "$helper" ]; then
-        die "cannot migrate ownership of $target to $IDEER_UID:$IDEER_GID (not root, no helper image); run: sudo chown -R $IDEER_UID:$IDEER_GID \"$RUNTIME_DIR/data\""
+        die "cannot migrate ownership of $target to $IDEER_UID:$IDEER_GID (not root, no helper image); run: sudo $([ "$recursive" = "recursive" ] && echo -R || true) $IDEER_UID:$IDEER_GID \"$target\""
     fi
     if [ "$DRY_RUN" -eq 1 ]; then
-        log "[dry-run] docker run --rm --user 0 -v $target:/mnt/ideer-ownership $helper chown -R $IDEER_UID:$IDEER_GID /mnt/ideer-ownership"
+        log "[dry-run] docker run --rm --user 0 -v $target:/mnt/ideer-ownership $helper chown $([ "$recursive" = "recursive" ] && echo -R || true) $IDEER_UID:$IDEER_GID /mnt/ideer-ownership"
         return 0
     fi
     docker run --rm --user 0 -v "$target:/mnt/ideer-ownership" "$helper" \
@@ -986,16 +986,25 @@ seed_runtime() {
     # lead agent reads {DEER_FLOW_HOME}/SOUL.md; copy-only seeding keeps a
     # site's own edits across upgrades instead of reverting them.
     seed_file "$RUNTIME_DIR/data/SOUL.md" "$SOURCE_DIR/docker/soul/SOUL.intranet.md"
-    if [ ! -f "$RUNTIME_DIR/extensions_config.json" ]; then
+    # The extensions config lives under the runtime-owned data dir so the
+    # Gateway (any IDEER_UID, not only 10001) can write the lock/temp files
+    # beside it; the compose home mount exposes it at
+    # /app/backend/.deer-flow/extensions-config/extensions_config.json.
+    run_cmd mkdir -p "$RUNTIME_DIR/data/extensions-config"
+    # Upgrade: preserve a pre-move $RUNTIME_DIR/extensions_config.json.
+    if [ ! -f "$RUNTIME_DIR/data/extensions-config/extensions_config.json" ] && [ -f "$RUNTIME_DIR/extensions_config.json" ]; then
+        run_cmd cp "$RUNTIME_DIR/extensions_config.json" "$RUNTIME_DIR/data/extensions-config/extensions_config.json"
+    fi
+    if [ ! -f "$RUNTIME_DIR/data/extensions-config/extensions_config.json" ]; then
         if [ -f "$SOURCE_DIR/extensions_config.example.json" ]; then
-            run_cmd cp "$SOURCE_DIR/extensions_config.example.json" "$RUNTIME_DIR/extensions_config.json"
-            run_cmd chmod 644 "$RUNTIME_DIR/extensions_config.json"
+            run_cmd cp "$SOURCE_DIR/extensions_config.example.json" "$RUNTIME_DIR/data/extensions-config/extensions_config.json"
+            run_cmd chmod 644 "$RUNTIME_DIR/data/extensions-config/extensions_config.json"
         else
             if [ "$DRY_RUN" -eq 1 ]; then
-                log "[dry-run] create $RUNTIME_DIR/extensions_config.json"
+                log "[dry-run] create $RUNTIME_DIR/data/extensions-config/extensions_config.json"
             else
-                printf '{"mcpServers":{},"skills":{}}\n' > "$RUNTIME_DIR/extensions_config.json"
-                chmod 644 "$RUNTIME_DIR/extensions_config.json"
+                printf '{"mcpServers":{},"skills":{}}\n' > "$RUNTIME_DIR/data/extensions-config/extensions_config.json"
+                chmod 644 "$RUNTIME_DIR/data/extensions-config/extensions_config.json"
             fi
         fi
     fi
@@ -1017,7 +1026,7 @@ BIND_HOST=0.0.0.0
 IDEER_REPO_ROOT=$SOURCE_DIR
 IDEER_HOME=$RUNTIME_DIR/data
 IDEER_CONFIG_PATH=$RUNTIME_DIR/config.yaml
-IDEER_EXTENSIONS_CONFIG_PATH=$RUNTIME_DIR/extensions_config.json
+IDEER_EXTENSIONS_CONFIG_PATH=$RUNTIME_DIR/data/extensions-config/extensions_config.json
 IDEER_ENV_FILE=$RUNTIME_DIR/.env
 IDEER_FRONTEND_ENV_FILE=$RUNTIME_DIR/frontend.env
 # Host Docker socket for the opt-in DooD overlay (docker-compose.dood.yaml),
@@ -1040,6 +1049,13 @@ EOF
     # operator's back, so a missing BIND_HOST is reported, never backfilled.
     if [ -f "$ENV_FILE" ] && ! grep -q '^BIND_HOST=' "$ENV_FILE"; then
         warn "$ENV_FILE has no BIND_HOST: nginx publishes on 127.0.0.1 only, so other hosts cannot reach the entry. Append BIND_HOST=<lan-ip> (or BIND_HOST=0.0.0.0) and rerun this command to serve the intranet."
+    fi
+
+    # Upgrade: repoint an env file still carrying the pre-move extensions
+    # config location at the runtime-owned home. Custom paths are left alone;
+    # the compose home mount is what the containers actually read.
+    if [ -f "$ENV_FILE" ] && [ "$(env_value IDEER_EXTENSIONS_CONFIG_PATH "")" = "$RUNTIME_DIR/extensions_config.json" ]; then
+        set_env_value "IDEER_EXTENSIONS_CONFIG_PATH" "$RUNTIME_DIR/data/extensions-config/extensions_config.json"
     fi
 
     append_env_if_missing "BETTER_AUTH_SECRET" "$BETTER_AUTH_SECRET_VALUE"
