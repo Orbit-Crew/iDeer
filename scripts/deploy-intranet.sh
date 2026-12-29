@@ -8,9 +8,9 @@ Usage: deploy-intranet.sh [options] [command]
 Commands:
   prepare   Extract source tar and seed runtime config files
   load      Load offline Docker images
-  up        Prepare, load images, then start services (default)
+  up        Load images, prepare, then start services (default)
   start     Alias of up
-  restart   Prepare, load images, then restart services
+  restart   Load images, prepare, then restart services
   stop      Stop services
   down      Alias of stop
   status    Show docker compose status
@@ -293,6 +293,22 @@ validate_bundle_platform() {
 
 validate_bundle_platform
 
+# Bind-mounted source trees (resources/, workflows/, docs/, vendor/) are
+# read by the non-root gateway/workflow-worker (UID 10001) via read-only
+# bind mounts. Extraction or incremental deltas performed under a
+# restrictive host umask (such as 077) would otherwise leave them 0700/0600
+# and break gateway startup and bundled-resource seeding. Force
+# world-readable, traversable modes on those trees after every extraction.
+make_source_tree_container_readable() {
+    [ "${DRY_RUN:-0}" -eq 0 ] || return 0
+    local dir
+    for dir in resources workflows docs vendor; do
+        if [ -d "$SOURCE_DIR/$dir" ]; then
+            chmod -R a+rX "$SOURCE_DIR/$dir" || die "failed to make extracted source tree readable: $SOURCE_DIR/$dir"
+        fi
+    done
+}
+
 extract_source() {
     local marker="$SOURCE_DIR/.bundle-version"
     local bundle_type="full"
@@ -326,11 +342,15 @@ PY
             --deleted "$SOURCE_DELETED" --manifest "$BUNDLE_MANIFEST" \
             || die "incremental source update failed; use a full bundle"
         cp "$BUNDLE_MANIFEST" "$SOURCE_DIR/.bundle-manifest.json"
+        make_source_tree_container_readable
         printf '%s\n' "$VERSION" > "$marker"
         return 0
     fi
     if [ -d "$SOURCE_DIR/backend" ] && [ -d "$SOURCE_DIR/frontend" ] && [ -d "$SOURCE_DIR/docker" ]; then
         if [ -f "$marker" ] && [ "$(cat "$marker")" = "$VERSION" ]; then
+            # A tree extracted by an older deploy under umask 077 may still
+            # carry 0700/0600 bind-mounted trees; repair before reusing it.
+            make_source_tree_container_readable
             return 0
         fi
         log "source tree is from bundle version $(cat "$marker" 2>/dev/null || echo unknown); extracting $VERSION"
@@ -338,17 +358,20 @@ PY
 
     log "extracting source tar..."
     run_cmd rm -rf "$SOURCE_DIR"
-    run_cmd mkdir -p "$SOURCE_DIR"
     # up/restart invoke prepare_bundle inside `if !`, which suppresses errexit
     # for this whole call tree (08-M3): a plain `run_cmd tar` failure would be
     # swallowed and the marker below would still be written, making later
     # invocations skip re-extracting the broken tree. Fail explicitly instead,
     # and mint the version marker only after the archive fully extracted.
+    # Extract under umask 022 so bind-mounted trees stay readable by the
+    # non-root gateway even when the host operator runs with umask 077.
     if [ "$DRY_RUN" -eq 1 ]; then
-        log "[dry-run] tar -xzf $SOURCE_TAR -C $SOURCE_DIR"
+        log "[dry-run] (umask 022; mkdir -p $SOURCE_DIR; tar -xzf $SOURCE_TAR -C $SOURCE_DIR)"
         log "[dry-run] write $marker = $VERSION"
     else
-        tar -xzf "$SOURCE_TAR" -C "$SOURCE_DIR" || die "failed to extract source archive: $SOURCE_TAR"
+        ( umask 022; mkdir -p "$SOURCE_DIR"; tar -xzf "$SOURCE_TAR" -C "$SOURCE_DIR" ) \
+            || die "failed to extract source archive: $SOURCE_TAR"
+        make_source_tree_container_readable
         printf '%s\n' "$VERSION" > "$marker"
     fi
     if [ -f "$BUNDLE_MANIFEST" ]; then
@@ -400,6 +423,7 @@ seed_config() {
         }
         { print }
     ' "$source" > "$target"
+    chmod 644 "$target"
 }
 
 # Ensure agents_api.enabled is true so the custom-agent management API
@@ -500,7 +524,7 @@ patch_loop_detection_bash_override() {
                 }
             }
         }
-    ' "$config" > "$tmp_file" && mv "$tmp_file" "$config"
+    ' "$config" > "$tmp_file" && chmod 644 "$tmp_file" && mv "$tmp_file" "$config"
 }
 
 # When the sandbox image is bundled with the bundle (ideer-sandbox:<version>)
@@ -829,11 +853,13 @@ seed_runtime() {
     if [ ! -f "$RUNTIME_DIR/extensions_config.json" ]; then
         if [ -f "$SOURCE_DIR/extensions_config.example.json" ]; then
             run_cmd cp "$SOURCE_DIR/extensions_config.example.json" "$RUNTIME_DIR/extensions_config.json"
+            run_cmd chmod 644 "$RUNTIME_DIR/extensions_config.json"
         else
             if [ "$DRY_RUN" -eq 1 ]; then
                 log "[dry-run] create $RUNTIME_DIR/extensions_config.json"
             else
                 printf '{"mcpServers":{},"skills":{}}\n' > "$RUNTIME_DIR/extensions_config.json"
+                chmod 644 "$RUNTIME_DIR/extensions_config.json"
             fi
         fi
     fi
@@ -1107,8 +1133,8 @@ import json, sys, urllib.request
 url, payload = sys.argv[1], sys.stdin.buffer.read()
 req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
 try:
-    with urllib.request.urlopen(req, timeout=15):
-        print(200)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        print(resp.status)
 except urllib.error.HTTPError as exc:
     print(exc.code)
 ' "$url" <<<"$json"
@@ -1150,13 +1176,14 @@ initialize_super_admin() {
         fi
     fi
 
-    local port
+    local port probe_host
     port="$(env_value PORT 2026)"
+    probe_host="$(resolve_probe_host)"
 
     log "initializing super admin account ($email)..."
     local status
     status="$(http_post_json \
-        "http://127.0.0.1:${port}/api/v1/auth/initialize" \
+        "http://${probe_host}:${port}/api/v1/auth/initialize" \
         "{\"email\":\"$(json_escape "$email")\",\"password\":\"$(json_escape "$password")\"}")" || die "failed to reach the gateway for admin initialization"
     case "$status" in
         201)
@@ -1177,28 +1204,99 @@ initialize_super_admin() {
     esac
 }
 
-# Resolve the active super admin user id from the runtime database.  Prints
-# nothing when no admin exists yet (e.g. first boot before initialization).
+# Stream a host file into the running gateway container via stdin so the
+# staged file is owned by the container's non-root runtime UID with mode 0644,
+# avoiding permission failures when the host operates under a restrictive
+# umask (such as 077) where `docker cp` would preserve root-only 0600 modes.
+# Callers must stage into a per-run directory from make_gateway_seed_dir:
+# fixed /tmp paths collide with root-owned leftovers from old `docker cp`
+# runs, which a non-root UID cannot overwrite or unlink in sticky /tmp.
+stage_file_in_gateway() {
+    local src="$1"
+    local dest="$2"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "[dry-run] docker compose -p ideer -f $COMPOSE_FILE --env-file $ENV_FILE exec -T gateway sh -c \"umask 022 && cat > '$dest'\" < $src"
+        return 0
+    fi
+    docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
+        sh -c "umask 022 && cat > '$dest'" < "$src"
+}
+
+# Create a fresh, runtime-UID-owned staging directory inside the gateway
+# container and print its path. Using a per-run unique directory (instead of
+# fixed /tmp/seed_bundled_resources.py and /tmp/bundled-resources.json) means
+# root-owned leftovers from pre-PR `docker cp` deployments in sticky /tmp can
+# never block an incremental or --no-recreate upgrade.
+make_gateway_seed_dir() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        printf '%s\n' "/tmp/ideer-seed.dry-run"
+        return 0
+    fi
+    local seed_dir
+    seed_dir="$(docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
+        sh -c 'umask 022 && mktemp -d /tmp/ideer-seed.XXXXXX' \
+        | tr -d '\r' | awk 'NF{last=$0} END{if (last!="") print last}')" || return 1
+    case "$seed_dir" in
+        /tmp/ideer-seed.*) printf '%s\n' "$seed_dir" ;;
+        *) return 1 ;;
+    esac
+}
+
+# Remove a staging directory created by make_gateway_seed_dir. Only paths
+# matching the mktemp template are removed; anything else is ignored so a
+# malformed exec result can never turn into an arbitrary `rm -rf`.
+cleanup_gateway_seed_dir() {
+    local seed_dir="$1"
+    case "$seed_dir" in
+        /tmp/ideer-seed.*) ;;
+        *) return 0 ;;
+    esac
+    [ "$DRY_RUN" -eq 1 ] && return 0
+    docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
+        sh -c "rm -rf '$seed_dir'" >/dev/null 2>&1 || true
+}
+
+# Run --print-super-admin-id against the seeder already staged at
+# "$1/seed_bundled_resources.py". Prints the id when one exists and returns
+# the exec pipeline's status. Caller owns staging and cleanup of "$1".
+lookup_super_admin_id_in_dir() {
+    local seed_dir="$1"
+    local admin_id
+    local lookup_rc=0
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "[dry-run] docker compose -p ideer -f $COMPOSE_FILE --env-file $ENV_FILE exec -T gateway sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python $seed_dir/seed_bundled_resources.py --print-super-admin-id'"
+        return 0
+    fi
+    admin_id="$(docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
+        sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python '"$seed_dir"'/seed_bundled_resources.py --print-super-admin-id' \
+        | tr -d '\r' | awk 'NF{last=$0} END{if (last!="") print last}')" || lookup_rc=$?
+    if [ -n "$admin_id" ]; then
+        printf '%s\n' "$admin_id"
+    fi
+    return "$lookup_rc"
+}
+
+# Resolve the active super admin user id through the running gateway container
+# using SQLAlchemy ORM so lookup works identically on SQLite and PostgreSQL
+# and never opens SQLite files from the host (avoiding WAL/SHM ownership drift).
+# Prints nothing when no active super admin exists yet.
 find_super_admin_id() {
-    # The DeerFlow convergence renamed the runtime DB file (ideer.db ->
-    # deerflow.db); prefer the new name and fall back to the legacy one so
-    # pre-convergence bundles still upgrade cleanly.
-    local base
-    base="$(env_value IDEER_HOME "$RUNTIME_DIR/data")/data"
-    local db="$base/deerflow.db"
-    [ -f "$db" ] || db="$base/ideer.db"
-    [ -f "$db" ] || return 0
-    python3 - "$db" <<'PY'
-import sqlite3, sys
-try:
-    with sqlite3.connect(sys.argv[1]) as conn:
-        row = conn.execute(
-            "SELECT id FROM users_ext WHERE role='super_admin' AND disabled=0 LIMIT 1"
-        ).fetchone()
-except sqlite3.Error:
-    row = None
-print(row[0] if row else "")
-PY
+    [ -f "$SOURCE_DIR/scripts/seed_bundled_resources.py" ] || return 0
+    docker container inspect ideer-gateway >/dev/null 2>&1 || return 0
+    local seed_dir
+    seed_dir="$(make_gateway_seed_dir)" || return 1
+    if ! stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "$seed_dir/seed_bundled_resources.py"; then
+        cleanup_gateway_seed_dir "$seed_dir"
+        return 1
+    fi
+    local admin_id
+    local lookup_rc=0
+    admin_id="$(lookup_super_admin_id_in_dir "$seed_dir")" || lookup_rc=$?
+    cleanup_gateway_seed_dir "$seed_dir"
+    if [ -n "$admin_id" ]; then
+        printf '%s\n' "$admin_id"
+    fi
+    return "$lookup_rc"
 }
 
 # Seed the complete bundled manifest as public canonical resources. Runs after
@@ -1225,51 +1323,146 @@ install_admin_bundled_resources() {
     config_path="$(env_value IDEER_CONFIG_PATH "$RUNTIME_DIR/config.yaml")"
     require_file "$config_path"
 
+    if [ ! -f "$SOURCE_DIR/scripts/seed_bundled_resources.py" ] \
+        || [ ! -f "$SOURCE_DIR/bundled-resources.json" ]; then
+        warn "canonical bundled resource seeder or manifest is missing"
+        return 1
+    fi
+    if ! docker container inspect ideer-gateway >/dev/null 2>&1; then
+        warn "gateway container not running; cannot seed canonical bundled resources"
+        return 1
+    fi
+
+    # Stage into one per-run unique directory, reused for the admin lookup
+    # and the seeding run, so the seeder is staged exactly once and any
+    # root-owned fixed-/tmp leftovers cannot block the upgrade.
+    local seed_dir
+    seed_dir="$(make_gateway_seed_dir)" || {
+        warn "failed to create staging directory in gateway container"
+        return 1
+    }
+    if ! stage_file_in_gateway "$SOURCE_DIR/scripts/seed_bundled_resources.py" "$seed_dir/seed_bundled_resources.py"; then
+        cleanup_gateway_seed_dir "$seed_dir"
+        warn "failed to stage bundled resource seeder in gateway container"
+        return 1
+    fi
+
     local admin_id
-    admin_id="$(find_super_admin_id)"
+    admin_id="$(lookup_super_admin_id_in_dir "$seed_dir")" || {
+        cleanup_gateway_seed_dir "$seed_dir"
+        warn "failed to query active super admin from runtime DB"
+        return 1
+    }
     if [ -z "$admin_id" ]; then
+        cleanup_gateway_seed_dir "$seed_dir"
         warn "no active super admin found in runtime DB; bundled resources cannot be initialized"
         return 1
     fi
     log "installing bundled resources for super admin $admin_id (public)..."
 
-    if [ ! -f "$SOURCE_DIR/scripts/seed_bundled_resources.py" ] \
-        || [ ! -f "$SOURCE_DIR/bundled-resources.json" ]; then
-        warn "canonical bundled resource seeder or manifest is missing"
-        resource_install_failed=1
-    elif ! docker container inspect ideer-gateway >/dev/null 2>&1; then
-        warn "gateway container not running; cannot seed canonical bundled resources"
-        resource_install_failed=1
-    elif ! run_cmd docker cp "$SOURCE_DIR/scripts/seed_bundled_resources.py" ideer-gateway:/tmp/seed_bundled_resources.py \
-        || ! run_cmd docker cp "$SOURCE_DIR/bundled-resources.json" ideer-gateway:/tmp/bundled-resources.json \
+    if ! stage_file_in_gateway "$SOURCE_DIR/bundled-resources.json" "$seed_dir/bundled-resources.json" \
         || ! run_cmd docker compose -p ideer -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T gateway \
-            sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python /tmp/seed_bundled_resources.py --manifest /tmp/bundled-resources.json --source-root /app --owner '"$admin_id"' --conflict-policy '"$BUNDLED_CONFLICT"; then
+            sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python '"$seed_dir"'/seed_bundled_resources.py --manifest '"$seed_dir"'/bundled-resources.json --source-root /app --owner '"$admin_id"' --conflict-policy '"$BUNDLED_CONFLICT"; then
         warn "canonical bundled resource seeding failed"
         resource_install_failed=1
     fi
+    cleanup_gateway_seed_dir "$seed_dir"
 
     return "$resource_install_failed"
 }
 
+resolve_probe_host() {
+    local bind_host
+    bind_host="$(env_value BIND_HOST "127.0.0.1")"
+    case "$bind_host" in
+        ""|"0.0.0.0"|"127.0.0.1"|"localhost")
+            printf '%s' "127.0.0.1"
+            ;;
+        "::"|"[::]"|"::1"|"[::1]")
+            printf '%s' "[::1]"
+            ;;
+        \[*\])
+            printf '%s' "$bind_host"
+            ;;
+        *:*)
+            printf '[%s]' "$bind_host"
+            ;;
+        *)
+            printf '%s' "$bind_host"
+            ;;
+    esac
+}
+
+loopback_host_header() {
+    local host="$1"
+    local port="$2"
+    case "$host" in
+        "127.0.0.1"|"[::1]")
+            printf 'localhost:%s' "$port"
+            ;;
+    esac
+}
+
 http_ok() {
     local url="$1"
+    local host_header="${2:-}"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsS "$url" >/dev/null 2>&1
-        return $?
-    fi
-
-    if command -v wget >/dev/null 2>&1; then
-        wget -q -O- "$url" >/dev/null 2>&1
-        return $?
+        local code
+        if [ -n "$host_header" ]; then
+            code="$(curl -fsS -o /dev/null -w '%{http_code}' -H "Host: ${host_header}" "$url" 2>/dev/null)" || return 1
+        else
+            code="$(curl -fsS -o /dev/null -w '%{http_code}' "$url" 2>/dev/null)" || return 1
+        fi
+        case "$code" in
+            2[0-9][0-9]) return 0 ;;
+            *) return 1 ;;
+        esac
     fi
 
     if command -v python3 >/dev/null 2>&1; then
-        python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=5).read()' "$url" >/dev/null 2>&1
+        python3 -c '
+import sys, urllib.request
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+url, host_header = sys.argv[1], sys.argv[2]
+headers = {"Host": host_header} if host_header else {}
+req = urllib.request.Request(url, headers=headers)
+opener = urllib.request.build_opener(_NoRedirect())
+try:
+    with opener.open(req, timeout=5) as resp:
+        sys.exit(0 if 200 <= resp.status < 300 else 1)
+except Exception:
+    sys.exit(1)
+' "$url" "$host_header" >/dev/null 2>&1
         return $?
     fi
 
     if command -v python >/dev/null 2>&1; then
-        python -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=5).read()' "$url" >/dev/null 2>&1
+        python -c '
+import sys, urllib.request
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+url, host_header = sys.argv[1], sys.argv[2]
+headers = {"Host": host_header} if host_header else {}
+req = urllib.request.Request(url, headers=headers)
+opener = urllib.request.build_opener(_NoRedirect())
+try:
+    with opener.open(req, timeout=5) as resp:
+        sys.exit(0 if 200 <= resp.status < 300 else 1)
+except Exception:
+    sys.exit(1)
+' "$url" "$host_header" >/dev/null 2>&1
+        return $?
+    fi
+
+    if command -v wget >/dev/null 2>&1; then
+        if [ -n "$host_header" ]; then
+            wget --max-redirect=0 -q -O /dev/null --header="Host: ${host_header}" "$url" >/dev/null 2>&1
+        else
+            wget --max-redirect=0 -q -O /dev/null "$url" >/dev/null 2>&1
+        fi
         return $?
     fi
 
@@ -1279,10 +1472,11 @@ http_ok() {
 wait_for_http() {
     local url="$1"
     local label="$2"
+    local host_header="${3:-}"
     local attempt
 
     for attempt in $(seq 1 30); do
-        if http_ok "$url"; then
+        if http_ok "$url" "$host_header"; then
             log "$label is healthy: $url"
             return 0
         fi
@@ -1293,11 +1487,14 @@ wait_for_http() {
 }
 
 verify_services() {
-    local port
+    local port probe_host host_header
     port="$(env_value PORT 2026)"
-    wait_for_http "http://127.0.0.1:${port}/health" "gateway"
-    wait_for_http "http://127.0.0.1:${port}/api/v1/auth/setup-status" "auth setup-status"
-    wait_for_http "http://127.0.0.1:${port}/" "frontend"
+    probe_host="$(resolve_probe_host)"
+    host_header="$(loopback_host_header "$probe_host" "$port")"
+    wait_for_http "http://${probe_host}:${port}/health" "gateway" "$host_header"
+    wait_for_http "http://${probe_host}:${port}/health/ready" "gateway readiness" "$host_header"
+    wait_for_http "http://${probe_host}:${port}/api/v1/auth/setup-status" "auth setup-status" "$host_header"
+    wait_for_http "http://${probe_host}:${port}/" "frontend" "$host_header"
 }
 
 print_rollback_instructions() {
@@ -1402,11 +1599,11 @@ case "$COMMAND" in
         prune_old_images
         ;;
     up|start)
+        load_images
         if ! prepare_bundle; then
             print_rollback_instructions
             die "prepare step failed"
         fi
-        load_images
         log "starting services..."
         if ! compose_cmd up -d $(compose_update_args); then
             print_rollback_instructions
@@ -1425,11 +1622,11 @@ case "$COMMAND" in
         log "deployment complete"
         ;;
     restart)
+        load_images
         if ! prepare_bundle; then
             print_rollback_instructions
             die "prepare step failed"
         fi
-        load_images
         log "restarting services..."
         if ! compose_cmd up -d $(compose_update_args); then
             print_rollback_instructions

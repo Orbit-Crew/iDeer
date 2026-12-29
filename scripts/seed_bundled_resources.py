@@ -9,6 +9,22 @@ import sys
 from pathlib import Path
 
 
+def build_active_super_admin_query():
+    """Return a backend-agnostic query for one active super admin user id."""
+    from sqlalchemy import select
+
+    from app.agentplatform.rbac_models import UserModel, UserRole
+
+    return (
+        select(UserModel.id)
+        .where(
+            UserModel.role == UserRole.SUPER_ADMIN,
+            UserModel.disabled.is_not(True),
+        )
+        .limit(1)
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(
@@ -21,16 +37,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--source-root", default=str(root))
     parser.add_argument(
         "--owner",
-        required=True,
-        help="Existing system/super-admin user id used as the immutable FK owner.",
+        default=None,
+        help="Existing system/super-admin user id used as the immutable FK owner. When omitted, the active super admin is resolved automatically.",
+    )
+    parser.add_argument(
+        "--print-super-admin-id",
+        action="store_true",
+        help="Print one active super-admin user id from the configured database (SQLite or PostgreSQL) and exit without seeding.",
     )
     parser.add_argument(
         "--conflict-policy",
         choices=("keep", "override"),
         default="keep",
-        help="How to handle bundled resources modified after install: "
-        "'keep' (default) skips the bundled update, 'override' publishes "
-        "the bundled content as a new version.",
+        help="How to handle bundled resources modified after install: 'keep' (default) skips the bundled update, 'override' publishes the bundled content as a new version.",
     )
     return parser.parse_args(argv)
 
@@ -38,6 +57,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 async def _seed(args: argparse.Namespace) -> int:
     from sqlalchemy import select
 
+    from app.agentplatform.rbac_models import UserModel
     from app.agentplatform.resources.bundled import seed_bundled_resources
     from app.agentplatform.resources.storage import ResourceStorage
     from deerflow.config import get_app_config, get_paths
@@ -46,13 +66,7 @@ async def _seed(args: argparse.Namespace) -> int:
         get_session_factory,
         init_engine_from_config,
     )
-    from app.agentplatform.rbac_models import UserModel
 
-    manifest_path = Path(args.manifest).resolve()
-    source_root = Path(args.source_root).resolve()
-    if not manifest_path.is_file():
-        print(f"Error: bundled resource manifest not found: {manifest_path}", file=sys.stderr)
-        return 1
     config = get_app_config()
     await init_engine_from_config(config.database)
     try:
@@ -60,13 +74,32 @@ async def _seed(args: argparse.Namespace) -> int:
         if factory is None:
             print("Error: persistence engine is not initialized", file=sys.stderr)
             return 1
-        async with factory() as session:
-            owner_exists = await session.scalar(
-                select(UserModel.id).where(UserModel.id == args.owner)
-            )
-        if owner_exists is None:
-            print(f"Error: bundled resource owner does not exist: {args.owner}", file=sys.stderr)
+        if args.print_super_admin_id:
+            async with factory() as session:
+                admin_id = (await session.execute(build_active_super_admin_query())).scalar_one_or_none()
+            if admin_id is not None:
+                print(admin_id)
+            return 0
+
+        manifest_path = Path(args.manifest).resolve()
+        source_root = Path(args.source_root).resolve()
+        if not manifest_path.is_file():
+            print(f"Error: bundled resource manifest not found: {manifest_path}", file=sys.stderr)
             return 1
+
+        owner_id = args.owner
+        async with factory() as session:
+            if owner_id is not None:
+                owner_exists = await session.scalar(select(UserModel.id).where(UserModel.id == owner_id))
+                if owner_exists is None:
+                    print(f"Error: bundled resource owner does not exist: {owner_id}", file=sys.stderr)
+                    return 1
+            else:
+                owner_id = (await session.execute(build_active_super_admin_query())).scalar_one_or_none()
+                if owner_id is None:
+                    print("Error: no active super admin found in runtime DB", file=sys.stderr)
+                    return 1
+
         report = await seed_bundled_resources(
             factory,
             ResourceStorage(
@@ -75,7 +108,7 @@ async def _seed(args: argparse.Namespace) -> int:
             ),
             manifest_path=manifest_path,
             source_root=source_root,
-            owner_id=args.owner,
+            owner_id=str(owner_id),
             conflict_policy=args.conflict_policy,
         )
     except Exception as exc:
