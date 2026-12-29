@@ -136,6 +136,14 @@ def test_srs_offline_smoke_installs_dotnet_10_and_preflights_officecli() -> None
     assert preflights, "an officecli pre-flight (create + batch + close) must run before the smoke"
     assert "DOTNET_BUNDLE_EXTRACT_BASE_DIR" in (preflights[0].get("env") or {}), "the pre-flight must share the smoke's DOTNET_BUNDLE_EXTRACT_BASE_DIR so its extraction is reused"
 
+    # The resident daemon and the foreground client extract the bundle into
+    # the same cache concurrently; on runners that race surfaced as random
+    # framework assemblies missing (System.Private.Xml, then
+    # System.Collections.NonGeneric). Every invocation must run as an
+    # independent process instead.
+    for step, label in ((preflights[0], "pre-flight"), (steps[smoke_idx], "smoke")):
+        assert str((step.get("env") or {}).get("OFFICECLI_NO_AUTO_RESIDENT")) == "1", f"the {label} step must set OFFICECLI_NO_AUTO_RESIDENT=1 so no resident daemon races extraction"
+
 
 def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
     """CI invokes ``npx depcruise``; without dependency-cruiser declared, npx resolves a placeholder stub."""

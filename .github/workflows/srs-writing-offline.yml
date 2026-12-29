@@ -61,9 +61,12 @@ jobs:
         env:
           # Same extraction base as the smoke step: this run completes the
           # single-file bundle extraction (including the System.Private.Xml
-          # load path exercised by `batch`) so the smoke's foreground
-          # client and resident daemon share a finished cache.
+          # load path exercised by `batch`) before the smoke runs.
           DOTNET_BUNDLE_EXTRACT_BASE_DIR: ${{ runner.temp }}/officecli-extract
+          # No resident daemon: with the daemon, foreground client and
+          # daemon extract the bundle into the same cache concurrently and
+          # runners intermittently fail loading framework assemblies.
+          OFFICECLI_NO_AUTO_RESIDENT: "1"
         run: |
           set -euo pipefail
           warmup=/tmp/officecli-preflight.docx
@@ -75,11 +78,13 @@ jobs:
 
       - name: Run offline SRS smoke (generate + validate)
         env:
-          # The vendored officecli is a .NET single-file bundle whose
-          # background daemon and foreground client share one extraction
-          # cache; a job-local cache dir avoids the runner-only launch
-          # failures (the same smoke passes locally).
+          # The vendored officecli is a .NET single-file bundle; a job-local
+          # extraction cache plus OFFICECLI_NO_AUTO_RESIDENT (every call is
+          # an independent process, no daemon racing the same cache) keep
+          # the runner-only launch failures away (the same smoke passes
+          # locally either way).
           DOTNET_BUNDLE_EXTRACT_BASE_DIR: ${{ runner.temp }}/officecli-extract
+          OFFICECLI_NO_AUTO_RESIDENT: "1"
         run: |
           python3 scripts/smoke_srs_flow.py --outputs-dir /tmp/srs-smoke-outputs
           python3 resources/skills/srs-writing/scripts/validate_srs_outputs.py --outputs-dir /tmp/srs-smoke-outputs
