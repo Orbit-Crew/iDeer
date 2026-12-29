@@ -77,6 +77,13 @@ export type TurnSubmitRequest = {
   extraContext?: Record<string, unknown>;
   /** Per-send metadata riding the dispatch (kwargs, quotes, references). */
   options?: TurnDispatchOptions;
+  /**
+   * Page-side preparation (e.g. model-choice resolution) run inside
+   * `submit()` after the admission guard passes, before pre-uploads.
+   * Returning `null` aborts the submission; throwing rejects it. The draft
+   * and fence are restored by the submit chain either way.
+   */
+  prepareSubmission?: TurnPrepareSubmission;
   /** Caller side effects fired at the corresponding lifecycle point. */
   lifecycle?: TurnSubmitLifecycle;
   /** Draft ports; omitting them disables the submit-chain draft policy. */
@@ -84,6 +91,27 @@ export type TurnSubmitRequest = {
   /** UI surface for pre-upload failures (composer toast), per submission. */
   onPreuploadError?: (error: unknown) => void;
 };
+
+export type TurnPrepareSubmissionInput = {
+  message: PromptInputMessage;
+  options?: TurnDispatchOptions;
+  extraContext?: Record<string, unknown>;
+};
+
+export type TurnPrepareSubmissionResult = {
+  message: PromptInputMessage;
+  options?: TurnDispatchOptions;
+  extraContext?: Record<string, unknown>;
+  /** Dispatch-time callback replacing `lifecycle.onSent` when set. */
+  onSent?: () => void;
+};
+
+export type TurnPrepareSubmission = (
+  input: TurnPrepareSubmissionInput,
+) => Promise<TurnPrepareSubmissionResult | null>;
+
+/** Sentinel rejection when `prepareSubmission` aborts a submission. */
+export const TURN_PREPARE_ABORTED = "turn-prepare-aborted";
 
 /**
  * The composer-owned draft surface the submit-chain draft policy runs
@@ -465,11 +493,15 @@ export function createTurnSubmitController(
     async submit(request: TurnSubmitRequest) {
       const status = { dispatched: false };
       const policy = createTurnDraftPolicy(request.draft, gate);
+      // Set by `prepareSubmission` (post-admission) when it supplies its
+      // own dispatch callback; the composed lifecycle prefers it.
+      let preparedOnSent: (() => void) | undefined;
       const composed: TurnSubmitLifecycle = {
         onSent: () => {
           status.dispatched = true;
           policy.dispatched();
-          request.lifecycle?.onSent?.();
+          if (preparedOnSent) preparedOnSent();
+          else request.lifecycle?.onSent?.();
         },
         onSendFailed: () => {
           policy.failed();
@@ -492,16 +524,39 @@ export function createTurnSubmitController(
           // instead of calling clearSubmittedState() on a resolved Promise.
           throw new Error("turn-admission-rejected");
         }
-        const hasFiles = (request.message.files?.length ?? 0) > 0;
+        // Page preparation runs only after admission, so a rejected turn
+        // never fires model-switch or other side effects.
+        let effectiveMessage = request.message;
+        let effectiveOptions = request.options;
+        let effectiveExtraContext = request.extraContext;
+        if (request.prepareSubmission) {
+          const prepared = await request.prepareSubmission({
+            message: request.message,
+            options: request.options,
+            extraContext: request.extraContext,
+          });
+          if (prepared === null) {
+            throw new Error(TURN_PREPARE_ABORTED);
+          }
+          effectiveMessage = prepared.message;
+          if (prepared.options !== undefined) {
+            effectiveOptions = prepared.options;
+          }
+          if (prepared.extraContext !== undefined) {
+            effectiveExtraContext = prepared.extraContext;
+          }
+          preparedOnSent = prepared.onSent;
+        }
+        const hasFiles = (effectiveMessage.files?.length ?? 0) > 0;
         const canPreupload = hasFiles && request.threadId !== "new";
-        let dispatchOptions: TurnDispatchOptions | undefined = request.options;
+        let dispatchOptions: TurnDispatchOptions | undefined = effectiveOptions;
         if (canPreupload) {
           // A file send must not resurrect a stale persisted draft if the
           // browser dies mid-upload: drop it before the network round trips.
           policy.dropForFileSend();
           try {
             const converted = await Promise.all(
-              request.message.files.map((filePart) =>
+              effectiveMessage.files.map((filePart) =>
                 promptInputFilePartToFile(filePart),
               ),
             );
@@ -521,7 +576,7 @@ export function createTurnSubmitController(
               throw new Error("Upload one code ZIP per message.");
             }
             dispatchOptions = {
-              ...request.options,
+              ...effectiveOptions,
               preuploadedFiles: preuploads,
               preuploadedCodePackages: codePackages,
               traceId: attachmentTraceId ?? undefined,
@@ -541,8 +596,8 @@ export function createTurnSubmitController(
         }
         await ports.send({
           threadId: request.threadId,
-          message: request.message,
-          extraContext: request.extraContext ?? ports.extraContext?.(),
+          message: effectiveMessage,
+          extraContext: effectiveExtraContext ?? ports.extraContext?.(),
           options: dispatchOptions,
         });
       } finally {

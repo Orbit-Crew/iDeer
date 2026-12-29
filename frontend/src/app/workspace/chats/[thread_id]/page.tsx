@@ -60,7 +60,7 @@ import { useBrowserControlEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { useAgentKnowledgeScope } from "@/core/library";
 import {
-  buildHumanInputResponseText,
+  createHumanInputSubmitter,
   hasOpenHumanInputRequest,
   type HumanInputRequest,
   type HumanInputResponse,
@@ -492,29 +492,24 @@ export default function ChatPage() {
     [prepareModelSubmission],
   );
 
-  const handleSubmitHumanInput = useCallback(
-    async (request: HumanInputRequest, response: HumanInputResponse) => {
-      let sent = false;
-      await sendMessage(
+  // Reuse the shared submitter so card replies carry the same run context
+  // as composer submits (selection binding + knowledge-scope narrowing);
+  // explicit extraContext keeps agent-less chats sendable.
+  const handleSubmitHumanInput = useMemo(
+    () =>
+      createHumanInputSubmitter({
+        sendMessage,
         threadId,
-        {
-          text: buildHumanInputResponseText(request, response),
-          files: [],
-        },
-        undefined,
-        {
-          additionalKwargs: {
-            hide_from_ui: true,
-            human_input_response: response,
-          },
-          onSent: () => {
-            sent = true;
-          },
-        },
-      );
-      return sent;
-    },
-    [sendMessage, threadId],
+        agentName:
+          selectionBinding.valid &&
+          typeof selectionBinding.context.agent_name === "string"
+            ? selectionBinding.context.agent_name
+            : undefined,
+        extraContext: selectionBinding.valid
+          ? { ...selectionBinding.context, ...knowledgeScopeContext }
+          : undefined,
+      }),
+    [knowledgeScopeContext, selectionBinding, sendMessage, threadId],
   );
 
   const affiliatedProjectId =

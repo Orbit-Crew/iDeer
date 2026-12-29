@@ -260,6 +260,76 @@ describe("turn-submit controller", () => {
     expect(lifecycle.onSendCompleted).toHaveBeenCalledOnce();
     expect(lifecycle.onSendFailed).not.toHaveBeenCalled();
   });
+
+  it("does not run prepareSubmission when admission rejects", async () => {
+    const prepareSubmission = vi.fn(async () => ({
+      message: { text: "prepared", files: [] },
+    }));
+    const send = vi.fn(async () => undefined);
+    const { controller } = makeController({ admit: () => false, send });
+    await expect(
+      controller.submit(makeRequest({ prepareSubmission })),
+    ).rejects.toThrow("turn-admission-rejected");
+    expect(prepareSubmission).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("runs prepareSubmission after admission and dispatches its transformed request", async () => {
+    const order: string[] = [];
+    const send = vi.fn(async () => undefined);
+    const { controller } = makeController({
+      admit: () => {
+        order.push("admit");
+        return true;
+      },
+      send,
+    });
+    await controller.submit(
+      makeRequest({
+        prepareSubmission: async (input) => {
+          order.push("prepare");
+          expect(input.message.text).toBe("hello");
+          return {
+            message: { text: "prepared", files: [] },
+            options: { additionalKwargs: { prepared: true } },
+            extraContext: { agent_name: "prepared-agent" },
+          };
+        },
+      }),
+    );
+    expect(order).toEqual(["admit", "prepare"]);
+    expect(send).toHaveBeenCalledOnce();
+    const request = (send as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0] as TurnDispatchRequest;
+    expect(request.message.text).toBe("prepared");
+    expect(request.options?.additionalKwargs).toEqual({ prepared: true });
+    expect(request.extraContext).toEqual({ agent_name: "prepared-agent" });
+  });
+
+  it("aborts without dispatch when prepareSubmission returns null and releases the fence", async () => {
+    const send = vi.fn(async () => undefined);
+    const { controller } = makeController({ send });
+    await expect(
+      controller.submit(makeRequest({ prepareSubmission: async () => null })),
+    ).rejects.toThrow("turn-prepare-aborted");
+    expect(send).not.toHaveBeenCalled();
+    await expect(controller.submit(makeRequest())).resolves.toBeUndefined();
+  });
+
+  it("rejects with the prepareSubmission error and never dispatches", async () => {
+    const send = vi.fn(async () => undefined);
+    const { controller } = makeController({ send });
+    await expect(
+      controller.submit(
+        makeRequest({
+          prepareSubmission: async () => {
+            throw new Error("model switch failed");
+          },
+        }),
+      ),
+    ).rejects.toThrow("model switch failed");
+    expect(send).not.toHaveBeenCalled();
+  });
 });
 
 // ── Submit-chain draft policy ────────────────────────────────────────

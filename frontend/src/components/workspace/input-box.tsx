@@ -135,6 +135,7 @@ import type {
   TurnDispatchOptions,
   TurnSubmitController,
 } from "@/core/threads/turn-submit";
+import { TURN_PREPARE_ABORTED } from "@/core/threads/turn-submit";
 import { textOfMessage } from "@/core/threads/utils";
 import {
   formatUploadSize,
@@ -1019,9 +1020,13 @@ export function InputBox({
   const skillPickerSuggestions = useMemo(
     () =>
       skillInvocationEnabled
-        ? matchSkills({ skills: agentScopedSkills, locale }, "")
+        ? matchSkills(
+            { skills: agentScopedSkills, locale },
+            "",
+            builtinSlashCommands.map((command) => command.name),
+          )
         : [],
-    [agentScopedSkills, locale, skillInvocationEnabled],
+    [agentScopedSkills, builtinSlashCommands, locale, skillInvocationEnabled],
   );
   const slashSkillMatch = useMemo(() => {
     if (!skillInvocationEnabled) return null;
@@ -1069,6 +1074,7 @@ export function InputBox({
         const nextValue = `/${suggestion.name} `;
         flushSync(() => {
           textInput.setInput(nextValue);
+          setSelectedSlashSkillName(null);
           setDismissedCommandSuggestionValue(nextValue);
           setDismissedSlashSuggestionValue(nextValue);
         });
@@ -1879,76 +1885,100 @@ export function InputBox({
           if (onSubmit) return onSubmit(message, submitOptions);
           return;
         }
-        const prepared = onPrepareSubmit
-          ? await onPrepareSubmit(message, submitOptions)
-          : undefined;
-        if (prepared === null) return;
-        const effectiveMessage = prepared?.message ?? message;
-        const effectiveOptions = prepared?.options ?? submitOptions;
-        const { onSent: effectiveOnSent, ...dispatchOptions } =
-          effectiveOptions;
         // Route through the shared turn-submit controller (duplicate fence,
         // attachment pre-uploads, draft policy) while keeping the composer's
-        // own draft state as the controller's live ports.
-        return turnSubmit.submit({
-          threadId,
-          message: effectiveMessage,
-          ...(prepared?.extraContext
-            ? { extraContext: prepared.extraContext }
+        // own draft state as the controller's live ports. Page preparation
+        // runs inside the controller after admission, so a rejected turn
+        // never triggers model-switch side effects.
+        const { onSent: _submitOnSent, ...submitDispatchOptions } =
+          submitOptions;
+        const toDispatchOptions = (
+          options: typeof submitDispatchOptions,
+        ): TurnDispatchOptions => ({
+          ...(options.additionalKwargs
+            ? { additionalKwargs: options.additionalKwargs }
             : {}),
-          options: {
-            ...(dispatchOptions.additionalKwargs
-              ? { additionalKwargs: dispatchOptions.additionalKwargs }
-              : {}),
-            ...(dispatchOptions.additionalInputMessages
+          ...(options.additionalInputMessages
+            ? { additionalInputMessages: options.additionalInputMessages }
+            : {}),
+          ...(options.conversationReferences
+            ? { conversationReferences: options.conversationReferences }
+            : {}),
+        });
+        try {
+          return await turnSubmit.submit({
+            threadId,
+            message,
+            ...(onPrepareSubmit
               ? {
-                  additionalInputMessages:
-                    dispatchOptions.additionalInputMessages,
+                  prepareSubmission: async () => {
+                    const prepared = await onPrepareSubmit(
+                      message,
+                      submitOptions,
+                    );
+                    if (prepared === null) return null;
+                    const effectiveOptions = prepared?.options ?? submitOptions;
+                    const { onSent, ...preparedDispatchOptions } =
+                      effectiveOptions;
+                    return {
+                      message: prepared?.message ?? message,
+                      options: toDispatchOptions(preparedDispatchOptions),
+                      ...(prepared?.extraContext
+                        ? { extraContext: prepared.extraContext }
+                        : {}),
+                      onSent: onSent ?? submitOptions.onSent,
+                    };
+                  },
                 }
               : {}),
-            ...(dispatchOptions.conversationReferences
-              ? {
-                  conversationReferences:
-                    dispatchOptions.conversationReferences,
-                }
-              : {}),
-          },
-          lifecycle: {
-            onSent: () => (effectiveOnSent ?? submitOptions.onSent)?.(),
-          },
-          onPreuploadError: notifyUploadError,
-          draft: {
-            key: draftKey,
-            pending: {
-              text: textInput.value ?? "",
-              skillName: selectedSlashSkillName,
-              ...(conversationReferences.length
-                ? { conversationReferences }
-                : {}),
+            options: toDispatchOptions(submitDispatchOptions),
+            lifecycle: {
+              onSent: () => submitOptions.onSent?.(),
             },
-            tracked: () => latestDraftRef.current,
-            visible: () => ({
+            onPreuploadError: notifyUploadError,
+            draft: {
               key: draftKey,
-              draft: {
+              pending: {
                 text: textInput.value ?? "",
                 skillName: selectedSlashSkillName,
+                ...(conversationReferences.length
+                  ? { conversationReferences }
+                  : {}),
               },
-            }),
-            track: (draft) => {
-              latestDraftRef.current = { key: draftKey, draft };
+              tracked: () => latestDraftRef.current,
+              visible: () => ({
+                key: draftKey,
+                draft: {
+                  text: textInput.value ?? "",
+                  skillName: selectedSlashSkillName,
+                },
+              }),
+              track: (draft) => {
+                latestDraftRef.current = { key: draftKey, draft };
+              },
+              forget: () => {
+                invalidateDraftSaveTimer();
+                latestDraftRef.current = null;
+              },
+              restore: (draft) => {
+                setTextInput(draft.text);
+                setSelectedSlashSkillName(draft.skillName);
+                if (draft.conversationReferences)
+                  setConversationReferences(draft.conversationReferences);
+              },
             },
-            forget: () => {
-              invalidateDraftSaveTimer();
-              latestDraftRef.current = null;
-            },
-            restore: (draft) => {
-              setTextInput(draft.text);
-              setSelectedSlashSkillName(draft.skillName);
-              if (draft.conversationReferences)
-                setConversationReferences(draft.conversationReferences);
-            },
-          },
-        });
+          });
+        } catch (error) {
+          // A null preparation aborts silently (e.g. conversation-default
+          // only); the controller already restored the draft and fence.
+          if (
+            error instanceof Error &&
+            error.message === TURN_PREPARE_ABORTED
+          ) {
+            return;
+          }
+          throw error;
+        }
       };
 
       // Guard against submitting before the initial model auto-selection
@@ -3410,6 +3440,7 @@ export function InputBox({
           locale={locale}
           query=""
           activeIndex={skillPickerIndex}
+          reservedExtra={builtinSlashCommands.map((command) => command.name)}
           title={t.inputBox.skill}
           onSelect={applySlashSkillSelection}
           onClose={() => setSkillPickerOpen(false)}

@@ -608,18 +608,26 @@ export function createHumanInputSubmitter({
   sendMessage,
   threadId,
   agentName,
+  extraContext,
   additionalKwargs,
 }: {
   sendMessage: HumanInputSendMessage;
   threadId: string;
   agentName: string | null | undefined;
+  /**
+   * Explicit run-request context (selection binding / knowledge-scope
+   * narrowing on surfaces without a single agent). When supplied it is
+   * sent as-is and `agentName` is not required; otherwise the reply is
+   * addressed to `agentName` and a missing agent aborts the send.
+   */
+  extraContext?: Record<string, unknown>;
   additionalKwargs?: Record<string, unknown>;
 }): (
   request: HumanInputRequest,
   response: HumanInputResponse,
 ) => Promise<boolean> {
   return async (request, response) => {
-    if (!agentName) {
+    if (!extraContext && !agentName) {
       return false;
     }
 
@@ -630,7 +638,7 @@ export function createHumanInputSubmitter({
         text: buildHumanInputResponseText(request, response),
         files: [],
       },
-      { agent_name: agentName },
+      extraContext ?? { agent_name: agentName },
       {
         additionalKwargs: {
           hide_from_ui: true,

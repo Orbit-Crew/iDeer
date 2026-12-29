@@ -588,6 +588,28 @@ describe("unified composer mentions", () => {
     );
   });
 
+  it("clears the selected skill chip when a builtin slash command is picked", async () => {
+    const { container } = renderComposer("builtin-clears-skill-chip");
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+
+    enterMention(container, "/");
+    await waitFor(() =>
+      expect(screen.getByTestId("slash-option-compact")).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId("slash-option-compact"));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Remove /research" }),
+      ).toBeNull(),
+    );
+  });
+
   it("persists the selected slash skill in the thread draft and clears it on thread switch", async () => {
     const draftKey = buildComposerDraftKey({
       userId: "user-1",

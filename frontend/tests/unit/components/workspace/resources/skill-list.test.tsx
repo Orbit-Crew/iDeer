@@ -1,4 +1,10 @@
-import { render, screen, cleanup } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  cleanup,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -8,6 +14,30 @@ const state = vi.hoisted(() => ({
   locale: "zh-CN" as "zh-CN" | "en-US",
   skills: [] as Array<Record<string, unknown>>,
 }));
+const mocks = vi.hoisted(() => ({
+  importSkill: vi.fn(),
+  refetch: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+class MockSkillRequestError extends Error {
+  readonly status: number;
+  readonly findings: Array<Record<string, unknown>>;
+  constructor(
+    status: number,
+    message: string,
+    options: { findings?: Array<Record<string, unknown>> } = {},
+  ) {
+    super(message);
+    this.name = "SkillRequestError";
+    this.status = status;
+    this.findings = options.findings ?? [];
+  }
+  get isAdminRequired(): boolean {
+    return this.status === 403;
+  }
+}
 
 const CURATED_TITLE = "学术论文审阅";
 const CURATED_DESCRIPTION =
@@ -35,12 +65,25 @@ vi.mock("@/core/skills", () => ({
   useSkills: () => ({
     skills: state.skills,
     isLoading: false,
-    refetch: vi.fn(),
+    refetch: mocks.refetch,
   }),
   archiveSkill: vi.fn(),
   exportSkill: vi.fn(),
-  importSkill: vi.fn(),
+  importSkill: mocks.importSkill,
   toggleSkillFavorite: vi.fn(),
+  MAX_SKILL_ARCHIVE_UPLOAD_BYTES: 100 * 1024 * 1024,
+  SkillRequestError: MockSkillRequestError,
+  formatSkillSecurityFindings: (findings: Array<Record<string, unknown>>) =>
+    findings
+      .map(
+        (f) =>
+          `${f.severity} ${f.rule_id} · ${f.file ?? "archive"}: ${f.message}`,
+      )
+      .join("\n"),
+}));
+
+vi.mock("sonner", () => ({
+  toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }));
 
 vi.mock("@/core/i18n/hooks", () => ({
@@ -57,6 +100,10 @@ vi.mock("@/core/i18n/hooks", () => ({
       settings: {
         skills: {
           importSuccess: "Skill imported",
+          installAdminRequired: "Admin required",
+          invalidArchive: "Invalid archive",
+          archiveTooLarge: "Archive too large",
+          installFailed: "Install failed",
           archiveSuccess: "Skill archived",
           searchPlaceholder: "Search skills...",
           createSkill: "Create skill",
@@ -252,5 +299,101 @@ describe("SkillList", () => {
       "line-clamp-2",
       "min-h-[3rem]",
     );
+  });
+
+  test("rejects an oversized .skill archive before calling importSkill", async () => {
+    const { container } = render(<SkillList />);
+    const file = new File(["x"], "big.skill");
+    Object.defineProperty(file, "size", { value: 100 * 1024 * 1024 + 1 });
+    const input =
+      container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("Archive too large"),
+    );
+    expect(mocks.importSkill).not.toHaveBeenCalled();
+    expect(mocks.refetch).not.toHaveBeenCalled();
+  });
+
+  test("rejects a non-.skill file before calling importSkill", async () => {
+    const { container } = render(<SkillList />);
+    const file = new File(["x"], "notes.txt");
+    const input =
+      container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("Invalid archive"),
+    );
+    expect(mocks.importSkill).not.toHaveBeenCalled();
+  });
+
+  test("shows security findings and keeps the original skills on import failure", async () => {
+    mocks.importSkill.mockRejectedValueOnce(
+      new MockSkillRequestError(400, "Skill rejected", {
+        findings: [
+          {
+            rule_id: "script-execution",
+            severity: "high",
+            file: "run.sh",
+            line: 3,
+            message: "Executes arbitrary script",
+          },
+        ],
+      }),
+    );
+    const { container } = render(<SkillList />);
+    const input =
+      container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "evil.skill")] },
+    });
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Skill rejected\nhigh script-execution · run.sh: Executes arbitrary script",
+      ),
+    );
+    expect(mocks.refetch).not.toHaveBeenCalled();
+    // Original skills remain rendered (no optimistic state was dropped).
+    expect(screen.getByText(CURATED_TITLE)).toBeInTheDocument();
+  });
+
+  test("maps admin-required and 413 import errors to localized toasts", async () => {
+    const { container } = render(<SkillList />);
+    const input =
+      container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    mocks.importSkill.mockRejectedValueOnce(
+      new MockSkillRequestError(403, "Forbidden"),
+    );
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "a.skill")] },
+    });
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("Admin required"),
+    );
+    mocks.importSkill.mockRejectedValueOnce(
+      new MockSkillRequestError(413, "Payload too large"),
+    );
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "b.skill")] },
+    });
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("Archive too large"),
+    );
+    expect(mocks.refetch).not.toHaveBeenCalled();
+  });
+
+  test("refetches and toasts success after a successful import", async () => {
+    mocks.importSkill.mockResolvedValueOnce(undefined);
+    const { container } = render(<SkillList />);
+    const input =
+      container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "ok.skill")] },
+    });
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Skill imported"),
+    );
+    expect(mocks.importSkill).toHaveBeenCalledTimes(1);
+    expect(mocks.refetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -56,6 +56,8 @@
 | 2026-12-24 | PR #236（PATCH-057 登记） | 补登记 `backend/packages/harness/deerflow/skills/tool_policy.py` 为 PATCH-057（恢复冻结技能 eager `allowed-tools` 过滤，非 frozen 与 workflow 节点不受影响）；预算由 63（59 代码 + 4 文档）修订为 64（60 代码 + 4 文档），previous 分配维持 Wave 5-b 重锚 62/4；验证：35 passed in 6.56s（`test_tool_entry_parity.py`、`test_skill_policy_deferred_discovery.py`、`test_lead_agent_skills.py`）。 |
 | 2026-12-26 | F7（台账修复、extension-api 纳入监管与丢失测试恢复） | STD-M1 修复 11 条失效 `current_verification.command`（10 条迁移测试路径 + PATCH-054 基线 SHA `345f08be`→`58fc5bd5`）、重跑并刷新 PATCH-033/034/039/054/050/017/047 证据、清理 PATCH-048/055 正文已删 `skill_tool_policy_middleware.py` 活跃引用、修正 `budget_basis.amendment` 中 `persistence/migrations/AGENTS.md` 归属为 PATCH-056 并补记本表 PR #236/PATCH-057 行；STD-L1 将 `backend/packages/extension-api/` 纳入 `scripts/check_upstream_patches.py` 监管并新增登记 PATCH-058（`__init__.py`、`contracts.py`），预算由 64（60 代码 + 4 文档）修订为 66（62 代码 + 4 文档），previous 分配重锚 60/4；STD-L7 为 `sandbox/tools.py` 6 处静默 `except Exception: pass` 补 `logger.warning`；STD-M6 从 `fbd01dd59` 恢复 `test_token_usage_middleware.py` 丢失的 33 个本地测试（126 passed）。 |
 
+| 2026-12-29 | PR #247 终审（item 97，7 个 medium 修复） | 非 harness 批次（前端 settings/skill-list/human-input/turn-submit/input-box 修复），不新增/删除 harness 文件。对照 `58fc5bd5` 的 harness 差异集与注册表逐项核对，全部归属既有 PATCH 行、未登记清零；本行补齐 PR #247 登记的 PATCH-058 缺失巡检记录，并按 #249 已占用同号重编为 PATCH-059（`capabilities/builtin.json`，62/4→63/4 已在 amendment 中留痕）。`previous_code_files` 按 develop 当前状态重锚为 62（origin/develop 分配）；rebase 后 `code_files`/`file_budget` 重算为 63/67（62/4→63/4）。 |
+
 ### 2026-09-08 巡检逐项结论（2026-10-01 自历史档案迁入，内容保持原文）
 
 | ID | Conclusion | Reassess |
@@ -1626,7 +1628,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/extensions/test_extension_api_contracts.py tests/unit/extensions/test_extension_registry.py tests/unit/extensions/test_extension_loader.py -q -p no:cacheprovider",
         "result": "110 passed in 7.26s (2026-12-26, F7 STD-L1 extension-api supervision registration)."
       }
-        },
+    },
     {
       "id": "PATCH-059",
       "paths": [

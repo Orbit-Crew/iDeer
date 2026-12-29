@@ -197,4 +197,26 @@ describe("SkillPicker presentation", () => {
       screen.queryByTestId("slash-option-academic-paper-review"),
     ).not.toBeInTheDocument();
   });
+
+  test("excludes skills whose name is reserved for a builtin command", () => {
+    const compactSkill = makeSkill("compact", "Compact the conversation");
+    const { onClose } = renderPicker({
+      skills: [canonicalSkill, compactSkill],
+      reservedExtra: ["compact", "goal"],
+    });
+    expect(
+      screen.queryByTestId("slash-option-compact"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("slash-option-academic-paper-review"),
+    ).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("offers a skill named compact when no reservedExtra is passed", () => {
+    renderPicker({
+      skills: [makeSkill("compact", "Compact the conversation")],
+    });
+    expect(screen.getByTestId("slash-option-compact")).toBeInTheDocument();
+  });
 });
