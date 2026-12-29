@@ -3,14 +3,17 @@ name: fault-zeroing
 description_zh: 基于资料完成故障归零分析、故障树构建和归零报告编制
 description: 基于文件资料完成归零排故、故障树构建、底事件评估和生成归零报告
 allowed-tools:
+  - ls
   - glob
   - grep
   - read_file
   - read_document
   - write_file
+  - str_replace
   - present_files
   - task
   - ask_clarification
+  - list_uploaded_files
   - analyze_code_evidence
   - read_binary_hex
   - code_interpreter

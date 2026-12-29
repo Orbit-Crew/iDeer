@@ -65,6 +65,48 @@ class TestParseAllowedToolsEmptyName:
             parse_allowed_tools([""], skill_file)
 
 
+class TestParseAllowedToolsAliasNormalization:
+    """Canonical parser normalizes YAML list aliases and refuses non-list values."""
+
+    def test_list_normalizes_portable_aliases_and_preserves_custom_names(self, tmp_path):
+        skill_file = tmp_path / "SKILL.md"
+        expected = [
+            "mcp__arxiv__SearchPapers",
+            "read_file",
+            "write_file",
+            "str_replace",
+            "glob",
+            "grep",
+            "bash",
+            "web_fetch",
+            "web_search",
+            "Bash(tvly *)",
+        ]
+        list_raw = [
+            "mcp__arxiv__SearchPapers",
+            "Read",
+            "Write",
+            "Edit",
+            "Glob",
+            "Grep",
+            "Bash",
+            "WebFetch",
+            "WebSearch",
+            "Bash(tvly *)",
+        ]
+
+        result = parse_allowed_tools(list_raw, skill_file)
+        assert result == expected
+        assert isinstance(result, list)
+
+    @pytest.mark.parametrize("raw", ["Bash", "Read Write", 42, {"bash": True}])
+    def test_rejects_scalar_and_non_list_values(self, tmp_path, raw):
+        """Ticket 42 API contract: canonical parser refuses scalar strings and non-lists."""
+        skill_file = tmp_path / "SKILL.md"
+        with pytest.raises(ValueError, match="must be a list of strings"):
+            parse_allowed_tools(raw, skill_file)
+
+
 # ---------------------------------------------------------------------------
 # 2. parse_skill_file – front-matter is not a YAML mapping  (lines 67-68)
 # ---------------------------------------------------------------------------

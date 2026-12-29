@@ -1426,7 +1426,13 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         )
 
         allowed = allowed_tool_names_for_skills(frozen_skills or [])
-        if allowed is None and any(skill.allowed_tools is not None for skill in raw_frozen_skills):
+        # Fail closed only when offline filtering actually dropped a skill:
+        # with an unrestricted (allowed_tools=None) sibling present, None is
+        # the genuine allow-all policy for that sibling (Issue #257), not a
+        # reversion caused by a dropped declaring skill. If skills were
+        # dropped and the remainder computes to None despite a raw declaring
+        # skill, dropping must not silently restore allow-all.
+        if allowed is None and len(frozen_skills or []) < len(raw_frozen_skills) and any(skill.allowed_tools is not None for skill in raw_frozen_skills):
             allowed = set()
         if allowed is not None:
             frozen_skill_allowed_names = frozenset(allowed | ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES)

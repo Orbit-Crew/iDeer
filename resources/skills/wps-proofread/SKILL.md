@@ -9,12 +9,12 @@ description_zh: "中文文档校对：错别字、标点混用、语病、重复
 license: MIT
 requires-internet: false
 allowed-tools:
-  - Read
-  - Grep
-  - Glob
-  - Bash
-  - Write
-  - Edit
+  - read_file
+  - grep
+  - glob
+  - bash
+  - write_file
+  - str_replace
 metadata:
   author: BWKYD
   title: 中文校对
