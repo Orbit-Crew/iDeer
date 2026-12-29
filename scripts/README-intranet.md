@@ -211,8 +211,8 @@ The incremental package compares the new source against the base bundle's
 `bundle-manifest.json`. It only builds/exports changed gateway or frontend
 images, and carries a source delta plus deletion list; unchanged components
 and skill wheels are reused. The target machine reuses its local
-`nginx:alpine`, `ideer-sandbox`, and `ideer-sandbox-network-proxy` images (the
-deploy script retags local `ideer-sandbox:*` and
+`nginx:1.31.2-alpine`, `ideer-sandbox`, and `ideer-sandbox-network-proxy`
+images (the deploy script retags local `ideer-sandbox:*` and
 `ideer-sandbox-network-proxy:*` to the new version automatically). The
 incremental bundle does not ship new sandbox or proxy image contents.
 Incremental bundles are for upgrades only -- fresh installs must use a full
