@@ -226,17 +226,15 @@ async def test_setup_status_single_flight_per_ip(monkeypatch):
         setup_status,
     )
 
-    class _Provider:
-        def __init__(self):
-            self.calls = 0
+    calls = 0
 
-        async def count_admin_users(self):
-            self.calls += 1
-            await asyncio.sleep(0.05)
-            return 0
+    async def _count_super_admins():
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return 0
 
-    provider = _Provider()
-    monkeypatch.setattr("app.gateway.routers.auth.get_local_provider", lambda: provider)
+    monkeypatch.setattr("app.gateway.routers.auth._count_active_super_admin_users", _count_super_admins)
     _SETUP_STATUS_CACHE.clear()
     _SETUP_STATUS_INFLIGHT.clear()
 
@@ -258,7 +256,7 @@ async def test_setup_status_single_flight_per_ip(monkeypatch):
     )
 
     assert all(result["needs_setup"] is True for result in results)
-    assert provider.calls == 1
+    assert calls == 1
 
 
 # --- merged from test_initialize_admin.py (subdir-only tests; root copy is the dedup base) ---

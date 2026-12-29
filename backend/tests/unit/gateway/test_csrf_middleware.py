@@ -123,6 +123,29 @@ def test_auth_post_rejects_malformed_origin_with_invalid_port():
     assert response.cookies.get("csrf_token") is None
 
 
+def test_logout_skip_attr_prevents_reseeding_csrf_cookie():
+    """SPEC-M3: POST /api/v1/auth/logout with SKIP_AUTH_CSRF_COOKIE_STATE_ATTR must not re-seed csrf_token."""
+    from fastapi import Request, Response
+
+    from app.gateway.auth.session_cookie_state import SKIP_AUTH_CSRF_COOKIE_STATE_ATTR
+
+    app = FastAPI()
+    app.add_middleware(CSRFMiddleware)
+
+    @app.post("/api/v1/auth/logout")
+    async def logout(request: Request, response: Response):
+        response.delete_cookie(key="csrf_token", samesite="strict")
+        setattr(request.state, SKIP_AUTH_CSRF_COOKIE_STATE_ATTR, True)
+        return {"message": "Successfully logged out"}
+
+    client = TestClient(app, base_url="https://deerflow.example")
+    response = client.post("/api/v1/auth/logout", headers={"Origin": "https://deerflow.example"})
+
+    assert response.status_code == 200
+    set_cookies = response.headers.get_list("set-cookie")
+    assert all(not header.startswith("csrf_token=") or 'csrf_token=""' in header or "Max-Age=0" in header for header in set_cookies), set_cookies
+
+
 def test_auth_post_allows_same_origin_default_port_equivalence():
     client = TestClient(_make_app(), base_url="https://deerflow.example")
 

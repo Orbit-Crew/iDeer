@@ -441,6 +441,10 @@ def test_browser_stream_acquires_the_session_with_pinned_egress():
 def _isolate_route_authorization(monkeypatch):
     # Existing routing/ownership tests must not inherit local operator policies.
     monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: AuthorizationConfig(enabled=False))
+    monkeypatch.setattr(
+        "app.gateway.authz.resolve_platform_identity",
+        AsyncMock(return_value={"user_id": "browser-user", "department_id": None, "role": "user"}),
+    )
 
 
 def test_browser_stream_rejects_legacy_null_owner_thread():
@@ -459,19 +463,24 @@ def test_browser_stream_rejects_legacy_null_owner_thread():
 @pytest.mark.asyncio
 async def test_authenticate_ws_rejects_users_ext_disabled_even_when_legacy_user_active(monkeypatch):
     """Spec-R2-1: WS upgrade authentication rejects users_ext.disabled=True even when users.disabled is False."""
+    import app.gateway.auth.config as auth_config_module
     from app.gateway.auth.config import AuthConfig, set_auth_config
     from app.gateway.auth.jwt import create_access_token
 
-    set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
-    user = SimpleNamespace(id="ws-ext-disabled", email="ws@example.com", system_role="user", token_version=0, disabled=False)
-    token = create_access_token("ws-ext-disabled", token_version=0)
-    ws = SimpleNamespace(cookies={"access_token": token}, headers={})
+    previous_config = auth_config_module._auth_config
+    try:
+        set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
+        user = SimpleNamespace(id="ws-ext-disabled", email="ws@example.com", system_role="user", token_version=0, disabled=False)
+        token = create_access_token("ws-ext-disabled", token_version=0)
+        ws = SimpleNamespace(cookies={"access_token": token}, headers={})
 
-    monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
-    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
-    monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=True))
+        monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
+        monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
+        monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=True))
 
-    assert await browser_router._authenticate_ws(ws) is None
+        assert await browser_router._authenticate_ws(ws) is None
+    finally:
+        auth_config_module._auth_config = previous_config
 
 
 @pytest.mark.asyncio
@@ -479,19 +488,58 @@ async def test_authenticate_ws_fails_closed_on_users_ext_db_error(monkeypatch):
     """Spec-R2-1: WS upgrade authentication returns None when users_ext lookup raises 503."""
     from fastapi import HTTPException
 
+    import app.gateway.auth.config as auth_config_module
     from app.gateway.auth.config import AuthConfig, set_auth_config
     from app.gateway.auth.jwt import create_access_token
 
-    set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
-    user = SimpleNamespace(id="ws-db-down", email="ws@example.com", system_role="user", token_version=0, disabled=False)
-    token = create_access_token("ws-db-down", token_version=0)
-    ws = SimpleNamespace(cookies={"access_token": token}, headers={})
+    previous_config = auth_config_module._auth_config
+    try:
+        set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
+        user = SimpleNamespace(id="ws-db-down", email="ws@example.com", system_role="user", token_version=0, disabled=False)
+        token = create_access_token("ws-db-down", token_version=0)
+        ws = SimpleNamespace(cookies={"access_token": token}, headers={})
 
-    monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
-    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
-    monkeypatch.setattr(
-        "app.gateway.authz.is_platform_user_disabled",
-        AsyncMock(side_effect=HTTPException(status_code=503, detail="Authorization service temporarily unavailable")),
+        monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
+        monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
+        monkeypatch.setattr(
+            "app.gateway.authz.is_platform_user_disabled",
+            AsyncMock(side_effect=HTTPException(status_code=503, detail="Authorization service temporarily unavailable")),
+        )
+
+        assert await browser_router._authenticate_ws(ws) is None
+    finally:
+        auth_config_module._auth_config = previous_config
+
+
+@pytest.mark.asyncio
+async def test_browser_stream_passes_users_ext_role_not_default_role(monkeypatch):
+    """SPEC-H2: viewer users_ext.role is denied even when authorization.default_role is user."""
+    from deerflow.authz.rbac import RbacAuthorizationProvider
+
+    provider = RbacAuthorizationProvider(
+        roles={
+            "user": {"routes": {"allow": ["threads:read", "threads:write"]}},
+            "viewer": {"routes": {"allow": ["threads:read"]}},
+        }
     )
+    config = AuthorizationConfig(enabled=True, fail_closed=True, default_role="user")
+    monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: config)
+    monkeypatch.setattr("app.gateway.authz._get_cached_route_provider", lambda _: provider)
+    user = SimpleNamespace(id="viewer-ws-user", system_role="user", oauth_provider=None, oauth_id=None)
+    monkeypatch.setattr(browser_router, "_authenticate_ws", AsyncMock(return_value=user))
+    monkeypatch.setattr(
+        "app.gateway.authz.resolve_platform_identity",
+        AsyncMock(return_value={"user_id": user.id, "department_id": None, "role": "viewer"}),
+    )
+    websocket = MagicMock()
+    websocket.headers = {}
+    websocket.state = SimpleNamespace(auth_source="session")
+    websocket.close = AsyncMock()
+    websocket.app.state.thread_store.get = AsyncMock(return_value={"user_id": user.id})
+    negotiate = AsyncMock(return_value=None)
+    monkeypatch.setattr(browser_router, "_negotiate_browser_frame_format", negotiate)
 
-    assert await browser_router._authenticate_ws(ws) is None
+    await browser_router.browser_stream(websocket, "test-thread")
+
+    websocket.close.assert_awaited_once_with(code=4403)
+    negotiate.assert_not_awaited()

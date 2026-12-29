@@ -167,7 +167,11 @@ class UserRepository(ABC):
         raise NotImplementedError
 
     async def count_admin_users(self) -> int:
-        """Return number of users with system_role == 'admin'."""
+        """LEGACY-ONLY: Return number of users with legacy ``users.system_role == 'admin'``.
+
+        Ignores ``users_ext.role`` and ``disabled`` and is NOT an RBAC authority.
+        Do not use for administrator checks; query ``users_ext`` instead.
+        """
         raise NotImplementedError
 
     @abstractmethod

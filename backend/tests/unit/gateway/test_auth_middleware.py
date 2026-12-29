@@ -312,32 +312,37 @@ def test_session_cookie_disabled_in_users_ext_returns_401_account_disabled(monke
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
+    import app.gateway.auth.config as auth_config_module
     from app.gateway.auth.config import AuthConfig, set_auth_config
     from app.gateway.auth.jwt import create_access_token
 
-    set_auth_config(AuthConfig(jwt_secret="test-secret-for-spec-r2-2-minimum-32-chars"))
-    user = SimpleNamespace(
-        id="ext-disabled-user",
-        email="disabled@example.com",
-        system_role="user",
-        needs_setup=False,
-        token_version=0,
-        disabled=False,
-    )
-    provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
-    ext_row = SimpleNamespace(id="ext-disabled-user", role="user", department_id=None, disabled=True)
+    previous_config = auth_config_module._auth_config
+    try:
+        set_auth_config(AuthConfig(jwt_secret="test-secret-for-spec-r2-2-minimum-32-chars"))
+        user = SimpleNamespace(
+            id="ext-disabled-user",
+            email="disabled@example.com",
+            system_role="user",
+            needs_setup=False,
+            token_version=0,
+            disabled=False,
+        )
+        provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
+        ext_row = SimpleNamespace(id="ext-disabled-user", role="user", department_id=None, disabled=True)
 
-    monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "")
-    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: provider)
-    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", AsyncMock(return_value=ext_row))
-    token = create_access_token("ext-disabled-user", token_version=0)
-    client = TestClient(_make_app(), raise_server_exceptions=False)
-    client.cookies.set("access_token", token)
+        monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "")
+        monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: provider)
+        monkeypatch.setattr("app.gateway.authz.fetch_platform_user", AsyncMock(return_value=ext_row))
+        token = create_access_token("ext-disabled-user", token_version=0)
+        client = TestClient(_make_app(), raise_server_exceptions=False)
+        client.cookies.set("access_token", token)
 
-    response = client.get("/api/models")
+        response = client.get("/api/models")
 
-    assert response.status_code == 401
-    assert response.json()["detail"]["code"] == "account_disabled"
+        assert response.status_code == 401
+        assert response.json()["detail"]["code"] == "account_disabled"
+    finally:
+        auth_config_module._auth_config = previous_config
 
 
 def test_session_cookie_active_caches_users_ext_for_middleware(monkeypatch):
@@ -345,33 +350,38 @@ def test_session_cookie_active_caches_users_ext_for_middleware(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
+    import app.gateway.auth.config as auth_config_module
     from app.gateway.auth.config import AuthConfig, set_auth_config
     from app.gateway.auth.jwt import create_access_token
 
-    set_auth_config(AuthConfig(jwt_secret="test-secret-for-spec-r2-2-cache-32-chars"))
-    user = SimpleNamespace(
-        id="ext-active-user",
-        email="active@example.com",
-        system_role="user",
-        needs_setup=False,
-        token_version=0,
-        disabled=False,
-    )
-    provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
-    ext_row = SimpleNamespace(id="ext-active-user", role="user", department_id="dept-1", disabled=False)
-    fetch = AsyncMock(return_value=ext_row)
+    previous_config = auth_config_module._auth_config
+    try:
+        set_auth_config(AuthConfig(jwt_secret="test-secret-for-spec-r2-2-cache-32-chars"))
+        user = SimpleNamespace(
+            id="ext-active-user",
+            email="active@example.com",
+            system_role="user",
+            needs_setup=False,
+            token_version=0,
+            disabled=False,
+        )
+        provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
+        ext_row = SimpleNamespace(id="ext-active-user", role="user", department_id="dept-1", disabled=False)
+        fetch = AsyncMock(return_value=ext_row)
 
-    monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "")
-    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: provider)
-    monkeypatch.setattr("app.gateway.authz.fetch_platform_user", fetch)
-    token = create_access_token("ext-active-user", token_version=0)
-    client = TestClient(_make_app(), raise_server_exceptions=False)
-    client.cookies.set("access_token", token)
+        monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "")
+        monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: provider)
+        monkeypatch.setattr("app.gateway.authz.fetch_platform_user", fetch)
+        token = create_access_token("ext-active-user", token_version=0)
+        client = TestClient(_make_app(), raise_server_exceptions=False)
+        client.cookies.set("access_token", token)
 
-    response = client.get("/api/models")
+        response = client.get("/api/models")
 
-    assert response.status_code == 200
-    assert fetch.await_count == 1
+        assert response.status_code == 200
+        assert fetch.await_count == 1
+    finally:
+        auth_config_module._auth_config = previous_config
 
 
 def test_auth_disabled_allows_protected_path_without_cookie(monkeypatch):
@@ -702,6 +712,49 @@ def test_internal_auth_owner_users_ext_disabled_and_fail_closed(tmp_path, monkey
         asyncio.run(_run())
     finally:
         asyncio.run(close_engine())
+
+
+def test_internal_auth_owner_legacy_users_lookup_failure_returns_503(monkeypatch):
+    """SPEC-L1: without a users_ext row, a users.disabled lookup error must fail closed with 503."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from starlette.requests import Request as StarletteRequest
+    from starlette.responses import PlainTextResponse
+
+    from app.gateway.auth_middleware import AuthMiddleware
+    from app.gateway.internal_auth import create_internal_auth_headers
+
+    monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
+    monkeypatch.setattr(
+        "app.gateway.authz.resolve_internal_owner_platform_identity",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        "app.gateway.deps.get_local_provider",
+        lambda: SimpleNamespace(get_user=AsyncMock(side_effect=RuntimeError("users db down"))),
+    )
+
+    async def _run():
+        headers = create_internal_auth_headers(owner_user_id="legacy-owner-no-ext")
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/threads/abc/runs/stream",
+            "root_path": "",
+            "query_string": b"",
+            "headers": [(name.lower().encode(), value.encode()) for name, value in headers.items()],
+        }
+
+        async def call_next(_request):
+            return PlainTextResponse("route-reached")
+
+        middleware = AuthMiddleware(app=lambda s, r, se: None)
+        response = await middleware.dispatch(StarletteRequest(scope), call_next)
+        assert response.status_code == 503
+
+    asyncio.run(_run())
 
 
 def test_internal_auth_owner_gate_skipped_in_auth_disabled_mode(monkeypatch):

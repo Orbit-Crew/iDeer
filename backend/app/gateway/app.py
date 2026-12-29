@@ -1384,6 +1384,7 @@ def _http_exception_payload(exc: HTTPException, *, include_auth_details: bool = 
         "token_invalid",
         "not_authenticated",
         "email_already_exists",
+        "account_disabled",
         "user_disabled",
         "system_already_initialized",
         "registration_disabled",
@@ -1424,6 +1425,7 @@ def _http_exception_payload(exc: HTTPException, *, include_auth_details: bool = 
             "token_invalid",
             "not_authenticated",
             "email_already_exists",
+            "account_disabled",
             "user_disabled",
         }
     ):

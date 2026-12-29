@@ -617,7 +617,14 @@ async def get_me(request: Request):
     if getattr(request.state, "auth_source", None) == AUTH_SOURCE_AUTH_DISABLED:
         role, department_id = "user", None
     else:
-        role, department_id = await _platform_identity_for_user(str(user.id))
+        from app.gateway.authz import resolve_platform_identity
+
+        identity = await resolve_platform_identity(request, user)
+        if identity is not None:
+            role = str(identity["role"])
+            department_id = identity.get("department_id")
+        else:
+            role, department_id = await _platform_identity_for_user(str(user.id))
 
     auth = getattr(getattr(request, "state", None), "auth", None)
     if auth is not None:
@@ -777,18 +784,7 @@ _SETUP_STATUS_INFLIGHT_GUARD = asyncio.Lock()
 
 
 async def _count_active_super_admin_users() -> int:
-    """Count valid platform administrators; authentication roles are not authorization."""
-    provider = get_local_provider()
-    count_admin_users = getattr(provider, "count_admin_users", None)
-    if count_admin_users is not None:
-        result = count_admin_users()
-        if asyncio.iscoroutine(result):
-            result = await result
-        # Some local providers cache the count; a zero result must be
-        # confirmed against the authoritative RBAC table after initialization.
-        if int(result) > 0:
-            return int(result)
-
+    """Count active platform administrators from the authoritative users_ext table."""
     from sqlalchemy import func, select
 
     from app.agentplatform.rbac_models import UserModel, UserRole
@@ -797,36 +793,38 @@ async def _count_active_super_admin_users() -> int:
     sf = get_session_factory()
     if sf is None:
         raise HTTPException(status_code=503, detail="Authorization service temporarily unavailable")
-    async with sf() as session:
-        return int(
-            await session.scalar(
-                select(func.count())
-                .select_from(UserModel)
-                .where(
-                    UserModel.role == UserRole.SUPER_ADMIN,
-                    UserModel.disabled.is_(False),
+    try:
+        async with sf() as session:
+            return int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(UserModel)
+                    .where(
+                        UserModel.role == UserRole.SUPER_ADMIN,
+                        UserModel.disabled.is_(False),
+                    )
                 )
+                or 0
             )
-            or 0
-        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Failed to count active super_admin users: %s", exc)
+        raise HTTPException(status_code=503, detail="Authorization service temporarily unavailable") from exc
 
 
 async def _platform_identity_for_user(user_id: str) -> tuple[str, str | None]:
-    from sqlalchemy import select
+    from app.agentplatform.rbac_models import UserRole
+    from app.gateway.authz import _account_disabled_exception, fetch_platform_user
 
-    from app.agentplatform.rbac_models import UserModel, UserRole
-    from deerflow.persistence.engine import get_session_factory
-
-    sf = get_session_factory()
-    if sf is None:
-        raise HTTPException(status_code=503, detail="Authorization service temporarily unavailable")
-    async with sf() as session:
-        profile = await session.scalar(select(UserModel).where(UserModel.id == user_id))
-    if profile is None or profile.disabled:
-        raise HTTPException(status_code=403, detail="Authenticated user has no active RBAC profile")
+    profile = await fetch_platform_user(user_id)
+    if profile is None:
+        raise HTTPException(status_code=403, detail="Authenticated user has no RBAC profile")
+    if profile.disabled:
+        raise _account_disabled_exception()
     try:
         role = UserRole(profile.role).value
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=403, detail="Authenticated user has an invalid RBAC role") from exc
     department_id = str(profile.department_id) if profile.department_id is not None else None
     return role, department_id

@@ -102,7 +102,35 @@ class _BoundAgentRuns:
             user = await self._host.load_user(self._user_id) if self._host.load_user is not None else None
         if user is None or str(user.id) != self._user_id or user.token_version != self._token_version or user.needs_setup:
             raise AgentRunError(403, "Agent run authorization revoked")
-        permissions = self._permissions.intersection(await resolve_route_permissions(user, is_internal=False))
+        platform_role: str | None = None
+        rbac_identity: tuple[str, str | None, str] | None = None
+        if self._source != AUTH_SOURCE_AUTH_DISABLED:
+            from app.agentplatform.rbac_models import UserRole
+            from app.gateway.authz import fetch_platform_user
+
+            try:
+                ext_user = await fetch_platform_user(str(user.id))
+            except HTTPException as exc:
+                raise AgentRunError(exc.status_code, str(exc.detail)) from exc
+            if ext_user is None:
+                if getattr(user, "disabled", False):
+                    raise AgentRunError(403, "Agent run authorization revoked")
+            else:
+                if getattr(ext_user, "disabled", False):
+                    raise AgentRunError(403, "Agent run authorization revoked")
+                ext_role = getattr(ext_user, "role", None)
+                try:
+                    role_value = UserRole(ext_role).value
+                except (TypeError, ValueError) as exc:
+                    raise AgentRunError(403, "Authenticated user has an invalid RBAC role") from exc
+                ext_dept = getattr(ext_user, "department_id", None)
+                platform_role = role_value
+                rbac_identity = (
+                    str(user.id),
+                    str(ext_dept) if ext_dept is not None else None,
+                    role_value,
+                )
+        permissions = self._permissions.intersection(await resolve_route_permissions(user, is_internal=False, platform_role=platform_role))
         if permission not in permissions:
             raise AgentRunError(403, f"Permission denied: {permission}")
         if not self._host.active:
@@ -111,6 +139,15 @@ class _BoundAgentRuns:
         request.state.user = user
         request.state.auth_source = self._source
         request.state.auth = AuthContext(user, list(permissions))
+        if rbac_identity is not None:
+            from app.gateway.authz import _stash_rbac_identity
+
+            _stash_rbac_identity(
+                request,
+                user_id=rbac_identity[0],
+                department_id=rbac_identity[1],
+                role=rbac_identity[2],
+            )
         # Host-set, never HTTP input: threads and runs created through this
         # handle are marked as extension work (activity feed, unread state).
         request.state.run_origin = make_origin("extension", namespace=self._plugin_namespace)

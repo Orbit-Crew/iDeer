@@ -140,7 +140,11 @@ class LocalAuthProvider(AuthProvider):
         return await self._repo.count_users()
 
     async def count_admin_users(self) -> int:
-        """Return number of admin users."""
+        """LEGACY-ONLY: Count rows with legacy ``users.system_role == 'admin'``.
+
+        Ignores ``users_ext.role`` and ``disabled`` and is NOT an RBAC authority.
+        Do not use for administrator checks; query ``users_ext`` instead.
+        """
         return await self._repo.count_admin_users()
 
     async def update_user(self, user: User) -> User:

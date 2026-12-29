@@ -440,6 +440,11 @@ class SQLiteUserRepository(UserRepository):
             return [self._row_to_user(row) for row in result]
 
     async def count_admin_users(self) -> int:
+        """LEGACY-ONLY: Count rows with legacy ``users.system_role == 'admin'``.
+
+        Ignores ``users_ext.role`` and ``disabled`` and is NOT an RBAC authority.
+        Do not use for administrator checks; query ``users_ext`` instead.
+        """
         stmt = select(func.count()).select_from(UserRow).where(UserRow.system_role == "admin")
         async with self._sf() as session:
             return await session.scalar(stmt) or 0

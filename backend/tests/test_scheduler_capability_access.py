@@ -80,7 +80,10 @@ def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS,
     monkeypatch.setattr(access, "get_scheduled_task_service", lambda _request: service)
     monkeypatch.setattr(access, "get_thread_store", lambda _request: threads)
     monkeypatch.setattr(access, "get_local_provider", lambda: provider)
-    monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=False))
+    monkeypatch.setattr(
+        "app.gateway.authz.fetch_platform_user",
+        AsyncMock(return_value=SimpleNamespace(id=str(user.id), role="user", department_id=None, disabled=False)),
+    )
     resolve = AsyncMock(return_value=list(permissions))
     monkeypatch.setattr(access, "resolve_route_permissions", resolve)
 
@@ -148,6 +151,26 @@ async def test_session_principal_and_permission_ceiling_cannot_be_widened(monkey
 
 
 @pytest.mark.asyncio
+async def test_scheduler_capability_forwards_users_ext_platform_role(monkeypatch):
+    """SPEC-H2: prepare_scheduler_capability and _require must pass users_ext.role to resolve_route_permissions."""
+    from app.gateway import scheduled_task_access as access
+
+    prepare, *_, resolve, request = _setup(monkeypatch, source=AUTH_SOURCE_INTERNAL, permissions=_PERMISSIONS)
+    monkeypatch.setattr(
+        "app.gateway.authz.fetch_platform_user",
+        AsyncMock(return_value=SimpleNamespace(id="alice", role="viewer", department_id=None, disabled=False)),
+    )
+    capability = await prepare()
+    assert capability is not None
+    assert resolve.await_args.kwargs.get("platform_role") == "viewer"
+
+    resolve.reset_mock()
+    await capability._require(frozenset({"threads:read"}))
+    assert resolve.await_args.kwargs.get("platform_role") == "viewer"
+    _ = access, request
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("owner", [None, _user(user_id="bob"), _user(token_version=1)])
 async def test_deleted_changed_or_revoked_owner_cannot_use_an_existing_grant(monkeypatch, owner):
     prepare, repo, _, _, _, provider, _, _ = _setup(monkeypatch)
@@ -163,7 +186,10 @@ async def test_owner_disabled_in_users_ext_cannot_use_existing_grant(monkeypatch
     """Spec-R2-1: scheduler tool capability denies users_ext.disabled=True even when users.disabled is False."""
     prepare, repo, *_ = _setup(monkeypatch)
     capability = await prepare()
-    monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        "app.gateway.authz.fetch_platform_user",
+        AsyncMock(return_value=SimpleNamespace(id="alice", role="user", department_id=None, disabled=True)),
+    )
     result = await capability.manage(action="list", request={})
     assert result["status_code"] == 401
     repo.list_manageable_from_thread.assert_not_awaited()
@@ -177,7 +203,7 @@ async def test_owner_users_ext_db_error_fails_closed(monkeypatch):
     prepare, repo, *_ = _setup(monkeypatch)
     capability = await prepare()
     monkeypatch.setattr(
-        "app.gateway.authz.is_platform_user_disabled",
+        "app.gateway.authz.fetch_platform_user",
         AsyncMock(side_effect=HTTPException(status_code=503, detail="Authorization service temporarily unavailable")),
     )
     result = await capability.manage(action="list", request={})
