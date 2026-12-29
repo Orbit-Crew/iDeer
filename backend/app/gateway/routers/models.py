@@ -192,11 +192,14 @@ async def list_models(request: Request, config: AppConfig = Depends(get_config))
         # would admit for that account.
         owner = await _resolve_bound_owner_for_model_list(request)
         principal_user = owner if owner is not None else user
+        is_internal = _is_internal_caller(request, user)
+        platform_role = platform_role_for_request(request, principal_user)
         try:
-            provider, principal = resolve_model_authorization(
+            provider, principal = await asyncio.to_thread(
+                resolve_model_authorization,
                 principal_user,
-                is_internal=_is_internal_caller(request, user),
-                platform_role=platform_role_for_request(request, principal_user),
+                is_internal=is_internal,
+                platform_role=platform_role,
             )
         except _AuthorizationUnavailable as exc:
             if exc.fail_closed:
@@ -204,7 +207,12 @@ async def list_models(request: Request, config: AppConfig = Depends(get_config))
         else:
             if provider is not None and principal is not None:
                 try:
-                    allowed_names = provider.filter_resources(principal, "model", [m.name for m in config.models])
+                    allowed_names = await asyncio.to_thread(
+                        provider.filter_resources,
+                        principal,
+                        "model",
+                        [m.name for m in config.models],
+                    )
                     if not isinstance(allowed_names, list) or any(not isinstance(n, str) for n in allowed_names):
                         raise TypeError("AuthorizationProvider.filter_resources must return list[str]")
                     allowed_set = set(allowed_names)
@@ -257,12 +265,15 @@ async def get_model(request: Request, model_name: str, config: AppConfig = Depen
     # model exists but the role lacks permission to use it).
     user = await get_optional_user_from_request(request)
     if user is not None:
-        authorize_model_use(
+        is_internal = _is_internal_caller(request, user)
+        platform_role = platform_role_for_request(request, user)
+        await asyncio.to_thread(
+            authorize_model_use,
             user,
             model_name,
-            is_internal=_is_internal_caller(request, user),
+            is_internal=is_internal,
             app_config=config,
-            platform_role=platform_role_for_request(request, user),
+            platform_role=platform_role,
         )
 
     return _model_response(model)

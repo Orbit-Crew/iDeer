@@ -478,11 +478,14 @@ async def _filter_visible_skills(
     if user is None:
         return skills
 
+    is_internal = _is_internal_caller(request, user)
+    platform_role = platform_role_for_request(request, user)
     try:
-        provider, principal = resolve_skill_authorization(
+        provider, principal = await asyncio.to_thread(
+            resolve_skill_authorization,
             user,
-            is_internal=_is_internal_caller(request, user),
-            platform_role=platform_role_for_request(request, user),
+            is_internal=is_internal,
+            platform_role=platform_role,
         )
     except _AuthorizationUnavailable as exc:
         return [] if exc.fail_closed else skills
@@ -491,7 +494,12 @@ async def _filter_visible_skills(
         return skills
 
     try:
-        allowed_names = provider.filter_resources(principal, "skill", [skill.name for skill in skills])
+        allowed_names = await asyncio.to_thread(
+            provider.filter_resources,
+            principal,
+            "skill",
+            [skill.name for skill in skills],
+        )
         if not isinstance(allowed_names, list) or any(not isinstance(name, str) for name in allowed_names):
             raise TypeError("AuthorizationProvider.filter_resources must return list[str]")
         allowed_set = set(allowed_names)

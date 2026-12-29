@@ -16,12 +16,19 @@ handlers' own filesystem access is exercised on the loop.
 from __future__ import annotations
 
 import asyncio
+import json
+import threading
 from pathlib import Path
 
 import pytest
+from blockbuster import BlockingError
+from fastapi import HTTPException
 
+from app.gateway.routers import agents as agents_router
 from app.gateway.routers.agents import (
     AgentCreateRequest,
+    AgentPackage,
+    AgentPackageAgent,
     AgentUpdateRequest,
     UserProfileUpdateRequest,
     check_agent_name,
@@ -29,11 +36,14 @@ from app.gateway.routers.agents import (
     delete_agent,
     get_agent,
     get_user_profile,
+    import_agent_package,
     list_agents,
     update_agent,
     update_user_profile,
 )
 from deerflow.config.agents_api_config import load_agents_api_config_from_dict
+from deerflow.config.app_config import get_app_config, reset_app_config
+from deerflow.config.extensions_config import reset_extensions_config
 from deerflow.config.paths import get_paths
 from deerflow.runtime.user_context import get_effective_user_id
 
@@ -140,3 +150,71 @@ async def test_user_profile_endpoints_do_not_block_event_loop(tmp_path: Path, mo
         assert await asyncio.to_thread(user_md.read_text, encoding="utf-8") == "I prefer terse answers.\n"
     finally:
         load_agents_api_config_from_dict({})
+
+
+async def test_model_validation_offloads_config_read(tmp_path: Path, monkeypatch) -> None:
+    """create/import/update must offload _validate_model_exists -> get_app_config()."""
+    config_path = tmp_path / "config.yaml"
+    extensions_path = tmp_path / "extensions_config.json"
+
+    def _write_configs() -> None:
+        config_path.write_text(
+            """sandbox:
+  use: deerflow.sandbox.local:LocalSandboxProvider
+models:
+  - name: configured-model
+    model: gpt-4
+    use: langchain_openai:ChatOpenAI
+""",
+            encoding="utf-8",
+        )
+        extensions_path.write_text(json.dumps({"mcpServers": {}, "skills": {}}), encoding="utf-8")
+
+    await asyncio.to_thread(_write_configs)
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_path))
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions_path))
+    monkeypatch.setattr("deerflow.config.paths._paths", None)
+    reset_app_config()
+    reset_extensions_config()
+    await asyncio.to_thread(get_app_config)
+    load_agents_api_config_from_dict({"enabled": True})
+
+    loop_thread = threading.get_ident()
+    validation_threads: list[int] = []
+    real_validate = agents_router._validate_model_exists
+
+    def spy_validate(model: str | None) -> None:
+        validation_threads.append(threading.get_ident())
+        return real_validate(model)
+
+    monkeypatch.setattr(agents_router, "_validate_model_exists", spy_validate)
+    try:
+        with pytest.raises(BlockingError):
+            get_app_config()
+
+        created = await create_agent_endpoint(AgentCreateRequest(name="model-create-agent", model="configured-model", soul="hi"))
+        assert created.model == "configured-model"
+
+        updated = await update_agent("model-create-agent", AgentUpdateRequest(model="configured-model"))
+        assert updated.model == "configured-model"
+
+        imported = await import_agent_package(
+            AgentPackage(
+                format="deerflow.custom-agent",
+                version=1,
+                agent=AgentPackageAgent(name="model-import-agent", model="configured-model", soul="hi"),
+            )
+        )
+        assert imported.model == "configured-model"
+
+        with pytest.raises(HTTPException) as exc_info:
+            await create_agent_endpoint(AgentCreateRequest(name="bad-model-agent", model="missing-model"))
+        assert exc_info.value.status_code == 422
+
+        assert len(validation_threads) == 4
+        assert all(tid != loop_thread for tid in validation_threads)
+    finally:
+        load_agents_api_config_from_dict({})
+        reset_app_config()
+        reset_extensions_config()

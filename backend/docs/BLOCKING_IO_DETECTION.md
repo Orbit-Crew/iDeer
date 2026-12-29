@@ -346,6 +346,26 @@ Regression anchors and the bug shape each one locks:
   snapshot text cache lifecycle — roots resolution, `mkdtemp`, and the
   `shutil.rmtree` on both the capture-failure branch and
   `record_workspace_changes`' `finally`.
+- `test_admin_router_offloop.py` — locks `_collect_admin_resource_inventory`
+  offloading `get_app_config()` and `get_available_tools(app_config=config)`
+  via `asyncio.to_thread` (used by `GET /api/admin/stats` and
+  `GET /api/admin/resources`).
+- `test_models_router_offloop.py` — locks `list_models`
+  (`resolve_model_authorization`, `provider.filter_resources`) and `get_model`
+  (`authorize_model_use`) offloading live authorization config reads and
+  synchronous provider checks via `asyncio.to_thread`.
+- `test_services_start_run_offloop.py` — locks `start_run`
+  (`build_run_config`, `prepare_conversation_reader`, and
+  `admit_message_knowledge_scope` `app_config` reads) and
+  `launch_scheduled_thread_run` (`_resolve_scheduler_recursion_limit`)
+  offloading `get_app_config()` via `asyncio.to_thread`.
+- `test_suggestions_router_offloop.py` — locks
+  `POST /api/threads/{thread_id}/suggestions` offloading `authorize_model_use`
+  and `CodexChatModel` credential IO (via
+  `deerflow.utils.oneshot_llm.run_oneshot_llm`), stripping multiple
+  `<think>...</think>` blocks via shared `deerflow.utils.llm_text`, and
+  restoring `authz._route_provider_cache` / `_route_provider_config_sig` on
+  teardown.
 
 Coverage boundary: the gate only sees code that test execution actually
 touches. Static AST coverage is a separate concern.

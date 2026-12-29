@@ -603,14 +603,14 @@ class TestSuggestionsHelpers:
         assert _parse_json_string_list('```\n["q1"]\n```') == ["q1"]
 
     def test_extract_response_text_str(self):
-        from app.gateway.routers.suggestions import _extract_response_text
+        from deerflow.utils.llm_text import extract_response_text
 
-        assert _extract_response_text("hello") == "hello"
+        assert extract_response_text("hello") == "hello"
 
     def test_extract_response_text_list(self):
-        from app.gateway.routers.suggestions import _extract_response_text
+        from deerflow.utils.llm_text import extract_response_text
 
-        result = _extract_response_text(
+        result = extract_response_text(
             [
                 {"type": "text", "text": "hello"},
                 {"type": "output_text", "text": "world"},
@@ -621,14 +621,14 @@ class TestSuggestionsHelpers:
         assert "world" in result
 
     def test_extract_response_text_none(self):
-        from app.gateway.routers.suggestions import _extract_response_text
+        from deerflow.utils.llm_text import extract_response_text
 
-        assert _extract_response_text(None) == ""
+        assert extract_response_text(None) == ""
 
     def test_extract_response_text_int(self):
-        from app.gateway.routers.suggestions import _extract_response_text
+        from deerflow.utils.llm_text import extract_response_text
 
-        assert _extract_response_text(42) == "42"
+        assert extract_response_text(42) == "42"
 
     def test_format_conversation(self):
         from app.gateway.routers.suggestions import SuggestionMessage, _format_conversation
