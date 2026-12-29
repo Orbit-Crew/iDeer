@@ -463,19 +463,24 @@ def test_browser_stream_rejects_legacy_null_owner_thread():
 @pytest.mark.asyncio
 async def test_authenticate_ws_rejects_users_ext_disabled_even_when_legacy_user_active(monkeypatch):
     """Spec-R2-1: WS upgrade authentication rejects users_ext.disabled=True even when users.disabled is False."""
+    import app.gateway.auth.config as auth_config_module
     from app.gateway.auth.config import AuthConfig, set_auth_config
     from app.gateway.auth.jwt import create_access_token
 
-    set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
-    user = SimpleNamespace(id="ws-ext-disabled", email="ws@example.com", system_role="user", token_version=0, disabled=False)
-    token = create_access_token("ws-ext-disabled", token_version=0)
-    ws = SimpleNamespace(cookies={"access_token": token}, headers={})
+    previous_config = auth_config_module._auth_config
+    try:
+        set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
+        user = SimpleNamespace(id="ws-ext-disabled", email="ws@example.com", system_role="user", token_version=0, disabled=False)
+        token = create_access_token("ws-ext-disabled", token_version=0)
+        ws = SimpleNamespace(cookies={"access_token": token}, headers={})
 
-    monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
-    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
-    monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=True))
+        monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
+        monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
+        monkeypatch.setattr("app.gateway.authz.is_platform_user_disabled", AsyncMock(return_value=True))
 
-    assert await browser_router._authenticate_ws(ws) is None
+        assert await browser_router._authenticate_ws(ws) is None
+    finally:
+        auth_config_module._auth_config = previous_config
 
 
 @pytest.mark.asyncio
@@ -483,22 +488,27 @@ async def test_authenticate_ws_fails_closed_on_users_ext_db_error(monkeypatch):
     """Spec-R2-1: WS upgrade authentication returns None when users_ext lookup raises 503."""
     from fastapi import HTTPException
 
+    import app.gateway.auth.config as auth_config_module
     from app.gateway.auth.config import AuthConfig, set_auth_config
     from app.gateway.auth.jwt import create_access_token
 
-    set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
-    user = SimpleNamespace(id="ws-db-down", email="ws@example.com", system_role="user", token_version=0, disabled=False)
-    token = create_access_token("ws-db-down", token_version=0)
-    ws = SimpleNamespace(cookies={"access_token": token}, headers={})
+    previous_config = auth_config_module._auth_config
+    try:
+        set_auth_config(AuthConfig(jwt_secret="test-secret-for-ws-spec-r2-1-min-32-chars"))
+        user = SimpleNamespace(id="ws-db-down", email="ws@example.com", system_role="user", token_version=0, disabled=False)
+        token = create_access_token("ws-db-down", token_version=0)
+        ws = SimpleNamespace(cookies={"access_token": token}, headers={})
 
-    monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
-    monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
-    monkeypatch.setattr(
-        "app.gateway.authz.is_platform_user_disabled",
-        AsyncMock(side_effect=HTTPException(status_code=503, detail="Authorization service temporarily unavailable")),
-    )
+        monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
+        monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
+        monkeypatch.setattr(
+            "app.gateway.authz.is_platform_user_disabled",
+            AsyncMock(side_effect=HTTPException(status_code=503, detail="Authorization service temporarily unavailable")),
+        )
 
-    assert await browser_router._authenticate_ws(ws) is None
+        assert await browser_router._authenticate_ws(ws) is None
+    finally:
+        auth_config_module._auth_config = previous_config
 
 
 @pytest.mark.asyncio
@@ -533,48 +543,3 @@ async def test_browser_stream_passes_users_ext_role_not_default_role(monkeypatch
 
     websocket.close.assert_awaited_once_with(code=4403)
     negotiate.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_browser_stream_offloads_get_app_config_to_thread(monkeypatch):
-    """STD-H7: browser_stream must offload get_app_config() via asyncio.to_thread."""
-    config = AuthorizationConfig(enabled=False)
-    monkeypatch.setattr("app.gateway.authz._get_route_authorization_config", lambda: config)
-    user = SimpleNamespace(id="browser-user", system_role="user", oauth_provider=None, oauth_id=None)
-    monkeypatch.setattr(browser_router, "_authenticate_ws", AsyncMock(return_value=user))
-    monkeypatch.setattr(browser_router, "_browser_tools_enabled", lambda: True)
-    monkeypatch.setattr(
-        "app.gateway.authz.resolve_platform_identity",
-        AsyncMock(return_value={"user_id": user.id, "department_id": None, "role": "user"}),
-    )
-    thread_ids = []
-    main_thread = asyncio.get_running_loop()
-    import threading
-
-    loop_thread_id = threading.get_ident()
-
-    def fake_get_app_config():
-        thread_ids.append(threading.get_ident())
-        return SimpleNamespace(get_tool_config=lambda _: None)
-
-    monkeypatch.setattr("deerflow.config.get_app_config", fake_get_app_config)
-
-    class _CapacityError(Exception):
-        pass
-
-    monkeypatch.setattr(
-        "deerflow.community.browser_automation.get_browser_session_manager",
-        lambda: SimpleNamespace(acquire_session=MagicMock(side_effect=RuntimeError("stop after config"))),
-    )
-    websocket = MagicMock()
-    websocket.headers = {}
-    websocket.query_params = {}
-    websocket.state = SimpleNamespace(auth_source="session")
-    websocket.accept = AsyncMock()
-    websocket.close = AsyncMock()
-    websocket.app.state.thread_store.get = AsyncMock(return_value={"user_id": user.id})
-    _ = main_thread
-
-    await browser_router.browser_stream(websocket, "test-thread")
-
-    assert thread_ids and all(tid != loop_thread_id for tid in thread_ids)

@@ -1579,3 +1579,47 @@ class TestGetOptionalRbacUser:
             with pytest.raises(HTTPException) as exc_info:
                 await get_optional_rbac_user(req)
         assert exc_info.value.status_code == 500
+
+
+class TestResolveInternalOwnerPlatformIdentity:
+    """M-STD-M2: resolve_internal_owner_platform_identity must validate UserRole and reject empty owners."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad_role", [None, "", "not_a_real_role"])
+    async def test_invalid_role_returns_none_without_caching(self, monkeypatch, bad_role):
+        from app.gateway.authz import resolve_internal_owner_platform_identity
+
+        req = SimpleNamespace(state=SimpleNamespace())
+        monkeypatch.setattr(
+            "app.gateway.authz.fetch_platform_user",
+            AsyncMock(return_value=SimpleNamespace(id="owner-1", role=bad_role, department_id="dept-1", disabled=False)),
+        )
+
+        assert await resolve_internal_owner_platform_identity(req, "owner-1") is None
+        assert not hasattr(req.state, "_ideer_rbac_user")
+
+    @pytest.mark.asyncio
+    async def test_empty_owner_id_returns_none_without_db_lookup(self, monkeypatch):
+        from app.gateway.authz import resolve_internal_owner_platform_identity
+
+        fetch = AsyncMock(side_effect=AssertionError("DB must not be queried for empty owner_user_id"))
+        monkeypatch.setattr("app.gateway.authz.fetch_platform_user", fetch)
+        req = SimpleNamespace(state=SimpleNamespace())
+
+        assert await resolve_internal_owner_platform_identity(req, "") is None
+        fetch.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_valid_role_is_validated_and_cached(self, monkeypatch):
+        from app.agentplatform.rbac_models import UserRole
+        from app.gateway.authz import resolve_internal_owner_platform_identity
+
+        req = SimpleNamespace(state=SimpleNamespace())
+        monkeypatch.setattr(
+            "app.gateway.authz.fetch_platform_user",
+            AsyncMock(return_value=SimpleNamespace(id="owner-1", role=UserRole.VIEWER, department_id="dept-2", disabled=False)),
+        )
+
+        identity = await resolve_internal_owner_platform_identity(req, "owner-1")
+        assert identity == {"user_id": "owner-1", "department_id": "dept-2", "role": "viewer"}
+        assert req.state._ideer_rbac_user == identity

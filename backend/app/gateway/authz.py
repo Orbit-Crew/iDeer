@@ -1023,6 +1023,8 @@ async def resolve_internal_owner_platform_identity(request: Request, owner_user_
     Raises HTTP 401 (``account_disabled``) when disabled, and HTTP 503 when the
     RBAC store cannot be read.
     """
+    if not owner_user_id or not str(owner_user_id).strip():
+        return None
     cached = _cached_rbac_identity(request, str(owner_user_id))
     if cached is not None:
         return cached
@@ -1035,12 +1037,19 @@ async def resolve_internal_owner_platform_identity(request: Request, owner_user_
             message="Account disabled",
         )
     ext_role = getattr(ext_owner, "role", None)
+    try:
+        from app.agentplatform.rbac_models import UserRole
+
+        role_value = UserRole(ext_role).value
+    except (TypeError, ValueError):
+        logger.warning("Internal owner %s has invalid RBAC role %r", owner_user_id, ext_role)
+        return None
     ext_dept = getattr(ext_owner, "department_id", None)
     _stash_rbac_identity(
         request,
         user_id=str(owner_user_id),
         department_id=str(ext_dept) if ext_dept is not None else None,
-        role=ext_role.value if hasattr(ext_role, "value") else str(ext_role),
+        role=role_value,
     )
     return _cached_rbac_identity(request, str(owner_user_id))
 

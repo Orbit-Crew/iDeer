@@ -90,7 +90,7 @@ async def navigate_browser(thread_id: ThreadId, body: BrowserNavigateRequest, re
     if thread_store is None or not await _browser_thread_owned_by(thread_store, thread_id, user_id):
         raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
 
-    if not _browser_tools_enabled():
+    if not await asyncio.to_thread(_browser_tools_enabled):
         raise HTTPException(status_code=404, detail="Browser automation is not enabled")
 
     try:
@@ -296,7 +296,7 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
         await websocket.close(code=4404)
         return
 
-    if not _browser_tools_enabled():
+    if not await asyncio.to_thread(_browser_tools_enabled):
         await websocket.close(code=4404)
         return
 
