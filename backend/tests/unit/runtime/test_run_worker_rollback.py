@@ -356,7 +356,9 @@ async def test_pending_cancel_stops_waiting_for_prior_finalization():
     await asyncio.sleep(0)
 
     outcome = await run_manager.cancel(record.run_id)
-    await asyncio.wait_for(record.task, timeout=0.2)
+    # Match the generous join bound above (lines 105-113): a busy xdist worker
+    # can starve the event loop past a 200ms wall-clock deadline.
+    await asyncio.wait_for(record.task, timeout=10)
 
     assert outcome == CancelOutcome.cancelled
     assert prior.finalizing is True

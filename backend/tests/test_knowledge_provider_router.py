@@ -57,7 +57,7 @@ def _assert_catalog_governance_denied(response, provider) -> None:
     provider.documents.assert_not_awaited()
 
 
-def test_catalog_uses_app_snapshot_and_authenticated_identity():
+def test_capabilities_omit_catalog_and_catalog_route_is_governance_denied():
     app, provider, user = setup_provider({"search", "catalog", "dataset_filter"})
     with TestClient(app) as client:
         cap = client.get("/api/knowledge/capabilities?agent_name=lead_agent")
@@ -69,7 +69,7 @@ def test_catalog_uses_app_snapshot_and_authenticated_identity():
     _assert_catalog_governance_denied(response, provider)
 
 
-def test_search_only_provider_is_available_without_catalog():
+def test_search_only_provider_capabilities_and_governance_denied_catalog():
     app, provider, _ = setup_provider({"search"})
     with TestClient(app) as client:
         response = client.get("/api/knowledge/capabilities?agent_name=lead_agent")
@@ -96,7 +96,7 @@ def test_catalog_without_document_capability_never_calls_documents():
     _assert_catalog_governance_denied(response, provider)
 
 
-def test_provider_opaque_ids_are_not_constrained_to_ragflow_uuid_syntax():
+def test_document_route_accepts_opaque_id_and_denies_at_governance_gate():
     app, provider, _ = setup_provider({"search", "catalog", "documents", "dataset_filter", "document_filter"})
     dataset_id = "tenant:private/kb with spaces"
     with TestClient(app) as client:
@@ -132,7 +132,7 @@ def test_catalog_governance_denial_is_safe_and_never_calls_provider():
     provider.search.assert_not_awaited()
 
 
-def test_malformed_catalog_cannot_expose_provider_fields():
+def test_governance_denial_never_reaches_malformed_provider_catalog():
     app, provider, _ = setup_provider({"search", "catalog", "dataset_filter"})
     provider.catalog.return_value = {"items": [], "page": 1, "page_size": 20, "total": 0, "api_key": "secret"}
     with TestClient(app) as client:

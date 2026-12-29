@@ -2,7 +2,7 @@
 
 import logging
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from langchain.agents import create_agent
@@ -15,6 +15,7 @@ from deerflow.agents.middlewares import token_usage_middleware
 from deerflow.agents.middlewares.todo_middleware import TodoMiddleware
 from deerflow.agents.middlewares.token_usage_middleware import (
     LLM_RESPONSE_TIMING_KEY,
+    SUBAGENT_TOKEN_USAGE_ATTRIBUTED_KEY,
     TOKEN_USAGE_ATTRIBUTION_KEY,
     TokenUsageMiddleware,
     _build_attribution,
@@ -366,6 +367,331 @@ class TestTokenUsageMiddleware:
 
         assert second_update is None
 
+    def _make_state(self, messages, todos=None):
+        state = {"messages": messages}
+        if todos is not None:
+            state["todos"] = todos
+        return state
+
+    def test_empty_messages_returns_none(self):
+        mw = TokenUsageMiddleware()
+        result = mw._apply(self._make_state([]))
+        assert result is None
+
+    def test_last_message_not_ai_returns_none(self):
+        mw = TokenUsageMiddleware()
+        state = self._make_state([HumanMessage(content="hi")])
+        result = mw._apply(state)
+        assert result is None
+
+    def test_annotates_ai_message_with_usage(self):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(
+            content="answer",
+            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        )
+        state = self._make_state([HumanMessage(content="q"), msg])
+        result = mw._apply(state)
+        assert result is not None
+        updated = result["messages"][0]
+        assert TOKEN_USAGE_ATTRIBUTION_KEY in updated.additional_kwargs
+
+    def test_ai_message_without_usage(self):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(content="answer")
+        state = self._make_state([HumanMessage(content="q"), msg])
+        result = mw._apply(state)
+        assert result is not None
+        updated = result["messages"][0]
+        assert TOKEN_USAGE_ATTRIBUTION_KEY in updated.additional_kwargs
+
+    def test_skip_if_attribution_unchanged(self):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(content="answer")
+        attribution = _build_attribution(msg, [])
+        msg_with = msg.model_copy(update={"additional_kwargs": {TOKEN_USAGE_ATTRIBUTION_KEY: attribution}})
+        state = self._make_state([HumanMessage(content="q"), msg_with])
+        result = mw._apply(state)
+        assert result is None
+
+    def test_logs_usage_with_details(self, caplog):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(
+            content="answer",
+            usage_metadata={
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "total_tokens": 15,
+                "input_token_details": {"cache_read": 3},
+                "output_token_details": {"reasoning": 2},
+            },
+        )
+        state = self._make_state([HumanMessage(content="q"), msg])
+        with caplog.at_level(
+            logging.INFO,
+            logger="deerflow.agents.middlewares.token_usage_middleware",
+        ):
+            result = mw._apply(state)
+        assert result is not None
+        assert "input_token_details" in caplog.text
+        assert "output_token_details" in caplog.text
+
+    def test_logs_usage_without_details(self, caplog):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(
+            content="answer",
+            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        )
+        state = self._make_state([HumanMessage(content="q"), msg])
+        with caplog.at_level(
+            logging.INFO,
+            logger="deerflow.agents.middlewares.token_usage_middleware",
+        ):
+            result = mw._apply(state)
+        assert result is not None
+        assert "LLM token usage: input=10 output=5 total=15" in caplog.text
+
+    def test_logs_usage_with_only_input_token_details(self, caplog):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(
+            content="answer",
+            usage_metadata={
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "total_tokens": 15,
+                "input_token_details": {"cache_read": 3},
+            },
+        )
+        state = self._make_state([HumanMessage(content="q"), msg])
+        with caplog.at_level(
+            logging.INFO,
+            logger="deerflow.agents.middlewares.token_usage_middleware",
+        ):
+            result = mw._apply(state)
+        assert result is not None
+        assert "input_token_details" in caplog.text
+        assert "output_token_details" not in caplog.text
+
+    def test_logs_usage_with_only_output_token_details(self, caplog):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(
+            content="answer",
+            usage_metadata={
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "total_tokens": 15,
+                "output_token_details": {"reasoning": 2},
+            },
+        )
+        state = self._make_state([HumanMessage(content="q"), msg])
+        with caplog.at_level(
+            logging.INFO,
+            logger="deerflow.agents.middlewares.token_usage_middleware",
+        ):
+            result = mw._apply(state)
+        assert result is not None
+        assert "output_token_details" in caplog.text
+
+    def test_after_model_delegates(self):
+        mw = TokenUsageMiddleware()
+        state = MagicMock()
+        runtime = MagicMock()
+        with patch.object(mw, "_apply", return_value={"messages": []}) as mock_apply:
+            mw.after_model(state, runtime)
+            mock_apply.assert_called_once_with(state)
+
+    @pytest.mark.asyncio
+    async def test_aafter_model_delegates(self):
+        mw = TokenUsageMiddleware()
+        state = MagicMock()
+        runtime = MagicMock()
+        with patch.object(mw, "_apply", return_value={"messages": []}) as mock_apply:
+            await mw.aafter_model(state, runtime)
+            mock_apply.assert_called_once_with(state)
+
+    def _tool_msg_with_usage(self, content: str, tool_call_id: str, usage: dict | None) -> ToolMessage:
+        """Build a terminal task ToolMessage carrying subagent usage metadata.
+
+        Upstream transports subagent token usage in the ToolMessage's
+        ``additional_kwargs[subagent_token_usage]`` (see
+        ``deerflow.subagents.status_contract``) instead of a task-tool cache.
+        """
+        additional_kwargs = {SUBAGENT_TOKEN_USAGE_KEY: usage} if usage else {}
+        return ToolMessage(content=content, tool_call_id=tool_call_id, additional_kwargs=additional_kwargs)
+
+    def test_subagent_usage_merging(self):
+        mw = TokenUsageMiddleware()
+        dispatch_msg = AIMessage(
+            content="",
+            tool_calls=[{"id": "tc_sub", "name": "task", "args": {}}],
+            usage_metadata={"input_tokens": 100, "output_tokens": 50, "total_tokens": 150},
+        )
+        tool_msg = self._tool_msg_with_usage("done", "tc_sub", {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30})
+        last_msg = AIMessage(content="result")
+
+        state = self._make_state([dispatch_msg, tool_msg, last_msg])
+        result = mw._apply(state)
+
+        assert result is not None
+        updated_dispatch = result["messages"][0]
+        usage = updated_dispatch.usage_metadata
+        assert usage["input_tokens"] == 120
+        assert usage["output_tokens"] == 60
+        assert usage["total_tokens"] == 180
+
+    def test_no_subagent_usage(self):
+        mw = TokenUsageMiddleware()
+        dispatch_msg = AIMessage(
+            content="",
+            tool_calls=[{"id": "tc_sub", "name": "task", "args": {}}],
+        )
+        tool_msg = ToolMessage(content="done", tool_call_id="tc_sub")
+        last_msg = AIMessage(content="result")
+
+        state = self._make_state([dispatch_msg, tool_msg, last_msg])
+        result = mw._apply(state)
+
+        assert result is not None
+
+    def test_last_message_not_ai_with_state_updates(self):
+        mw = TokenUsageMiddleware()
+        dispatch_msg = AIMessage(
+            content="",
+            tool_calls=[{"id": "tc_sub", "name": "task", "args": {}}],
+        )
+        tool_msg = self._tool_msg_with_usage("done", "tc_sub", {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30})
+        last_msg = ToolMessage(content="another tool result", tool_call_id="tc_other")
+
+        state = self._make_state([dispatch_msg, tool_msg, last_msg])
+        result = mw._apply(state)
+
+        assert result is not None
+        # Upstream returns both the merged dispatch AIMessage and the marked
+        # ToolMessage (attributed flag), sorted by message index.
+        assert len(result["messages"]) == 2
+        merged_dispatch = result["messages"][0]
+        assert merged_dispatch.usage_metadata["total_tokens"] == 30
+        marked_tool = result["messages"][1]
+        assert marked_tool.additional_kwargs[SUBAGENT_TOKEN_USAGE_ATTRIBUTED_KEY] is True
+
+    def test_last_message_not_ai_no_state_updates_returns_none(self):
+        mw = TokenUsageMiddleware()
+        dispatch_msg = AIMessage(
+            content="",
+            tool_calls=[{"id": "tc_sub", "name": "task", "args": {}}],
+        )
+        tool_msg = ToolMessage(content="done", tool_call_id="tc_sub")
+        last_msg = ToolMessage(content="another", tool_call_id="tc_other")
+
+        state = self._make_state([dispatch_msg, tool_msg, last_msg])
+        result = mw._apply(state)
+
+        assert result is None
+
+    def test_todos_passed_to_attribution(self):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "id": "tc1",
+                    "name": "write_todos",
+                    "args": {"todos": [{"content": "task1", "status": "pending"}]},
+                }
+            ],
+        )
+        state = self._make_state(
+            [HumanMessage(content="q"), msg],
+            todos=[{"content": "old_task", "status": "completed"}],
+        )
+        result = mw._apply(state)
+        assert result is not None
+
+    def test_todos_non_list_treated_as_empty(self):
+        mw = TokenUsageMiddleware()
+        msg = AIMessage(content="answer")
+        state = self._make_state([HumanMessage(content="q"), msg], todos="not a list")
+        result = mw._apply(state)
+        assert result is not None
+
+    def test_no_messages_returns_none(self):
+        mw = TokenUsageMiddleware()
+        result = mw._apply({})
+        assert result is None
+
+    def test_multiple_task_tool_calls_merged_into_same_dispatch(self):
+        """Multiple ToolMessages for different task calls all merge into one AIMessage."""
+        mw = TokenUsageMiddleware()
+        dispatch_msg = AIMessage(
+            content="",
+            tool_calls=[
+                {"id": "tc_a", "name": "task", "args": {}},
+                {"id": "tc_b", "name": "task", "args": {}},
+            ],
+            usage_metadata={"input_tokens": 100, "output_tokens": 50, "total_tokens": 150},
+        )
+        tool_a = self._tool_msg_with_usage("a done", "tc_a", {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})
+        tool_b = self._tool_msg_with_usage("b done", "tc_b", {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30})
+        last_msg = AIMessage(content="result")
+
+        state = self._make_state([dispatch_msg, tool_a, tool_b, last_msg])
+        result = mw._apply(state)
+
+        assert result is not None
+        updated_dispatch = result["messages"][0]
+        usage = updated_dispatch.usage_metadata
+        assert usage["input_tokens"] == 130
+        assert usage["output_tokens"] == 65
+        assert usage["total_tokens"] == 195
+
+    def test_non_tool_message_breaks_tool_message_walk(self):
+        """A non-ToolMessage before the AIMessage stops the backward walk."""
+        mw = TokenUsageMiddleware()
+        human = HumanMessage(content="interrupt")
+        tool_msg = self._tool_msg_with_usage("done", "tc_sub", {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})
+        last_msg = AIMessage(content="result")
+
+        state = self._make_state([human, tool_msg, last_msg])
+        result = mw._apply(state)
+
+        assert result is not None
+
+    def test_dispatch_message_without_matching_tool_call(self):
+        """When tool_call_id is not found on any preceding AIMessage, no merge happens."""
+        mw = TokenUsageMiddleware()
+        dispatch_msg = AIMessage(
+            content="",
+            tool_calls=[{"id": "tc_other", "name": "task", "args": {}}],
+        )
+        tool_msg = self._tool_msg_with_usage("done", "tc_sub", {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})
+        last_msg = AIMessage(content="result")
+
+        state = self._make_state([dispatch_msg, tool_msg, last_msg])
+        result = mw._apply(state)
+
+        assert result is not None
+
+    def test_existing_usage_metadata_merged(self):
+        """When dispatch message already has usage_metadata from a prior merge."""
+        mw = TokenUsageMiddleware()
+        dispatch_msg = AIMessage(
+            content="",
+            tool_calls=[{"id": "tc_sub", "name": "task", "args": {}}],
+            usage_metadata={"input_tokens": 5, "output_tokens": 5, "total_tokens": 10},
+        )
+        tool_msg = self._tool_msg_with_usage("done", "tc_sub", {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})
+        last_msg = AIMessage(content="result")
+
+        state = self._make_state([dispatch_msg, tool_msg, last_msg])
+        result = mw._apply(state)
+
+        assert result is not None
+        updated_dispatch = result["messages"][0]
+        usage = updated_dispatch.usage_metadata
+        assert usage["input_tokens"] == 15
+        assert usage["output_tokens"] == 10
+        assert usage["total_tokens"] == 25
+
 
 class TestBuildTodoActions:
     def test_duplicate_content_emits_todo_remove(self):
@@ -382,6 +708,87 @@ class TestBuildTodoActions:
         ]
         actions = _build_todo_actions(previous, next_todos)
         assert any(a.get("kind") == "todo_remove" and a.get("content") == "B" for a in actions), f"Expected todo_remove for B but got: {actions}"
+
+    def test_empty_lists(self):
+        assert _build_todo_actions([], []) == []
+
+    def test_new_todo_added(self):
+        actions = _build_todo_actions([], [{"content": "task1", "status": "in_progress"}])
+        assert len(actions) == 1
+        assert actions[0]["kind"] == "todo_start"
+        assert actions[0]["content"] == "task1"
+
+    def test_todo_removed(self):
+        actions = _build_todo_actions([{"content": "task1"}], [])
+        assert len(actions) == 1
+        assert actions[0]["kind"] == "todo_remove"
+        assert actions[0]["content"] == "task1"
+
+    def test_todo_status_change(self):
+        prev = [{"content": "task1", "status": "pending"}]
+        curr = [{"content": "task1", "status": "completed"}]
+        actions = _build_todo_actions(prev, curr)
+        assert len(actions) == 1
+        assert actions[0]["kind"] == "todo_complete"
+
+    def test_unchanged_todo_skipped(self):
+        prev = [{"content": "task1", "status": "pending"}]
+        curr = [{"content": "task1", "status": "pending"}]
+        actions = _build_todo_actions(prev, curr)
+        assert actions == []
+
+    def test_content_change_detected(self):
+        prev = [{"content": "old", "status": "pending"}]
+        curr = [{"content": "new", "status": "pending"}]
+        actions = _build_todo_actions(prev, curr)
+        # "old" positionally matched to "new" but content differs -> todo_update
+        assert any(a["content"] == "new" for a in actions)
+        # "old" was matched positionally so it's NOT removed
+        assert not any(a.get("content") == "old" and a["kind"] == "todo_remove" for a in actions)
+
+    def test_previous_todo_without_content_skipped_in_removal(self):
+        prev = [{"status": "pending"}]
+        curr = []
+        actions = _build_todo_actions(prev, curr)
+        assert actions == []
+
+    def test_next_todo_without_content_skipped(self):
+        prev = []
+        curr = [{"status": "pending"}]
+        actions = _build_todo_actions(prev, curr)
+        assert actions == []
+
+    def test_positional_fallback_matching(self):
+        prev = [{"content": "taskA", "status": "pending"}]
+        curr = [{"content": "taskB", "status": "completed"}]
+        actions = _build_todo_actions(prev, curr)
+        # taskA positionally matched to taskB (content differs) -> todo_update for taskB
+        # taskA is matched so NOT removed
+        assert any(a["content"] == "taskB" for a in actions)
+        assert not any(a.get("content") == "taskA" and a["kind"] == "todo_remove" for a in actions)
+
+    def test_multiple_todos_mixed(self):
+        prev = [
+            {"content": "a", "status": "pending"},
+            {"content": "b", "status": "in_progress"},
+        ]
+        curr = [
+            {"content": "a", "status": "completed"},
+            {"content": "c", "status": "pending"},
+        ]
+        actions = _build_todo_actions(prev, curr)
+        # "a" matched by content, status changed -> todo_complete
+        assert any(a["kind"] == "todo_complete" and a["content"] == "a" for a in actions)
+        # "c" matched positionally to "b" (content differs) -> todo_update
+        assert any(a["content"] == "c" for a in actions)
+        # "b" was positionally matched to "c" so it's NOT removed
+        assert not any(a.get("content") == "b" and a["kind"] == "todo_remove" for a in actions)
+
+    def test_previous_empty_content_skipped_in_removal(self):
+        prev = [{"content": ""}]
+        curr = []
+        actions = _build_todo_actions(prev, curr)
+        assert actions == []
 
 
 @pytest.mark.parametrize(

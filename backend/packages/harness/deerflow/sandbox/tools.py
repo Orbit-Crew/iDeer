@@ -210,8 +210,8 @@ def _get_skills_host_path() -> str | None:
             value = str(skills_path)
             _get_skills_host_path._cached = value  # type: ignore[attr-defined]
             return value
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to resolve skills host path: %s", exc)
     return None
 
 
@@ -507,8 +507,8 @@ def _get_acp_workspace_host_path(thread_id: str | None = None) -> str | None:
             host_path = get_paths().acp_workspace_dir(thread_id, user_id=get_effective_user_id())
             if host_path.exists():
                 return str(host_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to resolve ACP workspace host path for thread %s: %s", thread_id, exc)
         return None
 
     cached = getattr(_get_acp_workspace_host_path, "_cached", None)
@@ -522,8 +522,8 @@ def _get_acp_workspace_host_path(thread_id: str | None = None) -> str | None:
             value = str(host_path)
             _get_acp_workspace_host_path._cached = value  # type: ignore[attr-defined]
             return value
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to resolve global ACP workspace host path: %s", exc)
     return None
 
 
@@ -596,8 +596,8 @@ def _get_mcp_allowed_paths() -> list[str]:
                 if not arg.startswith("-") and arg.startswith("/"):
                     allowed_paths.append(arg.rstrip("/") + "/")
 
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to load allowed filesystem MCP paths: %s", exc)
 
     return allowed_paths
 
@@ -609,8 +609,8 @@ def _get_tool_config_int(name: str, key: str, default: int) -> int:
             value = tool_config.model_extra.get(key)
             if isinstance(value, int):
                 return value
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to read tool config %s.%s; using default %s: %s", name, key, default, exc)
     return default
 
 
@@ -912,8 +912,8 @@ def mask_local_paths_in_output(output: str, thread_data: ThreadDataState | None)
         if integrations_dir.exists():
             skills_container = _get_skills_container_path()
             stable_sources.append((str(integrations_dir), f"{skills_container}/integrations"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to resolve skill host paths for output masking: %s", exc)
 
     acp_host = _get_acp_workspace_host_path(_extract_thread_id_from_thread_data(thread_data))
     if acp_host:

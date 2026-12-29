@@ -352,3 +352,62 @@ def test_harness_pyproject_is_byte_identical_to_upstream_baseline():
 
     harness = tomllib.loads((ROOT / "backend/packages/harness/pyproject.toml").read_text())
     assert harness["project"]["optional-dependencies"]["pymupdf"] == ["pymupdf4llm>=0.0.17"]
+
+
+def _make_extension_api_repo(tmp_path):
+    run(tmp_path, "init")
+    run(tmp_path, "config", "user.email", "test@example.com")
+    run(tmp_path, "config", "user.name", "Test")
+    ext_path = tmp_path / "backend/packages/extension-api/deerflow_extension_api/contracts.py"
+    ext_path.parent.mkdir(parents=True)
+    ext_path.write_text("original contract\n")
+    run(tmp_path, "add", ".")
+    run(tmp_path, "commit", "-m", "baseline")
+    return ext_path, run(tmp_path, "rev-parse", "HEAD")
+
+
+def _extension_api_entry(paths=None, status="current"):
+    item = entry(status)
+    item["id"] = "PATCH-058"
+    item["paths"] = paths or ["backend/packages/extension-api/deerflow_extension_api/contracts.py"]
+    return item
+
+
+def test_extension_api_unregistered_change_is_blocked(tmp_path):
+    ext_path, baseline = _make_extension_api_repo(tmp_path)
+    ext_path.write_text("changed contract\n")
+    ledger(tmp_path, [], budget=1)
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["status"] == "fail"
+    assert report["total_files"] == 1
+    assert "unregistered patch: backend/packages/extension-api/deerflow_extension_api/contracts.py" in report["errors"]
+
+
+def test_extension_api_registered_change_with_evidence_passes(tmp_path):
+    ext_path, baseline = _make_extension_api_repo(tmp_path)
+    ext_path.write_text("changed contract\n")
+    ledger(tmp_path, [_extension_api_entry()], budget=1)
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["status"] == "pass"
+    assert report["total_files"] == 1
+    assert report["code_files"] == 1
+    assert report["errors"] == []
+
+
+def test_non_governed_package_path_is_rejected_in_registry(tmp_path):
+    _, baseline = _make_extension_api_repo(tmp_path)
+    bad_paths = [
+        "backend/packages/agentplatform-extension/mod.py",
+        "backend/packages/extension-api/../agentplatform-extension/mod.py",
+    ]
+    ledger(tmp_path, [_extension_api_entry(paths=bad_paths)], budget=1)
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["status"] == "fail"
+    for bad_path in bad_paths:
+        assert any(f"invalid harness path {bad_path}" in error for error in report["errors"])

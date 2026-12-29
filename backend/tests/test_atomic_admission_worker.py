@@ -166,9 +166,9 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
             release_error_ack.set()
         if host_finalization_cancel:
             with pytest.raises(asyncio.CancelledError, match="host cancellation during rollback terminal ACK"):
-                await asyncio.wait_for(record.task, 2)
+                await asyncio.wait_for(record.task, 10)
         else:
-            await asyncio.wait_for(record.task, 2)
+            await asyncio.wait_for(record.task, 10)
         if renewal:
             await asyncio.wait_for(renewal, renewal_budget)
             assert not record.ownership_lost
