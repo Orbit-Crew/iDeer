@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   SafeStreamdown,
   toStreamdownComponents,
-} from "@/components/ai-elements/safe-streamdown";
+} from "@/components/streamdown/safe-streamdown";
 import { artifactMarkdownPlugins } from "@/components/workspace/artifacts/markdown-preview-plugins";
 import { ArtifactLink } from "@/components/workspace/citations/artifact-link";
 import { createMarkdownLinkComponent } from "@/components/workspace/messages/markdown-link";

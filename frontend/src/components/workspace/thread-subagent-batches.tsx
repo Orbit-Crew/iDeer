@@ -17,7 +17,7 @@ import { useMemo, useState } from "react";
 import {
   SafeStreamdown,
   toStreamdownComponents,
-} from "@/components/ai-elements/safe-streamdown";
+} from "@/components/streamdown/safe-streamdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {

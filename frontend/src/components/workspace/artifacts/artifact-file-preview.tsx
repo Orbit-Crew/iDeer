@@ -8,7 +8,7 @@ import { defaultUrlTransform, type UrlTransform } from "streamdown";
 import {
   SafeStreamdown,
   toStreamdownComponents,
-} from "@/components/ai-elements/safe-streamdown";
+} from "@/components/streamdown/safe-streamdown";
 import { Button } from "@/components/ui/button";
 import { prepareHtmlPreview } from "@/core/artifacts/html-assets";
 import {

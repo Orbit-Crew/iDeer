@@ -51,6 +51,22 @@ def test_production_workflow_worker_uses_no_sync_exec_and_init() -> None:
     assert "uv run --no-sync" in command, f"workflow-worker command must use uv run --no-sync: {command!r}"
 
 
+def test_intranet_gateway_and_worker_use_exec_and_init() -> None:
+    """Intranet compose must match the production shutdown contract
+    (exec, --no-sync, init: true) for both long-running Python services."""
+    import yaml
+
+    doc = yaml.safe_load(_read("docker/docker-compose.intranet.yaml"))
+    for service in ("gateway", "workflow-worker"):
+        entry = doc["services"][service]
+        command = entry["command"]
+        if isinstance(command, list):
+            command = " ".join(str(part) for part in command)
+        assert entry.get("init") is True, f"{service} must set init: true so SIGTERM reaches the process"
+        assert "exec " in command, f"{service} command must exec uv so sh does not swallow SIGTERM: {command!r}"
+        assert "uv run --no-sync" in command, f"{service} command must use uv run --no-sync: {command!r}"
+
+
 def test_docker_dev_launcher_starts_the_core_dev_stack() -> None:
     """The Docker dev launcher boots the core stack; the workflow worker is
     provisioned separately through the compose service + dev-entrypoint."""

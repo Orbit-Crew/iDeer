@@ -11,7 +11,7 @@ import Link from "next/link";
 import { useDeferredValue, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { SafeStreamdown } from "@/components/ai-elements/safe-streamdown";
+import { SafeStreamdown } from "@/components/streamdown/safe-streamdown";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

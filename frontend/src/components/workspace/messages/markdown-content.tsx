@@ -13,12 +13,12 @@ import {
   useState,
 } from "react";
 
+import { type ClipboardSafeStreamdownProps } from "@/components/ai-elements/streamdown";
 import {
   SafeMessageResponse,
   type StreamdownComponentOverrides,
   toStreamdownComponents,
-} from "@/components/ai-elements/safe-streamdown";
-import { type ClipboardSafeStreamdownProps } from "@/components/ai-elements/streamdown";
+} from "@/components/streamdown/safe-streamdown";
 import {
   preprocessStreamdownMarkdown,
   rehypeStreamingListItems,

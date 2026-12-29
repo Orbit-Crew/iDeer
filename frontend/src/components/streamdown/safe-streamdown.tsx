@@ -3,18 +3,20 @@
 import type { ComponentType, JSX } from "react";
 import type { Components, ExtraProps } from "streamdown";
 
+import {
+  ReasoningContent,
+  type ReasoningContentProps,
+} from "@/components/ai-elements/reasoning";
+import {
+  ClipboardSafeStreamdown,
+  type ClipboardSafeStreamdownProps,
+} from "@/components/ai-elements/streamdown";
 import { streamdownRenderingPlugins } from "@/core/streamdown/plugins";
 import {
   useSafeStreamdownChildren,
   useSafeStreamdownMarkdown,
 } from "@/core/streamdown/safe-children";
 import { cn } from "@/lib/utils";
-
-import { ReasoningContent, type ReasoningContentProps } from "./reasoning";
-import {
-  ClipboardSafeStreamdown,
-  type ClipboardSafeStreamdownProps,
-} from "./streamdown";
 
 export type StreamdownComponentOverrides = {
   [Key in keyof JSX.IntrinsicElements]?:

@@ -1,6 +1,6 @@
 "use client";
 
-import { SafeStreamdown } from "@/components/ai-elements/safe-streamdown";
+import { SafeStreamdown } from "@/components/streamdown/safe-streamdown";
 
 import { aboutMarkdown } from "./about-content";
 

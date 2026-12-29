@@ -15,11 +15,11 @@ import {
   ChainOfThoughtContent,
   ChainOfThoughtStep,
 } from "@/components/ai-elements/chain-of-thought";
+import { Shimmer } from "@/components/ai-elements/shimmer";
 import {
   SafeStreamdown,
   toStreamdownComponents,
-} from "@/components/ai-elements/safe-streamdown";
-import { Shimmer } from "@/components/ai-elements/shimmer";
+} from "@/components/streamdown/safe-streamdown";
 import { Button } from "@/components/ui/button";
 import { ShineBorder } from "@/components/ui/shine-border";
 import { readKnowledgeSources } from "@/core/citations/sources";

@@ -35,7 +35,7 @@ vi.mock("@/core/streamdown", () => ({
   streamdownWordAnimation: {},
 }));
 
-vi.mock("@/components/ai-elements/safe-streamdown", () => ({
+vi.mock("@/components/streamdown/safe-streamdown", () => ({
   SafeStreamdown: ({ children }: any) => <div>{children}</div>,
   toStreamdownComponents: (components: any) => components,
 }));

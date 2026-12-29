@@ -2,7 +2,7 @@ name: SRS Writing Offline E2E
 
 on:
   push:
-    branches: [ 'main' ]
+    branches: ["main", "develop", "product/offline-*"]
     paths:
       - "resources/skills/srs-writing/**"
       - "scripts/smoke_srs_flow.py"
