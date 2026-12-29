@@ -1733,9 +1733,10 @@ or cloud metadata destinations are rejected and can never be approved. Raw
 TCP/UDP, Git-over-SSH, and other non-HTTP protocols remain unavailable in
 restricted modes.
 
-Restricted modes currently require the local Docker backend and Docker Engine
-28 or newer. They fail closed on Apple Container, provisioner mode, and older
-engines. iDeer applies Engine 28's isolated bridge gateway mode to both IPv4
+Restricted modes currently require the local Docker backend on an **x86-64
+(`amd64`)** host running **Docker Engine 28 or newer**. They fail closed on
+Apple Container, provisioner mode, non-x86-64 hosts (such as `arm64`/`aarch64`),
+and older engines. iDeer applies Engine 28's isolated bridge gateway mode to both IPv4
 and IPv6 so the sandbox cannot reach services bound to either host-side bridge
 address. The sandbox, sidecar, internal network, and egress network carry a
 digest of the effective policy, proxy source, and image reference; startup and

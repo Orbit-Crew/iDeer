@@ -6,7 +6,7 @@ This guide covers deploying iDeer on an air-gapped (intranet/offline) environmen
 
 ### On an Internet-Connected Machine (Build Host)
 
-1. Docker and Docker Compose v2 installed
+1. **x86-64 (`linux/amd64`)** host with **Docker Engine >= 28** and Docker Compose v2 installed (non-x86-64 platforms such as `linux/arm64` and Docker Engine < 28 are unsupported in this cycle and fail fast)
 2. This repository cloned
 3. Run the packaging script to create an offline bundle:
 
@@ -15,11 +15,11 @@ scripts/package-intranet-offline.sh --version <version-tag>
 ```
 
 This produces a self-contained bundle in `dist/intranet/ideer-<version>/` containing:
-- Docker images (gateway, frontend, nginx, and the custom sandbox image as `ideer-sandbox:<version>`)
+- Docker images (gateway, frontend, nginx, custom sandbox image as `ideer-sandbox:<version>`, and sandbox network proxy image as `ideer-sandbox-network-proxy:<version>`)
 - Source code archive
-- Deploy and pre-check scripts, plus the bundled deployment guide
+- Deploy, pre-check, and shared sandbox config helper scripts (`deploy-intranet.sh`, `check-intranet.sh`, `_sandbox_config.sh`), plus the bundled deployment guide
 - Config templates
-- `bundle-manifest.json` (component fingerprints and source snapshot) and `SHA256SUMS`
+- `bundle-manifest.json` (component fingerprints, `sandbox_network_proxy_image`, and source snapshot) and `SHA256SUMS`
 - `wheels/` — offline skill runtime wheels (data-analysis, PPT generation, data-report), pinned to exact versions
 
 The `wheels/` directory pins the same exact runtime versions baked into the
@@ -59,7 +59,7 @@ actual `Custom Skills` list so the delivered bundle can be audited against it.
 
 ### On the Intranet Target Machine
 
-1. Docker and Docker Compose v2 installed
+1. **x86-64 (`amd64`)** host with **Docker Engine >= 28** and Docker Compose v2 installed (required by isolated sandbox networking and bundled ELF64 x86-64 binaries such as `vendor/officecli/officecli`)
 2. At least 10 GB free disk space
 3. Port 2026 available (the default `PORT` used by `nginx`; configure a different one in `env.intranet`)
 
@@ -113,9 +113,9 @@ models:
 
 If using a self-hosted vLLM, Ollama, or similar service, point `base_url` to its OpenAI-compatible endpoint.
 
-`prepare` also enables `agents_api`, points the officecli tool mount at the bundled `vendor/officecli/officecli` binary (when present), backfills `loop_detection.tool_freq_overrides.bash` (`warn: 45`, `hard_limit: 65`) on upgrades when an existing `runtime/config.yaml` has a `loop_detection` block without `tool_freq_overrides` (idempotent; any operator-configured `tool_freq_overrides` is preserved untouched, and edits to `loop_detection` hot-reload on the next run without restarting the gateway), and rewrites `sandbox.image` in `runtime/config.yaml` to the bundled `ideer-sandbox:<version>` tag when the sandbox image is present locally. On upgrades, an existing `ideer-sandbox:<old>` tag is switched to the current bundle's tag even when the old tag is still present locally, and `IDEER_SANDBOX_IMAGE` in `env.intranet` is updated in place (idempotent, no duplicate lines). A user-configured image name that exists locally and is not `ideer-sandbox:*` is left untouched; missing registry placeholders are rewritten as before, and only `AioSandboxProvider` deployments are patched.
+`prepare` also enables `agents_api`, points the officecli tool mount at the bundled `vendor/officecli/officecli` binary (when present), backfills `loop_detection.tool_freq_overrides.bash` (`warn: 45`, `hard_limit: 65`) on upgrades when an existing `runtime/config.yaml` has a `loop_detection` block without `tool_freq_overrides` (idempotent; any operator-configured `tool_freq_overrides` is preserved untouched, and edits to `loop_detection` hot-reload on the next run without restarting the gateway), rewrites `sandbox.image` in `runtime/config.yaml` to the bundled `ideer-sandbox:<version>` tag when the sandbox image is present locally, and rewrites/inserts `sandbox.network.proxy_image` to the bundled `ideer-sandbox-network-proxy:<version>` tag (handling quoted values, empty strings, inline comments, duplicate keys, and `ghcr.io/` / `docker.io/` placeholders) when the proxy image is present locally. On upgrades, existing `ideer-sandbox:<old>` and `ideer-sandbox-network-proxy:<old>` tags are switched to the current bundle's tags even when the old tags are still present locally, and `IDEER_SANDBOX_IMAGE` / `IDEER_SANDBOX_NETWORK_PROXY_IMAGE` in `env.intranet` are updated in place (idempotent, no duplicate lines). A user-configured image name that exists locally and is not `ideer-sandbox*` is left untouched; only `AioSandboxProvider` deployments are patched. When `sandbox.network.mode` is `isolated` or `allowlist`, `validate_runtime` fails fast if the effective `proxy_image` is empty or missing from the local Docker daemon.
 
-No manual sandbox configuration is required on the normal path: `prepare` points `sandbox.image` at the bundled image automatically. The custom image already contains the pinned Python dependencies, so no extra in-container `pip install` is needed.
+No manual sandbox configuration is required on the normal path: `prepare` points `sandbox.image` and `sandbox.network.proxy_image` at the bundled images automatically. The custom image already contains the pinned Python dependencies, so no extra in-container `pip install` is needed.
 
 ### 3. Run Pre-check
 
@@ -187,17 +187,18 @@ successful upgrade, either run `./deploy-intranet.sh prune-old` or add
 `--prune-old` to the restart command (runs only after all health checks
 pass). Only `ideer-gateway:*` / `ideer-frontend:*` tags are pruned; keep
 `--keep-versions <n>` recent versions for rollback (default 2, 0 = current
-version only). No `ideer-sandbox:*` tag is ever pruned, so the previous custom
-sandbox image stays available for rollback.
+version only). No `ideer-sandbox:*` or `ideer-sandbox-network-proxy:*` tag is
+ever pruned, so the previous custom sandbox and proxy images stay available for
+rollback.
 
-Sandbox image updates ship only in full bundles. An existing deployment
-upgrading from a version whose sandbox image lacks the pinned Python
-dependencies (pandas/numpy/openpyxl for data-report) **must use a full bundle**
-and `docker load -i ideer-images-<new-version>.tar`. Incremental bundles omit
-the sandbox image: `docker load` only retags the local old
-`ideer-sandbox:<old>` image via `ensure_sandbox_tag`, which still lacks those
-dependencies. Once the custom image is present, later incremental upgrades may
-reuse it.
+Sandbox and sandbox network proxy image updates ship only in full bundles. An
+existing deployment upgrading from a version whose sandbox image lacks the
+pinned Python dependencies (pandas/numpy/openpyxl for data-report) or lacks
+`ideer-sandbox-network-proxy:<version>` **must use a full bundle** and
+`docker load -i ideer-images-<new-version>.tar`. Incremental bundles omit both
+the sandbox image and the proxy image: `docker load` only retags local old tags
+via `ensure_sandbox_tag` / `ensure_sandbox_proxy_tag`. Once the custom sandbox
+and proxy images are present, later incremental upgrades may reuse them.
 
 To save transfer size when upgrading an existing deployment, build an
 incremental bundle on the build machine:
@@ -210,9 +211,10 @@ The incremental package compares the new source against the base bundle's
 `bundle-manifest.json`. It only builds/exports changed gateway or frontend
 images, and carries a source delta plus deletion list; unchanged components
 and skill wheels are reused. The target machine reuses its local
-`nginx:alpine` and `ideer-sandbox` image (the deploy script retags a local
-`ideer-sandbox:*` to the new version automatically). The incremental bundle
-does not ship new sandbox image contents.
+`nginx:alpine`, `ideer-sandbox`, and `ideer-sandbox-network-proxy` images (the
+deploy script retags local `ideer-sandbox:*` and
+`ideer-sandbox-network-proxy:*` to the new version automatically). The
+incremental bundle does not ship new sandbox or proxy image contents.
 Incremental bundles are for upgrades only -- fresh installs must use a full
 bundle.
 
@@ -310,8 +312,8 @@ docker ps --filter name=sandbox
 docker exec <sandbox-container> python -c "import pandas, numpy, openpyxl; print(pandas.__version__, numpy.__version__, openpyxl.__version__)"
 # Host/local-sandbox path only:
 python3 -c "import pandas, numpy, openpyxl; print(pandas.__version__, numpy.__version__, openpyxl.__version__)"
-grep -n -A3 '^sandbox:' runtime/config.yaml
-grep '^IDEER_SANDBOX_IMAGE=' env.intranet
+grep -n -A8 '^sandbox:' runtime/config.yaml
+grep -E '^IDEER_SANDBOX(_NETWORK_PROXY)?_IMAGE=' env.intranet
 ```
 If the image/container reports `ModuleNotFoundError`, it is an old image
 retagged by an incremental bundle (or the wrong tag): load the full bundle

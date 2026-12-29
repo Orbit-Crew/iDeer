@@ -10,19 +10,20 @@ Build iDeer runtime images and assemble an offline deployment bundle.
 Options:
   --version <value>       Bundle version tag. Default: YYYYMMDD-<git short hash>
   --output-dir <path>     Output directory. Default: dist/intranet/ideer-<version>
-  --platform <value>      Build platform. Default: linux/amd64
+  --platform <value>      Build platform (locked baseline: linux/amd64 only).
   --sandbox-image <value> Base image for the custom ideer-sandbox:<version>
                           image built from docker/sandbox/Dockerfile (default:
                           enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0).
-  --no-sandbox            Skip bundling the sandbox image (deploy steps will
-                          warn unless a sandbox image is provided separately)
+  --no-sandbox            Skip bundling the sandbox and sandbox-network-proxy
+                          images (deploy steps will warn unless provided separately)
   --incremental           Build an incremental bundle for upgrading an existing
                           deployment: the images tar contains only
                           ideer-gateway:<version> and ideer-frontend:<version>.
-                          nginx:alpine and the sandbox image are NOT included;
-                          the target machine reuses the ones it already has.
+                          nginx:alpine, the sandbox image, and the sandbox
+                          network proxy image are NOT included; the target
+                          machine reuses the ones it already has.
                           Use a full bundle for fresh installs or to update
-                          the nginx/sandbox images.
+                          the nginx/sandbox/proxy images.
   --incremental-from <v>  Record the previous bundle version in the manifest
                           (or pass the previous bundle directory; required
                           for content-delta generation with --incremental)
@@ -158,6 +159,10 @@ if [ -n "$EXCLUDE_SKILLS" ]; then
     IFS=',' read -r -a EXCLUDED_SKILLS <<< "$EXCLUDE_SKILLS"
 fi
 
+if [ "$PLATFORM" != "linux/amd64" ]; then
+    die "unsupported --platform '$PLATFORM': offline delivery baseline is locked to linux/amd64 (x86-64). Non-x86-64 platforms are unsupported in this cycle; rerun with --platform linux/amd64 on an x86-64 host."
+fi
+
 if [ -z "$VERSION" ]; then
     if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         VERSION="$(date +%Y%m%d)-$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
@@ -241,6 +246,25 @@ EOF
     exit 1
 fi
 
+DOCKER_SERVER_VERSION="$(docker version --format '{{.Server.Version}}' 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
+DOCKER_SERVER_MAJOR="${DOCKER_SERVER_VERSION%%.*}"
+if [ -z "$DOCKER_SERVER_VERSION" ] || ! [[ "$DOCKER_SERVER_MAJOR" =~ ^[0-9]+$ ]]; then
+    die "could not determine Docker Engine server version (got '${DOCKER_SERVER_VERSION:-empty}'). Offline delivery requires Docker Engine >= 28."
+fi
+if [ "$DOCKER_SERVER_MAJOR" -lt 28 ]; then
+    die "unsupported Docker Engine version '$DOCKER_SERVER_VERSION': offline delivery and isolated sandbox networking require Docker Engine >= 28. Upgrade Docker Engine to 28+ and retry."
+fi
+
+DOCKER_SERVER_ARCH="$(docker info --format '{{.Architecture}}' 2>/dev/null | head -1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' || true)"
+case "$DOCKER_SERVER_ARCH" in
+    x86_64|amd64) ;;
+    *)
+        die "unsupported Docker daemon architecture '${DOCKER_SERVER_ARCH:-empty}': offline delivery baseline requires x86-64 (amd64). Non-x86-64 hosts are unsupported in this cycle."
+        ;;
+esac
+
+SOURCE_ROOTS=(.env.example Makefile README.md backend bundled-resources.json bundled-skills.txt config.example.yaml config.intranet.yaml docker docs extensions_config.example.json frontend resources scripts vendor workflows)
+
 if [ -e "$OUTPUT_DIR" ]; then
     if [ "$FORCE" -ne 1 ]; then
         die "output directory already exists: $OUTPUT_DIR (use --force to overwrite)"
@@ -310,16 +334,124 @@ PY
     log "skill mode: whitelist (${#PREINSTALL_SKILLS[@]} skills from bundled-skills.txt), excluding ${#SKILL_TAR_EXCLUDES[@]} non-preinstalled skill dir(s)"
 fi
 
+# Fail fast if any bundled ELF binary is not ELF64 little-endian x86-64.
+# Runs after skill whitelist/--exclude-skills filtering so unbundled skills
+# under resources/skills/ do not cause false packaging failures.
+ELF_ALLOWED_SKILLS_CSV=""
+if [ "$ALL_SKILLS" -eq 0 ]; then
+    ELF_ALLOWED_SKILLS_CSV="$(IFS=,; echo "${PREINSTALL_SKILLS[*]}")"
+fi
+ELF_EXCLUDED_SKILLS_CSV=""
+if [ "${#EXCLUDED_SKILLS[@]}" -gt 0 ]; then
+    ELF_EXCLUDED_SKILLS_CSV="$(IFS=,; echo "${EXCLUDED_SKILLS[*]}")"
+fi
+python3 - "$REPO_ROOT" "$ALL_SKILLS" "$ELF_ALLOWED_SKILLS_CSV" "$ELF_EXCLUDED_SKILLS_CSV" "${SOURCE_ROOTS[@]}" <<'PY' || die "bundled executable ELF architecture check failed (see above)"
+import os
+import struct
+import sys
+
+EM_NAMES = {
+    3: "x86 (i386)",
+    40: "arm (32-bit)",
+    62: "x86-64",
+    183: "aarch64 (arm64)",
+    243: "riscv",
+}
+PRUNE_DIRS = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".next",
+    ".cache",
+    "dist",
+    "logs",
+    ".deer-flow",
+    ".ideer",
+    ".pytest_cache",
+    ".ruff_cache",
+    "test-results",
+    "playwright-report",
+}
+
+root = sys.argv[1]
+all_skills = sys.argv[2] == "1"
+allowed_skills = {s for s in sys.argv[3].split(",") if s}
+excluded_skills = {s for s in sys.argv[4].split(",") if s}
+source_roots = sys.argv[5:]
+bad = []
+
+for rel_root in source_roots:
+    full_root = os.path.join(root, rel_root)
+    if os.path.isfile(full_root):
+        candidates = [full_root]
+    elif os.path.isdir(full_root):
+        candidates = []
+        for dirpath, dirnames, filenames in os.walk(full_root):
+            rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            next_dirs = []
+            for d in sorted(dirnames):
+                if d in PRUNE_DIRS:
+                    continue
+                if rel_dir == "resources/skills":
+                    if d in excluded_skills or (not all_skills and d not in allowed_skills):
+                        continue
+                next_dirs.append(d)
+            dirnames[:] = next_dirs
+            for filename in sorted(filenames):
+                candidates.append(os.path.join(dirpath, filename))
+    else:
+        continue
+
+    for path in candidates:
+        if os.path.islink(path):
+            continue
+        try:
+            with open(path, "rb") as fh:
+                hdr = fh.read(20)
+        except OSError:
+            continue
+        if len(hdr) < 20 or hdr[:4] != b"\x7fELF":
+            continue
+        elf_class = hdr[4]
+        data_encoding = hdr[5]
+        if elf_class != 2:
+            cls_label = "ELF32 (32-bit)" if elf_class == 1 else f"ELF class {elf_class}"
+            bad.append((os.path.relpath(path, root), f"{cls_label} (expected ELF64)"))
+            continue
+        if data_encoding != 1:
+            enc_label = "big-endian" if data_encoding == 2 else f"ELF encoding {data_encoding}"
+            bad.append((os.path.relpath(path, root), f"{enc_label} (expected little-endian LSB)"))
+            continue
+        e_machine = struct.unpack_from("<H", hdr, 18)[0]
+        if e_machine != 62:
+            label = EM_NAMES.get(e_machine, f"e_machine={e_machine}")
+            bad.append((os.path.relpath(path, root), label))
+
+if bad:
+    for rel_path, arch_label in bad:
+        print(
+            f"error: bundled ELF binary '{rel_path}' has architecture {arch_label}; "
+            "expected ELF64 little-endian x86-64 (EM_X86_64). Replace it with an x86-64 build before packaging.",
+            file=sys.stderr,
+        )
+    sys.exit(1)
+PY
 
 GATEWAY_IMAGE="ideer-gateway:$VERSION"
 FRONTEND_IMAGE="ideer-frontend:$VERSION"
 NGINX_IMAGE="nginx:alpine"
 BUNDLED_SANDBOX_TAG="ideer-sandbox:$VERSION"
+BUNDLED_SANDBOX_PROXY_TAG="ideer-sandbox-network-proxy:$VERSION"
 SANDBOX_CONTEXT_DIR="$REPO_ROOT/docker/sandbox"
 SANDBOX_DOCKERFILE="$SANDBOX_CONTEXT_DIR/Dockerfile"
+SANDBOX_PROXY_DOCKERFILE="$REPO_ROOT/docker/sandbox-network-proxy/Dockerfile"
 SANDBOX_BASE_IMAGE_RECORD=""
 SANDBOX_RECIPE=""
+SANDBOX_PROXY_IMAGE_RECORD=""
+SANDBOX_PROXY_RECIPE=""
 INCLUDE_SANDBOX=0
+INCLUDE_SANDBOX_PROXY=0
 SOURCE_TAR="$OUTPUT_DIR/ideer-source-$VERSION.tar.gz"
 IMAGES_TAR="$OUTPUT_DIR/ideer-images-$VERSION.tar"
 MANIFEST_FILE="$OUTPUT_DIR/MANIFEST.txt"
@@ -332,7 +464,6 @@ DEPLOY_BASENAME="$(basename "$DEPLOY_SCRIPT_FILE")"
 CHECK_BASENAME="$(basename "$CHECK_SCRIPT_FILE")"
 BUNDLE_MANIFEST_FILE="$OUTPUT_DIR/bundle-manifest.json"
 SOURCE_DELETED_FILE="$OUTPUT_DIR/source-deletions.txt"
-SOURCE_ROOTS=(.env.example Makefile README.md backend bundled-resources.json bundled-skills.txt config.example.yaml config.intranet.yaml docker docs extensions_config.example.json frontend resources scripts vendor workflows)
 BUNDLE_TYPE="full"
 if [ "$INCREMENTAL" -eq 1 ]; then BUNDLE_TYPE="incremental"; fi
 WHEEL_PY_VERSION="${SKILL_WHEELS_PYTHON_VERSION:-3.12}"
@@ -430,11 +561,29 @@ else
     local_arch="$(docker image inspect "$BUNDLED_SANDBOX_TAG" --format '{{.Architecture}}' 2>/dev/null || true)"
     expected_arch="${PLATFORM#linux/}"
     if [ -n "$local_arch" ] && [ -n "$expected_arch" ] && [ "$local_arch" != "$expected_arch" ]; then
-        warn "sandbox image architecture '$local_arch' does not match --platform '$PLATFORM'; target machines must load it on $local_arch hosts"
+        die "sandbox image architecture '$local_arch' does not match --platform '$PLATFORM' (offline delivery requires x86-64/amd64)"
     fi
     SANDBOX_BASE_IMAGE_RECORD="$SANDBOX_IMAGE"
     SANDBOX_RECIPE="docker/sandbox/Dockerfile|sha256:$(sha256sum "$SANDBOX_DOCKERFILE" | cut -d' ' -f1)|$PLATFORM|$SANDBOX_IMAGE|$SKILL_WHEEL_PINS_CSV"
     INCLUDE_SANDBOX=1
+
+    [ -f "$SANDBOX_PROXY_DOCKERFILE" ] || die "sandbox network proxy Dockerfile not found: $SANDBOX_PROXY_DOCKERFILE"
+    SANDBOX_PROXY_BASE_IMAGE="${SANDBOX_NETWORK_PROXY_BASE_IMAGE:-python:3.12-alpine}"
+    log "  building $BUNDLED_SANDBOX_PROXY_TAG from $SANDBOX_PROXY_DOCKERFILE (base: $SANDBOX_PROXY_BASE_IMAGE)..."
+    docker build \
+        "${BUILD_CACHE_ARGS[@]}" \
+        --platform "$PLATFORM" \
+        --build-arg BASE_IMAGE="$SANDBOX_PROXY_BASE_IMAGE" \
+        -f "$SANDBOX_PROXY_DOCKERFILE" \
+        -t "$BUNDLED_SANDBOX_PROXY_TAG" \
+        "$REPO_ROOT"
+    proxy_arch="$(docker image inspect "$BUNDLED_SANDBOX_PROXY_TAG" --format '{{.Architecture}}' 2>/dev/null || true)"
+    if [ -n "$proxy_arch" ] && [ -n "$expected_arch" ] && [ "$proxy_arch" != "$expected_arch" ]; then
+        die "sandbox network proxy image architecture '$proxy_arch' does not match --platform '$PLATFORM'"
+    fi
+    SANDBOX_PROXY_IMAGE_RECORD="$BUNDLED_SANDBOX_PROXY_TAG"
+    SANDBOX_PROXY_RECIPE="docker/sandbox-network-proxy/Dockerfile|sha256:$(sha256sum "$SANDBOX_PROXY_DOCKERFILE" | cut -d' ' -f1)|$PLATFORM|$SANDBOX_PROXY_BASE_IMAGE"
+    INCLUDE_SANDBOX_PROXY=1
 fi
 
 log "[5/7] saving docker images..."
@@ -447,6 +596,9 @@ else
     IMAGES_TO_SAVE=("$GATEWAY_IMAGE" "$FRONTEND_IMAGE" "$NGINX_IMAGE")
     if [ "$INCLUDE_SANDBOX" -eq 1 ]; then
         IMAGES_TO_SAVE+=("$BUNDLED_SANDBOX_TAG")
+    fi
+    if [ "$INCLUDE_SANDBOX_PROXY" -eq 1 ]; then
+        IMAGES_TO_SAVE+=("$BUNDLED_SANDBOX_PROXY_TAG")
     fi
 fi
 if [ "${#IMAGES_TO_SAVE[@]}" -gt 0 ]; then
@@ -583,9 +735,9 @@ tar \
     python3 "$REPO_ROOT/scripts/intranet_bundle_manifest.py" snapshot --root "$REPO_ROOT" --output "$BUNDLE_MANIFEST_FILE" "${SOURCE_INCLUDE_ARGS[@]}" "${MANIFEST_SKILL_ARGS[@]}"
 fi
 
-python3 - "$BUNDLE_MANIFEST_FILE" "$VERSION" "$BUNDLE_TYPE" "$GATEWAY_FINGERPRINT" "$FRONTEND_FINGERPRINT" "${INCREMENTAL_FROM:-}" "$BUILD_GATEWAY" "$BUILD_FRONTEND" "$PLATFORM" "$BASE_MANIFEST_DIGEST" "$WHEEL_RECIPE" "$SANDBOX_BASE_IMAGE_RECORD" "$SANDBOX_RECIPE" <<'PY'
+python3 - "$BUNDLE_MANIFEST_FILE" "$VERSION" "$BUNDLE_TYPE" "$GATEWAY_FINGERPRINT" "$FRONTEND_FINGERPRINT" "${INCREMENTAL_FROM:-}" "$BUILD_GATEWAY" "$BUILD_FRONTEND" "$PLATFORM" "$BASE_MANIFEST_DIGEST" "$WHEEL_RECIPE" "$SANDBOX_BASE_IMAGE_RECORD" "$SANDBOX_RECIPE" "$SANDBOX_PROXY_IMAGE_RECORD" "$SANDBOX_PROXY_RECIPE" <<'PY'
 import json, sys
-path, version, bundle_type, gateway, frontend, base, build_gateway, build_frontend, platform, base_digest, wheel_recipe, sandbox_base_image, sandbox_recipe = sys.argv[1:]
+path, version, bundle_type, gateway, frontend, base, build_gateway, build_frontend, platform, base_digest, wheel_recipe, sandbox_base_image, sandbox_recipe, sandbox_proxy_image, sandbox_proxy_recipe = sys.argv[1:]
 data = json.load(open(path, encoding="utf-8"))
 data.update({"version": version, "bundle_type": bundle_type,
             "components": {"gateway": gateway, "frontend": frontend},
@@ -595,6 +747,8 @@ data.update({"version": version, "bundle_type": bundle_type,
             "wheel_recipe": wheel_recipe,
             "sandbox_base_image": sandbox_base_image or None,
             "sandbox_recipe": sandbox_recipe or None,
+            "sandbox_network_proxy_image": sandbox_proxy_image or None,
+            "sandbox_network_proxy_recipe": sandbox_proxy_recipe or None,
             "changed_images": [name for name, enabled in (("gateway", build_gateway), ("frontend", build_frontend)) if enabled == "1"]})
 open(path, "w", encoding="utf-8").write(json.dumps(data, indent=2, sort_keys=True) + "\n")
 PY
@@ -607,10 +761,7 @@ SKILL_WHEELS_DIR="$OUTPUT_DIR/wheels"
 WHEEL_PY_VERSION="${SKILL_WHEELS_PYTHON_VERSION:-3.12}"
 BASE_WHEEL_RECIPE=""
 if [ "$INCREMENTAL" -eq 1 ]; then BASE_WHEEL_RECIPE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("wheel_recipe", ""))' "$BASE_MANIFEST")"; fi
-case "$PLATFORM" in
-    linux/arm64) WHEEL_PLATFORM_ARGS=(--platform manylinux2014_aarch64 --platform manylinux_2_28_aarch64) ;;
-    *)           WHEEL_PLATFORM_ARGS=(--platform manylinux2014_x86_64 --platform manylinux_2_28_x86_64) ;;
-esac
+WHEEL_PLATFORM_ARGS=(--platform manylinux2014_x86_64 --platform manylinux_2_28_x86_64)
 if [ "$INCREMENTAL" -eq 1 ] && [ "$WHEEL_RECIPE" = "$BASE_WHEEL_RECIPE" ] && [ -d "$BASE_BUNDLE/wheels" ]; then
     log "  incremental bundle: reusing baseline skill wheels"
 elif python3 -m pip --version >/dev/null 2>&1; then
@@ -636,6 +787,7 @@ fi
 cp "$GUIDE_FILE" "$OUTPUT_DIR/$GUIDE_BASENAME"
 cp "$DEPLOY_SCRIPT_FILE" "$OUTPUT_DIR/$DEPLOY_BASENAME"
 cp "$CHECK_SCRIPT_FILE" "$OUTPUT_DIR/$CHECK_BASENAME"
+cp "$REPO_ROOT/scripts/_sandbox_config.sh" "$OUTPUT_DIR/_sandbox_config.sh"
 cp "$REPO_ROOT/scripts/intranet_bundle_manifest.py" "$OUTPUT_DIR/intranet_bundle_manifest.py"
 
 # Copy config files if they exist
@@ -652,6 +804,7 @@ FRONTEND_DIGEST="$(docker image inspect "$FRONTEND_IMAGE" --format '{{.Id}}' 2>/
 if [ "$INCREMENTAL" -eq 1 ]; then
     NGINX_DIGEST="not included (incremental)"
     SANDBOX_DIGEST="not included (incremental)"
+    SANDBOX_PROXY_DIGEST="not included (incremental)"
     SANDBOX_SOURCE_NOTE=""
     SANDBOX_SOURCE_LINE=""
 else
@@ -665,6 +818,11 @@ else
         SANDBOX_SOURCE_NOTE=" (not bundled; deployment must supply a sandbox image or use a local provider)"
         SANDBOX_SOURCE_LINE=""
     fi
+    if [ "$INCLUDE_SANDBOX_PROXY" -eq 1 ]; then
+        SANDBOX_PROXY_DIGEST="$(docker image inspect "$BUNDLED_SANDBOX_PROXY_TAG" --format '{{.Id}}' 2>/dev/null | cut -c8-19 || echo 'unknown')"
+    else
+        SANDBOX_PROXY_DIGEST="not bundled"
+    fi
 fi
 
 INCREMENTAL_FROM_LINE=""
@@ -677,11 +835,13 @@ MANIFEST_IMAGES="  - $GATEWAY_IMAGE (digest: $GATEWAY_DIGEST)
 if [ "$INCREMENTAL" -eq 1 ]; then
     MANIFEST_IMAGES+="
   - $NGINX_IMAGE (not included; the target machine reuses its local nginx:alpine)
-  - $BUNDLED_SANDBOX_TAG (not included; the target machine reuses its local ideer-sandbox tag; use a full bundle to ship the custom image with pinned Python deps)"
+  - $BUNDLED_SANDBOX_TAG (not included; the target machine reuses its local ideer-sandbox tag; use a full bundle to ship the custom image with pinned Python deps)
+  - $BUNDLED_SANDBOX_PROXY_TAG (not included; the target machine reuses its local ideer-sandbox-network-proxy tag; use a full bundle to update it)"
 else
     MANIFEST_IMAGES+="
   - $NGINX_IMAGE (digest: $NGINX_DIGEST)
-  - $BUNDLED_SANDBOX_TAG (digest: $SANDBOX_DIGEST)$SANDBOX_SOURCE_NOTE"
+  - $BUNDLED_SANDBOX_TAG (digest: $SANDBOX_DIGEST)$SANDBOX_SOURCE_NOTE
+  - $BUNDLED_SANDBOX_PROXY_TAG (digest: $SANDBOX_PROXY_DIGEST)"
 fi
 
 INCREMENTAL_NOTES_LINE=""
@@ -715,6 +875,7 @@ ${IMAGES_FILE_LINE}
   - $GUIDE_BASENAME (Deployment guide)
   - $DEPLOY_BASENAME  (Deploy script)
   - $CHECK_BASENAME  (Pre-check script)
+  - _sandbox_config.sh (Shared sandbox config parser)
   - intranet_bundle_manifest.py (Delta verification tool)
   - config.intranet.yaml  (Intranet config template)
   - .env.intranet         (Intranet environment template)
@@ -734,8 +895,9 @@ Deployment Steps:
 
 Notes:
   - deploy-intranet"".sh prepare automatically rewrites sandbox.image in
-    runtime/config.yaml to $BUNDLED_SANDBOX_TAG when the sandbox image is
-    bundled. No manual sandbox configuration is required.
+    runtime/config.yaml to $BUNDLED_SANDBOX_TAG and
+    sandbox.network.proxy_image to $BUNDLED_SANDBOX_PROXY_TAG when bundled.
+    No manual sandbox configuration is required.
   - When the sandbox image is not bundled, either load a sandbox image
     manually and set sandbox.image to a locally present name, or switch
     sandbox.use to a provider that needs no image (local).
@@ -749,6 +911,7 @@ CHECKSUM_FILES=(
     "$GUIDE_BASENAME" \
     "$DEPLOY_BASENAME" \
     "$CHECK_BASENAME" \
+    "_sandbox_config.sh" \
     "intranet_bundle_manifest.py" \
     "$(basename "$MANIFEST_FILE")"
     "$(basename "$BUNDLE_MANIFEST_FILE")"

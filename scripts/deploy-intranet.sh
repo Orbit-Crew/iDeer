@@ -572,6 +572,74 @@ patch_sandbox_image() {
     fi
 }
 
+# Mirror patch_sandbox_image for sandbox.network.proxy_image so isolated
+# intranet sandboxes never fall back to ghcr.io/bytedance/deer-flow-sandbox-network-proxy:latest.
+sandbox_config_helper() {
+    if [ -f "$SCRIPT_DIR/_sandbox_config.sh" ]; then
+        printf '%s\n' "$SCRIPT_DIR/_sandbox_config.sh"
+    elif [ -f "$SOURCE_DIR/scripts/_sandbox_config.sh" ]; then
+        printf '%s\n' "$SOURCE_DIR/scripts/_sandbox_config.sh"
+    fi
+}
+
+patch_sandbox_network_proxy_image() {
+    local config="$RUNTIME_DIR/config.yaml"
+    local proxy_image="ideer-sandbox-network-proxy:$VERSION"
+    local helper
+    [ -f "$config" ] || return 0
+
+    docker image inspect "$proxy_image" >/dev/null 2>&1 || return 0
+
+    helper="$(sandbox_config_helper)"
+    [ -n "$helper" ] || die "missing sandbox config helper: _sandbox_config.sh"
+
+    local provider
+    provider="$(awk '/^sandbox:/{f=1;next} f&&/^[^[:space:]]/{exit} f&&/^[[:space:]]*use:/{sub(/^[[:space:]]*use:[[:space:]]*/,"");print;exit}' "$config" 2>/dev/null || true)"
+    [ "$provider" = "deerflow.community.aio_sandbox:AioSandboxProvider" ] || return 0
+
+    bash "$helper" has-network "$config" || return 0
+
+    local current
+    current="$(bash "$helper" network-field "$config" proxy_image 2>/dev/null || true)"
+
+    if [ -z "$current" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "[dry-run] set sandbox.network.proxy_image: $proxy_image in $config"
+            return 0
+        fi
+        log "setting sandbox.network.proxy_image: $proxy_image"
+        bash "$helper" set-network-proxy-image "$config" "$proxy_image"
+        set_env_value "IDEER_SANDBOX_NETWORK_PROXY_IMAGE" "$proxy_image"
+        return 0
+    fi
+
+    [ "$current" = "$proxy_image" ] && return 0
+
+    if echo "$current" | grep -qE '^ideer-sandbox-network-proxy:'; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "[dry-run] patch sandbox.network.proxy_image: $current -> $proxy_image in $config"
+            return 0
+        fi
+        log "patching sandbox network proxy image: $current -> $proxy_image"
+        bash "$helper" set-network-proxy-image "$config" "$proxy_image"
+        set_env_value "IDEER_SANDBOX_NETWORK_PROXY_IMAGE" "$proxy_image"
+        return 0
+    fi
+
+    if echo "$current" | grep -qE '^(ghcr\.io/|docker\.io/)|harbor\.internal\.com|cr\.volces\.com'; then
+        if docker image inspect "$current" >/dev/null 2>&1; then
+            return 0
+        fi
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "[dry-run] patch sandbox.network.proxy_image: $current -> $proxy_image in $config"
+            return 0
+        fi
+        log "patching sandbox network proxy image: $current -> $proxy_image"
+        bash "$helper" set-network-proxy-image "$config" "$proxy_image"
+        set_env_value "IDEER_SANDBOX_NETWORK_PROXY_IMAGE" "$proxy_image"
+    fi
+}
+
 load_or_create_secret_file() {
     local secret_file="$1"
     local secret
@@ -657,6 +725,59 @@ validate_runtime() {
         sandbox_image="$(awk '/^sandbox:/{f=1;next} f&&/^[^[:space:]]/{exit} f&&/^[[:space:]]*image:/{sub(/^[[:space:]]*image:[[:space:]]*/,"");gsub(/"/,"");print;exit}' "$config_path" 2>/dev/null || true)"
         if [ -n "$sandbox_image" ] && [ "$sandbox_image" != "null" ] && ! docker image inspect "$sandbox_image" >/dev/null 2>&1; then
             warn "sandbox.image '${sandbox_image}' is not present in the local Docker daemon; sandboxed tools (bash, file writes) will fail until the image is loaded or sandbox.use is changed"
+        fi
+        local helper net_mode net_proxy_image
+        helper="$(sandbox_config_helper)"
+        if [ -n "$helper" ] && bash "$helper" has-network "$config_path"; then
+            net_mode="$(bash "$helper" network-field "$config_path" mode 2>/dev/null || true)"
+            if [ "$net_mode" = "isolated" ] || [ "$net_mode" = "allowlist" ]; then
+                net_proxy_image="$(bash "$helper" network-field "$config_path" proxy_image 2>/dev/null || true)"
+                if [ -z "$net_proxy_image" ]; then
+                    die "sandbox.network.proxy_image is empty while sandbox.network.mode='$net_mode'; load a full bundle containing ideer-sandbox-network-proxy:<version> or set sandbox.network.proxy_image to a locally loaded image tag"
+                fi
+                # Soft check only: validate_runtime runs via prepare_bundle,
+                # before load_images (and for prepare/stop/status, which never
+                # load). A fresh host legitimately lacks the image until
+                # `docker load` runs, so warn like sandbox.image above and
+                # let require_sandbox_network_proxy_image_loaded enforce
+                # fail-fast after load_images in up/start/restart.
+                if ! docker image inspect "$net_proxy_image" >/dev/null 2>&1; then
+                    warn "sandbox.network.proxy_image '${net_proxy_image}' is not present in the local Docker daemon (sandbox.network.mode='$net_mode'); it will be loaded from the bundle by 'up'/'restart' or must be loaded before starting"
+                fi
+            fi
+        fi
+    fi
+}
+
+# Fail-fast proxy-image check for up/start/restart, run only after
+# load_images has had a chance to load the bundle. Re-patches the config to
+# the bundled tag first (the pre-load patch in seed_runtime no-ops on a
+# fresh host, where ideer-sandbox-network-proxy:$VERSION is not yet local),
+# then dies when the effective proxy_image is still empty or not loaded.
+require_sandbox_network_proxy_image_loaded() {
+    [ "$DRY_RUN" -eq 1 ] && return 0
+    patch_sandbox_network_proxy_image
+
+    local config_path
+    config_path="$(env_value IDEER_CONFIG_PATH "$RUNTIME_DIR/config.yaml")"
+    [ -f "$config_path" ] || return 0
+
+    local sandbox_provider
+    sandbox_provider="$(awk '/^sandbox:/{f=1;next} f&&/^[^[:space:]]/{exit} f&&/^[[:space:]]*use:/{sub(/^[[:space:]]*use:[[:space:]]*/,"");print;exit}' "$config_path" 2>/dev/null || true)"
+    [ "$sandbox_provider" = "deerflow.community.aio_sandbox:AioSandboxProvider" ] || return 0
+
+    local helper net_mode net_proxy_image
+    helper="$(sandbox_config_helper)"
+    if [ -n "$helper" ] && bash "$helper" has-network "$config_path"; then
+        net_mode="$(bash "$helper" network-field "$config_path" mode 2>/dev/null || true)"
+        if [ "$net_mode" = "isolated" ] || [ "$net_mode" = "allowlist" ]; then
+            net_proxy_image="$(bash "$helper" network-field "$config_path" proxy_image 2>/dev/null || true)"
+            if [ -z "$net_proxy_image" ]; then
+                die "sandbox.network.proxy_image is empty while sandbox.network.mode='$net_mode'; load a full bundle containing ideer-sandbox-network-proxy:<version> or set sandbox.network.proxy_image to a locally loaded image tag"
+            fi
+            if ! docker image inspect "$net_proxy_image" >/dev/null 2>&1; then
+                die "sandbox.network.proxy_image '${net_proxy_image}' is not present in the local Docker daemon (sandbox.network.mode='$net_mode'); load a full bundle containing ideer-sandbox-network-proxy:<version> before starting"
+            fi
         fi
     fi
 }
@@ -922,6 +1043,7 @@ EOF
     refresh_image_tags
 
     patch_sandbox_image
+    patch_sandbox_network_proxy_image
 }
 
 # Incremental bundles do not ship the sandbox image (it is a stable retag of
@@ -941,6 +1063,19 @@ ensure_sandbox_tag() {
     warn "reusing local $existing for $image; use a full bundle to update the sandbox image"
 }
 
+ensure_sandbox_proxy_tag() {
+    local image="ideer-sandbox-network-proxy:$VERSION"
+    if docker image inspect "$image" >/dev/null 2>&1; then
+        return 0
+    fi
+    local existing
+    existing="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^ideer-sandbox-network-proxy:' | grep -v '<none>' | head -1 || true)"
+    [ -n "$existing" ] || return 0
+    log "sandbox network proxy image $image not in this bundle; retagging local $existing"
+    run_cmd docker tag "$existing" "$image"
+    warn "reusing local $existing for $image; use a full bundle to update the sandbox network proxy image"
+}
+
 load_images() {
     if [ "$NO_LOAD" -eq 1 ]; then
         log "skipping docker load"
@@ -950,11 +1085,13 @@ load_images() {
     if [ ! -f "$IMAGES_TAR" ]; then
         log "no changed Docker images in this incremental bundle; reusing local images"
         ensure_sandbox_tag
+        ensure_sandbox_proxy_tag
         return 0
     fi
     log "loading docker images..."
     run_cmd docker load -i "$IMAGES_TAR"
     ensure_sandbox_tag
+    ensure_sandbox_proxy_tag
 }
 
 # Remove ideer-gateway:* / ideer-frontend:* image tags older than the current
@@ -1604,6 +1741,7 @@ case "$COMMAND" in
             print_rollback_instructions
             die "prepare step failed"
         fi
+        require_sandbox_network_proxy_image_loaded
         log "starting services..."
         if ! compose_cmd up -d $(compose_update_args); then
             print_rollback_instructions
@@ -1627,6 +1765,7 @@ case "$COMMAND" in
             print_rollback_instructions
             die "prepare step failed"
         fi
+        require_sandbox_network_proxy_image_loaded
         log "restarting services..."
         if ! compose_cmd up -d $(compose_update_args); then
             print_rollback_instructions
