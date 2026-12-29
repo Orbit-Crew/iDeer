@@ -3054,6 +3054,7 @@ def test_prepare_creates_container_readable_config_files_under_umask_077(tmp_pat
     incremental_branch = script[script.index('if [ "$bundle_type" = "incremental" ]; then') : script.index('    if [ -d "$SOURCE_DIR/backend" ]')]
     assert "make_source_tree_container_readable" in incremental_branch, incremental_branch
 
+
 # ── Sandbox network proxy bundling + x86-64/Docker >= 28 baseline (#252) ──
 
 SANDBOX_PROXY_DOCKERFILE = REPO_ROOT / "docker" / "sandbox-network-proxy" / "Dockerfile"
