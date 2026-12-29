@@ -2163,7 +2163,7 @@
         "path": "docs/testing/test-migration-ledger.md",
         "classification": "engineering-body-review",
         "protected": false,
-        "sha256": "8c5ddb95b97b252ed59701d39066ab2c824fd3469babcdcd18e58b2bcba2eb68",
+        "sha256": "e408dbb8dada4d788672bde1cdffb147786d4064028e4d8ecc21876ff1c979c3",
         "lines": 1974
       },
       {
@@ -3238,8 +3238,8 @@
       {
         "path": "UPSTREAM_PATCH_LEDGER.md",
         "registration": "reference-closure",
-        "sha256": "8fff7d1c5d226c08248bb10cb5025176f624a90f5a272476103163123533c4b9",
-        "lines": 1575,
+        "sha256": "cc3835fe6ebc233049987a4cb90f75b7edf698fbc0521f32a034f465d43d506c",
+        "lines": 1667,
         "classification": "inventory-only-supplement",
         "protected": false,
         "role": "sole current authority for harness local patches",
