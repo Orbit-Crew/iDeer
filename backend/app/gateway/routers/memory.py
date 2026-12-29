@@ -3,10 +3,11 @@
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
-from app.gateway.authz import require_permission
+from app.agentplatform.rbac_models import UserModel, UserRole
+from app.gateway.authz import get_current_rbac_user, require_permission, require_role
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryManager, get_memory_manager
@@ -343,8 +344,13 @@ async def get_memory(request: Request, agent_name: str | None = None) -> MemoryR
     summary="Reload Memory Data",
     description="Reload one selected agent's memory, or the default bucket when agent_name is omitted.",
 )
-@require_permission("memory", "read")
-async def reload_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
+@require_permission("memory", "write")
+@require_role(UserRole.USER, UserRole.DEPARTMENT_ADMIN, UserRole.SUPER_ADMIN)
+async def reload_memory(
+    request: Request,
+    agent_name: str | None = None,
+    current_user: UserModel = Depends(get_current_rbac_user),
+) -> MemoryResponse:
     """Reload memory data from file.
 
     This forces a reload of the memory data from the storage file,
@@ -389,7 +395,12 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
     description="Delete one selected agent's memory, or all saved memory for the current user when agent_name is omitted.",
 )
 @require_permission("memory", "write")
-async def clear_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
+@require_role(UserRole.USER, UserRole.DEPARTMENT_ADMIN, UserRole.SUPER_ADMIN)
+async def clear_memory(
+    request: Request,
+    agent_name: str | None = None,
+    current_user: UserModel = Depends(get_current_rbac_user),
+) -> MemoryResponse:
     """Clear one agent bucket, or all user memory when no scope is selected."""
     manager = await asyncio.to_thread(get_memory_manager)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
@@ -420,7 +431,13 @@ async def clear_memory(request: Request, agent_name: str | None = None) -> Memor
     description="Create a single saved memory fact manually.",
 )
 @require_permission("memory", "write")
-async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
+@require_role(UserRole.USER, UserRole.DEPARTMENT_ADMIN, UserRole.SUPER_ADMIN)
+async def create_memory_fact_endpoint(
+    body: FactCreateRequest,
+    request: Request,
+    agent_name: str | None = None,
+    current_user: UserModel = Depends(get_current_rbac_user),
+) -> MemoryResponse:
     """Create a single fact manually."""
     manager = await asyncio.to_thread(get_memory_manager)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
@@ -459,7 +476,13 @@ async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request,
     description="Delete a single saved memory fact by its fact id.",
 )
 @require_permission("memory", "write")
-async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name: str | None = None) -> MemoryResponse:
+@require_role(UserRole.USER, UserRole.DEPARTMENT_ADMIN, UserRole.SUPER_ADMIN)
+async def delete_memory_fact_endpoint(
+    fact_id: str,
+    request: Request,
+    agent_name: str | None = None,
+    current_user: UserModel = Depends(get_current_rbac_user),
+) -> MemoryResponse:
     """Delete a single fact from memory by fact id."""
     manager = await asyncio.to_thread(get_memory_manager)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
@@ -493,7 +516,14 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
     description="Partially update a single saved memory fact by its fact id while preserving omitted fields.",
 )
 @require_permission("memory", "write")
-async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
+@require_role(UserRole.USER, UserRole.DEPARTMENT_ADMIN, UserRole.SUPER_ADMIN)
+async def update_memory_fact_endpoint(
+    fact_id: str,
+    body: FactPatchRequest,
+    request: Request,
+    agent_name: str | None = None,
+    current_user: UserModel = Depends(get_current_rbac_user),
+) -> MemoryResponse:
     """Partially update a single fact manually."""
     manager = await asyncio.to_thread(get_memory_manager)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
@@ -553,7 +583,13 @@ async def export_memory(request: Request, agent_name: str | None = None) -> Memo
     description="Import the default memory document, or replace only one selected agent's facts while preserving shared summaries.",
 )
 @require_permission("memory", "write")
-async def import_memory(body: MemoryResponse, request: Request, agent_name: str | None = None) -> MemoryResponse:
+@require_role(UserRole.USER, UserRole.DEPARTMENT_ADMIN, UserRole.SUPER_ADMIN)
+async def import_memory(
+    body: MemoryResponse,
+    request: Request,
+    agent_name: str | None = None,
+    current_user: UserModel = Depends(get_current_rbac_user),
+) -> MemoryResponse:
     """Import memory data, preserving shared summaries for a selected agent."""
     manager = await asyncio.to_thread(get_memory_manager)
     selected_agent = _management_agent_name_or_501(manager, agent_name)

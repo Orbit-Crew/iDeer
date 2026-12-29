@@ -347,3 +347,86 @@ async def test_delete_fact_key_error_not_found(app: FastAPI):
     assert resp.status_code == 404
     assert "gone-fact" in resp.json()["detail"]
     assert "not found" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "path", "json_body"),
+    [
+        ("POST", "/api/memory/reload", None),
+        ("DELETE", "/api/memory", None),
+        ("POST", "/api/memory/facts", {"content": "injected"}),
+        ("DELETE", "/api/memory/facts/f1", None),
+        ("PATCH", "/api/memory/facts/f1", {"content": "tampered"}),
+        ("POST", "/api/memory/import", {"version": "1.0", "lastUpdated": "", "facts": []}),
+    ],
+)
+async def test_viewer_denied_memory_write_and_reload_even_when_authz_disabled(
+    method: str,
+    path: str,
+    json_body: dict[str, Any] | None,
+):
+    """SPEC-H3: viewer must get 403 on all 6 memory write/reload routes even when authorization.enabled=False."""
+    from uuid import uuid4
+
+    from app.gateway.auth.models import User
+    from app.gateway.authz import _ALL_PERMISSIONS, AuthContext
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def _all_perms_default(request, call_next):
+        # Simulate default authorization.enabled=False where AuthMiddleware grants all permissions.
+        user = User(id=uuid4(), email="viewer@example.com", password_hash="x", system_role="user")
+        request.state.user = user
+        request.state.auth = AuthContext(user=user, permissions=list(_ALL_PERMISSIONS))
+        return await call_next(request)
+
+    app.include_router(memory_router)
+    viewer = _make_rbac_user("viewer-1")
+    viewer.role = "viewer"
+
+    async def _stub_viewer():
+        return viewer
+
+    app.dependency_overrides[get_current_rbac_user] = _stub_viewer
+
+    with _patch_manager():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.request(method, path, json=json_body)
+
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_reload_memory_requires_memory_write_permission():
+    """SPEC-H3: POST /api/memory/reload must require memory:write, not memory:read."""
+    from uuid import uuid4
+
+    from app.gateway.auth.models import User
+    from app.gateway.authz import AuthContext
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def _read_only_auth(request, call_next):
+        user = User(id=uuid4(), email="user@example.com", password_hash="x", system_role="user")
+        request.state.user = user
+        request.state.auth = AuthContext(user=user, permissions=["memory:read"])
+        return await call_next(request)
+
+    app.include_router(memory_router)
+    rbac_user = _make_rbac_user("user-1")
+
+    async def _stub_user():
+        return rbac_user
+
+    app.dependency_overrides[get_current_rbac_user] = _stub_user
+
+    with _patch_manager():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post("/api/memory/reload")
+
+    assert resp.status_code == 403

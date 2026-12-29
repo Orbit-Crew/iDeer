@@ -366,6 +366,10 @@ Regression anchors and the bug shape each one locks:
   `<think>...</think>` blocks via shared `deerflow.utils.llm_text`, and
   restoring `authz._route_provider_cache` / `_route_provider_config_sig` on
   teardown.
+- `test_services_run_config_offloop.py` — locks `start_run` (including
+  `get_run_context` and `build_run_config`) and `launch_scheduled_thread_run`
+  (`_resolve_scheduler_recursion_limit`) offloading `get_app_config()` off
+  the event loop.
 
 Coverage boundary: the gate only sees code that test execution actually
 touches. Static AST coverage is a separate concern.
