@@ -5,7 +5,11 @@ on:
     branches: [develop, "product/offline-*"]
     paths:
       - 'backend/packages/harness/deerflow/persistence/**'
+      - 'backend/app/agentplatform/persistence/**'
       - 'backend/tests/integration/persistence/**'
+      - 'backend/tests/unit/persistence/**'
+      - 'backend/tests/unit/scripts/test_migration_gate.py'
+      - 'backend/tests/_migration_test_support.py'
       - '.github/workflows/migration-tests.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -46,7 +50,11 @@ jobs:
           set +e
           git diff --quiet "$BASE_SHA...$HEAD_SHA" -- \
             backend/packages/harness/deerflow/persistence \
+            backend/app/agentplatform/persistence \
             backend/tests/integration/persistence \
+            backend/tests/unit/persistence \
+            backend/tests/unit/scripts/test_migration_gate.py \
+            backend/tests/_migration_test_support.py \
             .github/workflows/migration-tests.yml
           STATUS=$?
           set -e
@@ -56,7 +64,7 @@ jobs:
             *) exit "$STATUS" ;;
           esac
 
-  migration-up-down:
+  migration-sqlite:
     needs: select-migration
     if: needs.select-migration.outputs.required == 'true'
     runs-on: ubuntu-24.04
@@ -83,42 +91,171 @@ jobs:
       - name: Prepare temp database directory
         run: mkdir -p backend/data
 
-      - name: Run migration upgrade
+      - name: Verify single Alembic head across both migration trees
         working-directory: backend
         run: |
-          PYTHONPATH=. uv run alembic \
-            -c packages/harness/deerflow/persistence/migrations/alembic.ini \
-            upgrade head
+          PYTHONPATH=. uv run --no-sync python -c '
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+          cfg = Config("packages/harness/deerflow/persistence/migrations/alembic.ini")
+          heads = ScriptDirectory.from_config(cfg).get_heads()
+          assert len(heads) == 1, f"Expected exactly 1 alembic head, found {len(heads)}: {heads}"
+          print(f"Single head verified: {heads[0]}")
+          '
 
-      - name: Verify current revision
+      - name: Run SQLite upgrade -> idempotent upgrade -> downgrade -> re-upgrade
         working-directory: backend
         run: |
-          PYTHONPATH=. uv run alembic \
-            -c packages/harness/deerflow/persistence/migrations/alembic.ini \
-            current
+          ALEMBIC="packages/harness/deerflow/persistence/migrations/alembic.ini"
+          PYTHONPATH=. uv run --no-sync alembic -c "$ALEMBIC" upgrade head
+          PYTHONPATH=. uv run --no-sync alembic -c "$ALEMBIC" current
+          PYTHONPATH=. uv run --no-sync alembic -c "$ALEMBIC" upgrade head
+          test "$(PYTHONPATH=. uv run --no-sync alembic -c "$ALEMBIC" current | grep -c 'head')" -ge 1
+          # Downgrade across both post-unification branches back to the pre-merge heads.
+          PYTHONPATH=. uv run --no-sync alembic -c "$ALEMBIC" downgrade 0018_oauth_identity_pg_partial
+          PYTHONPATH=. uv run --no-sync alembic -c "$ALEMBIC" current
+          PYTHONPATH=. uv run --no-sync alembic -c "$ALEMBIC" upgrade head
+          test "$(PYTHONPATH=. uv run --no-sync alembic -c "$ALEMBIC" current | grep -c 'head')" -ge 1
 
-      - name: Verify repeated upgrade is idempotent
-        working-directory: backend
-        run: |
-          PYTHONPATH=. uv run alembic \
-            -c packages/harness/deerflow/persistence/migrations/alembic.ini \
-            upgrade head
-          test "$(PYTHONPATH=. uv run alembic -c packages/harness/deerflow/persistence/migrations/alembic.ini current | grep -c 'head')" -ge 1
-
-      - name: Run migration schema tests
+      - name: Run SQLite migration, isomorphism, legacy adoption, WAL/FK PRAGMA, and gate tests
         working-directory: backend
         run: |
           PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
-            uv run pytest tests/integration/persistence/test_migration_schema.py -v
+            uv run --no-sync pytest \
+              tests/integration/persistence/test_migration_schema.py \
+              tests/unit/persistence/test_unified_chain_adoption.py \
+              tests/unit/scripts/test_migration_gate.py \
+              -v
+          PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
+            uv run --no-sync pytest \
+              tests/integration/persistence/test_migration_dual_dialect.py \
+              -k "not postgres" \
+              -v
+          PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
+            uv run --no-sync pytest \
+              tests/unit/persistence/test_persistence_bootstrap.py \
+              -k "test_create_all_and_alembic_upgrade_produce_same_schema" \
+              -v
+          PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
+            uv run --no-sync pytest \
+              tests/unit/persistence/test_persistence_engine.py \
+              -k "TestSqliteWalPragma" \
+              -v
 
       - name: Cleanup
         if: always()
         run: rm -f backend/data/deerflow.db
 
+  migration-postgres:
+    needs: select-migration
+    if: needs.select-migration.outputs.required == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ideer
+          POSTGRES_PASSWORD: ideer
+          POSTGRES_DB: ideer_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ideer -d ideer_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DEERFLOW_TEST_POSTGRES_URL: postgresql+asyncpg://ideer:ideer@127.0.0.1:5432/ideer_test
+      DEERFLOW_REQUIRE_POSTGRES_TESTS: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.1"
+
+      - name: Install backend dependencies with PostgreSQL extra
+        working-directory: backend
+        run: uv sync --group dev --extra postgres
+
+      - name: Verify single Alembic head across both migration trees
+        working-directory: backend
+        run: |
+          PYTHONPATH=. uv run --no-sync python -c '
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+          cfg = Config("packages/harness/deerflow/persistence/migrations/alembic.ini")
+          heads = ScriptDirectory.from_config(cfg).get_heads()
+          assert len(heads) == 1, f"Expected exactly 1 alembic head, found {len(heads)}: {heads}"
+          print(f"Single head verified: {heads[0]}")
+          '
+
+      - name: Run PostgreSQL 16 upgrade -> idempotent upgrade -> downgrade -> re-upgrade
+        working-directory: backend
+        run: |
+          PYTHONPATH=. uv run --no-sync python -c '
+          import os, uuid
+          import sqlalchemy as sa
+          from alembic import command
+          from tests._migration_test_support import unified_alembic_config
+          url = os.environ["DEERFLOW_TEST_POSTGRES_URL"]
+          sync_url = url.replace("postgresql+asyncpg://", "postgresql+psycopg://", 1)
+          schema = f"ci_mig_{uuid.uuid4().hex[:12]}"
+          eng = sa.create_engine(sync_url)
+          try:
+              with eng.begin() as conn:
+                  conn.execute(sa.text(f"CREATE SCHEMA \"{schema}\""))
+              cfg = unified_alembic_config(url)
+              cfg.set_main_option("deerflow_pg_schema", schema)
+              command.upgrade(cfg, "head")
+              command.upgrade(cfg, "head")
+              command.downgrade(cfg, "0018_oauth_identity_pg_partial")
+              command.upgrade(cfg, "head")
+              print("PostgreSQL 16 upgrade -> downgrade -> re-upgrade succeeded.")
+          finally:
+              with eng.begin() as conn:
+                  conn.execute(sa.text(f"DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
+              eng.dispose()
+          '
+
+      - name: Run PostgreSQL 16 dual-dialect migration, isomorphism, and adoption tests
+        working-directory: backend
+        run: |
+          PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
+            uv run --no-sync pytest \
+              tests/integration/persistence/test_migration_dual_dialect.py \
+              -k "postgres" \
+              -v
+          PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
+            uv run --no-sync pytest \
+              tests/integration/persistence/test_migration_0018_oauth_identity_pg_partial.py \
+              -v
+
+      - name: Run PostgreSQL 16 schema integration tests
+        working-directory: backend
+        env:
+          DEERFLOW_TEST_POSTGRES_URL: postgresql://ideer:ideer@127.0.0.1:5432/ideer_test
+        run: |
+          PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
+            uv run --no-sync pytest \
+              tests/integration/persistence/test_pg_schema_integration.py \
+              -v
+
   migration-gate:
     name: Migration Gate
     if: always()
-    needs: [select-migration, migration-up-down]
+    needs: [select-migration, migration-sqlite, migration-postgres]
     runs-on: ubuntu-24.04
     steps:
       - name: Verify migration selection and result
@@ -126,12 +263,14 @@ jobs:
         env:
           SELECT_RESULT: ${{ needs.select-migration.result }}
           RUN_MIGRATION: ${{ needs.select-migration.outputs.required }}
-          MIGRATION_RESULT: ${{ needs.migration-up-down.result }}
+          SQLITE_RESULT: ${{ needs.migration-sqlite.result }}
+          POSTGRES_RESULT: ${{ needs.migration-postgres.result }}
         run: |
           test "$SELECT_RESULT" = "success"
           if [[ "$RUN_MIGRATION" == "true" ]]; then
-            test "$MIGRATION_RESULT" = "success"
-            echo "Migration validation succeeded."
+            test "$SQLITE_RESULT" = "success"
+            test "$POSTGRES_RESULT" = "success"
+            echo "Migration validation succeeded on SQLite and PostgreSQL 16."
           elif [[ "$RUN_MIGRATION" == "false" ]]; then
             echo "Migration validation was not required."
           else

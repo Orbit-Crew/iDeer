@@ -16,30 +16,66 @@ def test_migration_required_check_exists_for_unrelated_prs():
     definition = workflow()
     assert "paths" not in definition["on"]["pull_request"]
     assert "paths" in definition["on"]["push"]
+    push_paths = set(definition["on"]["push"]["paths"])
+    assert "backend/packages/harness/deerflow/persistence/**" in push_paths
+    assert "backend/app/agentplatform/persistence/**" in push_paths
     assert definition["jobs"]["migration-gate"]["name"] == "Migration Gate"
 
 
+def test_migration_workflow_runs_both_sqlite_and_postgres_16():
+    definition = workflow()
+    jobs = definition["jobs"]
+    assert "migration-sqlite" in jobs
+    assert "migration-postgres" in jobs
+
+    pg_job = jobs["migration-postgres"]
+    pg_service = pg_job["services"]["postgres"]
+    assert pg_service["image"].startswith("postgres:16")
+
+    pg_yaml = str(pg_job)
+    assert "--extra postgres" in pg_yaml
+    assert "DEERFLOW_TEST_POSTGRES_URL" in pg_yaml
+    assert "downgrade" in pg_yaml
+    assert "heads" in pg_yaml
+
+    sqlite_yaml = str(jobs["migration-sqlite"])
+    assert "downgrade" in sqlite_yaml
+    assert "heads" in sqlite_yaml
+    assert "TestSqliteWalPragma" in sqlite_yaml
+
+    assert set(jobs["migration-gate"]["needs"]) == {
+        "select-migration",
+        "migration-sqlite",
+        "migration-postgres",
+    }
+
+
 @pytest.mark.parametrize(
-    "selected,result,selection_result,expected",
+    "selected,sqlite_result,postgres_result,selection_result,expected",
     [
-        ("false", "skipped", "success", 0),
-        ("true", "success", "success", 0),
-        ("true", "failure", "success", 1),
-        ("true", "cancelled", "success", 1),
-        ("true", "skipped", "success", 1),
-        ("true", "", "success", 1),
-        ("false", "skipped", "failure", 1),
-        ("", "skipped", "success", 1),
+        ("false", "skipped", "skipped", "success", 0),
+        ("true", "success", "success", "success", 0),
+        ("true", "failure", "success", "success", 1),
+        ("true", "success", "failure", "success", 1),
+        ("true", "cancelled", "success", "success", 1),
+        ("true", "success", "cancelled", "success", 1),
+        ("true", "skipped", "success", "success", 1),
+        ("true", "success", "skipped", "success", 1),
+        ("true", "", "success", "success", 1),
+        ("true", "success", "", "success", 1),
+        ("false", "skipped", "skipped", "failure", 1),
+        ("", "skipped", "skipped", "success", 1),
     ],
 )
-def test_migration_gate_requires_selected_success(selected, result, selection_result, expected):
+def test_migration_gate_requires_selected_success(selected, sqlite_result, postgres_result, selection_result, expected):
     script = workflow()["jobs"]["migration-gate"]["steps"][0]["run"]
     output = subprocess.run(
         ["bash", "-e", "-c", script],
         env={
             **os.environ,
             "RUN_MIGRATION": selected,
-            "MIGRATION_RESULT": result,
+            "SQLITE_RESULT": sqlite_result,
+            "POSTGRES_RESULT": postgres_result,
             "SELECT_RESULT": selection_result,
         },
         capture_output=True,
@@ -48,7 +84,7 @@ def test_migration_gate_requires_selected_success(selected, result, selection_re
     assert (output.returncode == 0) == (expected == 0), output.stderr
 
 
-def test_migration_selector_detects_deletion_and_rejects_invalid_refs(tmp_path):
+def test_migration_selector_detects_control_plane_and_deletion_and_rejects_invalid_refs(tmp_path):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
@@ -86,9 +122,19 @@ def test_migration_selector_detects_deletion_and_rejects_invalid_refs(tmp_path):
         return result.returncode, output_file.read_text()
 
     assert select(base, head) == (0, "required=true\n")
+
+    # Control-plane migration tree change MUST trigger migration CI (was blind spot!)
+    cp_migration = tmp_path / "backend/app/agentplatform/persistence/migrations/versions/20261226_probe.py"
+    cp_migration.parent.mkdir(parents=True)
+    cp_migration.write_text("revision = '20261226_probe'\n")
+    git("add", ".")
+    git("commit", "-m", "add control-plane migration")
+    cp_head = git("rev-parse", "HEAD")
+    assert select(head, cp_head) == (0, "required=true\n")
+
     (tmp_path / "README.md").write_text("Documentation\n")
     git("add", ".")
     git("commit", "-m", "unrelated documentation")
-    assert select(head, "HEAD") == (0, "required=false\n")
+    assert select(cp_head, "HEAD") == (0, "required=false\n")
     assert select("invalid-ref", "HEAD")[0] != 0
     assert select(base, "HEAD", draft="true") == (0, "required=false\n")

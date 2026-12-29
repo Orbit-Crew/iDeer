@@ -1163,8 +1163,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "paths": [
         "backend/packages/harness/deerflow/persistence/models/workflow_v2.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && DEERFLOW_REQUIRE_POSTGRES_TESTS=1 DEERFLOW_TEST_POSTGRES_URL=postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/deerflow_test .venv/bin/pytest tests/integration/persistence/test_migration_dual_dialect.py tests/integration/persistence/test_migration_schema.py tests/unit/persistence/test_unified_chain_adoption.py tests/integration/persistence/test_migration_0025_repair_run_change_seq.py tests/integration/persistence/test_receipt_migration.py tests/test_migration_0047_mcp_oauth_tokens.py tests/unit/persistence/test_persistence_bootstrap.py tests/integration/persistence/test_migrate_visibility_app_pending_index.py tests/contracts/test_visibility_applications.py -q --tb=short",
+        "result": "2026-12-27 (PR #272 review fix, Issue #259): added ix_workflow_definition_versions_name index to WorkflowDefinitionVersionRow matching 20260715_workflow_v2_runtime.py; test_migration_dual_dialect.py passed on SQLite and live PG16 (0 drifts across tables, columns, nullability, defaults, types, indexes, unique constraints, and FKs incl. ondelete); test_migration_schema.py 10 passed in 44.60s; combined suite 151 passed, 7 skipped (stale down_revisions assertion updated before rerun)."
+      }
     },
     {
       "id": "PATCH-010",
@@ -1219,8 +1223,12 @@ workflow explicitly installs ripgrep and does not declare Nginx.
         "backend/packages/harness/deerflow/persistence/migrations/versions/20260908_unify_migration_chains.py",
         "backend/packages/harness/deerflow/persistence/migrations/versions/20261001_rejoin_upstream_line.py"
       ],
-      "verification_status": "historical",
-      "lifecycle_status": "open"
+      "verification_status": "current",
+      "lifecycle_status": "open",
+      "current_verification": {
+        "command": "cd backend && DEERFLOW_REQUIRE_POSTGRES_TESTS=1 DEERFLOW_TEST_POSTGRES_URL=postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/deerflow_test .venv/bin/pytest tests/integration/persistence/test_migration_dual_dialect.py tests/integration/persistence/test_migration_schema.py tests/unit/persistence/test_unified_chain_adoption.py tests/integration/persistence/test_migration_0025_repair_run_change_seq.py tests/integration/persistence/test_receipt_migration.py tests/test_migration_0047_mcp_oauth_tokens.py tests/unit/persistence/test_persistence_bootstrap.py tests/integration/persistence/test_migrate_visibility_app_pending_index.py tests/contracts/test_visibility_applications.py -q --tb=short",
+        "result": "2026-12-27 (PR #272 review fix, Issue #259): guarded _is_create_all_current with _CONTROL_PLANE_SENTINEL_TABLES and stamped resolved ScriptDirectory head instead of MERGE_REVISION (0 revisions replayed on full create_all DB; clean-subprocess runtime-only CLI upgrade and bootstrap_schema both reach 20261227_fix_vis_pending_idx with full 81-table schema). Combined SQLite + live PG16 suite: 151 passed, 7 skipped (1 stale down_revisions assertion fixed and rerun: test_migration_schema.py 10 passed in 44.60s); test_migration_gate.py 15 passed in 6.71s; ruff check/format pass."
+      }
     },
     {
       "id": "PATCH-016",

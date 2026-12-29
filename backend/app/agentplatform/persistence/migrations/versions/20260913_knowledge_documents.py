@@ -15,28 +15,30 @@ def upgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("knowledge_bases"):
         kb_columns = {column["name"] for column in inspector.get_columns("knowledge_bases")}
-        with op.batch_alter_table("knowledge_bases", recreate="always") as batch:
-            if "initialization_status" not in kb_columns:
-                batch.add_column(sa.Column("initialization_status", sa.String(length=16), nullable=True))
-            if "initialization_error" not in kb_columns:
-                batch.add_column(sa.Column("initialization_error", sa.String(length=255), nullable=True))
-            if "initialization_attempt" not in kb_columns:
-                batch.add_column(sa.Column("initialization_attempt", sa.Integer(), nullable=True))
-            if "initialization_step" not in kb_columns:
-                batch.add_column(sa.Column("initialization_step", sa.String(length=32), nullable=True))
-            if "initialization_next_attempt_at" not in kb_columns:
-                batch.add_column(sa.Column("initialization_next_attempt_at", sa.DateTime(timezone=True), nullable=True))
-            if "initialization_lease_owner" not in kb_columns:
-                batch.add_column(sa.Column("initialization_lease_owner", sa.String(length=128), nullable=True))
-            if "initialization_lease_until" not in kb_columns:
-                batch.add_column(sa.Column("initialization_lease_until", sa.DateTime(timezone=True), nullable=True))
-        op.execute(sa.text("UPDATE knowledge_bases SET initialization_status = CASE WHEN provider_dataset_id IS NULL THEN 'initializing' ELSE 'ready' END WHERE initialization_status IS NULL"))
-        op.execute(sa.text("UPDATE knowledge_bases SET initialization_attempt = 0 WHERE initialization_attempt IS NULL"))
-        op.execute(sa.text("UPDATE knowledge_bases SET initialization_step = CASE WHEN provider_dataset_id IS NULL THEN 'pending' ELSE 'complete' END WHERE initialization_step IS NULL"))
-        with op.batch_alter_table("knowledge_bases") as batch:
-            batch.alter_column("initialization_status", nullable=False)
-            batch.alter_column("initialization_attempt", nullable=False)
-            batch.alter_column("initialization_step", nullable=False)
+        pending_kb_columns = [
+            col
+            for col in (
+                sa.Column("initialization_status", sa.String(length=16), nullable=True),
+                sa.Column("initialization_error", sa.String(length=255), nullable=True),
+                sa.Column("initialization_attempt", sa.Integer(), nullable=True),
+                sa.Column("initialization_step", sa.String(length=32), nullable=True),
+                sa.Column("initialization_next_attempt_at", sa.DateTime(timezone=True), nullable=True),
+                sa.Column("initialization_lease_owner", sa.String(length=128), nullable=True),
+                sa.Column("initialization_lease_until", sa.DateTime(timezone=True), nullable=True),
+            )
+            if col.name not in kb_columns
+        ]
+        if pending_kb_columns:
+            with op.batch_alter_table("knowledge_bases", recreate="always") as batch:
+                for col in pending_kb_columns:
+                    batch.add_column(col)
+            op.execute(sa.text("UPDATE knowledge_bases SET initialization_status = CASE WHEN provider_dataset_id IS NULL THEN 'initializing' ELSE 'ready' END WHERE initialization_status IS NULL"))
+            op.execute(sa.text("UPDATE knowledge_bases SET initialization_attempt = 0 WHERE initialization_attempt IS NULL"))
+            op.execute(sa.text("UPDATE knowledge_bases SET initialization_step = CASE WHEN provider_dataset_id IS NULL THEN 'pending' ELSE 'complete' END WHERE initialization_step IS NULL"))
+            with op.batch_alter_table("knowledge_bases") as batch:
+                batch.alter_column("initialization_status", nullable=False)
+                batch.alter_column("initialization_attempt", nullable=False)
+                batch.alter_column("initialization_step", nullable=False)
     if inspector.has_table("knowledge_documents"):
         existing = {column["name"] for column in inspector.get_columns("knowledge_documents")}
         if "failure_code" not in existing:

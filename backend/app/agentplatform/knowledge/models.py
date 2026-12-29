@@ -32,7 +32,11 @@ class KnowledgeBase(Base):
     retrieval_profile_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     ingestion_profile_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     embedding_profile_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    active_revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    active_revision_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("knowledge_base_revisions.id", name="fk_knowledge_bases_active_revision", use_alter=True),
+        nullable=True,
+    )
     sync_status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
     initialization_status: Mapped[str] = mapped_column(String(16), nullable=False, default="initializing")
     initialization_error: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -51,6 +51,25 @@ _UNIFIED_REVISIONS = frozenset({CONTROL_PLANE_HEAD, RUNTIME_HEAD, MERGE_REVISION
 #: ever ran the enterprise chain (or the Gateway's create_all, which renders
 #: the unified metadata) has it.
 _CONTROL_PLANE_MARKER_TABLE = "departments"
+#: Sentinel tables spanning every wave of the AgentPlatform control-plane
+#: schema. ``_is_create_all_current`` refuses to match unless all of these
+#: tables are registered in ``Base.metadata`` (preventing runtime-only or
+#: partially-imported processes from stamping a non-unified DB as current).
+_CONTROL_PLANE_SENTINEL_TABLES: frozenset[str] = frozenset(
+    {
+        _CONTROL_PLANE_MARKER_TABLE,
+        "users_ext",
+        "resources",
+        "knowledge_bases",
+        "workflow_definition_versions",
+        "device_control_devices",
+        "knowledge_graph_artifacts",
+        "knowledge_wiki_pages",
+        "skill_trigger_preferences",
+        "skill_script_authorizations",
+        "connectors",
+    }
+)
 # The pre-convergence deployment path stamped only the original control-plane
 # root. Intermediate revisions are still live Alembic positions and must be
 # allowed to advance normally; treating them as already-at-head creates an
@@ -188,20 +207,19 @@ def adopt_unified_version_state(sync_conn) -> None:
         return
 
     if not unified_rows and not runtime_rows and _is_create_all_current(sync_conn, tables):
-        # create_all-current state (no version rows anywhere, but every
-        # runtime-metadata table and column exists): the schema is at head
-        # by construction -- the same invariant the bootstrap's empty branch
-        # relies on (``create_all`` + ``stamp head``). This is the
-        # crash-recovery shape of an interrupted empty branch, and stamping
-        # the merge position avoids replaying the whole chain against
-        # already-current tables (unguarded ``create_table`` /
-        # batch-``add_column`` revisions would crash). Drifted databases
-        # fail the column check and fall through to a full replay, where the
-        # idempotent helpers repair them.
+        # create_all-current state (no version rows anywhere, full unified
+        # metadata registered, and every table/column matches current models):
+        # the schema is at head by construction -- the same invariant the
+        # bootstrap's empty branch relies on (``create_all`` + ``stamp head``).
+        # Stamp the resolved chain head directly so ``upgrade head`` does not
+        # replay post-merge revisions onto an already-at-head database.
+        # Drifted or partially-loaded databases fail ``_is_create_all_current``
+        # and fall through to normal replay/adoption.
+        head = _resolve_chain_head()
         if VERSION_TABLE not in tables:
             sync_conn.execute(text(f"CREATE TABLE {VERSION_TABLE} (version_num VARCHAR(255) NOT NULL)"))
-        sync_conn.execute(text(f"INSERT INTO {VERSION_TABLE} (version_num) VALUES (:revision)"), {"revision": MERGE_REVISION})
-        logging.getLogger(__name__).info("chain-meta: create_all-current state stamped to %s", MERGE_REVISION)
+        sync_conn.execute(text(f"INSERT INTO {VERSION_TABLE} (version_num) VALUES (:revision)"), {"revision": head})
+        logging.getLogger(__name__).info("chain-meta: create_all-current state stamped to %s", head)
         return
 
     if has_control_plane_ddl and not unified_rows:
@@ -214,15 +232,30 @@ def adopt_unified_version_state(sync_conn) -> None:
     # being silently restamped here.
 
 
-def _is_create_all_current(sync_conn, tables: set[str]) -> bool:
-    """True when *sync_conn*'s schema matches ``Base.metadata`` exactly.
+def _resolve_chain_head() -> str:
+    """Return the unified chain's single head revision via ``ScriptDirectory``."""
+    from alembic.config import Config as AlembicConfig
+    from alembic.script import ScriptDirectory
 
-    Every runtime-metadata table must exist and carry every model column.
-    This is the signature of a database produced by
-    ``Base.metadata.create_all`` against the current models (the empty
-    branch's fast path), as opposed to a drifted legacy database that needs
-    the chain's idempotent repairs. ``deerflow.persistence.models`` is
-    imported lazily so this module stays import-light.
+    migrations_dir = pathlib.Path(__file__).resolve().parent
+    cfg = AlembicConfig()
+    cfg.set_main_option("script_location", str(migrations_dir))
+    cfg.set_main_option("version_locations", version_locations(migrations_dir))
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+    if head is None:
+        raise RuntimeError("chain-meta: alembic has no head revision -- versions/ directory is empty")
+    return head
+
+
+def _is_create_all_current(sync_conn, tables: set[str]) -> bool:
+    """True when *sync_conn*'s schema matches the full unified ``Base.metadata``.
+
+    Both runtime and control-plane models must be registered in
+    ``Base.metadata``, and every metadata table must exist and match the
+    current model column shapes. Runtime-only processes (such as CLI
+    ``alembic upgrade head`` or TUI startup, which never import
+    ``app.gateway.app``) return ``False`` so they never prematurely stamp a
+    runtime-only database and skip the control-plane chain.
     """
     from sqlalchemy import inspect as sa_inspect
 
@@ -238,12 +271,17 @@ def _is_create_all_current(sync_conn, tables: set[str]) -> bool:
     metadata_tables = Base.metadata.tables
     if not metadata_tables or not tables:
         return False
+    if not _CONTROL_PLANE_SENTINEL_TABLES.issubset(metadata_tables):
+        return False
     if not set(metadata_tables).issubset(tables):
         return False
     insp = sa_inspect(sync_conn)
+    dialect = insp.dialect
+    from deerflow.persistence.migrations._helpers import _normalize_default, _normalize_type, _type_equivalent
+
     for table_name, table in metadata_tables.items():
         reflected_columns = {c["name"]: c for c in insp.get_columns(table_name)}
-        if not set(table.columns).issubset(reflected_columns):
+        if not set(table.columns.keys()).issubset(reflected_columns):
             return False
         # A name-only check mistakes hand-applied ALTERs for a fresh
         # ``create_all`` schema.  Compare the same shape dimensions used by
@@ -254,10 +292,16 @@ def _is_create_all_current(sync_conn, tables: set[str]) -> bool:
             desired_nullable = True if desired.nullable is None else bool(desired.nullable)
             if bool(actual.get("nullable", True)) != desired_nullable:
                 return False
-            from deerflow.persistence.migrations._helpers import _normalize_default, _type_equivalent
-
-            if _normalize_default(actual.get("default")) != _normalize_default(desired.server_default):
-                return False
-            if not _type_equivalent(actual.get("type"), desired.type):
-                return False
+            actual_default = _normalize_default(actual.get("default"), dialect)
+            desired_default = _normalize_default(desired.server_default, dialect)
+            if actual_default != desired_default:
+                # PostgreSQL reflects SERIAL/BIGSERIAL PKs with nextval(...) defaults
+                # even though the ORM model leaves server_default=None.
+                if not (dialect.name == "postgresql" and desired.primary_key and desired_default is None and isinstance(actual_default, str) and actual_default.startswith("nextval(")):
+                    return False
+            if not _type_equivalent(actual.get("type"), desired.type, dialect):
+                # PostgreSQL compiles sa.Float() to FLOAT while reflecting DOUBLE PRECISION.
+                pair = frozenset({_normalize_type(actual.get("type"), dialect), _normalize_type(desired.type, dialect)})
+                if not (dialect.name == "postgresql" and pair == frozenset({"FLOAT", "DOUBLE PRECISION"})):
+                    return False
     return True
