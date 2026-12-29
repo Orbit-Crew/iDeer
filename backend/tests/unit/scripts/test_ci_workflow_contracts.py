@@ -144,6 +144,16 @@ def test_srs_offline_smoke_installs_dotnet_10_and_preflights_officecli() -> None
     for step, label in ((preflights[0], "pre-flight"), (steps[smoke_idx], "smoke")):
         assert str((step.get("env") or {}).get("OFFICECLI_NO_AUTO_RESIDENT")) == "1", f"the {label} step must set OFFICECLI_NO_AUTO_RESIDENT=1 so no resident daemon races extraction"
 
+    # The vendored bundle is mmap'd from the executable (no on-disk
+    # extraction happens: DOTNET_BUNDLE_EXTRACT_BASE_DIR yields zero files
+    # locally), and on runners a single process intermittently fails to
+    # load a framework assembly from the bundle (System.Private.Xml, then
+    # System.Collections.NonGeneric, then System.Linq.Expressions). The
+    # same commands must therefore be retried unchanged until a full
+    # sequence succeeds; a persistent failure still fails the step.
+    assert "for attempt in" in str(preflights[0].get("run", "")), "the pre-flight must retry the full officecli sequence so one transient bundle-reader failure does not fail the job"
+    assert "for attempt in" in str(steps[smoke_idx].get("run", "")), "the smoke must retry the identical generation + validation commands on a transient officecli failure"
+
 
 def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
     """CI invokes ``npx depcruise``; without dependency-cruiser declared, npx resolves a placeholder stub."""
