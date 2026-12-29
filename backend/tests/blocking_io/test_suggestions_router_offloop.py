@@ -80,32 +80,38 @@ async def suggestions_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("CODEX_AUTH_PATH", str(credentials))
     monkeypatch.setattr(factory, "build_tracing_callbacks", lambda **kwargs: [])
     monkeypatch.setattr(oneshot_llm, "inject_langfuse_metadata", lambda *args, **kwargs: None)
+    prev_route_provider_cache = dict(authz._route_provider_cache)
+    prev_route_provider_config_sig = authz._route_provider_config_sig
+    authz._route_provider_cache.clear()
+    authz._route_provider_config_sig = None
     reset_app_config()
     reset_extensions_config()
-    authz._reset_route_provider_cache() if hasattr(authz, "_reset_route_provider_cache") else None
-    app_config = await asyncio.to_thread(get_app_config)
-
-    user = SimpleNamespace(id="user-1", system_role="user", oauth_provider=None, oauth_id=None)
-    monkeypatch.setattr(suggestions_router, "get_current_user_from_request", AsyncMock(return_value=user))
-
-    app = FastAPI()
-
-    @app.middleware("http")
-    async def authenticate(request: Request, call_next):
-        request.state.user = user
-        request.state.auth_source = "session"
-        request.state.auth = authz.AuthContext(user, ["threads:read", "runs:create"])
-        return await call_next(request)
-
-    app.state.thread_store = SimpleNamespace(check_access=AsyncMock(return_value=True))
-    app.dependency_overrides[get_config] = lambda: app_config
-    app.include_router(suggestions_router.router)
-
-    transport = httpx.ASGITransport(app=app)
     try:
+        app_config = await asyncio.to_thread(get_app_config)
+
+        user = SimpleNamespace(id="user-1", system_role="user", oauth_provider=None, oauth_id=None)
+        monkeypatch.setattr(suggestions_router, "get_current_user_from_request", AsyncMock(return_value=user))
+
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def authenticate(request: Request, call_next):
+            request.state.user = user
+            request.state.auth_source = "session"
+            request.state.auth = authz.AuthContext(user, ["threads:read", "runs:create"])
+            return await call_next(request)
+
+        app.state.thread_store = SimpleNamespace(check_access=AsyncMock(return_value=True))
+        app.dependency_overrides[get_config] = lambda: app_config
+        app.include_router(suggestions_router.router)
+
+        transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://gateway.test") as client:
             yield SimpleNamespace(client=client, app_config=app_config, user=user)
     finally:
+        authz._route_provider_cache.clear()
+        authz._route_provider_cache.update(prev_route_provider_cache)
+        authz._route_provider_config_sig = prev_route_provider_config_sig
         reset_app_config()
         reset_extensions_config()
 
@@ -157,3 +163,27 @@ async def test_inline_config_read_trips_blocking_gate(suggestions_env) -> None:
     """Meta-check: inline get_app_config() trips Blockbuster under this fixture."""
     with pytest.raises(BlockingError):
         get_app_config()
+
+
+async def test_suggestions_env_restores_route_provider_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sentinel = object()
+    monkeypatch.setattr(authz, "_route_provider_cache", {"provider": sentinel})
+    monkeypatch.setattr(authz, "_route_provider_config_sig", "sentinel-sig")
+
+    gen = suggestions_env.__wrapped__(tmp_path, monkeypatch)
+    env = await gen.__anext__()
+    try:
+        assert authz._route_provider_cache == {}
+        assert authz._route_provider_config_sig is None
+        resp = await env.client.post(
+            "/api/threads/thread-1/suggestions",
+            json={"messages": [{"role": "user", "content": "Hi"}], "n": 1, "model_name": "forbidden-model"},
+        )
+        assert resp.status_code == 403
+        assert "provider" in authz._route_provider_cache
+    finally:
+        with pytest.raises(StopAsyncIteration):
+            await gen.__anext__()
+
+    assert authz._route_provider_cache == {"provider": sentinel}
+    assert authz._route_provider_config_sig == "sentinel-sig"
