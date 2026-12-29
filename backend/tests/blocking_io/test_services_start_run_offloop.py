@@ -1,6 +1,8 @@
 """Regression anchor: gateway services must read live config off the event loop.
 
 Covers STD-H7 in ``app.gateway.services``:
+- ``start_run`` calling ``get_run_context`` (which calls
+  ``get_config()`` -> ``get_app_config()``)
 - ``start_run`` calling ``build_run_config`` (which calls
   ``_resolve_gateway_recursion_limits`` -> ``get_app_config()``)
 - ``start_run`` passing ``app_config`` to ``prepare_conversation_reader``
@@ -13,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -22,11 +23,13 @@ import pytest
 import pytest_asyncio
 from blockbuster import BlockingError
 from fastapi import Request
+from langgraph.checkpoint.memory import InMemorySaver
 
 from app.gateway import services
 from app.gateway.routers.thread_runs import RunCreateRequest
 from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.extensions_config import reset_extensions_config
+from deerflow.runtime.events.store.memory import MemoryRunEventStore
 
 pytestmark = pytest.mark.asyncio
 
@@ -108,22 +111,24 @@ async def test_start_run_offloads_config_reads(services_config_env, monkeypatch:
     monkeypatch.setattr(services, "admit_message_knowledge_scope", fake_admit_scope)
     monkeypatch.setattr(conversation_access, "prepare_conversation_reader", fake_prepare_reader)
 
-    @dataclass
-    class _FakeRunCtx:
-        app_config: object
-        thread_store: object
-        conversation_reader: object = None
-
-    run_ctx = _FakeRunCtx(
-        app_config=None,
-        thread_store=SimpleNamespace(check_access=AsyncMock(return_value=True)),
-    )
+    # Exercise the real ``get_run_context`` (no stub): it resolves the
+    # app.state singletons below and calls ``get_config()`` ->
+    # ``get_app_config()``, so the strict Blockbuster gate proves the call
+    # runs off the event loop. Only the thread store is faked, to admit
+    # the request without seeding durable thread metadata.
+    thread_store = SimpleNamespace(check_access=AsyncMock(return_value=True))
     monkeypatch.setattr(services, "get_stream_bridge", lambda _req: SimpleNamespace())
-    monkeypatch.setattr(services, "get_run_context", lambda _req: run_ctx)
     monkeypatch.setattr(services, "get_run_manager", lambda _req: SimpleNamespace())
 
     user = SimpleNamespace(id="user-1", system_role="user")
-    app = SimpleNamespace(state=SimpleNamespace(extensions=None, thread_store=run_ctx.thread_store))
+    app = SimpleNamespace(
+        state=SimpleNamespace(
+            extensions=None,
+            thread_store=thread_store,
+            checkpointer=InMemorySaver(),
+            run_event_store=MemoryRunEventStore(),
+        )
+    )
     request = Request(
         {
             "type": "http",

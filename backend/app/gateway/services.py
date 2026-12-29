@@ -2451,7 +2451,9 @@ async def start_run(
 
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
-    run_ctx = get_run_context(request)
+    # get_run_context resolves get_config() -> get_app_config(), which does
+    # synchronous stat/hash/YAML reads; keep it off the event loop.
+    run_ctx = await asyncio.to_thread(get_run_context, request)
     admission_run_id: str | None = None
     producer_lease_started = False
     producer_lease_handed_off = False
