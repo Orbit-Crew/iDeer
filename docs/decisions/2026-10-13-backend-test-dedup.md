@@ -1,20 +1,23 @@
 ---
 id: docs-decisions-2026-10-13-backend-test-dedup
 kind: decision
-status: current
+status: superseded
 owner: test maintainers
-scope: backend/tests 双目录同名测试副本的去重决策与执行口径——迁移收尾(选项 a)被采纳,根副本为合并基、子目录为规范位置;不改变任何产品代码与测试语义归属
-last-verified: 2026-10-13
-verified-against: worktree fix/cr-batch6-test-dedup @ 45e61766a
+scope: historical record of backend/tests 148-pair dedup (completed 2026-10-13) and its superseded root-directory relocation roadmap; replaced by ADR-0010 Upstream Flat Zone
+superseded-by: docs/adr/0010-test-asset-consolidation-and-upstream-flat-zone.md
+last-verified: 2026-12-26
+verified-against: worktree Neowyh/m0-251 @ 0af890af6
 ---
 
 # backend/tests 双目录同名副本去重:采纳迁移收尾(选项 a)
 
 > audience: test maintainers, developers, reviewers
-> status: accepted
+> status: superseded
 > owner: test maintainers
-> last-verified: 2026-10-13
+> last-verified: 2026-12-26
 > canonical-path: `docs/decisions/2026-10-13-backend-test-dedup.md`
+
+> Superseded by [ADR-0010](../adr/0010-test-asset-consolidation-and-upstream-flat-zone.md): the 2026-10-13 deduplication execution record below is preserved as history, but its planned relocation of remaining root-level upstream backend tests into subdirectories is replaced by the **Upstream Flat Zone**.
 
 ## 决策摘要
 
