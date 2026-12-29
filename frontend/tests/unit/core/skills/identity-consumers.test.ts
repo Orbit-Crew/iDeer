@@ -254,7 +254,7 @@ describe("cross-surface skill identity consistency", () => {
     });
     expect(rejected).toEqual({
       valid: false,
-      reason: "请重新选择当前专家下的任务后再提交。",
+      reasonCode: "reselect_task",
     });
   });
 

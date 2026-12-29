@@ -531,3 +531,35 @@ export function getChipsByPill(scenarioId: ScenarioId, agentSlug: string) {
       ?.chips ?? []
   );
 }
+
+/**
+ * Find a task chip by its stable `taskId`, preferring an exact
+ * scenario + agent match, then a scenario match, then any scenario.
+ * Task IDs are unique across scenarios, so the global pass is a safe
+ * last resort for persisted context that only carries a task ID.
+ */
+export function findChipByTaskId(
+  taskId: string,
+  scenarioId?: ScenarioId,
+  agentSlug?: string,
+) {
+  if (scenarioId && agentSlug) {
+    const exact = getChipsByPill(scenarioId, agentSlug).find(
+      (chip) => chip.taskId === taskId,
+    );
+    if (exact) return exact;
+  }
+  if (scenarioId) {
+    for (const pill of getPillsByScenario(scenarioId)) {
+      const match = (pill.chips ?? []).find((chip) => chip.taskId === taskId);
+      if (match) return match;
+    }
+  }
+  for (const scenario of SCENARIOS) {
+    for (const pill of scenario.agentPills) {
+      const match = (pill.chips ?? []).find((chip) => chip.taskId === taskId);
+      if (match) return match;
+    }
+  }
+  return undefined;
+}

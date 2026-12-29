@@ -2696,6 +2696,11 @@ export const enUS = {
       "fault-zeroing": "Fault Zeroing",
       "academic-paper-review": "Paper Review",
     },
+    errors: {
+      agentLoading: "The expert is still loading. Please try again later.",
+      reselectTask:
+        "Please select a task under the current expert again before submitting.",
+    },
   },
   auth: {
     signInTitle: "Sign in to your account",
@@ -2799,6 +2804,8 @@ export const enUS = {
     noArtifacts: "No artifacts yet",
     artifactLoadError: "Failed to load artifacts",
     artifactSize: "Size",
+    downloadRecordMarkdown: "Run record (Markdown)",
+    downloadRecordJsonl: "Event log (JSONL)",
     actionOutput: "Action output",
     runNotFound: "Run not found",
     yamlDefinition: "YAML Definition",
