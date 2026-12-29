@@ -1969,8 +1969,9 @@ export function InputBox({
             },
           });
         } catch (error) {
-          // A null preparation aborts silently (e.g. conversation-default
-          // only); the controller already restored the draft and fence.
+          // A null preparation consumes the submission silently
+          // (e.g. conversation-default only); the controller clears the
+          // draft and releases the fence without restoring the draft.
           if (
             error instanceof Error &&
             error.message === TURN_PREPARE_ABORTED

@@ -625,6 +625,38 @@ describe("turn-submit draft policy", () => {
     expect(request.message.text).toBe("keep me");
   });
 
+  it("consumes the draft without restoring it when prepareSubmission returns null", async () => {
+    const send = vi.fn(async () => undefined);
+    const { gate, controller } = makeController({ send });
+    const draftPorts = makeRecordingDraftPorts();
+    // Seed the persisted draft the composer held before submit, mirroring
+    // the conversation-default-only model switch whose prepareSubmission
+    // calls onSent (clearing storage/tracked state) before returning null.
+    writeDraft(DRAFT_KEY, PENDING_DRAFT);
+    await expect(
+      controller.submit(
+        makeRequest({
+          draft: draftPorts,
+          prepareSubmission: async () => {
+            draftPorts.forget();
+            // onSent already cleared the persisted draft.
+            window.sessionStorage.removeItem(DRAFT_KEY);
+            return null;
+          },
+        }),
+      ),
+    ).rejects.toThrow("turn-prepare-aborted");
+    expect(send).not.toHaveBeenCalled();
+    // The null exit is consumed: the finally must not resurrect the draft
+    // that onSent already cleared.
+    expect(readDraft(DRAFT_KEY)).toBeNull();
+    expect(draftPorts.trackedState).toBeNull();
+    expect(draftPorts.restoredIntoComposer).toEqual([]);
+    expect(gate.isDraftHeld(DRAFT_KEY)).toBe(false);
+    // The fence is released: a retry goes through.
+    await expect(controller.submit(makeRequest())).resolves.toBeUndefined();
+  });
+
   it("keeps the typing machine's draft hold contract", () => {
     const { gate, controller } = makeController();
     void controller;
