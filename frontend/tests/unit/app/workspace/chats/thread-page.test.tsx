@@ -193,6 +193,14 @@ vi.mock("@/components/workspace/todo-list", () => ({
   TodoList: () => <div data-testid="todo-list" />,
 }));
 
+vi.mock("@/components/workspace/thread-subagent-batches", () => ({
+  ThreadSubagentBatches: () => <div data-testid="thread-subagent-batches" />,
+}));
+
+vi.mock("@/components/workspace/context-usage-badge", () => ({
+  ContextUsageBadge: () => <div data-testid="context-usage-badge" />,
+}));
+
 vi.mock("@/components/workspace/token-usage-indicator", () => ({
   TokenUsageIndicator: () => <div data-testid="token-usage-indicator" />,
 }));
@@ -351,9 +359,9 @@ describe("ChatPage", () => {
     expect(screen.getByTestId("thread-title")).toBeInTheDocument();
   });
 
-  test("renders token usage indicator", () => {
+  test("renders context usage badge placeholder when token usage is disabled", () => {
     renderWithProviders(<ChatPage />);
-    expect(screen.getByTestId("token-usage-indicator")).toBeInTheDocument();
+    expect(screen.getByTestId("context-usage-badge")).toBeInTheDocument();
   });
 
   test("renders export trigger", () => {
@@ -366,13 +374,9 @@ describe("ChatPage", () => {
     expect(screen.getByTestId("artifact-trigger")).toBeInTheDocument();
   });
 
-  test("renders input placeholder when not yet mounted", () => {
+  test("mounts InputBox after mount effect", () => {
     renderWithProviders(<ChatPage />);
-    // mountedRef is false on initial render, so a placeholder div is shown
-    // instead of the InputBox component
-    const { container } = renderWithProviders(<ChatPage />);
-    const placeholder = container.querySelector('[aria-hidden="true"]');
-    expect(placeholder).toBeInTheDocument();
+    expect(screen.getByTestId("input-box")).toBeInTheDocument();
   });
 
   test("wraps content in thread context provider", () => {

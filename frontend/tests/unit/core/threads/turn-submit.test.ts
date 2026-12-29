@@ -205,10 +205,12 @@ describe("turn-submit controller", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  it("drops silently when the page admission guard rejects", async () => {
+  it("rejects with a controlled error when the page admission guard rejects", async () => {
     const send = vi.fn(async () => undefined);
     const { controller } = makeController({ admit: () => false, send });
-    await expect(controller.submit(makeRequest())).resolves.toBeUndefined();
+    await expect(controller.submit(makeRequest())).rejects.toThrow(
+      "turn-admission-rejected",
+    );
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -257,6 +259,76 @@ describe("turn-submit controller", () => {
     gate.completeTurn();
     expect(lifecycle.onSendCompleted).toHaveBeenCalledOnce();
     expect(lifecycle.onSendFailed).not.toHaveBeenCalled();
+  });
+
+  it("does not run prepareSubmission when admission rejects", async () => {
+    const prepareSubmission = vi.fn(async () => ({
+      message: { text: "prepared", files: [] },
+    }));
+    const send = vi.fn(async () => undefined);
+    const { controller } = makeController({ admit: () => false, send });
+    await expect(
+      controller.submit(makeRequest({ prepareSubmission })),
+    ).rejects.toThrow("turn-admission-rejected");
+    expect(prepareSubmission).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("runs prepareSubmission after admission and dispatches its transformed request", async () => {
+    const order: string[] = [];
+    const send = vi.fn(async () => undefined);
+    const { controller } = makeController({
+      admit: () => {
+        order.push("admit");
+        return true;
+      },
+      send,
+    });
+    await controller.submit(
+      makeRequest({
+        prepareSubmission: async (input) => {
+          order.push("prepare");
+          expect(input.message.text).toBe("hello");
+          return {
+            message: { text: "prepared", files: [] },
+            options: { additionalKwargs: { prepared: true } },
+            extraContext: { agent_name: "prepared-agent" },
+          };
+        },
+      }),
+    );
+    expect(order).toEqual(["admit", "prepare"]);
+    expect(send).toHaveBeenCalledOnce();
+    const request = (send as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0] as TurnDispatchRequest;
+    expect(request.message.text).toBe("prepared");
+    expect(request.options?.additionalKwargs).toEqual({ prepared: true });
+    expect(request.extraContext).toEqual({ agent_name: "prepared-agent" });
+  });
+
+  it("aborts without dispatch when prepareSubmission returns null and releases the fence", async () => {
+    const send = vi.fn(async () => undefined);
+    const { controller } = makeController({ send });
+    await expect(
+      controller.submit(makeRequest({ prepareSubmission: async () => null })),
+    ).rejects.toThrow("turn-prepare-aborted");
+    expect(send).not.toHaveBeenCalled();
+    await expect(controller.submit(makeRequest())).resolves.toBeUndefined();
+  });
+
+  it("rejects with the prepareSubmission error and never dispatches", async () => {
+    const send = vi.fn(async () => undefined);
+    const { controller } = makeController({ send });
+    await expect(
+      controller.submit(
+        makeRequest({
+          prepareSubmission: async () => {
+            throw new Error("model switch failed");
+          },
+        }),
+      ),
+    ).rejects.toThrow("model switch failed");
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
@@ -518,23 +590,71 @@ describe("turn-submit draft policy", () => {
     expect(draftPorts.restoredIntoComposer).toEqual([]);
   });
 
-  it("restores the pending draft when the submission is dropped before dispatch", async () => {
+  it("rejects and restores the pending draft and files when admission rejects before dispatch", async () => {
     const send = vi.fn(async () => undefined);
+    const upload = vi.fn();
     const { gate, controller } = makeController({
       admit: () => false,
       send,
+      upload,
     });
     const draftPorts = makeRecordingDraftPorts();
-    await expect(
-      controller.submit(makeRequest({ draft: draftPorts })),
-    ).resolves.toBeUndefined();
+    const request = makeRequest({
+      message: {
+        text: "keep me",
+        files: [
+          {
+            type: "file",
+            url: "data:text/plain;base64,aGVsbG8=",
+            filename: "keep.txt",
+            mediaType: "text/plain",
+          },
+        ],
+      },
+      draft: draftPorts,
+    });
+    await expect(controller.submit(request)).rejects.toThrow(
+      "turn-admission-rejected",
+    );
     expect(send).not.toHaveBeenCalled();
-    // The dropped path re-points the tracked draft and persists it for the
-    // next hydration; the visible restore is reserved for a dispatched
-    // send's failure.
+    expect(upload).not.toHaveBeenCalled();
     expect(draftPorts.trackedState?.draft).toEqual(PENDING_DRAFT);
     expect(readDraft(DRAFT_KEY)).toEqual(PENDING_DRAFT);
     expect(gate.isDraftHeld(DRAFT_KEY)).toBe(false);
+    expect(request.message.files).toHaveLength(1);
+    expect(request.message.text).toBe("keep me");
+  });
+
+  it("consumes the draft without restoring it when prepareSubmission returns null", async () => {
+    const send = vi.fn(async () => undefined);
+    const { gate, controller } = makeController({ send });
+    const draftPorts = makeRecordingDraftPorts();
+    // Seed the persisted draft the composer held before submit, mirroring
+    // the conversation-default-only model switch whose prepareSubmission
+    // calls onSent (clearing storage/tracked state) before returning null.
+    writeDraft(DRAFT_KEY, PENDING_DRAFT);
+    await expect(
+      controller.submit(
+        makeRequest({
+          draft: draftPorts,
+          prepareSubmission: async () => {
+            draftPorts.forget();
+            // onSent already cleared the persisted draft.
+            window.sessionStorage.removeItem(DRAFT_KEY);
+            return null;
+          },
+        }),
+      ),
+    ).rejects.toThrow("turn-prepare-aborted");
+    expect(send).not.toHaveBeenCalled();
+    // The null exit is consumed: the finally must not resurrect the draft
+    // that onSent already cleared.
+    expect(readDraft(DRAFT_KEY)).toBeNull();
+    expect(draftPorts.trackedState).toBeNull();
+    expect(draftPorts.restoredIntoComposer).toEqual([]);
+    expect(gate.isDraftHeld(DRAFT_KEY)).toBe(false);
+    // The fence is released: a retry goes through.
+    await expect(controller.submit(makeRequest())).resolves.toBeUndefined();
   });
 
   it("keeps the typing machine's draft hold contract", () => {

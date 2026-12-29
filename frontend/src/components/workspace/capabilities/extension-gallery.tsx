@@ -70,13 +70,20 @@ export function ExtensionGallery({ query = "" }: { query?: string }) {
                     : t.extensions.disabledManaged
                   : t.extensions.catalogHint}
             </p>
-            {entry.guide && (
-              <Button variant="outline" asChild>
-                <a href={entry.guide} target="_blank" rel="noopener noreferrer">
-                  {t.extensions.installationGuide}
-                </a>
-              </Button>
-            )}
+            {entry.guide &&
+              !/^https?:\/\/github\.com\/bytedance\/deer-flow(?:\/|$)/i.test(
+                entry.guide,
+              ) && (
+                <Button variant="outline" asChild>
+                  <a
+                    href={entry.guide}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t.extensions.installationGuide}
+                  </a>
+                </Button>
+              )}
           </div>
         )}
       </div>

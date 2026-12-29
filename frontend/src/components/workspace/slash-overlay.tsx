@@ -17,6 +17,8 @@ export type SkillPickerProps = {
   locale: Locale;
   query: string;
   activeIndex: number;
+  /** Invocation names owned by builtin commands; never offered as skills. */
+  reservedExtra?: readonly string[];
   onSelect: (skill: SkillSuggestion) => void;
   onClose: () => void;
   title?: string;
@@ -28,6 +30,7 @@ export function SkillPicker({
   locale,
   query,
   activeIndex,
+  reservedExtra,
   onSelect,
   onClose,
   title,
@@ -36,6 +39,7 @@ export function SkillPicker({
   const suggestions = matchSkills(
     { skills: offerableSkills(skills, allowedSkillNames), locale },
     query,
+    reservedExtra,
   );
 
   useEffect(() => {

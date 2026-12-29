@@ -6,6 +6,7 @@ import {
   buildHumanInputFormSummary,
   buildHumanInputResponseText,
   buildInitialHumanInputFormValues,
+  createHumanInputSubmitter,
   createHumanInputOptionResponse,
   createHumanInputTextResponse,
   deriveHumanInputThreadState,
@@ -15,6 +16,76 @@ import {
   readHumanInputFormValue,
   shouldClearPendingHumanInputOnThreadError,
 } from "@/core/messages/human-input";
+
+test("createHumanInputSubmitter sends agent context and reports dispatch", async () => {
+  const request = extractHumanInputRequest({
+    type: "tool",
+    name: "ask_clarification",
+    content: "fallback",
+    artifact: { human_input: requestPayload },
+  } as unknown as Message)!;
+  const response = createHumanInputTextResponse(request, "staging");
+  const calls: unknown[][] = [];
+  const submit = createHumanInputSubmitter({
+    sendMessage: async (...args: unknown[]) => {
+      calls.push(args);
+      (args[3] as { onSent?: () => void }).onSent?.();
+    },
+    threadId: "thread-1",
+    agentName: "analyst",
+  });
+  await expect(submit(request, response)).resolves.toBe(true);
+  expect(calls[0]![2]).toEqual({ agent_name: "analyst" });
+  expect(
+    (calls[0]![3] as { additionalKwargs: Record<string, unknown> })
+      .additionalKwargs,
+  ).toMatchObject({ hide_from_ui: true, human_input_response: response });
+});
+
+test("createHumanInputSubmitter sends without an agent when extraContext is supplied", async () => {
+  const request = extractHumanInputRequest({
+    type: "tool",
+    name: "ask_clarification",
+    content: "fallback",
+    artifact: { human_input: requestPayload },
+  } as unknown as Message)!;
+  const response = createHumanInputTextResponse(request, "staging");
+  const calls: unknown[][] = [];
+  const submit = createHumanInputSubmitter({
+    sendMessage: async (...args: unknown[]) => {
+      calls.push(args);
+      (args[3] as { onSent?: () => void }).onSent?.();
+    },
+    threadId: "thread-1",
+    agentName: undefined,
+    extraContext: {
+      agent_name: "analyst",
+      runtime_knowledge_scope: ["kb-1"],
+    },
+  });
+  await expect(submit(request, response)).resolves.toBe(true);
+  expect(calls[0]![2]).toEqual({
+    agent_name: "analyst",
+    runtime_knowledge_scope: ["kb-1"],
+  });
+});
+
+test("createHumanInputSubmitter aborts when neither agent nor extraContext is available", async () => {
+  const request = extractHumanInputRequest({
+    type: "tool",
+    name: "ask_clarification",
+    content: "fallback",
+    artifact: { human_input: requestPayload },
+  } as unknown as Message)!;
+  const response = createHumanInputTextResponse(request, "staging");
+  const sendMessage = async () => {};
+  const submit = createHumanInputSubmitter({
+    sendMessage,
+    threadId: "thread-1",
+    agentName: null,
+  });
+  await expect(submit(request, response)).resolves.toBe(false);
+});
 
 const requestPayload = {
   version: 1,

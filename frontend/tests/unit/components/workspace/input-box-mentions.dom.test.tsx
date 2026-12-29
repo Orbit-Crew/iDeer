@@ -512,22 +512,23 @@ describe("unified composer mentions", () => {
     }
   });
 
-  it("shows SlashSkillSuggestions and builtin command menu mutually exclusively", () => {
+  it("merges builtin commands into SlashSkillSuggestions without duplicate command menu", () => {
     const { container } = renderComposer("builtin-slash-menu");
     enterMention(container, "/");
     expect(screen.getByTestId("slash-option-research")).toBeTruthy();
     expect(
       screen.queryByRole("listbox", { name: "Command suggestions" }),
     ).toBeNull();
-    expect(screen.queryByRole("option", { name: /^\/goal / })).toBeNull();
-    expect(screen.queryByRole("option", { name: /^\/compact / })).toBeNull();
+    expect(screen.getByRole("option", { name: /^\/goal / })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /^\/compact / })).toBeTruthy();
 
     enterMention(container, "/go");
     expect(screen.queryByTestId("slash-option-research")).toBeNull();
     expect(
-      screen.getByRole("listbox", { name: "Command suggestions" }),
-    ).toBeTruthy();
+      screen.queryByRole("listbox", { name: "Command suggestions" }),
+    ).toBeNull();
     expect(screen.getByRole("option", { name: /^\/goal / })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /^\/compact / })).toBeNull();
   });
 
   it("selects a slash skill from suggestions, serializes /<skill> on submit, and clears on send", async () => {
@@ -580,6 +581,28 @@ describe("unified composer mentions", () => {
     act(() => {
       submit.mock.calls[0]![1].onSent();
     });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Remove /research" }),
+      ).toBeNull(),
+    );
+  });
+
+  it("clears the selected skill chip when a builtin slash command is picked", async () => {
+    const { container } = renderComposer("builtin-clears-skill-chip");
+    fireEvent.click(screen.getByTestId("skill-selector-trigger"));
+    fireEvent.mouseDown(screen.getByTestId("slash-option-research"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove /research" }),
+      ).toBeTruthy(),
+    );
+
+    enterMention(container, "/");
+    await waitFor(() =>
+      expect(screen.getByTestId("slash-option-compact")).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId("slash-option-compact"));
     await waitFor(() =>
       expect(
         screen.queryByRole("button", { name: "Remove /research" }),

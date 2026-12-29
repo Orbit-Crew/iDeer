@@ -69,4 +69,58 @@ describe("curated capability copy catalog", () => {
 
     expect(emptyCopy).toEqual([]);
   });
+
+  it.each([
+    [
+      "backend builtin.json",
+      join(
+        process.cwd(),
+        "../backend/packages/harness/deerflow/capabilities/builtin.json",
+      ),
+    ],
+    [
+      "frontend builtin.demo.json",
+      join(process.cwd(), "src/core/capabilities/builtin.demo.json"),
+    ],
+  ])(
+    "%s setup copy (en-US and zh-CN) never names the upstream brand DeerFlow",
+    (label, catalogPath) => {
+      const catalog = JSON.parse(readFileSync(catalogPath, "utf8")) as Array<{
+        id: string;
+        setup?: Partial<Record<string, string>>;
+      }>;
+      expect(catalog.length).toBeGreaterThan(0);
+      // Every builtin entry carries localized setup copy; requiring it here
+      // keeps the brand check from passing vacuously if setup fields vanish.
+      const missingSetup = catalog
+        .filter(
+          (entry) =>
+            !entry.setup?.["en-US"]?.trim() || !entry.setup?.["zh-CN"]?.trim(),
+        )
+        .map((entry) => entry.id);
+      expect(missingSetup).toEqual([]);
+      const offending = catalog.flatMap((entry) =>
+        (["en-US", "zh-CN"] as const)
+          .filter((locale) => entry.setup?.[locale]?.includes("DeerFlow"))
+          .map((locale) => `${label}:${entry.id}:${locale}`),
+      );
+      expect(offending).toEqual([]);
+    },
+  );
+
+  it("builtin.demo.json does not expose upstream deer-flow GitHub source URLs", () => {
+    const demoCatalog = JSON.parse(
+      readFileSync(
+        join(process.cwd(), "src/core/capabilities/builtin.demo.json"),
+        "utf8",
+      ),
+    ) as Array<{ id: string; source?: string }>;
+    const offending = demoCatalog
+      .filter((entry) =>
+        (entry.source ?? "").includes("github.com/bytedance/deer-flow"),
+      )
+      .map((entry) => entry.id);
+
+    expect(offending).toEqual([]);
+  });
 });

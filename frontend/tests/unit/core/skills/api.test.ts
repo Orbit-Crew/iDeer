@@ -12,8 +12,8 @@ vi.mock("@/core/api/fetcher", () => ({
 import { fetch as fetcher } from "@/core/api/fetcher";
 import {
   formatSkillSecurityFindings,
+  importSkill,
   SkillRequestError,
-  uploadSkillArchive,
 } from "@/core/skills/api";
 
 function jsonResponse(
@@ -835,36 +835,7 @@ describe("skills api", () => {
       expect(fetcher).not.toHaveBeenCalled();
     });
   });
-  test("uploads a local .skill archive as multipart form data", async () => {
-    const mockedFetch = vi.mocked(fetcher);
-    mockedFetch.mockReset();
-    mockedFetch.mockResolvedValueOnce(
-      jsonResponse(200, {
-        success: true,
-        skill_name: "demo",
-        message: "Installed demo",
-      }),
-    );
-    const archive = new File(["archive"], "demo.skill", {
-      type: "application/octet-stream",
-    });
-
-    await expect(uploadSkillArchive(archive)).resolves.toEqual({
-      success: true,
-      skill_name: "demo",
-      message: "Installed demo",
-    });
-
-    expect(mockedFetch).toHaveBeenCalledTimes(1);
-    const [url, init] = mockedFetch.mock.calls[0]!;
-    expect(url).toBe("http://localhost:8000/api/skills/install/upload");
-    expect(init?.method).toBe("POST");
-    expect(init?.headers).toBeUndefined();
-    expect(init?.body).toBeInstanceOf(FormData);
-    expect((init?.body as FormData).get("archive")).toBe(archive);
-  });
-
-  test("preserves the admin-required error contract", async () => {
+  test("importSkill rejects with SkillRequestError on 403", async () => {
     const mockedFetch = vi.mocked(fetcher);
     mockedFetch.mockReset();
     mockedFetch.mockResolvedValueOnce(
@@ -872,7 +843,7 @@ describe("skills api", () => {
     );
 
     await expect(
-      uploadSkillArchive(new File(["archive"], "demo.skill")),
+      importSkill(new File(["archive"], "demo.skill")),
     ).rejects.toEqual(
       expect.objectContaining({
         name: "SkillRequestError",
@@ -881,7 +852,7 @@ describe("skills api", () => {
     );
   });
 
-  test("preserves structured security findings for the upload UI", async () => {
+  test("importSkill preserves structured security findings on SkillRequestError", async () => {
     const mockedFetch = vi.mocked(fetcher);
     mockedFetch.mockReset();
     mockedFetch.mockResolvedValueOnce(
@@ -903,9 +874,9 @@ describe("skills api", () => {
       }),
     );
 
-    const error = await uploadSkillArchive(
-      new File(["archive"], "demo.skill"),
-    ).catch((caught: unknown) => caught);
+    const error = await importSkill(new File(["archive"], "demo.skill")).catch(
+      (caught: unknown) => caught,
+    );
 
     expect(error).toEqual(
       expect.objectContaining({
@@ -929,7 +900,7 @@ describe("skills api", () => {
     );
   });
 
-  test("turns an unstructured proxy 413 into a typed request error", async () => {
+  test("importSkill turns an unstructured proxy 413 into SkillRequestError", async () => {
     const mockedFetch = vi.mocked(fetcher);
     mockedFetch.mockReset();
     mockedFetch.mockResolvedValueOnce(
@@ -937,7 +908,7 @@ describe("skills api", () => {
     );
 
     await expect(
-      uploadSkillArchive(new File(["archive"], "demo.skill")),
+      importSkill(new File(["archive"], "demo.skill")),
     ).rejects.toEqual(
       expect.objectContaining({
         name: "SkillRequestError",

@@ -209,6 +209,16 @@ vi.mock("@/components/workspace/todo-list", () => ({
   TodoList: (props: any) => <div data-testid="todo-list" />,
 }));
 
+vi.mock("@/components/workspace/thread-subagent-batches", () => ({
+  ThreadSubagentBatches: ({ threadId }: { threadId: string }) => (
+    <div data-testid="thread-subagent-batches" data-thread-id={threadId} />
+  ),
+}));
+
+vi.mock("@/components/workspace/context-usage-badge", () => ({
+  ContextUsageBadge: () => <div data-testid="context-usage-badge" />,
+}));
+
 vi.mock("@/components/workspace/token-usage-indicator", () => ({
   TokenUsageIndicator: () => <div data-testid="token-usage" />,
 }));
@@ -277,6 +287,7 @@ vi.mock("@/core/threads/hooks", () => ({
 
 vi.mock("@/core/threads/token-usage", () => ({
   threadTokenUsageToTokenUsage: () => ({}),
+  selectContextUsage: () => undefined,
 }));
 
 vi.mock("@/core/threads/utils", async (importOriginal) => ({
@@ -425,13 +436,13 @@ describe("ChatPage", () => {
     expect(placeholder).toBeInTheDocument();
   });
 
-  test("renders token usage indicator", () => {
+  test("renders context usage badge placeholder when token usage is disabled", () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <ChatPage />
       </QueryClientProvider>,
     );
-    expect(screen.getByTestId("token-usage")).toBeInTheDocument();
+    expect(screen.getByTestId("context-usage-badge")).toBeInTheDocument();
   });
 
   test("renders export trigger", () => {
@@ -542,19 +553,9 @@ describe("ChatPage", () => {
     expect(screen.getByTestId("chat-box")).toBeInTheDocument();
   });
 
-  test("renders InputBox after re-render when mounted", () => {
-    const client = new QueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <ChatPage />
-      </QueryClientProvider>,
-    );
-    expect(screen.queryByTestId("input-box")).not.toBeInTheDocument();
-    expect(
-      document.querySelector('div[aria-hidden="true"]'),
-    ).toBeInTheDocument();
-    rerender(
-      <QueryClientProvider client={client}>
+  test("mounts InputBox after mount effect updates mounted state", () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
         <ChatPage />
       </QueryClientProvider>,
     );
@@ -1359,18 +1360,65 @@ describe("ChatPage", () => {
       </QueryClientProvider>,
     );
 
-    expect(mockLastInputBoxProps.current.onSubmit).toEqual(
+    expect(mockLastInputBoxProps.current.turnSubmit).toBe(fixture.turnSubmit);
+    expect(mockLastInputBoxProps.current.onPrepareSubmit).toEqual(
       expect.any(Function),
     );
+    expect(mockLastInputBoxProps.current.onSubmit).toBeUndefined();
     expect(mockLastInputBoxProps.current.onStop).toBe(fixture.handleStop);
+    expect(mockLastMessageListProps.current.onRegenerateMessage).toBe(
+      fixture.handleRegenerate,
+    );
+    expect(mockLastMessageListProps.current.onSubmitHumanInput).toEqual(
+      expect.any(Function),
+    );
+    expect(mockLastMessageListProps.current.archiveDownloadsEnabled).toBe(true);
     expect(mockLastMessageListProps.current.onEditAndRegenerateMessage).toBe(
       fixture.handleEditAndRegenerate,
     );
     expect(mockLastMessageListProps.current.onBranchTurn).toBe(
       fixture.handleBranchTurn,
     );
+    expect(screen.getByTestId("thread-subagent-batches")).toBeInTheDocument();
+    expect(screen.getByTestId("context-usage-badge")).toBeInTheDocument();
     // The page renders the welcome layout the seam owns.
     expect(mockLastInputBoxProps.current.isWelcomeMode).toBe(false);
+  });
+
+  test("passes draftThreadId='new', disables composer during history load, and surfaces knowledgeScopeError", () => {
+    mockUseThreadChat.mockReturnValue({
+      threadId: "new-uuid",
+      setThreadId: vi.fn(),
+      isNewThread: true,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    const client = new QueryClient();
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    expect(mockLastInputBoxProps.current.draftThreadId).toBe("new");
+    unmount();
+
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: vi.fn(),
+      isNewThread: false,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isHistoryLoading: true }),
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    expect(mockLastInputBoxProps.current.draftThreadId).toBe("test-thread");
+    expect(mockLastInputBoxProps.current.disabled).toBe(true);
   });
 
   test("gates message-list editing while a branch mutation is in flight", () => {

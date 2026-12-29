@@ -77,6 +77,15 @@ export type TurnSubmitRequest = {
   extraContext?: Record<string, unknown>;
   /** Per-send metadata riding the dispatch (kwargs, quotes, references). */
   options?: TurnDispatchOptions;
+  /**
+   * Page-side preparation (e.g. model-choice resolution) run inside
+   * `submit()` after the admission guard passes, before pre-uploads.
+   * Returning `null` consumes the submission (preparation already ran its
+   * side effects, e.g. clearing the draft via `onSent`); throwing rejects
+   * it. A throw restores the draft and fence; a `null` does not, so the
+   * consumed draft is not resurrected.
+   */
+  prepareSubmission?: TurnPrepareSubmission;
   /** Caller side effects fired at the corresponding lifecycle point. */
   lifecycle?: TurnSubmitLifecycle;
   /** Draft ports; omitting them disables the submit-chain draft policy. */
@@ -84,6 +93,27 @@ export type TurnSubmitRequest = {
   /** UI surface for pre-upload failures (composer toast), per submission. */
   onPreuploadError?: (error: unknown) => void;
 };
+
+export type TurnPrepareSubmissionInput = {
+  message: PromptInputMessage;
+  options?: TurnDispatchOptions;
+  extraContext?: Record<string, unknown>;
+};
+
+export type TurnPrepareSubmissionResult = {
+  message: PromptInputMessage;
+  options?: TurnDispatchOptions;
+  extraContext?: Record<string, unknown>;
+  /** Dispatch-time callback replacing `lifecycle.onSent` when set. */
+  onSent?: () => void;
+};
+
+export type TurnPrepareSubmission = (
+  input: TurnPrepareSubmissionInput,
+) => Promise<TurnPrepareSubmissionResult | null>;
+
+/** Sentinel rejection when `prepareSubmission` aborts a submission. */
+export const TURN_PREPARE_ABORTED = "turn-prepare-aborted";
 
 /**
  * The composer-owned draft surface the submit-chain draft policy runs
@@ -325,6 +355,7 @@ function createTurnDraftPolicy(
       completed: noop,
       dropForFileSend: noop,
       restorePending: noop,
+      consumed: noop,
     };
   }
   let sendDispatched = false;
@@ -389,6 +420,32 @@ function createTurnDraftPolicy(
       gate.releaseDraftHold();
       draft.track(draft.pending);
       writeComposerDraft(storage(), draft.key, draft.pending);
+    },
+    consumed() {
+      // `prepareSubmission` returned null after consuming the input (the
+      // conversation-default-only model switch calls `onSent` first, which
+      // already cleared the tracked draft and storage). Do not restore the
+      // pending draft: that would resurrect it as a ghost on refresh or
+      // thread switch. Drop the tracked draft and clear storage only when
+      // no newer draft was typed meanwhile, mirroring `completed()`, but
+      // unconditionally on the storage side — unlike `completed()`, the
+      // saved draft need not still match `pending`, since `onSent` may
+      // already have removed it.
+      const tracked = draft.tracked();
+      const visible = draft.visible();
+      const hasNewDraft =
+        (tracked?.key === draft.key &&
+          (tracked.draft.text !== draft.pending.text ||
+            tracked.draft.skillName !== draft.pending.skillName)) ||
+        (visible.key === draft.key &&
+          Boolean(visible.draft.text || visible.draft.skillName) &&
+          (visible.draft.text !== draft.pending.text ||
+            visible.draft.skillName !== draft.pending.skillName));
+      gate.releaseDraftHold();
+      if (!hasNewDraft) {
+        draft.forget();
+        clearComposerDraft(storage(), draft.key);
+      }
     },
     dropForFileSend() {
       // A file send on an existing thread drops the persisted draft at entry,
@@ -465,11 +522,18 @@ export function createTurnSubmitController(
     async submit(request: TurnSubmitRequest) {
       const status = { dispatched: false };
       const policy = createTurnDraftPolicy(request.draft, gate);
+      // Set when `prepareSubmission` returns null: the submission was
+      // consumed, so the finally must not restore the draft.
+      let consumed = false;
+      // Set by `prepareSubmission` (post-admission) when it supplies its
+      // own dispatch callback; the composed lifecycle prefers it.
+      let preparedOnSent: (() => void) | undefined;
       const composed: TurnSubmitLifecycle = {
         onSent: () => {
           status.dispatched = true;
           policy.dispatched();
-          request.lifecycle?.onSent?.();
+          if (preparedOnSent) preparedOnSent();
+          else request.lifecycle?.onSent?.();
         },
         onSendFailed: () => {
           policy.failed();
@@ -488,18 +552,44 @@ export function createTurnSubmitController(
       try {
         gate.armDraftHold(request.draft?.key ?? "");
         if (ports.admit && !ports.admit()) {
-          return;
+          // Reject so PromptInput preserves composer text and attachments
+          // instead of calling clearSubmittedState() on a resolved Promise.
+          throw new Error("turn-admission-rejected");
         }
-        const hasFiles = (request.message.files?.length ?? 0) > 0;
+        // Page preparation runs only after admission, so a rejected turn
+        // never fires model-switch or other side effects.
+        let effectiveMessage = request.message;
+        let effectiveOptions = request.options;
+        let effectiveExtraContext = request.extraContext;
+        if (request.prepareSubmission) {
+          const prepared = await request.prepareSubmission({
+            message: request.message,
+            options: request.options,
+            extraContext: request.extraContext,
+          });
+          if (prepared === null) {
+            consumed = true;
+            throw new Error(TURN_PREPARE_ABORTED);
+          }
+          effectiveMessage = prepared.message;
+          if (prepared.options !== undefined) {
+            effectiveOptions = prepared.options;
+          }
+          if (prepared.extraContext !== undefined) {
+            effectiveExtraContext = prepared.extraContext;
+          }
+          preparedOnSent = prepared.onSent;
+        }
+        const hasFiles = (effectiveMessage.files?.length ?? 0) > 0;
         const canPreupload = hasFiles && request.threadId !== "new";
-        let dispatchOptions: TurnDispatchOptions | undefined = request.options;
+        let dispatchOptions: TurnDispatchOptions | undefined = effectiveOptions;
         if (canPreupload) {
           // A file send must not resurrect a stale persisted draft if the
           // browser dies mid-upload: drop it before the network round trips.
           policy.dropForFileSend();
           try {
             const converted = await Promise.all(
-              request.message.files.map((filePart) =>
+              effectiveMessage.files.map((filePart) =>
                 promptInputFilePartToFile(filePart),
               ),
             );
@@ -519,7 +609,7 @@ export function createTurnSubmitController(
               throw new Error("Upload one code ZIP per message.");
             }
             dispatchOptions = {
-              ...request.options,
+              ...effectiveOptions,
               preuploadedFiles: preuploads,
               preuploadedCodePackages: codePackages,
               traceId: attachmentTraceId ?? undefined,
@@ -539,16 +629,18 @@ export function createTurnSubmitController(
         }
         await ports.send({
           threadId: request.threadId,
-          message: request.message,
-          extraContext: request.extraContext ?? ports.extraContext?.(),
+          message: effectiveMessage,
+          extraContext: effectiveExtraContext ?? ports.extraContext?.(),
           options: dispatchOptions,
         });
       } finally {
         if (!status.dispatched) {
           // Dropped before dispatch (admission, preparation, pre-upload,
           // staleness): put the composer's draft back and release the fence
-          // silently so a retry can proceed.
-          policy.restorePending();
+          // silently so a retry can proceed. A null preparation consumed
+          // the input instead: clear the draft, never restore it.
+          if (consumed) policy.consumed();
+          else policy.restorePending();
           gate.closeTurn();
         }
       }

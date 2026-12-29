@@ -219,32 +219,13 @@ export default function ChatPage() {
     [knowledgeScope, selectorVisible],
   );
 
-  const handleSubmit = useCallback(
-    async (
-      message: PromptInputMessage,
-      options?: InputBoxSubmitOptions,
-    ): Promise<void> => {
-      const prepared = await prepareModelSubmission(message, options, {
+  const handlePrepareSubmit = useCallback(
+    async (message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
+      return prepareModelSubmission(message, options, {
         knowledgeScopeSnapshot: currentKnowledgeScopeSnapshot,
       });
-      if (!prepared) {
-        return;
-      }
-      const { onSent, ...dispatchOptions } = prepared.options ?? {};
-      await turnSubmit.submit({
-        threadId,
-        message: prepared.message,
-        extraContext: prepared.extraContext,
-        options: dispatchOptions,
-        lifecycle: { onSent },
-      });
     },
-    [
-      currentKnowledgeScopeSnapshot,
-      prepareModelSubmission,
-      threadId,
-      turnSubmit,
-    ],
+    [currentKnowledgeScopeSnapshot, prepareModelSubmission],
   );
 
   const handleSubmitHumanInput = useCallback(
@@ -559,7 +540,8 @@ export default function ChatPage() {
                         setThreadId(threadId);
                         setIsNewThread(false);
                       }}
-                      onSubmit={handleSubmit}
+                      turnSubmit={turnSubmit}
+                      onPrepareSubmit={handlePrepareSubmit}
                       onStop={handleStop}
                       canStopStreaming={canStopStreaming}
                       canCreateRuns={canCreateRuns}

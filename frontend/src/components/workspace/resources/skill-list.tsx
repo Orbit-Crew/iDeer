@@ -31,7 +31,10 @@ import { useI18n } from "@/core/i18n/hooks";
 import {
   archiveSkill,
   exportSkill,
+  formatSkillSecurityFindings,
   importSkill,
+  MAX_SKILL_ARCHIVE_UPLOAD_BYTES,
+  SkillRequestError,
   toggleSkillFavorite,
   useSkills,
 } from "@/core/skills";
@@ -62,12 +65,39 @@ export function SkillList() {
 
   async function handleImport(file?: File) {
     if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".skill")) {
+      toast.error(t.settings.skills.invalidArchive);
+      return;
+    }
+    if (file.size > MAX_SKILL_ARCHIVE_UPLOAD_BYTES) {
+      toast.error(t.settings.skills.archiveTooLarge);
+      return;
+    }
     try {
       await importSkill(file);
       await refetch();
       toast.success(t.settings.skills.importSuccess);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      // Failure leaves the loaded skill list untouched: refetch only runs
+      // on success, so the original skills stay rendered.
+      if (error instanceof SkillRequestError && error.isAdminRequired) {
+        toast.error(t.settings.skills.installAdminRequired);
+      } else if (error instanceof SkillRequestError && error.status === 413) {
+        toast.error(t.settings.skills.archiveTooLarge);
+      } else if (
+        error instanceof SkillRequestError &&
+        error.findings.length > 0
+      ) {
+        toast.error(
+          `${error.message}\n${formatSkillSecurityFindings(error.findings)}`,
+        );
+      } else {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : t.settings.skills.installFailed,
+        );
+      }
     }
   }
 
@@ -131,7 +161,11 @@ export function SkillList() {
           className="hidden"
           type="file"
           accept=".skill"
-          onChange={(event) => void handleImport(event.target.files?.[0])}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            void handleImport(file);
+          }}
         />
         <Button variant="outline" onClick={() => importRef.current?.click()}>
           <UploadIcon className="mr-1.5 h-4 w-4" />

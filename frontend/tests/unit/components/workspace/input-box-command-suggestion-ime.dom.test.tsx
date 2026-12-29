@@ -90,7 +90,7 @@ function openCommandCatalog(container: HTMLElement): HTMLTextAreaElement {
   }
   fireEvent.focus(textarea);
   fireEvent.change(textarea, { target: { value: "/go" } });
-  screen.getByRole("listbox", { name: "Command suggestions" });
+  screen.getByRole("listbox", { name: "Skill suggestions" });
   return textarea;
 }
 

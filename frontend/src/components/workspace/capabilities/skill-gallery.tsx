@@ -36,7 +36,12 @@ import {
   presentSkill,
 } from "@/core/capabilities/presentation";
 import { useI18n } from "@/core/i18n/hooks";
-import { importSkill, SkillRequestError } from "@/core/skills/api";
+import {
+  formatSkillSecurityFindings,
+  importSkill,
+  MAX_SKILL_ARCHIVE_UPLOAD_BYTES,
+  SkillRequestError,
+} from "@/core/skills/api";
 import { useEnableSkill, useSkills } from "@/core/skills/hooks";
 import type { Skill } from "@/core/skills/type";
 import { env } from "@/env";
@@ -143,6 +148,10 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
       toast.error(t.settings.skills.invalidArchive);
       return;
     }
+    if (archive.size > MAX_SKILL_ARCHIVE_UPLOAD_BYTES) {
+      toast.error(t.settings.skills.archiveTooLarge);
+      return;
+    }
 
     try {
       await uploadSkillArchive(archive);
@@ -153,6 +162,13 @@ function SkillList({ skills, query }: { skills: Skill[]; query: string }) {
         toast.error(t.settings.skills.installAdminRequired);
       } else if (error instanceof SkillRequestError && error.status === 413) {
         toast.error(t.settings.skills.archiveTooLarge);
+      } else if (
+        error instanceof SkillRequestError &&
+        error.findings.length > 0
+      ) {
+        toast.error(
+          `${error.message}\n${formatSkillSecurityFindings(error.findings)}`,
+        );
       } else {
         toast.error(
           error instanceof Error
