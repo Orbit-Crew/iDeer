@@ -113,6 +113,30 @@ def test_verify_versions_comments_reference_existing_files() -> None:
     assert "Logic lives in scripts/check_product_release.sh" in text
 
 
+def test_srs_offline_smoke_installs_dotnet_10_and_preflights_officecli() -> None:
+    """The vendored officecli is a .NET 10 single-file bundle. The smoke
+    must run against a pinned .NET 10 toolchain and a completed bundle
+    extraction: the first ``batch`` on a runner failed loading
+    System.Private.Xml (job 162228307673) because extraction raced the
+    resident daemon. A pre-flight exercising create+batch+close with the
+    same DOTNET_BUNDLE_EXTRACT_BASE_DIR completes extraction before the
+    smoke's foreground/daemon split."""
+    workflow = _load_workflow("srs-writing-offline.yml")
+    steps = (workflow.get("jobs") or {})["offline-smoke"]["steps"]
+    uses = [str(step.get("uses", "")) for step in steps if isinstance(step, dict)]
+
+    dotnet_idx = next(i for i, use in enumerate(uses) if use.startswith("actions/setup-dotnet@"))
+    dotnet_version = str((steps[dotnet_idx].get("with") or {}).get("dotnet-version", ""))
+    assert dotnet_version.startswith("10."), f"srs offline-smoke must pin .NET 10, got {dotnet_version!r}"
+
+    smoke_idx = next(i for i, step in enumerate(steps) if isinstance(step, dict) and "smoke_srs_flow.py" in str(step.get("run", "")))
+    assert dotnet_idx < smoke_idx, "setup-dotnet must run before the smoke step"
+
+    preflights = [step for step in steps[dotnet_idx + 1 : smoke_idx] if isinstance(step, dict) and "officecli" in str(step.get("run", "")) and "batch" in str(step.get("run", ""))]
+    assert preflights, "an officecli pre-flight (create + batch + close) must run before the smoke"
+    assert "DOTNET_BUNDLE_EXTRACT_BASE_DIR" in (preflights[0].get("env") or {}), "the pre-flight must share the smoke's DOTNET_BUNDLE_EXTRACT_BASE_DIR so its extraction is reused"
+
+
 def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
     """CI invokes ``npx depcruise``; without dependency-cruiser declared, npx resolves a placeholder stub."""
     package_json = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))

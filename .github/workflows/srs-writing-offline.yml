@@ -33,11 +33,14 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Known-flaky: the vendored officecli (a stripped .NET single-file
-    # binary) exits 1 at varying points on CI runners while the identical
-    # smoke passes on a local ubuntu-24.04 every time; the binary itself is
-    # not modifiable here. Tolerated with a red-lane annotation until the
-    # vendored tool is rebuilt — tracked in the officecli-smoke issue.
+    # The vendored officecli is a stripped .NET 10 single-file bundle; it
+    # intermittently exited 1 on CI runners (first `batch` failing to load
+    # System.Private.Xml) while passing locally. The .NET 10 toolchain and
+    # the officecli pre-flight below pin the runtime and complete the
+    # bundle extraction in a single process before the smoke splits into
+    # foreground client + resident daemon. Still tolerated with a
+    # red-lane annotation until several green runs confirm stability —
+    # tracked in the officecli-smoke issue.
     continue-on-error: true
 
     steps:
@@ -48,6 +51,27 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Pre-flight officecli (warm bundle extraction)
+        env:
+          # Same extraction base as the smoke step: this run completes the
+          # single-file bundle extraction (including the System.Private.Xml
+          # load path exercised by `batch`) so the smoke's foreground
+          # client and resident daemon share a finished cache.
+          DOTNET_BUNDLE_EXTRACT_BASE_DIR: ${{ runner.temp }}/officecli-extract
+        run: |
+          set -euo pipefail
+          warmup=/tmp/officecli-preflight.docx
+          vendor/officecli/officecli close "$warmup" || true
+          vendor/officecli/officecli create "$warmup" --force
+          printf '%s' '[{"command":"add","parent":"/body","type":"paragraph","props":{"text":"pre-flight","style":"Heading 1"}}]' > /tmp/officecli-preflight.json
+          vendor/officecli/officecli batch "$warmup" --input /tmp/officecli-preflight.json
+          vendor/officecli/officecli close "$warmup"
 
       - name: Run offline SRS smoke (generate + validate)
         env:
