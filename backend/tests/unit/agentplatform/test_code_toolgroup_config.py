@@ -1,10 +1,11 @@
 """The ``code`` toolgroup loads its tools from config.example.yaml.
 
-Ticket 01: ``analyze_code_evidence``, ``code_interpreter`` (group ``code``)
-and ``data_analyzer`` (group ``knowledge``) are declared through the config
-``tools[]`` mechanism, so agents that declare the groups get them without any
-hard-coded tool list.  Ticket 03 adds ``read_binary_hex`` (group ``code``)
-for the whitelisted binary evidence.
+Ticket 01: ``analyze_code_evidence`` and ``code_interpreter`` (group ``code``)
+are declared through the config ``tools[]`` mechanism, so agents that declare
+the group get them without any hard-coded tool list.  Ticket 03 adds
+``read_binary_hex`` (group ``code``) for the whitelisted binary evidence.
+``data_analyzer`` lives in ``code`` (matching its README) so local file
+analysis stays available when ``knowledge_base.enabled`` is false.
 """
 
 from __future__ import annotations
@@ -40,12 +41,9 @@ def test_read_binary_hex_exposes_only_file_path_and_paging_parameters(config_exa
     assert set(read_hex.args) == {"file_path", "offset", "length"}
 
 
-def test_knowledge_group_declares_data_analyzer(config_example: AppConfig) -> None:
-    # The knowledge group is opt-in as a whole: get_available_tools drops it
-    # unless knowledge_base.enabled is set, so enable it on a copy rather
-    # than mutating the module-scoped fixture.
-    enabled_config = config_example.model_copy(update={"knowledge_base": config_example.knowledge_base.model_copy(update={"enabled": True})})
-    tools = get_available_tools(groups=["knowledge"], include_mcp=False, app_config=enabled_config)
+def test_code_group_declares_data_analyzer(config_example: AppConfig) -> None:
+    assert config_example.knowledge_base.enabled is False
+    tools = get_available_tools(groups=["code"], include_mcp=False, app_config=config_example)
 
     assert "data_analyzer" in {tool.name for tool in tools}
 
