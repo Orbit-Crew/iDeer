@@ -79,36 +79,32 @@ class TestAllowedToolNamesForSkills:
         assert result == {"read", "search", "write"}
 
     def test_mixed_explicit_and_none_skills(self):
-        """Skills with allowed_tools=None do not dilute explicit declarations."""
+        """An unrestricted (None) sibling preserves allow-all (Issue #257)."""
         skills = [
             _make_skill("s1", allowed_tools=None),
             _make_skill("s2", allowed_tools=["bash"]),
             _make_skill("s3", allowed_tools=None),
         ]
         result = allowed_tool_names_for_skills(skills)
-        assert result == {"bash"}
+        assert result is None
 
     def test_empty_allowed_tools_list(self):
-        """A skill with allowed_tools=[] contributes nothing but triggers declaration."""
+        """An unrestricted sibling preserves allow-all even beside an empty declaration."""
         skills = [
             _make_skill("s1", allowed_tools=[]),
             _make_skill("s2", allowed_tools=None),
         ]
-        # s1 declares (even though empty), so has_explicit_declaration=True
-        # s2 has None so contributes nothing
         result = allowed_tool_names_for_skills(skills)
-        assert result == set()
+        assert result is None
 
     def test_empty_allowed_tools_blocks_none_skill(self):
-        """When any skill declares allowed_tools (even empty), legacy allow-all is disabled."""
+        """An unrestricted sibling preserves allow-all even beside an empty declaration."""
         skills = [
             _make_skill("s1", allowed_tools=None),
             _make_skill("s2", allowed_tools=[]),
         ]
         result = allowed_tool_names_for_skills(skills)
-        # s2 declares, so has_explicit_declaration=True
-        # Neither skill contributes tools → empty set
-        assert result == set()
+        assert result is None
 
     def test_duplicate_tool_names_deduplicated(self):
         """Union deduplicates tool names across skills."""
@@ -275,14 +271,13 @@ class TestToolPolicySecurity:
         assert result == set()
 
     def test_none_skill_does_not_re_enable_allow_all_after_explicit(self):
-        """Once one skill declares, a later skill with None cannot restore legacy."""
+        """An unrestricted sibling preserves allow-all beside an explicit declaration (Issue #257)."""
         skills = [
             _make_skill("s1", allowed_tools=["read"]),
             _make_skill("s2", allowed_tools=None),
         ]
         result = allowed_tool_names_for_skills(skills)
-        # Only "read" is allowed; s2 does not re-enable all tools
-        assert result == {"read"}
+        assert result is None
 
     def test_single_restriction_applies(self):
         """Even a single skill restricting tools is enforced."""
@@ -302,13 +297,11 @@ class TestToolPolicySecurity:
         assert {t.name for t in result}.isdisjoint(set(sensitive_tools))
 
     def test_only_relevant_skill_contributes(self):
-        """Skills with allowed_tools=None don't add tools that bypass restrictions."""
+        """An unrestricted sibling preserves allow-all (Issue #257)."""
         tools = [_make_tool("a"), _make_tool("b"), _make_tool("c")]
         skills = [
             _make_skill("s1", allowed_tools=None),
             _make_skill("s2", allowed_tools=["a"]),
         ]
         result = filter_tools_by_skill_allowed_tools(tools, skills)
-        assert [t.name for t in result] == ["a"]
-        # s1 should NOT cause all tools to pass through
-        assert len(result) != len(tools)
+        assert [t.name for t in result] == ["a", "b", "c"]
