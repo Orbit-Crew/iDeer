@@ -16,6 +16,10 @@ import {
   ChainOfThoughtStep,
 } from "@/components/ai-elements/chain-of-thought";
 import { Shimmer } from "@/components/ai-elements/shimmer";
+import {
+  SafeStreamdown,
+  toStreamdownComponents,
+} from "@/components/streamdown/safe-streamdown";
 import { Button } from "@/components/ui/button";
 import { ShineBorder } from "@/components/ui/shine-border";
 import { readKnowledgeSources } from "@/core/citations/sources";
@@ -26,10 +30,6 @@ import {
   streamdownPluginsWithoutRawHtml,
   streamdownWordAnimation,
 } from "@/core/streamdown";
-import {
-  SafeStreamdown,
-  toStreamdownComponents,
-} from "@/core/streamdown/components";
 import type { Subtask } from "@/core/tasks";
 import { fetchSubtaskSteps } from "@/core/tasks/api";
 import { useSubtask, useUpdateSubtask } from "@/core/tasks/context";

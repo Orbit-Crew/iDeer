@@ -18,14 +18,11 @@ module.exports = {
     {
       name: "core-no-components",
       comment:
-        "core 层不可导入 components/app（已知例外：threads/hooks 和 artifacts/hooks 需要重构）",
+        "core 层不可导入 components/app（已知例外：artifacts/hooks 需要重构）",
       severity: "error",
       from: {
         path: "^src/core/",
-        pathNot: [
-          "^src/core/threads/hooks\\.ts$",
-          "^src/core/artifacts/hooks\\.ts$",
-        ],
+        pathNot: ["^src/core/artifacts/hooks\\.ts$"],
       },
       to: { path: ["^src/components/", "^src/app/"] },
     },

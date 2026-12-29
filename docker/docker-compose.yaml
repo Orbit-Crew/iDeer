@@ -192,7 +192,10 @@ services:
       - IDEER_CONFIG_PATH=/app/backend/config.yaml
       - DEER_FLOW_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
       - IDEER_EXTENSIONS_CONFIG_PATH=/app/backend/extensions_config.json
-      - DEER_FLOW_STREAM_BRIDGE_REDIS_URL=${DEER_FLOW_STREAM_BRIDGE_REDIS_URL:-redis://redis:6379/0}
+      # Omit DEER_FLOW_STREAM_BRIDGE_REDIS_URL by default: this compose ships
+      # no redis service, and injecting a dead redis:// URL activates
+      # RedisStreamBridge and deadlocks /health/ready. Operators opting in to
+      # an external Redis bridge set it in .env / DEER_FLOW_COMPOSE_ENV_FILE.
       - DEER_FLOW_CHANNELS_LANGGRAPH_URL=${DEER_FLOW_CHANNELS_LANGGRAPH_URL:-http://gateway:8001/api}
       - IDEER_CHANNELS_LANGGRAPH_URL=${IDEER_CHANNELS_LANGGRAPH_URL:-http://gateway:8001/api}
       - DEER_FLOW_CHANNELS_GATEWAY_URL=${DEER_FLOW_CHANNELS_GATEWAY_URL:-http://gateway:8001}
@@ -254,7 +257,9 @@ services:
     container_name: ideer-workflow-worker
     # Same non-root runtime identity as the gateway (see the note above).
     user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
-    command: sh -c "cd backend && PYTHONPATH=. uv run python -m app.workflow_worker"
+    command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync python -m app.workflow_worker"
+    # Same signal forwarding and zombie reaping as gateway (#6835).
+    init: true
     volumes:
       - ${DEER_FLOW_CONFIG_PATH}:/app/backend/config.yaml:ro
       - ${DEER_FLOW_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro

@@ -11,13 +11,12 @@ import {
   ClipboardSafeStreamdown,
   type ClipboardSafeStreamdownProps,
 } from "@/components/ai-elements/streamdown";
-import { cn } from "@/lib/utils";
-
-import { streamdownRenderingPlugins } from "./plugins";
+import { streamdownRenderingPlugins } from "@/core/streamdown/plugins";
 import {
   useSafeStreamdownChildren,
   useSafeStreamdownMarkdown,
-} from "./safe-children";
+} from "@/core/streamdown/safe-children";
+import { cn } from "@/lib/utils";
 
 export type StreamdownComponentOverrides = {
   [Key in keyof JSX.IntrinsicElements]?:

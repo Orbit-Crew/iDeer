@@ -45,8 +45,9 @@ describe("interaction-only bundle boundaries", () => {
       expect(dialog).toContain(page);
     }
     expect(dialog).not.toContain('effectiveSection === "users"');
-    // Local integrations page keeps the dialog at ten lazily loaded sections.
-    expect(dialog.match(/dynamic\(/g)).toHaveLength(10);
+    expect(dialog).not.toContain("UserSettingsPage");
+    // Removing the dead UserSettingsPage chunk leaves the nine rendered sections lazily loaded.
+    expect(dialog.match(/dynamic\(/g)).toHaveLength(9);
     // The heavy MCP/skill management pages moved to their own workbench
     // surfaces; they must not rejoin the dialog bundle. Upstream's subagents
     // page stays a dialog section (asserted above), so only Tool/Skill count

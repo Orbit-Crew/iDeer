@@ -31,15 +31,12 @@ import {
   type IntervalUnit,
   type ScheduleLocale,
   type ScheduleType,
+  type ScheduleValue,
   type Weekday,
 } from "@/core/scheduled-tasks/cron";
 import { browserTimeZone } from "@/core/scheduled-tasks/format";
 
-export type ScheduleValue = {
-  schedule_type: ScheduleType;
-  schedule_spec: { cron?: string; run_at?: string; every_seconds?: number };
-  timezone: string;
-};
+export type { ScheduleValue };
 
 function parseInitialInterval(spec: { every_seconds?: number }): {
   amount: number;

@@ -15,16 +15,16 @@ import {
 
 import { type ClipboardSafeStreamdownProps } from "@/components/ai-elements/streamdown";
 import {
+  SafeMessageResponse,
+  type StreamdownComponentOverrides,
+  toStreamdownComponents,
+} from "@/components/streamdown/safe-streamdown";
+import {
   preprocessStreamdownMarkdown,
   rehypeStreamingListItems,
   streamdownPluginsWithoutRawHtml,
   streamdownSmoothStreamingAnimation,
 } from "@/core/streamdown";
-import {
-  SafeMessageResponse,
-  type StreamdownComponentOverrides,
-  toStreamdownComponents,
-} from "@/core/streamdown/components";
 import { cn } from "@/lib/utils";
 
 import { createMarkdownLinkComponent } from "./markdown-link";

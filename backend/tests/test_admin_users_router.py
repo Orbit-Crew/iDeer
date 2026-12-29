@@ -1,24 +1,19 @@
-"""Admin user-management router tests (RFC #4063 / issue #3462 gap 2).
+"""Account lifecycle, role assignment helper, and session validator tests.
 
-Covers the assignment surface that makes provider-configured custom roles
-(``guest``, ...) reachable for real users: the admin-only guard, role-name
-validation against the provider's configured roles, the last-admin lockout
-invariant, and the assignment→principal flow (a custom-role user's effective
-permissions change accordingly).
+The legacy ``/api/v1/admin/users`` router was unmounted and removed because
+iDeer manages users through the ``users_ext``-backed ``/admin`` surface.
+These tests preserve coverage for the remaining live helpers:
+``assignable_role_names``, ``SQLiteUserRepository``,
+``validate_resolved_session_user``, ``langgraph_auth.authenticate``,
+``browser._authenticate_ws``, and ``LocalAuthProvider``.
 """
 
 from __future__ import annotations
 
 from uuid import uuid4
 
-from _router_auth_helpers import make_authed_test_app
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.gateway.auth.models import User
 from app.gateway.authz import assignable_role_names
-from app.gateway.deps import get_user_repository
-from app.gateway.routers import admin_users
 
 
 def _make_user(*, system_role: str = "user", email: str = "u@example.com") -> User:
@@ -34,157 +29,9 @@ class _FakeRepo:
 
     def __init__(self, users: list[User]) -> None:
         self.users = {str(u.id): u for u in users}
-        self.updates: list[tuple[str, str]] = []
 
     async def list_users(self) -> list[User]:
         return list(self.users.values())
-
-    async def get_user_by_id(self, user_id: str) -> User | None:
-        return self.users.get(user_id)
-
-    async def count_admin_users(self) -> int:
-        return sum(1 for u in self.users.values() if u.system_role == "admin")
-
-    async def update_user(self, user: User) -> User:
-        self.updates.append((str(user.id), user.system_role))
-        self.users[str(user.id)] = user
-        return user
-
-    async def set_disabled(self, user_id: str, disabled: bool) -> User:
-        from app.gateway.auth.repositories.base import LastActiveAdminError, UserNotFoundError
-
-        user = self.users.get(user_id)
-        if user is None:
-            raise UserNotFoundError(f"User {user_id} no longer exists")
-        if disabled and not getattr(user, "disabled", False) and user.system_role == "admin":
-            if sum(1 for u in self.users.values() if u.system_role == "admin" and not getattr(u, "disabled", False)) <= 1:
-                raise LastActiveAdminError("cannot disable the last remaining active admin")
-        user.disabled = disabled
-        self.updates.append((user_id, f"disabled={disabled}"))
-        return user
-
-    async def update_system_role(self, user_id: str, system_role: str) -> User:
-        from app.gateway.auth.repositories.base import LastAdminRemainsError, UserNotFoundError
-
-        user = self.users.get(user_id)
-        if user is None:
-            raise UserNotFoundError(f"User {user_id} no longer exists")
-        if user.system_role == "admin" and system_role != "admin":
-            # Active admins only (disabled admins cannot authenticate).
-            active = sum(1 for u in self.users.values() if u.system_role == "admin" and not getattr(u, "disabled", False))
-            if active <= 1:
-                raise LastAdminRemainsError("cannot demote the last remaining admin")
-        user.system_role = system_role
-        self.updates.append((user_id, system_role))
-        return user
-
-
-def _make_client(monkeypatch, *, caller: User, repo: _FakeRepo, roles: set[str] | None = None) -> TestClient:
-    app: FastAPI = make_authed_test_app(user_factory=lambda: caller)
-    app.include_router(admin_users.router)
-    app.dependency_overrides[get_user_repository] = lambda: repo
-    if roles is not None:
-        # Lives for the whole test: the routes call the helper at request time.
-        monkeypatch.setattr(admin_users, "assignable_role_names", lambda: roles)
-    return TestClient(app)
-
-
-def _patch(client: TestClient, user: User, role: str):
-    return client.patch(f"/api/v1/admin/users/{user.id}", json={"system_role": role})
-
-
-def test_non_admin_cannot_list_or_assign(monkeypatch):
-    repo = _FakeRepo([_make_user()])
-    client = _make_client(monkeypatch, caller=_make_user(), repo=repo)
-
-    assert client.get("/api/v1/admin/users").status_code == 403
-    assert _patch(client, _make_user(), "guest").status_code == 403
-    assert repo.updates == []
-
-
-def test_admin_lists_users_with_roles(monkeypatch):
-    admin = _make_user(system_role="admin", email="a@example.com")
-    guest = _make_user(system_role="guest", email="g@example.com")
-    client = _make_client(monkeypatch, caller=admin, repo=_FakeRepo([admin, guest]))
-
-    response = client.get("/api/v1/admin/users")
-
-    assert response.status_code == 200
-    assert {row["system_role"] for row in response.json()} == {"admin", "guest"}
-
-
-def test_assigns_configured_custom_role(monkeypatch):
-    admin = _make_user(system_role="admin")
-    target = _make_user()
-    repo = _FakeRepo([admin, target])
-    client = _make_client(monkeypatch, caller=admin, repo=repo, roles={"admin", "user", "guest"})
-
-    response = _patch(client, target, "guest")
-
-    assert response.status_code == 200
-    assert response.json()["system_role"] == "guest"
-    assert repo.updates == [(str(target.id), "guest")]
-
-
-def test_unknown_role_rejected(monkeypatch):
-    admin = _make_user(system_role="admin")
-    target = _make_user()
-    repo = _FakeRepo([admin, target])
-    client = _make_client(monkeypatch, caller=admin, repo=repo, roles={"admin", "user"})
-
-    response = _patch(client, target, "guest")
-
-    assert response.status_code == 422
-    assert "guest" in response.json()["detail"]
-    assert repo.updates == []
-
-
-def test_missing_user_404(monkeypatch):
-    admin = _make_user(system_role="admin")
-    client = _make_client(monkeypatch, caller=admin, repo=_FakeRepo([admin]), roles={"admin", "user", "guest"})
-
-    # The vanished-row race now surfaces as UserNotFoundError from the
-    # single serialized write, mapped to the same 404 the route always meant.
-    assert _patch(client, _make_user(), "guest").status_code == 404
-
-
-def test_last_admin_cannot_be_demoted(monkeypatch):
-    admin = _make_user(system_role="admin")
-    repo = _FakeRepo([admin])
-    client = _make_client(monkeypatch, caller=admin, repo=repo, roles={"admin", "user", "guest"})
-
-    response = _patch(client, admin, "user")
-
-    assert response.status_code == 409
-    assert repo.updates == []
-
-
-def test_admin_demotable_when_another_admin_remains(monkeypatch):
-    first = _make_user(system_role="admin", email="a@example.com")
-    second = _make_user(system_role="admin", email="b@example.com")
-    repo = _FakeRepo([first, second])
-    client = _make_client(monkeypatch, caller=first, repo=repo, roles={"admin", "user"})
-
-    response = _patch(client, first, "user")
-
-    assert response.status_code == 200
-    assert response.json()["system_role"] == "user"
-    assert repo.updates == [(str(first.id), "user")]
-
-
-def test_same_role_assignment_is_idempotent(monkeypatch):
-    """Re-assigning the role a user already holds succeeds and changes
-    nothing (the serialized single-column write is idempotent)."""
-    admin = _make_user(system_role="admin")
-    target = _make_user(system_role="guest")
-    repo = _FakeRepo([admin, target])
-    client = _make_client(monkeypatch, caller=admin, repo=repo, roles={"admin", "user", "guest"})
-
-    response = _patch(client, target, "guest")
-
-    assert response.status_code == 200
-    assert response.json()["system_role"] == "guest"
-    assert repo.users[str(target.id)].system_role == "guest"
 
 
 def test_assignable_role_names_union_of_builtins_and_configured():
@@ -318,80 +165,6 @@ def test_assignment_reaches_principal_permissions():
     principal = build_principal_from_context({"user_id": "u1", "user_role": "guest"}, default_role="user")
 
     assert principal.role == "guest"
-
-
-def test_admin_disables_and_reenables_account(monkeypatch):
-    admin = _make_user(system_role="admin")
-    target = _make_user(system_role="guest")
-    repo = _FakeRepo([admin, target])
-    client = _make_client(monkeypatch, caller=admin, repo=repo, roles={"admin", "user", "guest"})
-
-    disabled = client.patch(f"/api/v1/admin/users/{target.id}", json={"disabled": True})
-    assert disabled.status_code == 200
-    assert disabled.json()["disabled"] is True
-
-    reenabled = client.patch(f"/api/v1/admin/users/{target.id}", json={"disabled": False})
-    assert reenabled.status_code == 200
-    assert reenabled.json()["disabled"] is False
-
-
-def test_cannot_disable_last_active_admin(monkeypatch):
-    admin = _make_user(system_role="admin")
-    repo = _FakeRepo([admin])
-    client = _make_client(monkeypatch, caller=admin, repo=repo)
-
-    response = client.patch(f"/api/v1/admin/users/{admin.id}", json={"disabled": True})
-
-    assert response.status_code == 409
-    assert repo.users[str(admin.id)].disabled is False
-
-
-def test_empty_account_update_rejected(monkeypatch):
-    admin = _make_user(system_role="admin")
-    target = _make_user()
-    repo = _FakeRepo([admin, target])
-    client = _make_client(monkeypatch, caller=admin, repo=repo)
-
-    assert client.patch(f"/api/v1/admin/users/{target.id}", json={}).status_code == 422
-
-
-def test_combined_role_and_disable(monkeypatch):
-    admin = _make_user(system_role="admin")
-    other = _make_user(system_role="admin", email="b@example.com")
-    target = _make_user()
-    repo = _FakeRepo([admin, other, target])
-    client = _make_client(monkeypatch, caller=admin, repo=repo, roles={"admin", "user", "guest"})
-
-    response = client.patch(f"/api/v1/admin/users/{target.id}", json={"system_role": "guest", "disabled": True})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["system_role"] == "guest" and body["disabled"] is True
-
-
-def test_disable_then_demote_self_strands_no_admin(monkeypatch):
-    """[P1 regression] "Disable B, then demote self" and the combined
-    {system_role, disabled} self-update must both be rejected: the role
-    demotion counts ACTIVE admins only, so with B disabled the self-demotion
-    would strand zero usable management credentials."""
-    admin = _make_user(system_role="admin")
-    other = _make_user(system_role="admin", email="b@example.com")
-    repo = _FakeRepo([admin, other])
-    client = _make_client(monkeypatch, caller=admin, repo=repo, roles={"admin", "user"})
-
-    # Disable B first.
-    assert client.patch(f"/api/v1/admin/users/{other.id}", json={"disabled": True}).status_code == 200
-
-    # Self-demotion now strands: only A remains active.
-    demote = client.patch(f"/api/v1/admin/users/{admin.id}", json={"system_role": "user"})
-    assert demote.status_code == 409
-    assert repo.users[str(admin.id)].system_role == "admin"
-
-    # Combined self demote+disable has the same outcome (role write first,
-    # active-count guard fires).
-    combined = client.patch(f"/api/v1/admin/users/{admin.id}", json={"system_role": "user", "disabled": True})
-    assert combined.status_code == 409
-    assert repo.users[str(admin.id)].system_role == "admin"
 
 
 def test_shared_session_validator_verdicts():

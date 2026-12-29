@@ -59,7 +59,10 @@ services:
     # Runs and stream buffers are process-local while stream_bridge.type=memory.
     # Keep offline Docker single-worker by default so stream reconnect/join
     # requests hit the same worker that owns the active run.
-    command: sh -c "cd backend && PYTHONPATH=. uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers ${GATEWAY_WORKERS:-1}"
+    command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers ${GATEWAY_WORKERS:-1}"
+    # `exec` + `init`: signal forwarding and zombie reaping, aligned with
+    # docker-compose.yaml (#6835).
+    init: true
     volumes:
       - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
       - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro
@@ -112,7 +115,9 @@ services:
     container_name: ideer-workflow-worker
     # Same non-root runtime identity as the gateway (see the note above).
     user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
-    command: sh -c "cd backend && PYTHONPATH=. uv run --no-sync python -m app.workflow_worker"
+    command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync python -m app.workflow_worker"
+    # Same signal forwarding and zombie reaping as gateway (#6835).
+    init: true
     volumes:
       - ${IDEER_CONFIG_PATH}:/app/backend/config.yaml:ro
       - ${IDEER_EXTENSIONS_CONFIG_PATH}:/app/backend/extensions_config.json:ro

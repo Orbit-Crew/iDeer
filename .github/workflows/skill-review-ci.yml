@@ -2,7 +2,7 @@ name: Skill Review CI
 
 on:
   push:
-    branches: ["main", "2.1.x-dev"]
+    branches: ["main", "develop", "product/offline-*", "2.1.x-dev"]
     paths:
       - "resources/skills/**"
       - "backend/packages/harness/deerflow/skills/review/**"

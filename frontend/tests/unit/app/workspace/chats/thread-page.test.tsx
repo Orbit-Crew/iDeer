@@ -33,7 +33,7 @@ vi.mock("@/core/auth/AuthProvider", () => ({
     isLoading: false,
   }),
 }));
-vi.mock("@/components/workspace/chats/use-mark-open-thread-read", () => ({
+vi.mock("@/core/threads/use-mark-open-thread-read", () => ({
   useMarkOpenThreadRead: () => vi.fn(),
 }));
 vi.mock("@/core/scheduled-tasks/events", () => ({

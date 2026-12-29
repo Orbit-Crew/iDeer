@@ -9,7 +9,6 @@ import {
   PaletteIcon,
   PlugZapIcon,
   SparklesIcon,
-  UserCogIcon,
   UserIcon,
   UsersRoundIcon,
   WrenchIcon,
@@ -25,7 +24,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { useAuth } from "@/core/auth/AuthProvider";
 import { useChannelProviders } from "@/core/channels/hooks";
 import { hasUsableChannelProvider } from "@/core/channels/provider-state";
 import { useI18n } from "@/core/i18n/hooks";
@@ -124,11 +122,6 @@ const ModelSettingsPage = dynamic(
     import("./model-settings-page").then((module) => module.ModelSettingsPage),
   { loading: SettingsPageLoading },
 );
-const UserSettingsPage = dynamic(
-  () =>
-    import("./user-settings-page").then((module) => module.UserSettingsPage),
-  { loading: SettingsPageLoading },
-);
 const AboutSettingsPage = dynamic(
   () =>
     import("./about-settings-page").then((module) => module.AboutSettingsPage),
@@ -138,9 +131,6 @@ const AboutSettingsPage = dynamic(
 export function SettingsDialog(props: SettingsDialogProps) {
   const { defaultSection = "appearance", onOpenChange, ...dialogProps } = props;
   const { t } = useI18n();
-  const { user } = useAuth();
-  // Local RBAC: administrators normalize to `super_admin`.
-  const isAdmin = user?.system_role === "super_admin";
   const router = useRouter();
   const [activeSection, setActiveSection] =
     useState<SettingsSection>(defaultSection);

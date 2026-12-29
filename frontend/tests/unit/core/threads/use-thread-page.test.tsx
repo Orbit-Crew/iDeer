@@ -35,7 +35,7 @@ vi.mock("@/core/i18n/hooks", () => ({
   }),
 }));
 
-vi.mock("@/components/workspace/chats/use-mark-open-thread-read", () => ({
+vi.mock("@/core/threads/use-mark-open-thread-read", () => ({
   useMarkOpenThreadRead: () => vi.fn(),
 }));
 

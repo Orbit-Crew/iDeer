@@ -16,8 +16,6 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
-import { useMarkOpenThreadRead } from "@/components/workspace/chats/use-mark-open-thread-read";
 import { useI18n } from "@/core/i18n/hooks";
 import { KNOWLEDGE_SCOPE_KEY } from "@/core/knowledge";
 import { modelTaskInput } from "@/core/models/control";
@@ -27,6 +25,7 @@ import { useNotification } from "@/core/notification/hooks";
 import { useThreadScheduledTaskEvents } from "@/core/scheduled-tasks/events";
 import { useScheduleToolResultRefresh } from "@/core/scheduled-tasks/hooks";
 import { selectThreadModel } from "@/core/settings/store";
+import type { PromptInputMessage } from "@/core/uploads";
 import { env } from "@/env";
 
 import { createThread } from "./api";
@@ -36,6 +35,7 @@ import {
   useViewTurnSubmit,
   type TurnDispatchOptions,
 } from "./turn-submit";
+import { useMarkOpenThreadRead } from "./use-mark-open-thread-read";
 import { textOfMessage } from "./utils";
 
 /** Options the composer hands its page-level submit handler. */

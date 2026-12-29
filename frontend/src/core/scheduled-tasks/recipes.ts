@@ -1,4 +1,4 @@
-import type { ScheduleValue } from "@/components/workspace/scheduled-task-schedule-input";
+import type { ScheduleValue } from "./cron";
 
 export type RecipeTitleKey = "trending" | "news" | "issues" | "weekly";
 

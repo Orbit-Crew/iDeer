@@ -5,6 +5,11 @@ export type PromptInputFilePart = FileUIPart & {
   file?: File;
 };
 
+export type PromptInputMessage = {
+  text: string;
+  files: PromptInputFilePart[];
+};
+
 export async function promptInputFilePartToFile(
   filePart: PromptInputFilePart,
 ): Promise<File | null> {

@@ -8,8 +8,8 @@ import {
   ReasoningTrigger,
 } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
+import { SafeReasoningContent } from "@/components/streamdown/safe-streamdown";
 import { useI18n } from "@/core/i18n/hooks";
-import { SafeReasoningContent } from "@/core/streamdown/components";
 
 import { RunDurationLabel } from "./run-duration";
 

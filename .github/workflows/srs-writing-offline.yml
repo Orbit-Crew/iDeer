@@ -2,7 +2,7 @@ name: SRS Writing Offline E2E
 
 on:
   push:
-    branches: [ 'main' ]
+    branches: ["main", "develop", "product/offline-*"]
     paths:
       - "resources/skills/srs-writing/**"
       - "scripts/smoke_srs_flow.py"
@@ -33,11 +33,19 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Known-flaky: the vendored officecli (a stripped .NET single-file
-    # binary) exits 1 at varying points on CI runners while the identical
-    # smoke passes on a local ubuntu-24.04 every time; the binary itself is
-    # not modifiable here. Tolerated with a red-lane annotation until the
-    # vendored tool is rebuilt — tracked in the officecli-smoke issue.
+    # The vendored officecli is a stripped .NET 10 single-file bundle; it
+    # intermittently exited 1 on CI runners (a `batch` failing to load
+    # System.Private.Xml, System.Collections.NonGeneric, or
+    # System.Linq.Expressions from the bundle) while passing locally
+    # 20/20 times. Managed assemblies are mmap'd from the bundle rather
+    # than extracted to disk (DOTNET_BUNDLE_EXTRACT_BASE_DIR yields zero
+    # files locally, and `dotnet bundle` is not a command in SDK
+    # 10.0.405), so no warmup can pre-complete a bundle load; the
+    # pre-flight and smoke steps below instead retry the identical
+    # commands until a full sequence succeeds, and only fail the job
+    # when every attempt fails. Still tolerated with a red-lane
+    # annotation until several green runs confirm stability — tracked
+    # in the officecli-smoke issue.
     continue-on-error: true
 
     steps:
@@ -49,13 +57,66 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Pre-flight officecli (warm bundle extraction)
+        env:
+          # Same extraction base as the smoke step. The leading --version
+          # call initializes the single-file host before the
+          # create/batch/close sequence exercises the framework
+          # assemblies that intermittently go missing on runners
+          # (System.Private.Xml, System.Collections.NonGeneric,
+          # System.Linq.Expressions). The full sequence is retried
+          # unchanged: a transient bundle-reader failure in one process
+          # must not fail the job, but a persistent failure still does.
+          DOTNET_BUNDLE_EXTRACT_BASE_DIR: ${{ runner.temp }}/officecli-extract
+          # No resident daemon: with the daemon, foreground client and
+          # daemon initialize the bundle concurrently and runners
+          # intermittently fail loading framework assemblies.
+          OFFICECLI_NO_AUTO_RESIDENT: "1"
+        run: |
+          set -euo pipefail
+          warmup=/tmp/officecli-preflight.docx
+          printf '%s' '[{"command":"add","parent":"/body","type":"paragraph","props":{"text":"pre-flight","style":"Heading 1"}}]' > /tmp/officecli-preflight.json
+          preflight_ok=0
+          for attempt in 1 2 3; do
+            if vendor/officecli/officecli --version \
+              && { vendor/officecli/officecli close "$warmup" || true; } \
+              && vendor/officecli/officecli create "$warmup" --force \
+              && vendor/officecli/officecli batch "$warmup" --input /tmp/officecli-preflight.json \
+              && vendor/officecli/officecli close "$warmup"; then
+              preflight_ok=1
+              break
+            fi
+            echo "officecli pre-flight attempt $attempt failed; retrying the identical sequence"
+          done
+          [ "$preflight_ok" = 1 ]
+
       - name: Run offline SRS smoke (generate + validate)
         env:
-          # The vendored officecli is a .NET single-file bundle whose
-          # background daemon and foreground client share one extraction
-          # cache; a job-local cache dir avoids the runner-only launch
-          # failures (the same smoke passes locally).
+          # The vendored officecli is a .NET single-file bundle; a job-local
+          # extraction cache plus OFFICECLI_NO_AUTO_RESIDENT (every call is
+          # an independent process, no daemon racing the same cache) keep
+          # the runner-only launch failures away (the same smoke passes
+          # locally either way).
           DOTNET_BUNDLE_EXTRACT_BASE_DIR: ${{ runner.temp }}/officecli-extract
+          OFFICECLI_NO_AUTO_RESIDENT: "1"
         run: |
-          python3 scripts/smoke_srs_flow.py --outputs-dir /tmp/srs-smoke-outputs
-          python3 resources/skills/srs-writing/scripts/validate_srs_outputs.py --outputs-dir /tmp/srs-smoke-outputs
+          set -euo pipefail
+          # Retry the identical generation + validation commands on a
+          # transient officecli bundle-reader failure (the smoke wipes
+          # its outputs dir each run, so a retry is idempotent and runs
+          # every assertion again). Only fail when both attempts fail.
+          smoke_ok=0
+          for attempt in 1 2; do
+            if python3 scripts/smoke_srs_flow.py --outputs-dir /tmp/srs-smoke-outputs \
+              && python3 resources/skills/srs-writing/scripts/validate_srs_outputs.py --outputs-dir /tmp/srs-smoke-outputs; then
+              smoke_ok=1
+              break
+            fi
+            echo "offline SRS smoke attempt $attempt failed; retrying the identical commands"
+          done
+          [ "$smoke_ok" = 1 ]

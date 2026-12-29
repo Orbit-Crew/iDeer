@@ -53,3 +53,17 @@ def test_production_gateway_healthcheck_targets_a_registered_route() -> None:
     app_source = _GATEWAY_APP_PATH.read_text(encoding="utf-8")
     registered = set(re.findall(r'@app\.get\("(/[^"]*)"', app_source))
     assert path in registered, f"gateway healthcheck probes {path!r} but app.gateway.app only registers {sorted(registered)}; a probe against an unregistered route returns 404 and the container can never become healthy"
+
+
+def test_production_gateway_does_not_inject_redis_bridge_without_redis_service() -> None:
+    """When compose ships no redis service, gateway must not default to redis://redis:6379/0."""
+    doc = yaml.safe_load(_COMPOSE_PATH.read_text(encoding="utf-8"))
+    services = (doc or {}).get("services", {})
+    if "redis" in services:
+        return
+    env = services["gateway"].get("environment") or []
+    if isinstance(env, dict):
+        redis_entries = [f"{k}={v}" for k, v in env.items() if k == "DEER_FLOW_STREAM_BRIDGE_REDIS_URL"]
+    else:
+        redis_entries = [entry for entry in env if isinstance(entry, str) and entry.startswith("DEER_FLOW_STREAM_BRIDGE_REDIS_URL=")]
+    assert not redis_entries, f"docker/docker-compose.yaml ships no redis service, so gateway.environment must not inject DEER_FLOW_STREAM_BRIDGE_REDIS_URL (breaks /health/ready on default make up): {redis_entries!r}"

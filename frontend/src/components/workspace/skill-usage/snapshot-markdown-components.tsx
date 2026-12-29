@@ -1,4 +1,4 @@
-import { type StreamdownComponentOverrides } from "@/core/streamdown/components";
+import { type StreamdownComponentOverrides } from "@/components/streamdown/safe-streamdown";
 
 import {
   createMarkdownLinkComponent,
