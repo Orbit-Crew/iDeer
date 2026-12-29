@@ -57,24 +57,40 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Pre-flight officecli (warm bundle extraction)
+      - name: Pre-flight officecli (diagnose hostfxr resolution)
         env:
-          # Same extraction base as the smoke step: this run completes the
-          # single-file bundle extraction (including the System.Private.Xml
-          # load path exercised by `batch`) before the smoke runs.
           DOTNET_BUNDLE_EXTRACT_BASE_DIR: ${{ runner.temp }}/officecli-extract
-          # No resident daemon: with the daemon, foreground client and
-          # daemon extract the bundle into the same cache concurrently and
-          # runners intermittently fail loading framework assemblies.
           OFFICECLI_NO_AUTO_RESIDENT: "1"
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          echo "== installed runtimes =="
+          dotnet --list-runtimes 2>&1 || true
+          ls /usr/share/dotnet/shared/Microsoft.NETCore.App/ 2>&1 || true
+          for asm in System.Private.Xml System.Collections.NonGeneric System.Linq.Expressions; do
+            ls /usr/share/dotnet/shared/Microsoft.NETCore.App/*/ "$asm".dll 2>&1 | head -2 || true
+          done
+          echo "== officecli --version (trace) =="
+          COREHOST_TRACE=1 COREHOST_TRACEFILE=/tmp/trace-version.log vendor/officecli/officecli --version; echo "version exit: $?"
+          echo "== officecli create (trace) =="
           warmup=/tmp/officecli-preflight.docx
           vendor/officecli/officecli close "$warmup" || true
-          vendor/officecli/officecli create "$warmup" --force
+          COREHOST_TRACE=1 COREHOST_TRACEFILE=/tmp/trace-create.log vendor/officecli/officecli create "$warmup" --force; create_exit=$?
+          echo "create exit: $create_exit"
           printf '%s' '[{"command":"add","parent":"/body","type":"paragraph","props":{"text":"pre-flight","style":"Heading 1"}}]' > /tmp/officecli-preflight.json
-          vendor/officecli/officecli batch "$warmup" --input /tmp/officecli-preflight.json
-          vendor/officecli/officecli close "$warmup"
+          COREHOST_TRACE=1 COREHOST_TRACEFILE=/tmp/trace-batch.log vendor/officecli/officecli batch "$warmup" --input /tmp/officecli-preflight.json; batch_exit=$?
+          echo "batch exit: $batch_exit"
+          vendor/officecli/officecli close "$warmup" || true
+          echo "== trace: framework resolution (create) =="
+          grep -i -m 15 'shared framework\|runtimepack.*10\.0\|DOTNET_ROOT\|fx_version\|Using.*runtime' /tmp/trace-create.log 2>/dev/null | cut -c1-200 || true
+          echo "== trace: failing assemblies (create) =="
+          for asm in System.Private.Xml System.Collections.NonGeneric System.Linq.Expressions; do
+            echo "-- $asm --"
+            grep -i -m 6 "$asm" /tmp/trace-create.log 2>/dev/null | cut -c1-200 || true
+          done
+          echo "== trace: failures (batch) =="
+          grep -i -m 10 'failed\|error' /tmp/trace-batch.log 2>/dev/null | cut -c1-200 || true
+          if [ "$create_exit" -ne 0 ]; then exit "$create_exit"; fi
+          exit "$batch_exit"
 
       - name: Run offline SRS smoke (generate + validate)
         env:
