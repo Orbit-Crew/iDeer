@@ -37,13 +37,15 @@ spec:
             capabilities:
               drop: ["ALL"]
           workingDir: /app/frontend
-          args: ["pnpm", "start"]
+          args: ["node", "server.js"]
           ports:
             - name: http
               containerPort: 3000
           env:
             - name: NODE_ENV
               value: production
+            - name: NEXT_TELEMETRY_DISABLED
+              value: "1"
             - name: DEER_FLOW_INTERNAL_GATEWAY_BASE_URL
               value: http://gateway:8001
             - name: BETTER_AUTH_SECRET
