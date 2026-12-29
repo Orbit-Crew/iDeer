@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Collection
 from typing import Any
 
@@ -16,6 +17,7 @@ from deerflow.knowledge_scope import (
     execution_scope,
 )
 
+logger = logging.getLogger(__name__)
 RAGFLOW_KNOWLEDGE_SEARCH_PROVIDER = RAGFLOW_KNOWLEDGE_TOOL  # Legacy import compatibility.
 
 
@@ -52,7 +54,8 @@ async def resolve_visible_knowledge_dataset_ids(
 ) -> frozenset[str] | None:
     """Return provider dataset IDs visible to ``user_id`` via Resource Governance.
 
-    Returns ``None`` when persistence is unavailable so callers fail closed.
+    Returns ``None`` when persistence is unconfigured, or an empty set when the
+    visibility lookup fails, so callers always fail closed.
     """
     if not user_id:
         return frozenset()
@@ -66,63 +69,70 @@ async def resolve_visible_knowledge_dataset_ids(
     from app.agentplatform.resources.actors import actor_from_user, role_permissions
     from deerflow.persistence.engine import get_session_factory
 
-    session_factory = get_session_factory()
-    if session_factory is None:
-        return None
+    try:
+        session_factory = get_session_factory()
+        if session_factory is None:
+            return None
 
-    cached = getattr(getattr(request, "state", None), "_ideer_rbac_user", None)
-    async with session_factory() as session:
-        if isinstance(cached, dict) and cached.get("user_id") == str(user_id) and cached.get("role"):
-            actor = ResourceActor(
-                user_id=cached["user_id"],
-                department_id=cached.get("department_id"),
-                role=cached["role"],
-                permissions=role_permissions(cached["role"]),
-                tool_groups=None,
+        cached = getattr(getattr(request, "state", None), "_ideer_rbac_user", None)
+        async with session_factory() as session:
+            if isinstance(cached, dict) and cached.get("user_id") == str(user_id) and cached.get("role"):
+                actor = ResourceActor(
+                    user_id=cached["user_id"],
+                    department_id=cached.get("department_id"),
+                    role=cached["role"],
+                    permissions=role_permissions(cached["role"]),
+                    tool_groups=None,
+                )
+            else:
+                user = (
+                    await session.execute(
+                        select(UserModel).where(
+                            UserModel.id == str(user_id),
+                            UserModel.disabled.is_not(True),
+                        )
+                    )
+                ).scalar_one_or_none()
+                if user is None:
+                    return frozenset()
+                actor = actor_from_user(user)
+
+            visible_resources = (
+                ResourceService(session, actor)
+                ._visible_query()
+                .where(
+                    Resource.type == "knowledge_base",
+                    Resource.lifecycle_status == "active",
+                )
             )
-        else:
-            user = (
+            visible_ids_subquery = visible_resources.with_only_columns(Resource.id).subquery()
+
+            kb_dataset_ids = (
                 await session.execute(
-                    select(UserModel).where(
-                        UserModel.id == str(user_id),
-                        UserModel.disabled.is_not(True),
+                    select(KnowledgeBase.provider_dataset_id).where(
+                        KnowledgeBase.resource_id.in_(select(visible_ids_subquery.c.id)),
+                        KnowledgeBase.provider_dataset_id.is_not(None),
                     )
                 )
-            ).scalar_one_or_none()
-            if user is None:
-                return frozenset()
-            actor = actor_from_user(user)
-
-        visible_resources = (
-            ResourceService(session, actor)
-            ._visible_query()
-            .where(
-                Resource.type == "knowledge_base",
-                Resource.lifecycle_status == "active",
-            )
+            ).scalars()
+            revision_dataset_ids = (
+                await session.execute(
+                    select(KnowledgeRevision.provider_dataset_id)
+                    .join(KnowledgeBase, KnowledgeBase.active_revision_id == KnowledgeRevision.id)
+                    .where(
+                        KnowledgeBase.resource_id.in_(select(visible_ids_subquery.c.id)),
+                        KnowledgeRevision.knowledge_base_id == KnowledgeBase.resource_id,
+                        KnowledgeRevision.provider_dataset_id.is_not(None),
+                    )
+                )
+            ).scalars()
+            return frozenset(dataset_id for dataset_id in (*kb_dataset_ids, *revision_dataset_ids) if isinstance(dataset_id, str) and dataset_id)
+    except Exception as exc:
+        logger.warning(
+            "Failed to resolve visible knowledge dataset IDs; failing closed (%s)",
+            type(exc).__name__,
         )
-        visible_ids_subquery = visible_resources.with_only_columns(Resource.id).subquery()
-
-        kb_dataset_ids = (
-            await session.execute(
-                select(KnowledgeBase.provider_dataset_id).where(
-                    KnowledgeBase.resource_id.in_(select(visible_ids_subquery.c.id)),
-                    KnowledgeBase.provider_dataset_id.is_not(None),
-                )
-            )
-        ).scalars()
-        revision_dataset_ids = (
-            await session.execute(
-                select(KnowledgeRevision.provider_dataset_id)
-                .join(KnowledgeBase, KnowledgeBase.active_revision_id == KnowledgeRevision.id)
-                .where(
-                    KnowledgeBase.resource_id.in_(select(visible_ids_subquery.c.id)),
-                    KnowledgeRevision.knowledge_base_id == KnowledgeBase.resource_id,
-                    KnowledgeRevision.provider_dataset_id.is_not(None),
-                )
-            )
-        ).scalars()
-        return frozenset(dataset_id for dataset_id in (*kb_dataset_ids, *revision_dataset_ids) if isinstance(dataset_id, str) and dataset_id)
+        return frozenset()
 
 
 def assistant_supports_knowledge_scope(

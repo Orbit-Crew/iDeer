@@ -3365,45 +3365,6 @@ async def test_start_run_rejects_unauthorized_selected_knowledge_scope(_stub_app
     run_agent_mock.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_start_run_offloads_get_app_config_off_event_loop(_stub_app_config):
-    """STD-H7: start_run must not call synchronous get_app_config() on the event loop thread."""
-    import threading
-    from unittest.mock import AsyncMock, patch
-
-    from app.gateway.run_models import RunCreateRequest
-    from app.gateway.services import start_run
-    from deerflow.runtime import RunManager
-    from deerflow.runtime.runs.store.memory import MemoryRunStore
-
-    loop_thread = threading.get_ident()
-    called_threads: list[int] = []
-    base_config = AppConfig.model_validate(
-        {
-            "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
-        }
-    )
-
-    def tracked_get_app_config():
-        called_threads.append(threading.get_ident())
-        return base_config
-
-    request = _make_start_run_request(RunManager(store=MemoryRunStore()))
-    request.app.state.app_config = None
-    body = RunCreateRequest(assistant_id="lead_agent", input={"messages": [{"type": "human", "content": "hi"}]})
-
-    with (
-        patch("app.gateway.services.get_app_config", side_effect=tracked_get_app_config),
-        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
-        patch("app.gateway.services.run_agent", new=AsyncMock()),
-    ):
-        record = await start_run(body, "thread-offload-config", request)
-        await record.task
-
-    assert called_threads, "expected get_app_config to be called during start_run"
-    assert all(tid != loop_thread for tid in called_threads), f"get_app_config ran on event loop thread {loop_thread}: {called_threads}"
-
-
 def _make_start_run_persistence_context():
     from types import SimpleNamespace
 

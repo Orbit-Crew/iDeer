@@ -398,3 +398,48 @@ async def test_resolve_visible_knowledge_dataset_ids_enforces_resource_governanc
         assert alice_visible == frozenset({"ds-own", "ds-public", "ds-dept-a"})
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_mode", ["open", "execute"])
+async def test_resolve_visible_knowledge_dataset_ids_fails_closed_on_db_error(monkeypatch, failure_mode: str) -> None:
+    """G-STD-M4: persistence errors must return an empty set so admission fails closed with 403."""
+    from unittest.mock import AsyncMock
+
+    from app.gateway.knowledge_scope_admission import resolve_visible_knowledge_dataset_ids
+
+    class _FailingSessionCtx:
+        async def __aenter__(self):
+            if failure_mode == "open":
+                raise RuntimeError("db unavailable")
+            return SimpleNamespace(execute=AsyncMock(side_effect=RuntimeError("query failed")))
+
+        async def __aexit__(self, *_args):
+            return False
+
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: lambda: _FailingSessionCtx())
+
+    visible = await resolve_visible_knowledge_dataset_ids(SimpleNamespace(state=SimpleNamespace()), user_id="alice")
+    assert visible == frozenset()
+
+    graph_input = _input(
+        HumanMessage(
+            content="question",
+            additional_kwargs={
+                KNOWLEDGE_SCOPE_KEY: {
+                    "version": 1,
+                    "mode": "selected",
+                    "dataset_ids": ["ds-any"],
+                }
+            },
+        )
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        admit_message_knowledge_scope(
+            graph_input,
+            assistant_id="lead_agent",
+            app_config=_scope_enabled_config(),
+            agent_config=None,
+            authorized_dataset_ids=visible,
+        )
+    assert exc_info.value.status_code == 403
