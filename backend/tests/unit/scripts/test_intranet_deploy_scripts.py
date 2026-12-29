@@ -3169,7 +3169,7 @@ def test_prepare_creates_container_readable_config_files_under_umask_077(tmp_pat
 
     assert proc.returncode == 0, proc.stderr
     assert (bundle_root / "runtime" / "config.yaml").stat().st_mode & 0o777 == 0o644
-    assert (bundle_root / "runtime" / "extensions_config.json").stat().st_mode & 0o777 == 0o644
+    assert (bundle_root / "runtime" / "data" / "extensions-config" / "extensions_config.json").stat().st_mode & 0o777 == 0o644
     assert (bundle_root / "runtime" / "data" / ".better-auth-secret").stat().st_mode & 0o777 == 0o600
     assert (bundle_root / "runtime" / "data" / ".internal-auth-token").stat().st_mode & 0o777 == 0o600
     # Bind-mounted source trees (resources/workflows/docs/vendor) are read by
@@ -3448,7 +3448,9 @@ def _write_sandbox_network_runtime(
     )
     (runtime_dir / ".env").write_text("", encoding="utf-8")
     (runtime_dir / "frontend.env").write_text("", encoding="utf-8")
-    (runtime_dir / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
+    extensions_dir = runtime_dir / "data" / "extensions-config"
+    extensions_dir.mkdir(parents=True, exist_ok=True)
+    (extensions_dir / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
     (runtime_dir / "data").mkdir(exist_ok=True)
     (runtime_dir / "data" / "SOUL.md").write_text("existing soul\n", encoding="utf-8")
     if env_proxy_image is not None:

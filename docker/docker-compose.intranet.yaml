@@ -176,7 +176,6 @@ services:
       - IDEER_HOST_BASE_DIR=${IDEER_HOME}
       - IDEER_HOST_SKILLS_PATH=${IDEER_REPO_ROOT}/resources/skills
       - IDEER_SANDBOX_HOST=host.docker.internal
-      - WORKFLOW_WORKER_ID=${WORKFLOW_WORKER_ID:-workflow-worker}
       # Propagate offline mode into the worker container (matches gateway).
       - IDEER_NETWORK_MODE=${IDEER_NETWORK_MODE:-offline}
       # Runtime state mirrors (see gateway service note above).
