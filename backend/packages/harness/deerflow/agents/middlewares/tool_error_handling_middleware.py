@@ -891,12 +891,15 @@ def _filter_workflow_subagent_middlewares(middlewares: list[AgentMiddleware]) ->
     # tool-error handling here.
     allowed = {
         "InputSanitizationMiddleware",
+        "PiiRedactionMiddleware",
         "ToolErrorHandlingMiddleware",
         "ToolReceiptMiddleware",
         "LLMErrorHandlingMiddleware",
         "ThreadDataMiddleware",
         "SandboxMiddleware",
         "SafetyFinishReasonMiddleware",
+        "ModelContentCompatibilityMiddleware",
         "SubagentDateContextMiddleware",
+        "SystemMessageCoalescingMiddleware",
     }
     return [middleware for middleware in middlewares if type(middleware).__name__ in allowed]

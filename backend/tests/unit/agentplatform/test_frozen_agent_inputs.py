@@ -430,3 +430,149 @@ def test_frozen_narrowed_runner_tool_groups_flow_to_task_subagent(monkeypatch):
         )
 
     assert seen_groups == [["files"]]
+
+
+def test_assemble_lead_agent_frozen_skill_filters_post_appended_and_middleware_tools(monkeypatch):
+    """SPEC-H6: frozen skill allowed-tools closure must cover post-appended tools
+    (memory_*, history_*, task_note, project_document) and middleware-declared
+    tools (e.g. write_todos), not only raw_tools."""
+    from langchain_core.tools import StructuredTool
+
+    import deerflow.tools.tools as tools_module
+    from deerflow.config.memory_config import MemoryConfig
+    from deerflow.config.task_continuity_config import TaskContinuityConfig
+    from deerflow.runtime.context_keys import PROJECT_CONTEXT_KEY
+
+    app_config = AppConfig(
+        models=_make_app_config().models,
+        sandbox=_make_app_config().sandbox,
+        loop_detection=LoopDetectionConfig(),
+        memory=MemoryConfig(enabled=True, mode="tool"),
+        task_continuity=TaskContinuityConfig(enabled=True),
+    )
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+
+    write_todos_tool = StructuredTool.from_function(lambda x="": x, name="write_todos", description="Plan todos")
+
+    class _FakeTodoMiddleware:
+        name = "TodoListMiddleware"
+        tools = [write_todos_tool]
+
+    monkeypatch.setattr(lead_agent_module, "build_middlewares", lambda config, **kwargs: [_FakeTodoMiddleware()])
+    read_file = type("T", (), {"name": "read_file"})()
+    write_file = type("T", (), {"name": "write_file"})()
+    monkeypatch.setattr(tools_module, "BUILTIN_TOOLS", [read_file, write_file])
+
+    skill = _make_skill("reader-only", allowed_tools=("read_file",))
+
+    result = assemble_lead_agent(
+        {"configurable": {PROJECT_CONTEXT_KEY: {"project_id": "proj-1"}}},
+        app_config=app_config,
+        frozen=_frozen_inputs(skills=[skill]),
+    )
+
+    tool_names = {tool.name for tool in result.graph["tools"]}
+    middleware_tool_names = {tool.name for mw in result.graph["middleware"] for tool in getattr(mw, "tools", ())}
+    assert tool_names == {"read_file"}
+    assert "write_todos" not in middleware_tool_names
+
+
+def test_assemble_lead_agent_frozen_skill_empty_allowed_tools_blocks_post_appended_and_middleware_tools(monkeypatch):
+    """SPEC-H6 + STD-H4: explicit empty allowed_tools=() blocks every business tool
+    including post-appended memory/continuity/project tools and middleware tools."""
+    from langchain_core.tools import StructuredTool
+
+    import deerflow.tools.tools as tools_module
+    from deerflow.config.memory_config import MemoryConfig
+    from deerflow.config.task_continuity_config import TaskContinuityConfig
+    from deerflow.runtime.context_keys import PROJECT_CONTEXT_KEY
+    from deerflow.skills.tool_policy import ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES
+
+    app_config = AppConfig(
+        models=_make_app_config().models,
+        sandbox=_make_app_config().sandbox,
+        loop_detection=LoopDetectionConfig(),
+        memory=MemoryConfig(enabled=True, mode="tool"),
+        task_continuity=TaskContinuityConfig(enabled=True),
+    )
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+
+    write_todos_tool = StructuredTool.from_function(lambda x="": x, name="write_todos", description="Plan todos")
+
+    class _FakeTodoMiddleware:
+        name = "TodoListMiddleware"
+        tools = [write_todos_tool]
+
+    monkeypatch.setattr(lead_agent_module, "build_middlewares", lambda config, **kwargs: [_FakeTodoMiddleware()])
+    read_file = type("T", (), {"name": "read_file"})()
+    write_file = type("T", (), {"name": "write_file"})()
+    monkeypatch.setattr(tools_module, "BUILTIN_TOOLS", [read_file, write_file])
+
+    skill = _make_skill("no-tools", allowed_tools=())
+
+    result = assemble_lead_agent(
+        {"configurable": {PROJECT_CONTEXT_KEY: {"project_id": "proj-1"}}},
+        app_config=app_config,
+        frozen=_frozen_inputs(skills=[skill]),
+    )
+
+    tool_names = {tool.name for tool in result.graph["tools"]}
+    middleware_tool_names = {tool.name for mw in result.graph["middleware"] for tool in getattr(mw, "tools", ())}
+    assert tool_names <= ALWAYS_AVAILABLE_BUILTIN_TOOL_NAMES
+    assert "write_todos" not in middleware_tool_names
+
+
+def test_assemble_lead_agent_frozen_offline_skill_filtered_fail_closed(monkeypatch, tmp_path):
+    """SPEC-L2: under IDEER_NETWORK_MODE=offline, a direct FrozenAgentInputs run
+    with a requires-internet skill must drop that skill from enabled_skills and
+    must NOT revert its allowed_tools to allow-all."""
+    import deerflow.tools.tools as tools_module
+
+    monkeypatch.setenv("IDEER_NETWORK_MODE", "offline")
+    app_config = _make_app_config()
+    captured: dict = {}
+    _patch_assembly(monkeypatch, captured)
+
+    seen_mw_kwargs: dict = {}
+
+    def _capture_middlewares(config, **kwargs):
+        seen_mw_kwargs.update(kwargs)
+        return []
+
+    monkeypatch.setattr(lead_agent_module, "build_middlewares", _capture_middlewares)
+    web_fetch = type("T", (), {"name": "web_fetch"})()
+    read_file = type("T", (), {"name": "read_file"})()
+    monkeypatch.setattr(tools_module, "BUILTIN_TOOLS", [web_fetch, read_file])
+
+    skill_dir = tmp_path / "internet-research"
+    skill_dir.mkdir()
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(
+        "---\nname: internet-research\ndescription: Needs internet\nrequires-internet: true\nallowed-tools:\n  - web_fetch\n---\nBody\n",
+        encoding="utf-8",
+    )
+
+    internet_skill = Skill(
+        name="internet-research",
+        description="Needs internet",
+        category="research",
+        enabled=True,
+        license="MIT",
+        skill_dir=skill_dir,
+        skill_file=skill_file,
+        relative_path="internet-research/SKILL.md",
+        allowed_tools=("web_fetch",),
+    )
+
+    result = assemble_lead_agent(
+        {"configurable": {}},
+        app_config=app_config,
+        frozen=_frozen_inputs(skills=[internet_skill]),
+    )
+
+    assert seen_mw_kwargs["skills_override"] == []
+    tool_names = {tool.name for tool in result.graph["tools"]}
+    assert "web_fetch" not in tool_names
+    assert tool_names == {"read_file"}

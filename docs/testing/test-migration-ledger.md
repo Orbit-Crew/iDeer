@@ -1947,7 +1947,7 @@ Upstream v2.2.0 added/changed these under `tests/skills/` (repo-root path in ups
 | `scripts/test_inventory.py` | no code change required; inventory run `python3 scripts/test_inventory.py --json` exit 0 after relocation (2613 test files; 52 under `backend/tests/unit/skills/`; 625 root `backend/tests/test_*.py`; 0 missing paths). |
 | `scripts/test_preflight.py` | no layout-specific path assumptions found; no change. |
 | `docs/testing/test-migration-ledger.md` | this batch appended. |
-| `backend/tests/unit/tools/test_tool_policy.py` (deleted with upstream #6935) | **Unrecovered gap**: `deerflow/skills/tool_policy.py` was later restored by PR #236 (`PATCH-057`), leaving only 2 happy-path cases in `tests/unit/agentplatform/test_frozen_agent_inputs.py`; full 31-test recovery is tracked as a follow-up (not equivalent coverage). |
+| `backend/tests/unit/tools/test_tool_policy.py` (deleted with upstream #6935) | `deerflow/skills/tool_policy.py` was later restored by PR #236 (`PATCH-057`), leaving only 2 happy-path cases in `tests/unit/agentplatform/test_frozen_agent_inputs.py`; **recovered by PR #246 (F3, rebased onto `origin/develop` `f494e7c27`)**: `backend/tests/unit/tools/test_tool_policy.py` restored with 31 tests. |
 | `backend/tests/unit/skills/test_skill_tool_policy_middleware.py` (deleted with upstream #6935) | Retired alongside the deleted `skill_tool_policy_middleware.py` (Decision 7 option A); no runtime consumer remains. |
 
 ### 5) Validation evidence (actual commands/results)

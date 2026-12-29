@@ -3,6 +3,7 @@ import re
 import subprocess
 from html import escape, unescape
 from html.parser import HTMLParser
+from pathlib import Path
 from threading import Lock
 from urllib.parse import urljoin, urlparse, uses_relative
 
@@ -13,13 +14,29 @@ from readabilipy import simple_json_from_html_string
 logger = logging.getLogger(__name__)
 
 try:
+    from readabilipy import simple_json as _readabilipy_simple_json
     from readabilipy.simple_json import have_node as _readabilipy_have_node
 except ImportError:  # pragma: no cover - compatibility with future readabilipy layouts
     logger.warning(
         "Cannot import readabilipy's Node availability probe; attempting Readability.js extraction directly",
         exc_info=True,
     )
+    _readabilipy_simple_json = None
     _readabilipy_have_node = None
+
+
+def _readabilipy_node_modules_present() -> bool:
+    """Return True only when readabilipy already has bundled JS dependencies.
+
+    ``readabilipy.simple_json.have_node()`` runs ``npm install`` when
+    ``javascript/node_modules`` is missing, which hangs or reaches the public
+    internet in offline deployments.
+    """
+    module_file = getattr(_readabilipy_simple_json, "__file__", None)
+    if not module_file:
+        return False
+    return (Path(module_file).resolve().parent / "javascript" / "node_modules").is_dir()
+
 
 _readability_js_launch_failed = False
 _readability_js_available_cached: bool | None = None
@@ -41,6 +58,10 @@ def _readability_js_available() -> bool:
             return False
         if _readability_js_available_cached is not None:
             return _readability_js_available_cached
+        if not _readabilipy_node_modules_present():
+            logger.warning("Readability.js node_modules missing; skipping Node probe to avoid npm install and using the Python fallback")
+            _readability_js_available_cached = False
+            return False
         try:
             _readability_js_available_cached = bool(_readabilipy_have_node())
         except (subprocess.SubprocessError, OSError, ValueError):
@@ -221,7 +242,15 @@ class ReadabilityExtractor:
                     exc_info=True,
                 )
         if article is None:
-            article = simple_json_from_html_string(html, use_readability=False)
+            try:
+                article = simple_json_from_html_string(html, use_readability=False)
+            except (IndexError, TypeError, ValueError) as fallback_exc:
+                logger.warning(
+                    "Pure-Python readability extraction failed with %s; using empty article",
+                    type(fallback_exc).__name__,
+                    exc_info=True,
+                )
+                article = {}
 
         html_content = article.get("content")
         if not html_content or not str(html_content).strip():
