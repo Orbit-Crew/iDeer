@@ -22,6 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 DEPLOY_SCRIPT = REPO_ROOT / "scripts" / "deploy-intranet.sh"
 PACKAGE_SCRIPT = REPO_ROOT / "scripts" / "package-intranet-offline.sh"
 MANIFEST_SCRIPT = REPO_ROOT / "scripts" / "intranet_bundle_manifest.py"
+VERIFY_SCRIPT = REPO_ROOT / "scripts" / "verify-sandbox-offline.py"
 CHECK_SCRIPT = REPO_ROOT / "scripts" / "check-intranet.sh"
 INSTALL_AGENT_SCRIPT = REPO_ROOT / "scripts" / "install_agent.py"
 INSTALL_SRS_SCRIPT = REPO_ROOT / "scripts" / "install_srs_writing_agent.py"
@@ -160,7 +161,27 @@ if [ "$1" = "run" ]; then
   # Ownership-migration helper (issue #83): deploy-intranet.sh chowns the
   # runtime data dir through a throwaway container when the operator is not
   # root. Log and succeed; the migration contract test asserts the call.
-  printf '%s\n' "run $*" >> "${FAKE_DOCKER_LOG:-/dev/null}"
+  # Flatten embedded newlines (the verifier probe is one multi-line -c arg).
+  printf '%s\n' "run $*" | tr '\n' ' ' >> "${FAKE_DOCKER_LOG:-/dev/null}"
+  printf '\n' >> "${FAKE_DOCKER_LOG:-/dev/null}"
+  case "$*" in
+    *"--network=none"*)
+      if [ "${FAKE_SANDBOX_VERIFY_EXIT:-0}" -ne 0 ]; then
+        echo "simulated offline verification failure" >&2
+        exit "${FAKE_SANDBOX_VERIFY_EXIT}"
+      fi
+      # Simulate scripts/verify-sandbox-offline.py's in-container probe
+      # (#260): every import / CLI / x86-64 ELF check passes.
+      for name in pandas numpy openpyxl dateutil six pytz tzdata duckdb pptx PIL docx defusedxml lxml pypdf pdfplumber pdf2image yaml; do
+        printf 'CHECK import:%s OK\n' "$name"
+      done
+      for name in soffice pdftoppm pandoc qpdf ocr node; do
+        printf 'CHECK cli:%s OK 1.0.0\n' "$name"
+        printf 'CHECK elf:%s OK x86-64\n' "$name"
+      done
+      printf 'SANDBOX_OFFLINE_VERIFY_OK\n'
+      ;;
+  esac
   exit 0
 fi
 echo "unexpected docker invocation: $*" >&2
@@ -1911,8 +1932,37 @@ PINNED_RUNTIME_DEPS = (
     "duckdb==1.5.2",
     "python-pptx==1.0.2",
     "pillow==12.3.0",
+    # #260 (P0-12): offline skill runtime deps for all 62 bundled skills.
+    "python-docx==1.2.0",
+    "defusedxml==0.7.1",
+    "lxml==6.2.1",
+    "pypdf==7.4.2",
+    "pdfplumber==0.11.10",
+    "pdf2image==1.17.1",
+    "pyyaml==6.0.5",
 )
 EXPECTED_WHEEL_RECIPE = "linux/amd64|3.12|" + ",".join(PINNED_RUNTIME_DEPS)
+SANDBOX_OCR_NPM_VERSION = "1.15.6"
+SANDBOX_OFFLINE_IMPORTS = (
+    "pandas",
+    "numpy",
+    "openpyxl",
+    "dateutil",
+    "six",
+    "pytz",
+    "tzdata",
+    "duckdb",
+    "pptx",
+    "PIL",
+    "docx",
+    "defusedxml",
+    "lxml",
+    "pypdf",
+    "pdfplumber",
+    "pdf2image",
+    "yaml",
+)
+SANDBOX_OFFLINE_CLIS = ("soffice", "pdftoppm", "pandoc", "qpdf", "ocr", "node")
 
 
 def _run_package(output_dir: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
@@ -1948,7 +1998,52 @@ def test_sandbox_dockerfile_pins_runtime_dependencies_and_keeps_upstream_entrypo
         assert pin in dockerfile, f"Dockerfile is missing pinned dependency {pin}"
     assert "import pandas, numpy, openpyxl" in dockerfile
     assert "pandas.__version__, numpy.__version__, openpyxl.__version__" in dockerfile
+    # #260 (P0-12): every offline skill runtime dep / CLI is baked into the
+    # image and proven by a build-time check, not installed at runtime.
+    for name in SANDBOX_OFFLINE_IMPORTS:
+        assert any(f"import {name}" in line or f", {name}" in line for line in dockerfile.splitlines()), f"Dockerfile import check missing {name}"
+    assert "libreoffice-writer" in dockerfile
+    assert "libreoffice-calc" in dockerfile
+    assert "libreoffice-impress" in dockerfile
+    assert "poppler-utils" in dockerfile
+    assert "pandoc" in dockerfile
+    assert "qpdf" in dockerfile
+    assert f"ARG OCR_NPM_VERSION={SANDBOX_OCR_NPM_VERSION}" in dockerfile
+    assert "npm install -g" in dockerfile
+    assert "@alibaba-group/open-code-review@${OCR_NPM_VERSION}" in dockerfile
+    for cli in SANDBOX_OFFLINE_CLIS:
+        assert cli in dockerfile, f"Dockerfile CLI check missing {cli}"
+    assert "soffice --version" in dockerfile
+    assert "pdftoppm -v" in dockerfile
+    assert "pandoc --version" in dockerfile
+    assert "qpdf --version" in dockerfile
+    assert "ocr --version" in dockerfile
+    assert "node --version" in dockerfile
     assert not any(line.startswith(("ENTRYPOINT", "CMD")) for line in active_lines), "custom sandbox image must keep the upstream AIO startup command"
+
+
+def test_bundled_skills_offline_preset_keeps_all_62_skills() -> None:
+    # #260 acceptance: full bundling, zero skills dropped from the preset.
+    skills: list[str] = []
+    for line in (REPO_ROOT / "bundled-skills.txt").read_text(encoding="utf-8").splitlines():
+        name = line.split("#", 1)[0].strip()
+        if name:
+            skills.append(name)
+    assert len(skills) == 62, f"expected 62 offline bundled skills, got {len(skills)}: {skills}"
+    assert len(set(skills)) == 62, "bundled-skills.txt must not repeat a skill"
+    for required in (
+        "wps-gongwen",
+        "anthropic-docx",
+        "anthropic-pdf",
+        "anthropic-pptx",
+        "anthropic-xlsx",
+        "open-code-review",
+        "open-code-review-delegate",
+        "skill-creator",
+        "data-analysis",
+        "data-report",
+    ):
+        assert required in skills, f"offline preset dropped {required}"
 
 
 def test_package_full_bundle_builds_pinned_sandbox_image(tmp_path: Path) -> None:
@@ -1969,10 +2064,19 @@ def test_package_full_bundle_builds_pinned_sandbox_image(tmp_path: Path) -> None
     build = sandbox_builds[0]
     assert "--platform linux/amd64" in build
     assert f"--build-arg SANDBOX_BASE_IMAGE={DEFAULT_SANDBOX_BASE_IMAGE}" in build
+    assert f"--build-arg OCR_NPM_VERSION={SANDBOX_OCR_NPM_VERSION}" in build
+    assert "--build-arg NPM_REGISTRY=" in build
+    assert "--build-arg APT_MIRROR=" in build
     assert f"-f {SANDBOX_DOCKERFILE}" in build
     assert "-t ideer-sandbox:test" in build
     assert f" {SANDBOX_DOCKERFILE.parent}" in build
     assert not any(DEFAULT_SANDBOX_BASE_IMAGE in line and line.startswith("pull ") for line in docker_calls), "sandbox must be built from the base image, not pulled and retagged"
+    # #260: the packager proves the built image offline (--network=none)
+    # instead of trusting the Dockerfile alone.
+    # The shared fake docker logs "run $*", so the run appears as "run run ...".
+    verify_calls = [line for line in docker_calls if "run --rm --network=none" in line and "ideer-sandbox:test" in line]
+    assert len(verify_calls) == 1, docker_calls
+    assert "--entrypoint python3" in verify_calls[0]
 
     save_lines = [line for line in proc.stdout.splitlines() if line.startswith("FAKE-SAVE:")]
     assert save_lines, proc.stdout
@@ -1982,6 +2086,7 @@ def test_package_full_bundle_builds_pinned_sandbox_image(tmp_path: Path) -> None
     assert manifest_data["sandbox_base_image"] == DEFAULT_SANDBOX_BASE_IMAGE
     assert "docker/sandbox/Dockerfile" in manifest_data["sandbox_recipe"]
     assert DEFAULT_SANDBOX_BASE_IMAGE in manifest_data["sandbox_recipe"]
+    assert SANDBOX_OCR_NPM_VERSION in manifest_data["sandbox_recipe"]
     assert manifest_data["wheel_recipe"] == EXPECTED_WHEEL_RECIPE
     for pin in PINNED_RUNTIME_DEPS:
         assert pin in manifest_data["wheel_recipe"]
@@ -2120,6 +2225,13 @@ EXPECTED_HOST_WHEEL_PINS = (
     "six==1.17.0",
     "pytz==2026.6",
     "tzdata==2026.2",
+    "python-docx==1.2.0",
+    "defusedxml==0.7.1",
+    "lxml==6.2.1",
+    "pypdf==7.4.2",
+    "pdfplumber==0.11.10",
+    "pdf2image==1.17.1",
+    "pyyaml==6.0.5",
 )
 
 
@@ -3237,6 +3349,8 @@ def _make_minimal_package_repo(tmp_path: Path) -> Path:
     (repo / "scripts" / "_sandbox_config.sh").write_text((REPO_ROOT / "scripts" / "_sandbox_config.sh").read_text(encoding="utf-8"), encoding="utf-8")
     (repo / "scripts" / "_sandbox_config.sh").chmod(0o755)
     (repo / "scripts" / "intranet_bundle_manifest.py").write_text(MANIFEST_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    if VERIFY_SCRIPT.is_file():
+        (repo / "scripts" / "verify-sandbox-offline.py").write_text(VERIFY_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
     (repo / "docs" / "deployment").mkdir(parents=True)
     (repo / "docs" / "deployment" / GUIDE_FILE.name).write_text("# guide\n", encoding="utf-8")
     (repo / "docker" / "sandbox").mkdir(parents=True)
@@ -3972,3 +4086,25 @@ def test_package_elf_check_skips_excluded_and_non_whitelisted_skills(tmp_path: P
     )
 
     assert proc.returncode == 0, proc.stderr
+
+
+def test_package_dies_when_sandbox_offline_verification_fails(tmp_path: Path) -> None:
+    repo = _make_minimal_package_repo(tmp_path)
+    output_dir = tmp_path / "bundle"
+    env = _env_with_fake_docker(tmp_path)
+    env["FAKE_SANDBOX_VERIFY_EXIT"] = "1"
+    docker_log = tmp_path / "docker-calls.log"
+    env["FAKE_DOCKER_LOG"] = str(docker_log)
+
+    proc = subprocess.run(
+        ["bash", str(repo / "scripts" / "package-intranet-offline.sh"), "--version", "test", "--output-dir", str(output_dir)],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    assert "sandbox offline verification failed" in proc.stderr
+    assert not (output_dir / "ideer-images-test.tar").exists()

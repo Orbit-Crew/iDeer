@@ -445,6 +445,9 @@ BUNDLED_SANDBOX_TAG="ideer-sandbox:$VERSION"
 BUNDLED_SANDBOX_PROXY_TAG="ideer-sandbox-network-proxy:$VERSION"
 SANDBOX_CONTEXT_DIR="$REPO_ROOT/docker/sandbox"
 SANDBOX_DOCKERFILE="$SANDBOX_CONTEXT_DIR/Dockerfile"
+SANDBOX_OCR_NPM_VERSION="${OCR_NPM_VERSION:-1.15.6}"
+SANDBOX_NPM_REGISTRY="${NPM_REGISTRY:-}"
+SANDBOX_APT_MIRROR="${APT_MIRROR:-}"
 SANDBOX_PROXY_DOCKERFILE="$REPO_ROOT/docker/sandbox-network-proxy/Dockerfile"
 SANDBOX_BASE_IMAGE_RECORD=""
 SANDBOX_RECIPE=""
@@ -467,8 +470,9 @@ SOURCE_DELETED_FILE="$OUTPUT_DIR/source-deletions.txt"
 BUNDLE_TYPE="full"
 if [ "$INCREMENTAL" -eq 1 ]; then BUNDLE_TYPE="incremental"; fi
 WHEEL_PY_VERSION="${SKILL_WHEELS_PYTHON_VERSION:-3.12}"
-# Exact runtime pins for data-analysis/ppt-generation/data-report. Keep this
-# list in sync with docker/sandbox/Dockerfile and
+# Exact runtime pins for data-analysis/ppt-generation/data-report and the
+# #260 (P0-12) offline skill runtime deps for all 62 bundled skills.
+# Keep this list in sync with docker/sandbox/Dockerfile and
 # resources/skills/data-report/requirements.txt (pandas must stay on 2.x).
 SKILL_WHEEL_PINS=(
     pandas==2.3.3
@@ -481,6 +485,13 @@ SKILL_WHEEL_PINS=(
     duckdb==1.5.2
     python-pptx==1.0.2
     pillow==12.3.0
+    python-docx==1.2.0
+    defusedxml==0.7.1
+    lxml==6.2.1
+    pypdf==7.4.2
+    pdfplumber==0.11.10
+    pdf2image==1.17.1
+    pyyaml==6.0.5
 )
 SKILL_WHEEL_PINS_CSV="$(IFS=,; echo "${SKILL_WHEEL_PINS[*]}")"
 WHEEL_RECIPE="$PLATFORM|$WHEEL_PY_VERSION|$SKILL_WHEEL_PINS_CSV"
@@ -566,6 +577,9 @@ else
         --platform "$PLATFORM" \
         --build-arg SANDBOX_BASE_IMAGE="$SANDBOX_IMAGE" \
         --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-}" \
+        --build-arg APT_MIRROR="$SANDBOX_APT_MIRROR" \
+        --build-arg NPM_REGISTRY="$SANDBOX_NPM_REGISTRY" \
+        --build-arg OCR_NPM_VERSION="$SANDBOX_OCR_NPM_VERSION" \
         -f "$SANDBOX_DOCKERFILE" \
         -t "$BUNDLED_SANDBOX_TAG" \
         "$SANDBOX_CONTEXT_DIR"
@@ -574,8 +588,12 @@ else
     if [ -n "$local_arch" ] && [ -n "$expected_arch" ] && [ "$local_arch" != "$expected_arch" ]; then
         die "sandbox image architecture '$local_arch' does not match --platform '$PLATFORM' (offline delivery requires x86-64/amd64)"
     fi
+    # #260: prove the built image actually runs offline before shipping it.
+    log "  verifying sandbox image offline (--network=none)..."
+    python3 "$REPO_ROOT/scripts/verify-sandbox-offline.py" --image "$BUNDLED_SANDBOX_TAG" \
+        || die "sandbox offline verification failed for $BUNDLED_SANDBOX_TAG"
     SANDBOX_BASE_IMAGE_RECORD="$SANDBOX_IMAGE"
-    SANDBOX_RECIPE="docker/sandbox/Dockerfile|sha256:$(sha256sum "$SANDBOX_DOCKERFILE" | cut -d' ' -f1)|$PLATFORM|$SANDBOX_IMAGE|$SKILL_WHEEL_PINS_CSV"
+    SANDBOX_RECIPE="docker/sandbox/Dockerfile|sha256:$(sha256sum "$SANDBOX_DOCKERFILE" | cut -d' ' -f1)|$PLATFORM|$SANDBOX_IMAGE|$SKILL_WHEEL_PINS_CSV|$SANDBOX_OCR_NPM_VERSION"
     INCLUDE_SANDBOX=1
 
     [ -f "$SANDBOX_PROXY_DOCKERFILE" ] || die "sandbox network proxy Dockerfile not found: $SANDBOX_PROXY_DOCKERFILE"
@@ -777,7 +795,7 @@ if [ "$INCREMENTAL" -eq 1 ] && [ "$WHEEL_RECIPE" = "$BASE_WHEEL_RECIPE" ] && [ -
     log "  incremental bundle: reusing baseline skill wheels"
 elif python3 -m pip --version >/dev/null 2>&1; then
     mkdir -p "$SKILL_WHEELS_DIR"
-    log "  collecting skill runtime wheels for data-analysis/ppt-generation/data-report ($PLATFORM, py$WHEEL_PY_VERSION)..."
+    log "  collecting skill runtime wheels for data-analysis/ppt-generation/data-report and offline skill runtime deps ($PLATFORM, py$WHEEL_PY_VERSION)..."
     if python3 -m pip download \
         --dest "$SKILL_WHEELS_DIR" \
         "${WHEEL_PLATFORM_ARGS[@]}" \
@@ -894,7 +912,7 @@ ${IMAGES_FILE_LINE}
   - $(basename "$SHA_FILE")          (SHA256 checksums)
 
 Skill Runtime Wheels:
-$([ -d "$SKILL_WHEELS_DIR" ] && printf '  - wheels/ (%s wheel(s), platform %s, python %s; installed offline by deploy-intranet.sh for data-analysis/ppt-generation/data-report)\n' "$(ls "$SKILL_WHEELS_DIR" | wc -l)" "$PLATFORM" "$WHEEL_PY_VERSION" || echo "  (none collected)")
+$([ -d "$SKILL_WHEELS_DIR" ] && printf '  - wheels/ (%s wheel(s), platform %s, python %s; installed offline by deploy-intranet.sh for data-analysis/ppt-generation/data-report and offline skill runtime deps)\n' "$(ls "$SKILL_WHEELS_DIR" | wc -l)" "$PLATFORM" "$WHEEL_PY_VERSION" || echo "  (none collected)")
 
 Custom Skills (resources/skills bundled in the source archive):
 $SKILLS_MANIFEST_TEXT$EXCLUDED_SKILLS_TEXT
