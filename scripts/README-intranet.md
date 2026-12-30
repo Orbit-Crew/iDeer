@@ -26,7 +26,15 @@ The `wheels/` directory pins the same exact runtime versions baked into the
 custom sandbox image and declared in `resources/skills/data-report/requirements.txt`:
 `pandas==2.3.3`, `numpy==2.2.6`, `openpyxl==3.1.5`,
 `python-dateutil==2.9.0.post0`, `six==1.17.0`, `pytz==2026.6`,
-`tzdata==2026.2`, `duckdb==1.5.2`, `python-pptx==1.0.2`, `pillow==12.3.0`.
+`tzdata==2026.2`, `duckdb==1.5.2`, `python-pptx==1.0.2`, `pillow==12.3.0`,
+`python-docx==1.2.0`, `defusedxml==0.7.1`, `lxml==6.2.1`, `pypdf==7.4.2`,
+`pdfplumber==0.11.10`, `pdf2image==1.17.1`, `pyyaml==6.0.5` (the last seven
+are the #260 offline skill runtime deps for all 62 bundled skills). The
+custom sandbox image also bakes in `soffice` (LibreOffice), `pdftoppm`
+(poppler), `pandoc`, `qpdf` and the `ocr` CLI (`@alibaba-group/open-code-review@1.15.6`);
+`node` is verified in the base image rather than reinstalled. The packager
+proves the built image with `--network=none` via
+`scripts/verify-sandbox-offline.py` before shipping it.
 `numpy==2.2.6` requires Python >=3.10 (set
 `SKILL_WHEELS_PYTHON_VERSION=3.11` on the build host when the target Python
 differs from the default 3.12). `pandas` must stay on 2.x: pandas 3.x turns
