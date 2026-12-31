@@ -155,6 +155,23 @@ def test_srs_offline_smoke_installs_dotnet_10_and_preflights_officecli() -> None
     assert "for attempt in" in str(steps[smoke_idx].get("run", "")), "the smoke must retry the identical generation + validation commands on a transient officecli failure"
 
 
+def test_srs_offline_smoke_is_blocking_and_runs_on_develop() -> None:
+    """Issue #261 (P0-13): the offline SRS smoke must fail CI, not annotate it.
+
+    ``develop`` pushes are already a trigger; the gap was
+    ``continue-on-error: true``, which masked every failure. The officecli
+    bundle-reader flake (issue #174) is mitigated by the in-step retries,
+    not by masking the job — this test pins both halves without claiming
+    the underlying flake is fixed.
+    """
+    workflow = _load_workflow("srs-writing-offline.yml")
+    assert "develop" in _triggers(workflow)["push"]["branches"]
+    for name, job in (workflow.get("jobs") or {}).items():
+        assert not job.get("continue-on-error"), f"{name} must not mask failures with continue-on-error"
+        for step in job.get("steps") or []:
+            assert not (isinstance(step, dict) and step.get("continue-on-error")), f"{name} step {step.get('name')!r} must not mask failures"
+
+
 def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
     """CI invokes ``npx depcruise``; without dependency-cruiser declared, npx resolves a placeholder stub."""
     package_json = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))

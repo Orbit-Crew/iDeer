@@ -533,9 +533,10 @@
 - **状态**: open，GitHub issue #22，`fix/22-fault-zeroing-static-analysis`。
 - **文件**: `backend/packages/harness/deerflow/uploads/code_analysis.py`、
   `backend/packages/harness/deerflow/sandbox/tools.py`。
-- **原因与修改**: 混合 C/C++、Python 包必须运行两组固定扫描器；Cppcheck
-  原生 XML 来自 stderr，不能把 stdout 进度当报告解析。本地文件工具补充
-  当前线程 `code-evidence` 树的只读访问，使模型能读取源码和扫描报告。
+- **原因**: 混合 C/C++、Python 包必须运行两组固定扫描器；Cppcheck
+  原生 XML 来自 stderr，不能把 stdout 进度当报告解析。本地文件工具缺少
+  当前线程 `code-evidence` 树的只读访问，模型无法读取源码和扫描报告。
+- **修改**: 本地文件工具补充当前线程 `code-evidence` 树的只读访问，使模型能读取源码和扫描报告。
   执行错误按扫描器的正常退出码区分，汇总为 `partial` 并落盘失败原因；
   Ruff/Bandit 的告警退出码 1 保持正常扫描状态。
 - **替代方案**: 工具注册、授权与 Run 包选择保留在 app/extension；仅返回
@@ -543,7 +544,7 @@
   第二套路径和同步状态，因此复用既有线程映射与读取工具。
 - **影响**: `read_file`、`ls`、`glob`、`grep` 可读取线程内代码证据；不扩大写入
   路径，真实路径校验拒绝逃出证据树的符号链接，Run 创建核验包归属并记录选择快照。
-- **验证**: Cppcheck 输出流回归先失败后通过，相关分析测试 33 passed；本地
+- **测试**: Cppcheck 输出流回归先失败后通过，相关分析测试 33 passed；本地
   证据报告读取回归先失败后通过，沙箱相关测试 184 passed，Ruff 通过。
   真实 Agnes 浏览器 Run 已成功扫描混合包并读取两个报告；最终 `pr-standard`
   和正式工作流验收尚待完成，不以本记录声明整个 issue 已关闭。
@@ -1436,6 +1437,15 @@ workflow explicitly installs ripgrep and does not declare Nginx.
         "command": "cd backend && UV_CACHE_DIR=/tmp/deer-flow-uv-cache PYTHONPATH=.:packages/harness:packages/extension-api:packages/agentplatform-extension:tests .venv/bin/python -m pytest tests/unit/tools/test_update_agent_tool.py -q -p no:cacheprovider",
         "result": "34 passed in 9.23s (2026-12-26, F7 post-merge v2.2.0 re-run on origin/develop 0af890af6)."
       }
+    },
+    {
+      "id": "PATCH-036",
+      "paths": [
+        "backend/packages/harness/deerflow/uploads/code_analysis.py",
+        "backend/packages/harness/deerflow/sandbox/tools.py"
+      ],
+      "verification_status": "historical",
+      "lifecycle_status": "open"
     },
     {
       "id": "PATCH-038",

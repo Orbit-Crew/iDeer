@@ -102,7 +102,7 @@ metadata:
 
 ### Step 4 — 关键词
 
-`extract_keywords` 按 `word_count` 的 `Counter` 排序，停用词表与 `legacy-cli.py:22` 一致，`--keywords-count` 默认 8（与 `summarize.py:134` 的新默认对齐），`json` 输出 `keywords: string[]`
+`extract_keywords` 按 `word_count` 的 `Counter` 排序，停用词表与 `legacy-cli.py:20` 一致，`--keywords-count` 默认 8（与 `summarize.py:134` 的新默认对齐），`json` 输出 `keywords: string[]`
 
 ### Step 5 — 输出与自检
 
@@ -121,7 +121,7 @@ metadata:
 | 脚本 | 用途 |
 |------|------|
 | `scripts/verify_summary.py` | 确定性自检：长度/要点条数/关键词数/外链检测，`--target/--length`，无第三方依赖 |
-| `references/legacy-cli.py` | 原 CLI 存档（`summarize.py:1`），含启发式 `generate_summary:28` 与 `extract_keywords:15`，仅作 fallback 参考 |
+| `references/legacy-cli.py` | 原 CLI 存档（`summarize.py:1`），含启发式 `generate_summary:26` 与 `extract_keywords:13`，仅作 fallback 参考 |
 
 ## 参考
 
