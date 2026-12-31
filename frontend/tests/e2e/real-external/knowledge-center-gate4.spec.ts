@@ -5,7 +5,7 @@ import {
   loginAsRealUser,
   requireRealE2EEnvironment,
   runScopedName,
-} from "./real-e2e";
+} from "../real/real-e2e";
 
 const emptyStorageState = { cookies: [], origins: [] };
 const datasetId = process.env.E2E_KNOWLEDGE_DATASET_ID;

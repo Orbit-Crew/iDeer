@@ -4,7 +4,7 @@ import {
   hasRealE2EEnvironment,
   loginAsRealUser,
   requireRealE2EEnvironment,
-} from "./real-e2e";
+} from "../real/real-e2e";
 
 const knowledgeBaseSlug = process.env.E2E_GATE8_KB_SLUG;
 const expectedSnippet = process.env.E2E_GATE8_EXPECTED_SNIPPET;

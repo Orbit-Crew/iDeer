@@ -4,7 +4,7 @@ import {
   hasRealE2EEnvironment,
   loginAsRealUser,
   requireRealE2EEnvironment,
-} from "./real-e2e";
+} from "../real/real-e2e";
 
 const threadId = process.env.E2E_GATE7_THREAD_ID;
 const runId = process.env.E2E_GATE7_RUN_ID;
