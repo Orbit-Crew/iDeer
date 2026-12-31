@@ -242,9 +242,10 @@ def test_timeout_uses_saved_process_group_id_if_leader_exits(monkeypatch):
                 # exited; its descendants may still hold the captured pipes open.
                 self.returncode = 0
                 raise subprocess.TimeoutExpired("fake-command", timeout)
-            if self.wait_calls == 2:
-                # The SIGTERM grace wait also expires, forcing escalation.
-                raise subprocess.TimeoutExpired("fake-command", timeout)
+            # The SIGTERM grace wait succeeds: the leader has exited, but a
+            # descendant may still be alive in the group (see the
+            # _process_group_exists stub below). Termination must not return
+            # here; it must escalate to SIGKILL for the surviving group.
             return self.returncode
 
         def kill(self):
@@ -262,13 +263,14 @@ def test_timeout_uses_saved_process_group_id_if_leader_exits(monkeypatch):
         "killpg",
         lambda process_group_id, sig: calls.append((process_group_id, sig)),
     )
+    monkeypatch.setattr(LocalSandbox, "_process_group_exists", staticmethod(lambda pgid: True))
 
     _, _, returncode, timed_out = LocalSandbox._run_posix_command(["fake-command"], timeout=0.01)
 
     assert timed_out is True
     assert returncode == 0
-    # SIGTERM first; the fake's SIGTERM-grace wait expires (leader exited but
-    # the group may still be alive), so termination escalates to SIGKILL.
+    # SIGTERM first; the leader exits on SIGTERM but the group still exists,
+    # so termination escalates to SIGKILL instead of returning early.
     assert calls == [(process.pid, signal.SIGTERM), (process.pid, signal.SIGKILL)]
 
 
@@ -331,10 +333,48 @@ def test_terminate_process_group_sigterm_exit_skips_sigkill(monkeypatch):
         "killpg",
         lambda process_group_id, sig: calls.append(("killpg", process_group_id, sig)),
     )
+    monkeypatch.setattr(LocalSandbox, "_process_group_exists", staticmethod(lambda pgid: False))
 
     LocalSandbox._terminate_process_group(process, process.pid)
 
     assert calls == [("killpg", process.pid, signal.SIGTERM), ("wait", 2.0)]
+
+
+@posix_only
+def test_terminate_process_group_leader_exit_with_live_group_escalates_to_sigkill(monkeypatch):
+    """Leader exits on SIGTERM but the group still exists (a SIGTERM-ignoring
+    descendant): termination must escalate to SIGKILL on the group, not return."""
+    calls = []
+
+    class FakeProcess:
+        pid = 33333
+
+        def terminate(self):
+            pytest.fail("terminate fallback must not run when killpg succeeds")
+
+        def kill(self):
+            pytest.fail("SIGKILL must go to the process group, not just the child")
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            return 0
+
+    process = FakeProcess()
+    monkeypatch.setattr(
+        local_sandbox.os,
+        "killpg",
+        lambda process_group_id, sig: calls.append(("killpg", process_group_id, sig)),
+    )
+    monkeypatch.setattr(LocalSandbox, "_process_group_exists", staticmethod(lambda pgid: True))
+
+    LocalSandbox._terminate_process_group(process, process.pid)
+
+    assert calls == [
+        ("killpg", process.pid, signal.SIGTERM),
+        ("wait", 2.0),
+        ("killpg", process.pid, signal.SIGKILL),
+        ("wait", 2.0),
+    ]
 
 
 @posix_only
@@ -389,3 +429,25 @@ def test_timeout_sigterm_ignoring_child_escalated_to_sigkill_within_5s(tmp_path)
     first_mtime = heartbeat.stat().st_mtime
     time.sleep(0.6)
     assert heartbeat.stat().st_mtime == first_mtime, "SIGTERM-ignoring child survived the escalation"
+
+
+@posix_only
+def test_timeout_leader_exits_but_sigterm_ignoring_descendant_is_sigkilled(tmp_path):
+    """The leader exits cleanly on SIGTERM while a descendant ignores it:
+    the surviving descendant must still be SIGKILLed via the process group."""
+    heartbeat = tmp_path / "descendant-heartbeat"
+    child_code = f"import pathlib, signal, time\nheartbeat = pathlib.Path({str(heartbeat)!r})\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True:\n    heartbeat.touch()\n    time.sleep(0.05)\n"
+    leader_code = (
+        f"import signal, subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child_code!r}])\ndef _on_sigterm(signum, frame):\n    sys.exit(0)\nsignal.signal(signal.SIGTERM, _on_sigterm)\nwhile True:\n    time.sleep(0.05)\n"
+    )
+    sandbox = LocalSandbox("t")
+    start = time.monotonic()
+    output = sandbox.execute_command(f"{shlex.quote(sys.executable)} -c {shlex.quote(leader_code)}", timeout=1)
+    elapsed = time.monotonic() - start
+
+    assert "timed out" in output.lower()
+    assert elapsed < 5, f"leader-exit descendant escalation exceeded budget, took {elapsed:.1f}s"
+    assert heartbeat.exists(), "descendant never started"
+    first_mtime = heartbeat.stat().st_mtime
+    time.sleep(0.6)
+    assert heartbeat.stat().st_mtime == first_mtime, "SIGTERM-ignoring descendant survived leader exit"

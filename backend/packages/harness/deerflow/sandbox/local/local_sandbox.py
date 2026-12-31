@@ -1161,8 +1161,10 @@ class LocalSandbox(Sandbox):
         Falls back to killing just the direct child if the group is already
         gone (e.g. the command exited between the timeout and this call).
         """
+        sigterm_delivered = False
         try:
             os.killpg(process_group_id, signal.SIGTERM)
+            sigterm_delivered = True
         except (ProcessLookupError, PermissionError, OSError):
             # The process group is already gone (the command exited in the race
             # between the timeout and this call); fall back to killing just the
@@ -1174,9 +1176,14 @@ class LocalSandbox(Sandbox):
                 logger.debug("Process %s already exited before fallback terminate", process.pid)
         try:
             process.wait(timeout=_SIGTERM_GRACE_SECONDS)
-            return
         except subprocess.TimeoutExpired:
             pass
+        else:
+            # The leader exited on SIGTERM, but descendants may still be
+            # alive in the group (e.g. a SIGTERM-ignoring child). Only
+            # return when the whole group is gone; otherwise escalate.
+            if not sigterm_delivered or not LocalSandbox._process_group_exists(process_group_id):
+                return
         try:
             os.killpg(process_group_id, signal.SIGKILL)
         except (ProcessLookupError, PermissionError, OSError):

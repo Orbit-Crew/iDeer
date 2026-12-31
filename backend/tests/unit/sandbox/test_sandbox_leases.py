@@ -1051,3 +1051,176 @@ async def test_timed_out_release_drain_keeps_teardown_fence_until_worker_finishe
             rebind_task.cancel()
         await asyncio.gather(rebind_task, return_exceptions=True)
         manager.close()
+
+
+@pytest.mark.anyio
+async def test_deferred_rollback_task_is_retained_until_done() -> None:
+    """_attach_late_acquire_rollback must retain a strong reference to the
+    deferred rollback task until it finishes (loop holds only weak refs)."""
+    provider = _LeaseProvider()
+    manager = SandboxLeaseManager(provider)
+    rollback_started = threading.Event()
+    allow_rollback = threading.Event()
+    original_release_unbound = manager._release_unbound_acquire
+
+    def blocking_release_unbound(sandbox_id, *, skip_if_bound=False):
+        rollback_started.set()
+        allow_rollback.wait(timeout=5)
+        return original_release_unbound(sandbox_id, skip_if_bound=skip_if_bound)
+
+    monkeypatched = manager.__dict__  # instance attribute shadows the method
+    monkeypatched["_release_unbound_acquire"] = blocking_release_unbound
+    acquire_task = asyncio.create_task(asyncio.sleep(0, result="shared"))
+    try:
+        manager._attach_late_acquire_rollback(("user-1", "thread-1"), acquire_task)
+        assert await asyncio.to_thread(rollback_started.wait, 2), "deferred rollback never started"
+        assert manager._deferred_tasks, "deferred rollback task was not retained"
+        allow_rollback.set()
+        for _ in range(50):
+            if not manager._deferred_tasks:
+                break
+            await asyncio.sleep(0.05)
+        assert not manager._deferred_tasks, "deferred task was not discarded after completion"
+        assert provider.release_calls == ["shared"]
+    finally:
+        allow_rollback.set()
+        monkeypatched.pop("_release_unbound_acquire", None)
+        for deferred in list(getattr(manager, "_deferred_tasks", ())):
+            if not deferred.done():
+                deferred.cancel()
+        await asyncio.gather(acquire_task, *getattr(manager, "_deferred_tasks", ()), return_exceptions=True)
+        manager.close()
+
+
+@pytest.mark.anyio
+async def test_deferred_rollback_skips_live_borrower(monkeypatch) -> None:
+    """A deferred rollback must not mark a live borrowed sandbox
+    release_pending after grace expiry."""
+    monkeypatch.setattr(lease_module, "_CANCEL_DRAIN_GRACE_SECONDS", 0.2)
+    acquire_started = asyncio.Event()
+    allow_acquire = asyncio.Event()
+
+    class _BlockingAsyncProvider(_LeaseProvider):
+        async def acquire_async(self, thread_id=None, *, user_id=None):
+            self.acquire_calls.append((thread_id, user_id))
+            acquire_started.set()
+            await allow_acquire.wait()
+            return self.sandbox.id
+
+    provider = _BlockingAsyncProvider()
+    manager = SandboxLeaseManager(provider)
+    acquire_task = asyncio.create_task(manager.acquire_async("child", "thread-1", user_id="user-1"))
+    try:
+        await acquire_started.wait()
+        acquire_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(acquire_task), timeout=2)
+        assert manager.binding_for("child") is None
+
+        # A fork borrower claims the same sandbox while the late acquire is
+        # still in flight (different thread key, release_on_last=False).
+        manager.retain("borrower", "shared", thread_id="fork-thread", user_id="user-1", release_on_last=False)
+        assert manager.binding_for("borrower") == "shared"
+
+        allow_acquire.set()
+        await asyncio.sleep(0.4)
+        assert provider.release_calls == []
+        assert "shared" not in manager._release_pending_by_sandbox
+        assert not manager._deferred_tasks
+
+        # Releasing the borrower must not spuriously park the sandbox.
+        await manager.release_async("borrower")
+        assert provider.release_calls == []
+    finally:
+        allow_acquire.set()
+        if not acquire_task.done():
+            acquire_task.cancel()
+        await asyncio.gather(acquire_task, return_exceptions=True)
+        for deferred in list(getattr(manager, "_deferred_tasks", ())):
+            if not deferred.done():
+                deferred.cancel()
+        await asyncio.gather(*getattr(manager, "_deferred_tasks", ()), return_exceptions=True)
+        manager.close()
+
+
+@pytest.mark.anyio
+async def test_deferred_rollback_releases_when_no_live_borrower(monkeypatch, caplog) -> None:
+    """With no live borrower, the deferred rollback still releases (control)."""
+    monkeypatch.setattr(lease_module, "_CANCEL_DRAIN_GRACE_SECONDS", 0.2)
+    acquire_started = asyncio.Event()
+    allow_acquire = asyncio.Event()
+
+    class _BlockingAsyncProvider(_LeaseProvider):
+        async def acquire_async(self, thread_id=None, *, user_id=None):
+            self.acquire_calls.append((thread_id, user_id))
+            acquire_started.set()
+            await allow_acquire.wait()
+            return self.sandbox.id
+
+    provider = _BlockingAsyncProvider()
+    manager = SandboxLeaseManager(provider)
+    acquire_task = asyncio.create_task(manager.acquire_async("child", "thread-1", user_id="user-1"))
+    try:
+        await acquire_started.wait()
+        acquire_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(acquire_task), timeout=2)
+        allow_acquire.set()
+        for _ in range(50):
+            if provider.release_calls:
+                break
+            await asyncio.sleep(0.05)
+        assert provider.release_calls == ["shared"]
+    finally:
+        allow_acquire.set()
+        if not acquire_task.done():
+            acquire_task.cancel()
+        await asyncio.gather(acquire_task, return_exceptions=True)
+        for deferred in list(getattr(manager, "_deferred_tasks", ())):
+            if not deferred.done():
+                deferred.cancel()
+        await asyncio.gather(*getattr(manager, "_deferred_tasks", ()), return_exceptions=True)
+        manager.close()
+
+
+@pytest.mark.anyio
+async def test_late_acquire_failure_logged_once_after_grace_expiry(monkeypatch, caplog) -> None:
+    """A late acquire failure after grace expiry must not log two WARNINGs."""
+    monkeypatch.setattr(lease_module, "_CANCEL_DRAIN_GRACE_SECONDS", 0.2)
+    acquire_started = asyncio.Event()
+    allow_acquire = asyncio.Event()
+
+    class _FailingLateProvider(_LeaseProvider):
+        async def acquire_async(self, thread_id=None, *, user_id=None):
+            self.acquire_calls.append((thread_id, user_id))
+            acquire_started.set()
+            await allow_acquire.wait()
+            raise RuntimeError("late acquire failure")
+
+    provider = _FailingLateProvider()
+    manager = SandboxLeaseManager(provider)
+    acquire_task = asyncio.create_task(manager.acquire_async("child", "thread-1", user_id="user-1"))
+    try:
+        await acquire_started.wait()
+        acquire_task.cancel()
+        with caplog.at_level("WARNING", logger="deerflow.sandbox.lease"):
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.shield(acquire_task), timeout=2)
+            allow_acquire.set()
+            await asyncio.sleep(0.3)
+        # The late failure surfaces exactly once (via the drain done-callback),
+        # not once via _consume_late_drain_exception and again via the rollback
+        # done-callback.
+        failure_logs = [r for r in caplog.records if r.levelname == "WARNING" and ("failed after grace expiry" in r.message or "failed after drain grace expiry" in r.message)]
+        assert len(failure_logs) == 1, [r.message for r in failure_logs]
+        assert provider.release_calls == []
+    finally:
+        allow_acquire.set()
+        if not acquire_task.done():
+            acquire_task.cancel()
+        await asyncio.gather(acquire_task, return_exceptions=True)
+        for deferred in list(getattr(manager, "_deferred_tasks", ())):
+            if not deferred.done():
+                deferred.cancel()
+        await asyncio.gather(*getattr(manager, "_deferred_tasks", ()), return_exceptions=True)
+        manager.close()

@@ -232,6 +232,7 @@ class SandboxLeaseManager:
         self._bindings_by_owner: dict[str, _LeaseBinding] = {}
         self._owners_by_sandbox: dict[str, set[str]] = {}
         self._release_pending_by_sandbox: set[str] = set()
+        self._deferred_tasks: set[asyncio.Task[Any]] = set()
         self._teardowns_by_sandbox: dict[str, tuple[int, int]] = {}
         self._client_lifecycle_observations: dict[str, _ClientLifecycleObservation] = {}
 
@@ -305,15 +306,23 @@ class SandboxLeaseManager:
 
         return previous, release_previous
 
-    def _release_unbound_acquire(self, sandbox_id: str) -> None:
+    def _release_unbound_acquire(self, sandbox_id: str, *, skip_if_bound: bool = False) -> None:
         """Undo a cancelled acquire when no admitted execution uses its result.
 
         The caller must still hold the serializer for the originating thread
         key.  That makes the owner check and provider release one transition:
         another execution for the same thread cannot bind the sandbox between
         them.
+
+        Deferred rollback (``skip_if_bound=True``) re-takes only the
+        originating serializer after the caller was freed, so a borrower on a
+        different key may have bound the sandbox in the meantime. In that
+        case leave the live binding alone: do not mark it release_pending
+        (its own release will decide) and do not release the provider.
         """
         with self._metadata_lock:
+            if skip_if_bound and self._owners_by_sandbox.get(sandbox_id):
+                return
             # An unbound/cancelled acquire still owns cleanup responsibility.
             # A fork may already have borrowed its client with release_on_last
             # disabled; preserve the request until that borrower also drains.
@@ -329,7 +338,7 @@ class SandboxLeaseManager:
         """
         try:
             async with self._serializer.hold_async(key):
-                await run_sync_lifecycle_operation(self._release_unbound_acquire, sandbox_id)
+                await run_sync_lifecycle_operation(self._release_unbound_acquire, sandbox_id, skip_if_bound=True)
         except Exception:
             logger.warning(
                 "Deferred sandbox acquire rollback failed after drain grace expiry",
@@ -340,14 +349,16 @@ class SandboxLeaseManager:
         def _rollback_when_acquire_finishes(done: asyncio.Task[str]) -> None:
             if done.cancelled():
                 return
-            exc = done.exception()
-            if exc is not None:
-                logger.warning(
-                    "Cancelled sandbox acquire failed after drain grace expiry",
-                    exc_info=(type(exc), exc, exc.__traceback__),
-                )
+            # Retrieve the exception to suppress "never retrieved" warnings;
+            # do not log here: _drain_task_after_cancellation already attached
+            # _consume_late_drain_exception, which logs the same failure once.
+            if done.exception() is not None:
                 return
-            asyncio.create_task(self._deferred_release_unbound_acquire(key, done.result()))
+            task = asyncio.create_task(self._deferred_release_unbound_acquire(key, done.result()))
+            # The event loop holds only weak references to tasks; retain a
+            # strong reference until the rollback finishes.
+            self._deferred_tasks.add(task)
+            task.add_done_callback(self._deferred_tasks.discard)
 
         acquire_task.add_done_callback(_rollback_when_acquire_finishes)
 
@@ -504,7 +515,10 @@ class SandboxLeaseManager:
                 sandbox_id = await _drain_task_after_cancellation(acquire_task, timeout=_CANCEL_DRAIN_GRACE_SECONDS)
             except asyncio.CancelledError:
                 self._attach_late_acquire_rollback(key, acquire_task)
-                raise
+                # Preserve the caller's original cancellation instance, not
+                # the fresh CancelledError raised by _drain_task_after_cancellation
+                # on grace expiry.
+                raise cancellation
             except Exception:
                 logger.warning(
                     "Cancelled sandbox acquire failed during reconciliation",
@@ -519,6 +533,11 @@ class SandboxLeaseManager:
             )
             try:
                 await _drain_task_after_cancellation(rollback_task, timeout=_CANCEL_DRAIN_GRACE_SECONDS)
+            except asyncio.CancelledError:
+                # Grace expiry raises a fresh CancelledError; preserve the
+                # caller's original instance. A late rollback failure is
+                # logged once by _consume_late_drain_exception.
+                raise cancellation
             except Exception:
                 logger.warning(
                     "Cancelled sandbox acquire rollback failed during reconciliation",

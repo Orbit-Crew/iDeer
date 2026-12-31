@@ -1065,12 +1065,12 @@
 ### PATCH-064: Claude wrapper retries default to 1（Stability 100× P0-4b2）
 
 - **文件**: `backend/packages/harness/deerflow/models/claude_provider.py`（既有上游文件）。
-- **修改**: Lower module-level `MAX_RETRIES` from 3 to 1, so the Claude wrapper defaults to a single retry instead of stacking retries on top of SDK-level retries.
-- **原因**: Stability 100× P0-4/P0-5 — stacked wrapper + SDK retries multiply provider load and latency during outages; a single wrapper retry keeps a bounded second chance without amplifying failures.
-- **上游替代方案**: upstream `claude_provider.py` defaults `MAX_RETRIES` to 3; no upstream knob separates wrapper retries from SDK retries. Remove when upstream lowers the wrapper retry default to 1 (or makes it configurable with a default of 1) and this change is adopted.
+- **修改**: Lower module-level `MAX_RETRIES` from 3 to 1. Note the loop is `for attempt in range(1, self.retry_max_attempts + 1)`, so `MAX_RETRIES = 1` means **1 total attempt (0 retries)**, not a single retry: the Claude wrapper makes no wrapper-level retry and relies on SDK-level retries alone instead of stacking retries on top of them.
+- **原因**: Stability 100× P0-4/P0-5 — stacked wrapper + SDK retries multiply provider load and latency during outages; with 1 total attempt (0 wrapper retries) the wrapper adds no amplification on top of SDK retries.
+- **上游替代方案**: upstream `claude_provider.py` defaults `MAX_RETRIES` to 3; no upstream knob separates wrapper retries from SDK retries. Remove when upstream lowers the wrapper retry default to 1 total attempt (0 retries) (or makes it configurable with a default of 1 total attempt) and this change is adopted.
 - **测试**: `PYTHONPATH="$PWD/backend/packages/harness:$PWD/backend" UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync --directory backend pytest tests/unit/models/test_claude_provider.py -q`：101 passed in 6.36s.
 - **Owner**: models maintainers
-- **移除条件**: 上游将 Claude wrapper 默认重试次数降至 1（或提供默认 1 的可配置项）并被本仓采纳时移除。
+- **移除条件**: 上游将 Claude wrapper 默认尝试次数降至 1 次总尝试（0 次重试）（或提供默认 1 次总尝试的可配置项）并被本仓采纳时移除。
 
 ### PATCH-065: bound sandbox lease cancellation drain to a 5s grace（Stability 100× P0-5b）
 
@@ -1795,7 +1795,7 @@ workflow explicitly installs ripgrep and does not declare Nginx.
       "lifecycle_status": "open",
       "current_verification": {
         "command": "PYTHONPATH=\"$PWD/backend/packages/harness:$PWD/backend\" UV_CACHE_DIR=/tmp/deer-flow-uv-cache uv run --no-sync --directory backend pytest tests/unit/models/test_claude_provider.py -q",
-        "result": "101 passed in 6.36s (Orca item 107, Stability 100x P0-4b2). MAX_RETRIES defaults to 1 instead of 3."
+        "result": "101 passed in 6.36s (Orca item 107, Stability 100x P0-4b2). MAX_RETRIES defaults to 1 instead of 3, i.e. 1 total attempt (0 retries), not a single retry."
       }
     },
     {

@@ -116,6 +116,16 @@ class _EmptyAgent:
         yield  # pragma: no cover
 
 
+class _InternalTimeoutAgent:
+    """Agent whose stream raises an internal TimeoutError (not the wall clock)."""
+
+    metadata: dict = {}
+
+    async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
+        raise TimeoutError("internal tool timeout")
+        yield  # pragma: no cover
+
+
 class TestLlmCallConfigRunTimeout:
     def test_default_is_above_default_subagent_timeout(self):
         assert LlmCallConfig().run_timeout_seconds == 2100.0
@@ -196,6 +206,33 @@ class TestRunWallClockTimeout:
         assert any(call.args[1] == RunStatus.timeout for call in run_manager.set_status_if_not_cancelled.await_args_list)
         run_manager.set_status.assert_any_call("run_1", RunStatus.interrupted)
         assert not any(call.args[1] == RunStatus.timeout for call in run_manager.set_status.await_args_list)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("run_timeout", [60.0, None])
+    async def test_internal_timeout_error_is_error_not_timeout(self, run_timeout):
+        """An internal TimeoutError inside streaming is a run error, not a
+        wall-clock timeout -- even when a wall-clock cap is configured, and
+        when the cap is disabled (None)."""
+        bridge = _make_bridge()
+        run_manager = _make_run_manager()
+        record = _make_record()
+        ctx = _make_ctx(app_config=_app_config(run_timeout))
+
+        await asyncio.wait_for(
+            run_agent(
+                bridge,
+                run_manager,
+                record,
+                ctx=ctx,
+                agent_factory=lambda *, config, **_kwargs: _InternalTimeoutAgent(),
+                graph_input={"messages": []},
+                config={},
+            ),
+            timeout=3,
+        )
+
+        assert not any(call.args[1] == RunStatus.timeout for call in run_manager.set_status_if_not_cancelled.await_args_list)
+        assert any(call.args[1] == RunStatus.error and "internal tool timeout" in str(call.kwargs.get("error", "")) for call in run_manager.set_status_if_not_cancelled.await_args_list)
 
     @pytest.mark.asyncio
     async def test_none_timeout_disables_wall_clock_cap(self):
