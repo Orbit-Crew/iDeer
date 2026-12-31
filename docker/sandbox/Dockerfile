@@ -18,8 +18,10 @@ ARG APT_MIRROR=
 ARG NPM_REGISTRY=
 ARG OCR_NPM_VERSION=1.15.6
 
-# Exact pins shared with scripts/package-intranet-offline.sh (SKILL_WHEEL_PINS)
-# and resources/skills/data-report/requirements.txt. pandas stays on 2.x because
+# Exact pins shared with scripts/package-intranet-offline.sh (SKILL_WHEEL_PINS).
+# resources/skills/data-report/requirements.txt only declares the data-report
+# subset (pandas/openpyxl/numpy + transitive-dep comments) and intentionally
+# omits the 7 #260 pins below. pandas stays on 2.x because
 # pandas 3.x turns string columns into `str` dtype, which breaks
 # xlsx_analyze.py's is_object_dtype branches (growth_rate/spike/trend/
 # cross_dimension analyses silently disappear). numpy stays on 2.2.6
@@ -74,6 +76,7 @@ RUN if [ -n "${APT_MIRROR:-}" ]; then \
     && rm -rf /var/lib/apt/lists/*
 
 # ocr CLI for the open-code-review skills; pinned via OCR_NPM_VERSION.
+ENV OCR_NO_UPDATE=1
 RUN if [ -n "${NPM_REGISTRY:-}" ]; then npm config set registry "${NPM_REGISTRY}"; fi; \
     npm install -g "@alibaba-group/open-code-review@${OCR_NPM_VERSION}"
 
