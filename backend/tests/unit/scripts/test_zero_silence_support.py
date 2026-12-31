@@ -2,9 +2,12 @@ import asyncio
 import json
 import logging
 import re
+from pathlib import Path
 
 import pytest
 from support.zero_silence import ErrorLogCapture, UnretrievedExceptionRecorder, compare_against_baseline, load_baseline
+
+_BASELINE_PATH = Path(__file__).resolve().parents[2] / "zero_silence_baseline.json"
 
 
 def _logger(name: str) -> logging.Logger:
@@ -77,3 +80,21 @@ def test_load_baseline_reads_nodeid_counts(tmp_path) -> None:
     path = tmp_path / "baseline.json"
     path.write_text(json.dumps({"a::t": 2, "b::t": 0}), encoding="utf-8")
     assert load_baseline(path) == {"a::t": 2, "b::t": 0}
+
+
+def test_committed_zero_silence_baseline_is_empty_ratchet_envelope() -> None:
+    data = json.loads(_BASELINE_PATH.read_text(encoding="utf-8"))
+    assert data["version"] == 1
+    assert set(data) == {"version", "error_logs", "unretrieved_exceptions"}
+    assert data["error_logs"] == {}
+    assert data["unretrieved_exceptions"] == {}
+
+
+def test_committed_zero_silence_baseline_sections_load_via_load_baseline(tmp_path) -> None:
+    data = json.loads(_BASELINE_PATH.read_text(encoding="utf-8"))
+    for section in ("error_logs", "unretrieved_exceptions"):
+        assert isinstance(data[section], dict)
+        assert all(isinstance(count, int) and not isinstance(count, bool) and count >= 0 for count in data[section].values())
+        path = tmp_path / f"{section}.json"
+        path.write_text(json.dumps(data[section]), encoding="utf-8")
+        assert load_baseline(path) == data[section]

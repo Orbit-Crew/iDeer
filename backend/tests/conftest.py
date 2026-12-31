@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import logging
 import os
+import re
 import sys
 import tempfile
 from functools import wraps
@@ -35,6 +37,110 @@ _TEST_RUNTIME_PATH = Path(_TEST_RUNTIME.name)
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+
+_CONTRACTS_ROOT = Path(__file__).resolve().parent / "contracts"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "allow_error_log(*prefixes, patterns=..., prefixes=...): allow listed ERROR/CRITICAL logs for a tests/contracts/ test under the zero-silence guard")
+    config.addinivalue_line("markers", "allow_unretrieved_task_exception(*names, types=..., messages=..., patterns=...): allow listed unretrieved task exceptions for a tests/contracts/ test; bare marker allows all")
+
+
+def _error_log_allowlist(request: pytest.FixtureRequest) -> tuple[tuple[str, ...], tuple[re.Pattern[str], ...]]:
+    prefixes: list[str] = []
+    patterns: list[re.Pattern[str]] = []
+    for marker in request.node.iter_markers("allow_error_log"):
+        for arg in marker.args:
+            if isinstance(arg, re.Pattern):
+                patterns.append(arg)
+            elif isinstance(arg, str):
+                prefixes.append(arg)
+        for value in marker.kwargs.get("prefixes", ()) or ():
+            if isinstance(value, str):
+                prefixes.append(value)
+        for value in marker.kwargs.get("patterns", ()) or ():
+            patterns.append(value if isinstance(value, re.Pattern) else re.compile(str(value)))
+    return tuple(prefixes), tuple(patterns)
+
+
+def _unretrieved_exception_allowed(record, markers: list[pytest.Mark]) -> bool:
+    for marker in markers:
+        if not marker.args and not marker.kwargs:
+            return True
+    type_name = type(record.exception).__name__ if record.exception is not None else ""
+    allowed: list[str] = []
+    patterns: list[re.Pattern[str]] = []
+    for marker in markers:
+        allowed.extend(str(arg) for arg in marker.args)
+        for key in ("types", "messages"):
+            allowed.extend(str(value) for value in marker.kwargs.get(key, ()) or ())
+        for value in marker.kwargs.get("patterns", ()) or ():
+            patterns.append(value if isinstance(value, re.Pattern) else re.compile(str(value)))
+    return bool(any(pattern.search(record.message) or pattern.search(type_name) for pattern in patterns) or any(name == type_name or name in record.message or name in type_name for name in allowed))
+
+
+@pytest.fixture(autouse=True)
+def _zero_silence_guard(request: pytest.FixtureRequest):
+    """Hard zero-silence intercept for ``tests/contracts/`` only (M1-04b).
+
+    Other suites are no-ops so existing unit behaviour is unchanged. Contracts
+    tests get ``ErrorLogCapture`` on the root logger plus a best-effort
+    ``UnretrievedExceptionRecorder`` on a loop already running at setup;
+    explicit ``allow_error_log`` / ``allow_unretrieved_task_exception``
+    markers are the only opt-outs.
+    """
+    try:
+        item_path = Path(request.path).resolve()
+    except AttributeError:
+        item_path = Path(request.node.path).resolve()  # type: ignore[attr-defined]
+    if not item_path.is_relative_to(_CONTRACTS_ROOT):
+        yield
+        return
+    try:
+        from support.zero_silence import ErrorLogCapture, UnretrievedExceptionRecorder
+    except ImportError:
+        yield
+        return
+
+    prefixes, patterns = _error_log_allowlist(request)
+    capture = ErrorLogCapture(allow_prefixes=prefixes, allow_patterns=patterns)
+    root_logger = logging.getLogger()
+    root_logger.addHandler(capture)
+    recorder = None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            loop = asyncio.get_event_loop_policy().get_event_loop()
+        except RuntimeError:
+            loop = None
+    if loop is not None and not loop.is_closed():
+        try:
+            recorder = UnretrievedExceptionRecorder(loop)
+        except Exception:
+            recorder = None
+    unretrieved_markers = list(request.node.iter_markers("allow_unretrieved_task_exception"))
+    failures: list[str] = []
+    try:
+        yield
+    finally:
+        root_logger.removeHandler(capture)
+        if recorder is not None:
+            try:
+                recorder.stop()
+            except Exception:
+                pass
+        try:
+            capture.assert_no_errors()
+        except AssertionError as exc:
+            failures.append(str(exc))
+        if recorder is not None:
+            unallowed = [record for record in recorder.records if not _unretrieved_exception_allowed(record, unretrieved_markers)]
+            if unallowed:
+                failures.append("Unallowed unretrieved task exceptions:\n" + "\n".join(f"  {record.message}" for record in unallowed))
+        if failures:
+            raise AssertionError("\n".join(failures))
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
