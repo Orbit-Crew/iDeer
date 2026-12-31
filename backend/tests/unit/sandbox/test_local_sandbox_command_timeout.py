@@ -238,9 +238,12 @@ def test_timeout_uses_saved_process_group_id_if_leader_exits(monkeypatch):
         def wait(self, timeout=None):
             self.wait_calls += 1
             if self.wait_calls == 1:
-                # The command crossed the deadline as its leader exited; its
-                # descendants may still hold the captured pipes open.
+                # The initial command wait crossed the deadline as its leader
+                # exited; its descendants may still hold the captured pipes open.
                 self.returncode = 0
+                raise subprocess.TimeoutExpired("fake-command", timeout)
+            if self.wait_calls == 2:
+                # The SIGTERM grace wait also expires, forcing escalation.
                 raise subprocess.TimeoutExpired("fake-command", timeout)
             return self.returncode
 
@@ -264,16 +267,21 @@ def test_timeout_uses_saved_process_group_id_if_leader_exits(monkeypatch):
 
     assert timed_out is True
     assert returncode == 0
-    assert calls == [(process.pid, signal.SIGKILL)]
+    # SIGTERM first; the fake's SIGTERM-grace wait expires (leader exited but
+    # the group may still be alive), so termination escalates to SIGKILL.
+    assert calls == [(process.pid, signal.SIGTERM), (process.pid, signal.SIGKILL)]
 
 
 @posix_only
-def test_process_group_lookup_failure_falls_back_to_direct_child_kill(monkeypatch):
-    """A vanished process group is tolerated by killing/reaping the direct child."""
+def test_process_group_lookup_failure_falls_back_to_direct_child_terminate(monkeypatch):
+    """A vanished process group is tolerated by terminating/reaping the direct child."""
     calls = []
 
     class FakeProcess:
         pid = 12345
+
+        def terminate(self):
+            calls.append(("terminate",))
 
         def kill(self):
             calls.append(("kill-child",))
@@ -293,7 +301,91 @@ def test_process_group_lookup_failure_falls_back_to_direct_child_kill(monkeypatc
     LocalSandbox._terminate_process_group(process, process.pid)
 
     assert calls == [
-        ("killpg", process.pid, signal.SIGKILL),
-        ("kill-child",),
-        ("wait", 10),
+        ("killpg", process.pid, signal.SIGTERM),
+        ("terminate",),
+        ("wait", 2.0),
     ]
+
+
+@posix_only
+def test_terminate_process_group_sigterm_exit_skips_sigkill(monkeypatch):
+    """A child that exits within the SIGTERM grace window is never SIGKILLed."""
+    calls = []
+
+    class FakeProcess:
+        pid = 22222
+
+        def terminate(self):
+            pytest.fail("terminate fallback must not run when killpg succeeds")
+
+        def kill(self):
+            pytest.fail("SIGKILL escalation must not run after a clean SIGTERM exit")
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            return 0
+
+    process = FakeProcess()
+    monkeypatch.setattr(
+        local_sandbox.os,
+        "killpg",
+        lambda process_group_id, sig: calls.append(("killpg", process_group_id, sig)),
+    )
+
+    LocalSandbox._terminate_process_group(process, process.pid)
+
+    assert calls == [("killpg", process.pid, signal.SIGTERM), ("wait", 2.0)]
+
+
+@posix_only
+def test_timeout_sigterm_handler_child_exits_cleanly_without_sigkill(tmp_path):
+    """(a) A child that handles SIGTERM exits cleanly on SIGTERM alone.
+
+    The handler writes a marker and exits; a SIGKILL (the old behaviour)
+    would prevent the handler from ever running, so the marker is the
+    proof that no SIGKILL was delivered.
+    """
+    marker = tmp_path / "got-sigterm"
+    script = (
+        "import pathlib, signal, sys, time\n"
+        f"marker = pathlib.Path({str(marker)!r})\n"
+        "def _on_sigterm(signum, frame):\n"
+        "    marker.write_text('got-sigterm')\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, _on_sigterm)\n"
+        "while True:\n"
+        "    time.sleep(0.05)\n"
+    )
+    sandbox = LocalSandbox("t")
+    start = time.monotonic()
+    output = sandbox.execute_command(f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}", timeout=1)
+    elapsed = time.monotonic() - start
+
+    assert "timed out" in output.lower()
+    assert elapsed < 3, f"clean SIGTERM exit should not wait out the grace window, took {elapsed:.1f}s"
+    wait_until(lambda: marker.exists(), timeout=3, message="SIGTERM handler never ran")
+    assert marker.read_text() == "got-sigterm"
+
+
+@posix_only
+def test_timeout_sigterm_ignoring_child_escalated_to_sigkill_within_5s(tmp_path):
+    """(b) A child that ignores SIGTERM is escalated to SIGKILL and reaped.
+
+    The grace window must actually elapse (elapsed >= 2s, ruling out an
+    immediate SIGKILL), the whole kill must stay under 5s, and the child
+    must be gone afterwards (its heartbeat stops advancing).
+    """
+    heartbeat = tmp_path / "heartbeat"
+    script = f"import pathlib, signal, time\nheartbeat = pathlib.Path({str(heartbeat)!r})\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True:\n    heartbeat.touch()\n    time.sleep(0.1)\n"
+    sandbox = LocalSandbox("t")
+    start = time.monotonic()
+    output = sandbox.execute_command(f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}", timeout=1)
+    elapsed = time.monotonic() - start
+
+    assert "timed out" in output.lower()
+    assert elapsed >= 2.0, f"no SIGTERM grace window elapsed before kill, took {elapsed:.1f}s"
+    assert elapsed < 5, f"SIGTERM->SIGKILL escalation exceeded the 5s grace budget, took {elapsed:.1f}s"
+    assert heartbeat.exists(), "child never started"
+    first_mtime = heartbeat.stat().st_mtime
+    time.sleep(0.6)
+    assert heartbeat.stat().st_mtime == first_mtime, "SIGTERM-ignoring child survived the escalation"
