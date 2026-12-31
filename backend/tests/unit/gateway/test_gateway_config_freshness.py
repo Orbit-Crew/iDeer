@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -287,6 +288,161 @@ def test_run_context_freezes_checkpoint_channel_mode_at_startup(tmp_path, monkey
     ctx = get_run_context(request)
     assert ctx.app_config.database.checkpoint_channel_mode == "delta"
     assert ctx.checkpoint_channel_mode == "full"
+
+
+def test_hot_cache_hit_uses_single_stat_key_probe_without_signature_hash(tmp_path, monkeypatch):
+    """A hot hit must do one stat-key probe and no SHA-256 signature probe."""
+    config_file = tmp_path / "config.yaml"
+    _write_config_yaml(config_file, log_level="info")
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_file))
+
+    initial = get_app_config()
+    recorded_stat_key = app_config_module._app_config_stat_key
+    assert recorded_stat_key == (config_file.stat().st_mtime_ns, config_file.stat().st_size, config_file.stat().st_ino)
+
+    real_stat_key = app_config_module._get_config_stat_key
+    stat_key_calls: list[Path] = []
+
+    def counting_stat_key(path: Path):
+        stat_key_calls.append(path)
+        return real_stat_key(path)
+
+    def _forbidden(name):
+        def _raise(_path):
+            raise AssertionError(f"{name} must not run on a hot cache hit")
+
+        return _raise
+
+    monkeypatch.setattr(app_config_module, "_get_config_stat_key", counting_stat_key)
+    monkeypatch.setattr(app_config_module, "_get_config_signature", _forbidden("_get_config_signature"))
+    monkeypatch.setattr(app_config_module, "_read_config_with_signature", _forbidden("_read_config_with_signature"))
+    monkeypatch.setattr(app_config_module, "_get_config_mtime", _forbidden("_get_config_mtime"))
+
+    result = get_app_config()
+
+    assert result is initial
+    assert app_config_module._app_config is initial
+    assert len(stat_key_calls) == 1
+    assert stat_key_calls[0].resolve() == config_file.resolve()
+
+
+def test_stat_key_mtime_ns_change_only_triggers_reload(tmp_path, monkeypatch):
+    """A 1ns mtime change (below float-mtime resolution) must still reload."""
+    config_file = tmp_path / "config.yaml"
+    _write_config_yaml(config_file, log_level="info")
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_file))
+    initial = get_app_config()
+    recorded_stat_key = app_config_module._app_config_stat_key
+    assert recorded_stat_key is not None
+
+    st = config_file.stat()
+    os.utime(config_file, ns=(st.st_atime_ns, st.st_mtime_ns + 1))
+
+    reloaded = get_app_config()
+    assert reloaded is not initial
+    assert reloaded.log_level == "info"
+    assert app_config_module._app_config_stat_key == (recorded_stat_key[0] + 1, recorded_stat_key[1], recorded_stat_key[2])
+
+
+def test_stat_key_size_change_only_triggers_reload(tmp_path, monkeypatch):
+    """A size change with mtime_ns restored must still reload."""
+    config_file = tmp_path / "config.yaml"
+    _write_config_yaml(config_file, log_level="info")
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_file))
+    initial = get_app_config()
+    recorded_stat_key = app_config_module._app_config_stat_key
+    assert recorded_stat_key is not None
+    original_st = config_file.stat()
+
+    _write_config_yaml(config_file, log_level="debug")  # longer content
+    os.utime(config_file, ns=(original_st.st_atime_ns, original_st.st_mtime_ns))
+
+    reloaded = get_app_config()
+    assert reloaded is not initial
+    assert reloaded.log_level == "debug"
+    new_stat_key = app_config_module._app_config_stat_key
+    assert new_stat_key is not None
+    assert new_stat_key[0] == recorded_stat_key[0]  # mtime_ns restored
+    assert new_stat_key[1] != recorded_stat_key[1]  # size differs
+    assert new_stat_key[2] == recorded_stat_key[2]  # same inode
+
+
+def test_atomic_replace_same_mtime_and_size_triggers_reload_on_inode_change(tmp_path, monkeypatch):
+    """os.replace with identical bytes/mtime/size but a new inode must reload."""
+    config_file = tmp_path / "config.yaml"
+    _write_config_yaml(config_file, log_level="info")
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_file))
+    initial = get_app_config()
+    recorded_stat_key = app_config_module._app_config_stat_key
+    assert recorded_stat_key is not None
+    original_st = config_file.stat()
+
+    staging = tmp_path / "config.yaml.new"
+    _write_config_yaml(staging, log_level="info")  # identical bytes
+    os.replace(staging, config_file)
+    os.utime(config_file, ns=(original_st.st_atime_ns, original_st.st_mtime_ns))
+
+    replaced_st = config_file.stat()
+    assert replaced_st.st_mtime_ns == recorded_stat_key[0]
+    assert replaced_st.st_size == recorded_stat_key[1]
+    assert replaced_st.st_ino != recorded_stat_key[2]
+
+    reloaded = get_app_config()
+    assert reloaded is not initial
+    assert reloaded.log_level == "info"
+    assert app_config_module._app_config_stat_key == (recorded_stat_key[0], recorded_stat_key[1], replaced_st.st_ino)
+
+
+def test_failed_reload_preserves_previous_cache_and_stat_key(tmp_path, monkeypatch):
+    """A failed reload must not clobber the previous valid cache or stat key."""
+    config_file = tmp_path / "config.yaml"
+    _write_config_yaml(config_file, log_level="info")
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_file))
+    initial = get_app_config()
+    recorded_stat_key = app_config_module._app_config_stat_key
+    recorded_signature = app_config_module._app_config_signature
+    recorded_path = app_config_module._app_config_path
+    assert recorded_stat_key is not None
+
+    config_file.write_text("broken: [invalid", encoding="utf-8")
+    future_mtime = config_file.stat().st_mtime + 5
+    os.utime(config_file, (future_mtime, future_mtime))
+
+    with pytest.raises(yaml.YAMLError):
+        get_app_config()
+
+    assert app_config_module._app_config is initial
+    assert app_config_module._app_config_stat_key == recorded_stat_key
+    assert app_config_module._app_config_signature == recorded_signature
+    assert app_config_module._app_config_path == recorded_path
+
+    _write_config_yaml(config_file, log_level="debug")
+    future_mtime = config_file.stat().st_mtime + 5
+    os.utime(config_file, (future_mtime, future_mtime))
+    reloaded = get_app_config()
+    assert reloaded is not initial
+    assert reloaded.log_level == "debug"
+    assert app_config_module._app_config_stat_key != recorded_stat_key
+
+
+def test_reset_and_set_app_config_clear_stat_key(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    _write_config_yaml(config_file, log_level="info")
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_file))
+    assert get_app_config().log_level == "info"
+    assert app_config_module._app_config_stat_key is not None
+
+    reset_app_config()
+    assert app_config_module._app_config is None
+    assert app_config_module._app_config_stat_key is None
+
+    assert get_app_config().log_level == "info"
+    assert app_config_module._app_config_stat_key is not None
+
+    custom = AppConfig(sandbox=SandboxConfig(use="test"), log_level="warning")
+    set_app_config(custom)
+    assert app_config_module._app_config is custom
+    assert app_config_module._app_config_stat_key is None
 
 
 @pytest.mark.parametrize(

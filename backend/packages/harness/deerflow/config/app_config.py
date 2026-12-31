@@ -750,6 +750,13 @@ _app_config: AppConfig | None = None
 _app_config_path: Path | None = None
 _app_config_mtime: float | None = None
 _app_config_signature: _ConfigSignature | None = None
+# Fast-path freshness probe recorded alongside ``_app_config_signature``:
+# ``(st_mtime_ns, st_size, st_ino)`` of the file the cached revision was
+# parsed from. A matching key on ``get_app_config()`` means the file has
+# not been edited or atomically replaced since the load, so the SHA-256
+# signature probe can be skipped; any difference falls through to the
+# signature check / reload, which still verifies content on reload.
+_app_config_stat_key: tuple[int, int, int] | None = None
 _app_config_is_custom = False
 # The absolute explicit path the cached revision was loaded from, when
 # ``reload_app_config(config_path=...)`` chose a file that default resolution
@@ -775,6 +782,21 @@ def _get_config_mtime(config_path: Path) -> float | None:
         return None
 
 
+def _get_config_stat_key(config_path: Path) -> tuple[int, int, int] | None:
+    """Return ``(st_mtime_ns, st_size, st_ino)`` from a single ``stat()``.
+
+    Returns ``None`` when the file cannot be stat-ed (e.g. it does not
+    exist), so callers treat "no file" as a miss rather than a hit. The
+    nanosecond mtime and inode distinguish edits and atomic ``os.replace``
+    swaps that a float mtime / size pair alone would miss.
+    """
+    try:
+        stat_result = config_path.stat()
+    except OSError:
+        return None
+    return (stat_result.st_mtime_ns, stat_result.st_size, stat_result.st_ino)
+
+
 def _load_and_cache_app_config(config_path: str | None = None, *, extensions_source: ExtensionsConfig | None = None) -> AppConfig:
     """Load config from disk and refresh cache metadata while the caller holds the cache lock.
 
@@ -796,17 +818,26 @@ def _load_and_cache_app_config(config_path: str | None = None, *, extensions_sou
     is one extra reload on the next call.
     """
     global _app_config, _app_config_path, _app_config_mtime, _app_config_signature, _app_config_is_custom
+    global _app_config_stat_key
     global _app_config_extensions_source
 
     resolved_path = AppConfig.resolve_config_path(config_path).absolute()
     if extensions_source is None:
         extensions_source = get_extensions_config()
+    # Capture the stat key before reading so it describes the file the
+    # parse below may observe: an edit landing between the stat and the
+    # read only makes the next probe mismatch (one extra reload), never
+    # leaves a stale parse recorded under a newer file's key. Capture
+    # locally and publish only after ``_from_yaml_text`` succeeds, so a
+    # failed load preserves the previous cache and stat key intact.
+    current_stat_key = _get_config_stat_key(resolved_path)
     raw, signature = _read_config_with_signature(resolved_path)
     config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source)
     _app_config = config
     _app_config_path = resolved_path
     _app_config_mtime = signature[0]
     _app_config_signature = signature
+    _app_config_stat_key = current_stat_key
     _app_config_is_custom = False
     _app_config_extensions_source = extensions_source
     return _app_config
@@ -824,7 +855,7 @@ def get_app_config() -> AppConfig:
     resolution. Use `reload_app_config()` to force a reload, or
     `reset_app_config()` to clear the cache.
     """
-    global _app_config, _app_config_path, _app_config_mtime, _app_config_signature
+    global _app_config, _app_config_path, _app_config_mtime, _app_config_signature, _app_config_stat_key
 
     runtime_override = _current_app_config.get()
     if runtime_override is not None:
@@ -835,24 +866,26 @@ def get_app_config() -> AppConfig:
             return _app_config
 
         resolved_path = AppConfig.resolve_config_path(_app_config_source).absolute()
-        current_mtime = _get_config_mtime(resolved_path)
-        current_signature = _get_config_signature(resolved_path)
         current_extensions_source = get_extensions_config()
-
-        should_reload = _app_config is None or _app_config_path != resolved_path or _app_config_signature != current_signature or current_extensions_source is not _app_config_extensions_source
-        if should_reload:
-            if _app_config_path == resolved_path and _app_config_mtime is not None and current_mtime is not None and _app_config_mtime != current_mtime:
+        current_stat_key = _get_config_stat_key(resolved_path)
+        if _app_config is not None and _app_config_path == resolved_path and current_stat_key is not None and current_stat_key == _app_config_stat_key and current_extensions_source is _app_config_extensions_source:
+            # Hot hit: the single stat above proves the file is unchanged
+            # since the load, so skip the SHA-256 signature probe entirely.
+            config = _app_config
+        else:
+            current_signature = _get_config_signature(resolved_path)
+            if _app_config_path == resolved_path and _app_config_mtime is not None and current_signature is not None and current_signature[0] is not None and _app_config_mtime != current_signature[0]:
                 logger.info(
                     "Config file has been modified (mtime: %s -> %s), reloading AppConfig",
                     _app_config_mtime,
-                    current_mtime,
+                    current_signature[0],
                 )
             elif _app_config_path == resolved_path and _app_config_signature != current_signature:
                 logger.info("Config file content signature changed, reloading AppConfig")
             elif _app_config_path == resolved_path:
                 logger.info("Extensions config changed, reloading AppConfig")
             _load_and_cache_app_config(str(resolved_path), extensions_source=current_extensions_source)
-        config = _app_config
+            config = _app_config
     from deerflow.config.managed_models import merge_managed_models
 
     return merge_managed_models(config)
@@ -903,13 +936,14 @@ def reset_app_config() -> None:
     `get_app_config()` to reload from file. Useful for testing
     or when switching between different configurations.
     """
-    global _app_config, _app_config_path, _app_config_mtime, _app_config_signature, _app_config_is_custom
+    global _app_config, _app_config_path, _app_config_mtime, _app_config_signature, _app_config_is_custom, _app_config_stat_key
     global _app_config_source, _app_config_extensions_source
     with _app_config_lock:
         _app_config = None
         _app_config_path = None
         _app_config_mtime = None
         _app_config_signature = None
+        _app_config_stat_key = None
         _app_config_is_custom = False
         _app_config_source = None
         _app_config_extensions_source = None
@@ -923,13 +957,14 @@ def set_app_config(config: AppConfig) -> None:
     Args:
         config: The AppConfig instance to use.
     """
-    global _app_config, _app_config_path, _app_config_mtime, _app_config_signature, _app_config_is_custom
+    global _app_config, _app_config_path, _app_config_mtime, _app_config_signature, _app_config_is_custom, _app_config_stat_key
     global _app_config_source, _app_config_extensions_source
     with _app_config_lock:
         _app_config = config
         _app_config_path = None
         _app_config_mtime = None
         _app_config_signature = None
+        _app_config_stat_key = None
         _app_config_is_custom = True
         _app_config_source = None
         _app_config_extensions_source = None
