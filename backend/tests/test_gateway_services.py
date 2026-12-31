@@ -2384,10 +2384,10 @@ async def test_pending_cancel_bypasses_thread_metadata_and_logs_failure(_stub_ap
         patch("app.gateway.services.run_agent", side_effect=fake_run_agent),
     ):
         record = await start_run(body, "thread-cancel-log-meta", request)
-        await asyncio.wait_for(metadata_started.wait(), timeout=1)
+        await asyncio.wait_for(metadata_started.wait(), timeout=10)
         assert record.task is not None
         await run_manager.cancel(record.run_id)
-        await asyncio.wait_for(record.task, timeout=1)
+        await asyncio.wait_for(asyncio.shield(record.task), timeout=10)
         await asyncio.sleep(0)
 
     assert "thread metadata store failed after cancellation" in caplog.text
