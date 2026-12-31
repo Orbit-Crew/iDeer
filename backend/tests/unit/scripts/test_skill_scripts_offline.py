@@ -10,6 +10,7 @@ the platform filters them out in offline mode (see
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +55,96 @@ def test_skill_scripts_have_no_runtime_network_calls(skill: str, forbidden: tupl
 def test_internet_only_skills_are_flagged(skill: str) -> None:
     frontmatter = (RESOURCES_SKILLS / skill / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
     assert "requires-internet: true" in frontmatter, f"{skill} must be hidden in offline mode"
+
+
+# Issue #261 (P0-13): an offline-promised skill must ship no executable
+# Python file that can make a direct outbound HTTP request. Patterns are
+# deliberately precise: ``urllib.parse`` (pure string handling) and
+# AF_UNIX ``socket.socket`` (local soffice control) are not egress.
+_OUTBOUND_HTTP_PATTERNS = (
+    re.compile(r"\brequests\.(?:get|post|put|patch|delete|head|options|request)\s*\("),
+    re.compile(r"\burllib\.request\b"),
+    re.compile(r"\burlopen\s*\("),
+    re.compile(r"\bhttpx\.(?:get|post|put|patch|delete|head|options|request|Client|AsyncClient)\b"),
+    re.compile(r"\bsocket\.create_connection\s*\("),
+    re.compile(r"^\s*(?:import requests\b|from requests\b|import httpx\b|from httpx\b)", re.MULTILINE),
+)
+
+
+def _frontmatter(skill_dir: Path) -> str:
+    text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    return text.split("---", 2)[1] if text.startswith("---") else ""
+
+
+def _offline_skill_dirs() -> list[Path]:
+    return sorted(skill_dir for skill_dir in RESOURCES_SKILLS.iterdir() if skill_dir.is_dir() and "requires-internet: false" in _frontmatter(skill_dir))
+
+
+def test_offline_skills_ship_no_outbound_http_python() -> None:
+    offline = _offline_skill_dirs()
+    assert offline, "expected at least one requires-internet: false skill"
+    offenders: list[str] = []
+    for skill_dir in offline:
+        for py_file in sorted(skill_dir.rglob("*.py")):
+            source = py_file.read_text(encoding="utf-8", errors="ignore")
+            for pattern in _OUTBOUND_HTTP_PATTERNS:
+                if pattern.search(source):
+                    offenders.append(f"{py_file.relative_to(REPO_ROOT)}: {pattern.pattern}")
+    assert not offenders, "offline skills must not make outbound HTTP requests: " + "; ".join(offenders)
+
+
+def test_summarize_legacy_cli_has_no_url_fetcher_and_keeps_local_heuristic(tmp_path: Path) -> None:
+    legacy_cli = RESOURCES_SKILLS / "summarize" / "references" / "legacy-cli.py"
+    assert legacy_cli.is_file(), "summarize local heuristic fallback must remain available"
+
+    refused = subprocess.run(
+        [sys.executable, str(legacy_cli), "--url", "https://example.invalid/article"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert refused.returncode != 0, "offline summarize fallback must not accept --url fetching"
+    assert "https://example.invalid" not in refused.stdout + refused.stderr
+
+    local = subprocess.run(
+        [
+            sys.executable,
+            str(legacy_cli),
+            "The offline summary tool keeps local files. It never fetches web pages. Local files stay local.",
+            "--length",
+            "short",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert local.returncode == 0, local.stderr
+    assert "Local files stay local" in local.stdout or "local" in local.stdout.lower()
+
+
+def test_landing_zone_reconciliation_documents_five_governance_and_two_only() -> None:
+    # Issue #261 (P0-13): skills/public/ is the upstream landing zone only;
+    # resources/skills/ is authoritative. Five common skills carry
+    # runtime-only ``requires-internet`` governance frontmatter, and two
+    # skills exist only in the landing zone. Both facts must stay
+    # documented (and the five flags must stay as documented), not drift.
+    readme = (REPO_ROOT / "skills" / "public" / "README.md").read_text(encoding="utf-8")
+    expected = {
+        "academic-paper-review": "false",
+        "chart-visualization": "true",
+        "music-generation": "true",
+        "newsletter-generation": "true",
+        "systematic-literature-review": "true",
+    }
+    for skill, flag in expected.items():
+        assert skill in readme, f"reconciliation must name {skill}"
+        frontmatter = _frontmatter(REPO_ROOT / "resources" / "skills" / skill)
+        assert f"requires-internet: {flag}" in frontmatter, f"{skill} runtime flag drifted from reconciliation"
+        assert "requires-internet" not in _frontmatter(REPO_ROOT / "skills" / "public" / skill)
+    for skill in ("claude-to-deerflow", "skill-reviewer"):
+        assert skill in readme, f"reconciliation must disposition landing-zone-only {skill}"
+        assert not (REPO_ROOT / "resources" / "skills" / skill).exists(), f"{skill} must stay landing-zone-only"
+    assert "claude-to-ideer" in readme, "claude-to-deerflow disposition must name its runtime successor"
 
 
 def _make_xlsx(path: Path) -> None:

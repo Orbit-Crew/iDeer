@@ -6,4 +6,4 @@
 | medium | `medium`（默认） | 3-6 句 | 600 | 4-6 | 5-8 | 文档摘要、报告摘要 |
 | long | `long` | 6-12 句 | 1500 | 5-6 | 8 | 会议纪要、长报告精要 |
 
-> 实现见 `legacy-cli.py:40-43` 的 `length_map` 与 `60-63` 的 `max_len_map`；LLM 版按字符阈值截断并加 `…`，与 `C2` 校验一致。
+> 实现见 `legacy-cli.py:38-42` 的 `length_map` 与 `58-61` 的 `max_len_map`；LLM 版按字符阈值截断并加 `…`，与 `C2` 校验一致。

@@ -93,13 +93,26 @@ test.describe("@smoke Brand and offline adaptations", () => {
       });
       await page.goto("/workspace/chats/new");
 
-      // The share functionality should use window.location.origin
-      // We verify by checking that the recent-chat-list code doesn't
-      // reference vercel.app - this is a code-level check via the test
-      // ensuring the page loads correctly without Vercel URL references
-      await expect(page.getByText("iDeer").first()).toBeVisible({
-        timeout: 15_000,
-      });
+      // Actually invoke the share flow from the sidebar thread menu and
+      // assert the URL copied to the clipboard: on localhost/loopback it
+      // must stay on the current origin, never a Vercel fallback (#261).
+      const link = page.locator(
+        'a[data-sidebar="menu-button"][href="/workspace/chats/test-thread"]',
+      );
+      await expect(link).toBeVisible({ timeout: 15_000 });
+      await page
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"]);
+      await link.hover();
+      await link
+        .locator("xpath=..")
+        .getByRole("button", { name: "More" })
+        .click();
+      await page.getByRole("menuitem", { name: "Share", exact: true }).click();
+
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(`${new URL(page.url()).origin}/workspace/chats/test-thread`);
     });
   });
 

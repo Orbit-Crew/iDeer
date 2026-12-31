@@ -43,10 +43,10 @@ jobs:
     # 10.0.405), so no warmup can pre-complete a bundle load; the
     # pre-flight and smoke steps below instead retry the identical
     # commands until a full sequence succeeds, and only fail the job
-    # when every attempt fails. Still tolerated with a red-lane
-    # annotation until several green runs confirm stability — tracked
-    # in the officecli-smoke issue.
-    continue-on-error: true
+    # when every attempt fails. The job is blocking (#261): a persistent
+    # failure fails CI rather than being masked. The underlying officecli
+    # bundle-reader flake is tracked in issue #174 and is mitigated here
+    # by the retries only — not claimed fixed.
 
     steps:
       - name: Checkout

@@ -3,8 +3,6 @@ import os
 import sys
 import json
 import argparse
-import requests
-from bs4 import BeautifulSoup
 import re
 from collections import Counter
 
@@ -64,27 +62,6 @@ def generate_summary(text, length='medium'):
     
     return summary
 
-def get_url_content(url):
-    """抓取网页正文内容"""
-    try:
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-        }
-        response = requests.get(url, headers=headers, timeout=30)
-        response.encoding = response.apparent_encoding
-        soup = BeautifulSoup(response.text, 'html.parser')
-        # 移除无用标签
-        for tag in soup(['script', 'style', 'nav', 'footer', 'aside', 'header', 'advertisement', 'ad']):
-            tag.decompose()
-        # 提取正文
-        text = soup.get_text(separator='\n', strip=True)
-        # 去除多余空行
-        text = re.sub(r'\n+', '\n', text)
-        return text
-    except Exception as e:
-        print(f"[错误] 抓取网页失败: {str(e)}")
-        sys.exit(1)
-
 def get_file_content(file_path):
     """读取文件内容"""
     if not os.path.exists(file_path):
@@ -126,7 +103,6 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('text', nargs='?', help="需要摘要的文本内容")
     group.add_argument('--file', help="本地文件路径")
-    group.add_argument('--url', help="网页URL地址")
     group.add_argument('--keywords', help="提取关键词的文本内容")
     
     parser.add_argument('--length', choices=['short', 'medium', 'long'], default='medium', help="摘要长度")
@@ -155,9 +131,6 @@ def main():
     elif args.file:
         text = get_file_content(args.file)
         source = args.file
-    elif args.url:
-        text = get_url_content(args.url)
-        source = args.url
     
     # 生成结果
     summary = generate_summary(text, args.length)

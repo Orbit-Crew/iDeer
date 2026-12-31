@@ -33,4 +33,15 @@ describe("aboutMarkdown", () => {
     expect(aboutMarkdown).toContain("LangGraph");
     expect(aboutMarkdown).toContain("Next.js");
   });
+
+  test("ships no external links (offline deployments must not egress)", () => {
+    // Issue #261 (P0-13): About is rendered in offline deployments, so it
+    // must name upstream projects as plain text instead of linking out.
+    expect(aboutMarkdown).not.toMatch(/\b(?:https?|mailto):\/\//i);
+    expect(aboutMarkdown).not.toMatch(/\(mailto:/i);
+    expect(aboutMarkdown).not.toContain("vercel");
+    expect(aboutMarkdown).not.toContain("deerflow.tech");
+    expect(aboutMarkdown).not.toContain("ideer.tech");
+    expect(aboutMarkdown).not.toContain("github.com/bytedance");
+  });
 });

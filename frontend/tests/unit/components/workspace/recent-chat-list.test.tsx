@@ -729,6 +729,25 @@ describe("RecentChatList", () => {
     expect(mockToastSuccess).toHaveBeenCalledWith("Link copied");
   });
 
+  test("share uses the current origin on localhost, never a Vercel URL", async () => {
+    // Issue #261 (P0-13): jsdom runs on localhost, which used to swap in a
+    // hardcoded Vercel fallback. Sharing must always use window.location.origin.
+    const user = userEvent.setup();
+    mockThreads = [{ thread_id: "t1", values: { title: "Chat" } }];
+    renderList();
+
+    await user.click(screen.getByText("Share"));
+
+    await waitFor(() => {
+      expect(mockWriteTextToClipboard).toHaveBeenCalledWith(
+        `${window.location.origin}/workspace/chats/t1`,
+      );
+    });
+    expect(mockWriteTextToClipboard.mock.calls.join(" ")).not.toContain(
+      "vercel",
+    );
+  });
+
   test("shows error toast when clipboard copy fails", async () => {
     const user = userEvent.setup();
     mockWriteTextToClipboard.mockResolvedValue(false);

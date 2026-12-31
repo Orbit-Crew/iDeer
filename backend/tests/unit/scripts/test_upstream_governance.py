@@ -296,6 +296,32 @@ def test_readability_patch_references_retained_root_test_file():
     assert "backend/tests/unit/tools/test_readability.py" not in ledger_text
 
 
+def test_patch_036_registered_in_structured_registry():
+    # Issue #261 (P0-13): PATCH-036 (code-evidence read-only access +
+    # mixed-language scanning) has a detailed ledger section, but was
+    # missing from the structured registry, so audit tooling could not see
+    # it. Both of its files are shared with PATCH-008 / PATCH-017 /
+    # PATCH-047, so registration must not change the file budget.
+    import json
+    import re
+
+    ledger_text = (ROOT / "UPSTREAM_PATCH_LEDGER.md").read_text()
+    match = re.search(
+        r"<!-- upstream-registry:start -->\s*```json\s*(.*?)\s*```\s*<!-- upstream-registry:end -->",
+        ledger_text,
+        re.DOTALL,
+    )
+    assert match, "structured registry missing from ledger"
+    entries = {entry["id"]: entry for entry in json.loads(match.group(1))["patches"]}
+    assert "PATCH-036" in entries, "PATCH-036 must be registered in the structured registry"
+    assert entries["PATCH-036"]["paths"] == [
+        "backend/packages/harness/deerflow/uploads/code_analysis.py",
+        "backend/packages/harness/deerflow/sandbox/tools.py",
+    ]
+    assert entries["PATCH-036"]["lifecycle_status"] == "open"
+    assert entries["PATCH-036"]["verification_status"] in {"current", "historical", "unexecuted", "pending"}
+
+
 def test_harness_pyproject_offline_deps_live_in_host_manifest():
     # Item 72 (Wave 0-E): PATCH-037 retired — the harness manifest stays
     # zero-diff against upstream v2.1.0, and the offline document-conversion
