@@ -145,7 +145,7 @@ def _build_usage_metadata(oai_usage: dict) -> dict:
     return metadata
 
 
-MAX_RETRIES = 3
+MAX_RETRIES = 1
 
 
 class CodexChatModel(BaseChatModel):

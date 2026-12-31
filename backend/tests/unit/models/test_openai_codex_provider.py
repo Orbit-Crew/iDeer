@@ -214,7 +214,36 @@ class TestCodexChatModelProperties:
         assert CODEX_BASE_URL == "https://chatgpt.com/backend-api/codex"
 
     def test_max_retries_constant(self):
-        assert MAX_RETRIES == 3
+        assert MAX_RETRIES == 1
+
+
+# ---------------------------------------------------------------------------
+# Default retry_max_attempts (single retry authority: middleware)
+# ---------------------------------------------------------------------------
+
+
+class TestDefaultRetryAttempts:
+    """The wrapper must not stack retries on top of LLMErrorHandlingMiddleware.
+
+    The default is 1 whether or not a ``RequestAdmission`` rate limiter is
+    attached; previously only the admission path was clamped to 1.
+    """
+
+    def test_default_is_one_without_request_admission(self):
+        with patch.object(CodexChatModel, "_load_codex_auth", return_value=CodexCliCredential(access_token="test-token-abc", account_id="acct-12345678")):
+            model = CodexChatModel(model="gpt-5.4", reasoning_effort="medium")
+
+        assert model.retry_max_attempts == 1
+
+    def test_default_is_one_with_request_admission(self):
+        from deerflow.config.model_config import RequestAdmissionConfig
+        from deerflow.models import request_admission as admission
+
+        limiter = admission.RequestAdmission(RequestAdmissionConfig(requests_per_minute=60))
+        with patch.object(CodexChatModel, "_load_codex_auth", return_value=CodexCliCredential(access_token="test-token-abc", account_id="acct-12345678")):
+            model = CodexChatModel(model="gpt-5.4", reasoning_effort="medium", rate_limiter=limiter)
+
+        assert model.retry_max_attempts == 1
 
 
 # ---------------------------------------------------------------------------
