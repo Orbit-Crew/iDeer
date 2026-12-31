@@ -837,6 +837,7 @@ class TestFailClosedBehavior:
     """Validate that RBAC lookup failures deny access (503), not grant it."""
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("RBAC lookup failed for user")
     async def test_db_failure_returns_503(self):
         """DB connection failure during RBAC lookup → 503, not 200."""
         from app.gateway.authz import _authenticate
@@ -860,6 +861,7 @@ class TestFailClosedBehavior:
             assert "temporarily unavailable" in exc_info.value.detail.lower()
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("RBAC lookup failed for user")
     async def test_session_factory_none_denies_access(self):
         """An unavailable RBAC store fails closed instead of granting permissions."""
         from app.gateway.authz import _authenticate
@@ -882,6 +884,7 @@ class TestFailClosedBehavior:
         assert exc_info.value.status_code == 503
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("RBAC lookup failed for user")
     async def test_operational_error_raises_503(self):
         """OperationalError during RBAC lookup → 503."""
         from app.gateway.authz import _authenticate
@@ -906,6 +909,7 @@ class TestFailClosedBehavior:
             assert exc_info.value.status_code == 503
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("RBAC lookup failed for user")
     async def test_programming_error_raises_503(self):
         """ProgrammingError during RBAC lookup → 503."""
         from app.gateway.authz import _authenticate
@@ -939,6 +943,7 @@ class TestUnprovisionedAuthenticatedUser:
     """Authenticated users need an explicit RBAC profile before authorization."""
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Authenticated user \S+ has no RBAC profile$"])
     async def test_first_authenticated_user_without_profile_is_rejected(self):
         """Bootstrap is explicit; a request never creates a super-admin profile."""
         user = MagicMock()
@@ -965,6 +970,7 @@ class TestUnprovisionedAuthenticatedUser:
         assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Authenticated user \S+ has no RBAC profile$"])
     async def test_unprovisioned_user_is_not_auto_created(self):
         """Authorization does not create a regular RBAC profile either."""
         user = MagicMock()
@@ -1097,6 +1103,7 @@ class TestUnprovisionedUserRaceSafety:
     """Concurrent authenticated requests never create RBAC profiles implicitly."""
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Authenticated user \S+ has no RBAC profile$"])
     async def test_integrity_error_on_first_user_requery(self):
         """IntegrityError on insert → re-query returns existing user."""
         user = MagicMock()
@@ -1142,6 +1149,7 @@ class TestUnprovisionedUserRaceSafety:
         assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Authenticated user \S+ has no RBAC profile$"])
     async def test_integrity_error_user_not_found_after_requery(self):
         """IntegrityError + re-query returns None → 500."""
         user = MagicMock()
@@ -1183,6 +1191,7 @@ class TestUnprovisionedUserRaceSafety:
         assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Authenticated user \S+ has no RBAC profile$"])
     async def test_concurrent_super_admin_downgrade(self):
         """When IntegrityError + re-query returns super_admin but admin_count > 1,
         the concurrent user should be downgraded to USER."""
@@ -1256,6 +1265,7 @@ class TestUnprovisionedUserRaceSafety:
         assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Authenticated user \S+ has no RBAC profile$"])
     async def test_integrity_error_disabled_user_after_requery(self):
         """IntegrityError + re-query returns disabled user → 403."""
         user = MagicMock()
@@ -1299,6 +1309,7 @@ class TestUnprovisionedUserRaceSafety:
         assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Authenticated user \S+ has no RBAC profile$"])
     async def test_operational_error_fallback_to_plain_count(self):
         """OperationalError on SELECT FOR UPDATE falls back to plain count."""
         from sqlalchemy.exc import OperationalError
@@ -1347,6 +1358,7 @@ class TestUnprovisionedUserRaceSafety:
         assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Authenticated user \S+ has no RBAC profile$"])
     async def test_programming_error_fallback_to_plain_count(self):
         """ProgrammingError on SELECT FOR UPDATE falls back to plain count."""
         from sqlalchemy.exc import ProgrammingError
@@ -1403,6 +1415,7 @@ class TestInvalidRoleHandling:
     """Edge cases around invalid or null roles."""
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Invalid role 'nonexistent_role' for user \S+$"])
     async def test_invalid_role_is_rejected(self):
         """A user with an invalid role string is denied instead of downgraded to viewer."""
         user = MagicMock()
@@ -1429,6 +1442,7 @@ class TestInvalidRoleHandling:
         assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Invalid role 'None' for user \S+$"])
     async def test_null_role_is_rejected(self):
         """A NULL role denies platform access (fail-closed, no viewer fallback)."""
         from app.gateway.authz import _authenticate
@@ -1573,6 +1587,7 @@ class TestGetCurrentRbacUserEdgeCases:
         assert exc_info.value.status_code == 401
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("RBAC lookup failed for user")
     async def test_no_session_factory_raises_503(self):
         """No session factory → 503 fail-closed."""
         user = MagicMock()

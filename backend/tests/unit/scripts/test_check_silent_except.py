@@ -71,3 +71,63 @@ def test_diff_mode_only_checks_added_lines(tmp_path: Path) -> None:
     assert result.returncode == 1, result.stdout + result.stderr
     assert "a.py:8: [S110]" in result.stdout
     assert "a.py:3:" not in result.stdout
+
+
+def _init_repo(repo: Path) -> None:
+    repo.mkdir()
+    for cmd in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        subprocess.run(["git", *cmd], cwd=repo, check=True)
+
+
+def test_diff_detects_change_only_inside_except_body(tmp_path: Path) -> None:
+    # Only the body line changes (logging.warning -> pass); the except header
+    # line itself is not in the added set, so filtering by node.lineno alone
+    # would miss the new S110.
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    _write(repo, "a.py", "import logging\ntry:\n    f()\nexcept Exception:\n    logging.warning('x')\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True)
+    _write(repo, "a.py", "import logging\ntry:\n    f()\nexcept Exception:\n    pass\n")
+    subprocess.run(["git", "commit", "-qam", "silence body"], cwd=repo, check=True)
+    result = _run("--diff", "HEAD~1...HEAD", cwd=repo)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "a.py:4: [S110]" in result.stdout
+
+
+def test_diff_reads_head_content_not_drifted_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    _write(repo, "a.py", "x = 1\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True)
+    _write(repo, "a.py", "try:\n    f()\nexcept Exception:\n    pass\n")
+    subprocess.run(["git", "commit", "-qam", "add silent"], cwd=repo, check=True)
+    _write(repo, "a.py", "\n\n\nx = 1\n")  # worktree drifts clean; HEAD still has the silent except
+    result = _run("--diff", "HEAD~1...HEAD", cwd=repo)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "a.py:3: [S110]" in result.stdout
+
+
+def test_diff_two_dot_and_three_dot_keep_distinct_semantics(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    _write(repo, "a.py", "x = 1\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "common"], cwd=repo, check=True)
+    bad = "try:\n    f()\nexcept Exception:\n    pass\n"
+    # Both branches independently add the identical bad file content.
+    subprocess.run(["git", "checkout", "-qb", "feature"], cwd=repo, check=True)
+    _write(repo, "a.py", bad)
+    subprocess.run(["git", "commit", "-qam", "feature bad"], cwd=repo, check=True)
+    subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+    _write(repo, "a.py", bad)
+    subprocess.run(["git", "commit", "-qam", "main bad"], cwd=repo, check=True)
+    main_hash = subprocess.run(["git", "rev-parse", "main"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    feature_hash = subprocess.run(["git", "rev-parse", "feature"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    # Two-dot: no added lines between the identical files -> clean.
+    assert _run("--diff", f"{main_hash}..{feature_hash}", cwd=repo).returncode == 0
+    # Three-dot: diff vs merge-base adds the bad except -> finding.
+    result = _run("--diff", f"{main_hash}...{feature_hash}", cwd=repo)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "a.py:3: [S110]" in result.stdout

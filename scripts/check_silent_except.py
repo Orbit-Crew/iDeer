@@ -39,9 +39,9 @@ def _has_raise_or_log(body: Sequence[ast.stmt]) -> bool:
     return False
 
 
-def check_source(source: str, check_broad: bool = True) -> list[tuple[int, str, str]]:
+def _findings(source: str, check_broad: bool = True) -> list[tuple[int, int, str, str]]:
     lines = source.splitlines()
-    findings: list[tuple[int, str, str]] = []
+    findings: list[tuple[int, int, str, str]] = []
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.ExceptHandler):
             continue
@@ -54,8 +54,12 @@ def check_source(source: str, check_broad: bool = True) -> list[tuple[int, str, 
         else:
             continue
         if not _exempt(lines, node.lineno, code):
-            findings.append((node.lineno, code, message))
+            findings.append((node.lineno, node.end_lineno or node.lineno, code, message))
     return sorted(findings)
+
+
+def check_source(source: str, check_broad: bool = True) -> list[tuple[int, str, str]]:
+    return [(lineno, code, message) for lineno, _end_lineno, code, message in _findings(source, check_broad)]
 
 
 def _added_lines(diff_text: str) -> dict[str, set[int]]:
@@ -81,7 +85,10 @@ def _run_git(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
 
 def _check_text(text: str, label: str, check_broad: bool, only: set[int] | None) -> int:
     try:
-        kept = [f for f in check_source(text, check_broad) if only is None or f[0] in only]
+        # Diff mode: an except handler counts when ANY line in its
+        # [lineno, end_lineno] span was added, not only the header line —
+        # otherwise changing just the body (logging -> pass) is missed.
+        kept = [(lineno, code, message) for lineno, end_lineno, code, message in _findings(text, check_broad) if only is None or any(line in only for line in range(lineno, end_lineno + 1))]
     except SyntaxError as exc:
         print(f"check_silent_except: cannot parse {label}: {exc}", file=sys.stderr)
         return EXIT_OPERATIONAL
@@ -110,15 +117,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"check_silent_except: cannot read {path}: {exc}", file=sys.stderr)
                 return EXIT_OPERATIONAL
         return status
-    base, _, head = args.diff.partition("...") if "..." in args.diff else args.diff.partition("..")
-    result = _run_git(["diff", "--unified=0", "--no-color", f"{base}...{head or 'HEAD'}"])
+    # Preserve the caller's diff semantics: ``A..B`` is a two-dot diff and
+    # ``A...B`` is a merge-base (three-dot) diff; never rewrite one as the other.
+    if "..." in args.diff:
+        base, _, head = args.diff.partition("...")
+        revision = f"{base}...{head or 'HEAD'}"
+    elif ".." in args.diff:
+        base, _, head = args.diff.partition("..")
+        revision = f"{base}..{head or 'HEAD'}"
+    else:
+        base, head, revision = args.diff, "", f"{args.diff}...HEAD"
+    result = _run_git(["diff", "--unified=0", "--no-color", revision])
     if result.returncode != 0:
         print(f"check_silent_except: git diff failed: {result.stderr.strip()}", file=sys.stderr)
         return EXIT_OPERATIONAL
     status = EXIT_OK
     for path, only in sorted((p, o) for p, o in _added_lines(result.stdout).items() if p.endswith(".py")):
-        text = Path(path).read_text(encoding="utf-8", errors="replace") if Path(path).is_file() else _run_git(["show", f"{head or 'HEAD'}:{path}"]).stdout
-        status = max(status, _check_text(text, path, args.check_broad, only))
+        # Always read the head revision's content: the worktree may have
+        # drifted from ``head`` and must not mask findings in the diff.
+        shown = _run_git(["show", f"{head or 'HEAD'}:{path}"])
+        if shown.returncode != 0:
+            print(f"check_silent_except: git show {head or 'HEAD'}:{path} failed: {shown.stderr.strip()}", file=sys.stderr)
+            return EXIT_OPERATIONAL
+        status = max(status, _check_text(shown.stdout, path, args.check_broad, only))
     return status
 
 

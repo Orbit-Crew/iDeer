@@ -92,6 +92,7 @@ async def client(probe_app: FastAPI):
 
 class TestUnhandledExceptions:
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("Unhandled exception")
     async def test_unhandled_exception_returns_generic_envelope(self, client: AsyncClient, caplog) -> None:
         with caplog.at_level(logging.ERROR, logger="app.gateway.app"):
             resp = await client.get("/boom")
@@ -104,6 +105,7 @@ class TestUnhandledExceptions:
         assert payload["error"]["message"] == "服务器内部错误"
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("Unhandled exception")
     async def test_unhandled_exception_does_not_leak_details(self, client: AsyncClient) -> None:
         resp = await client.get("/boom")
         text = resp.text
@@ -113,6 +115,7 @@ class TestUnhandledExceptions:
         assert "RuntimeError" not in text
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("Unhandled exception")
     async def test_unhandled_exception_returns_correlation_id(self, client: AsyncClient) -> None:
         resp = await client.get("/boom")
         request_id = resp.headers.get("X-Request-ID")
@@ -120,6 +123,7 @@ class TestUnhandledExceptions:
         assert resp.json()["error"]["request_id"] == request_id
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("Unhandled exception")
     async def test_unhandled_exception_logs_full_traceback(self, client: AsyncClient, caplog) -> None:
         with caplog.at_level(logging.ERROR, logger="app.gateway.app"):
             await client.get("/boom")
