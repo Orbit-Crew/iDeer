@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 import deerflow.extensions as deerflow_extensions
 from app.gateway.auth_middleware import AuthMiddleware
@@ -106,6 +107,43 @@ logger = logging.getLogger(__name__)
 # Hooks that own uncancellable executor work may spend additional time draining
 # already-started work after cancellation rather than detach it from teardown.
 _SHUTDOWN_HOOK_TIMEOUT_SECONDS = 5.0
+
+
+class AppConfigSnapshotMiddleware:
+    """Pin one immutable ``AppConfig`` snapshot per HTTP request.
+
+    Pure ASGI (not ``BaseHTTPMiddleware``): the downstream app runs in the
+    same task/context, so the ``ContextVar`` override pushed here is visible
+    to every handler/helper that calls ``get_app_config()`` and streaming
+    responses are not buffered through a sub-task. Resolving the snapshot
+    once, off the event loop, makes repeated downstream reads hit the
+    override instead of re-stating / re-hashing ``config.yaml``.
+
+    A load failure does not fail the request here: the request proceeds
+    without a snapshot so the existing request-boundary handlers (e.g.
+    ``deps.get_config``) stay authoritative and surface their usual 503.
+    ``/health`` bypasses loading entirely so a broken config cannot block
+    liveness, and non-HTTP scopes (WebSocket / lifespan) pass through.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") == "/health":
+            await self.app(scope, receive, send)
+            return
+        try:
+            snapshot = await asyncio.to_thread(get_app_config)
+        except Exception:
+            logger.warning("AppConfig snapshot load failed; proceeding without a per-request snapshot", exc_info=True)
+            await self.app(scope, receive, send)
+            return
+        deerflow_app_config.push_current_app_config(snapshot)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            deerflow_app_config.pop_current_app_config()
 
 
 def _extension_principal(request: Request) -> ExtensionPrincipal | None:
@@ -1655,6 +1693,11 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     # Bind and expose a trace ID on every HTTP response, including streaming
     # responses and errors.
     app.add_middleware(TraceMiddleware)
+
+    # Pin one AppConfig snapshot per request, outside Trace/Auth so auth
+    # helpers see the same snapshot as handlers. Added after TraceMiddleware
+    # so it wraps AuthMiddleware (later additions are outermost).
+    app.add_middleware(AppConfigSnapshotMiddleware)
 
     # Contributed management routes ask the same provider the tool path uses,
     # through a neutral ``bool | None`` answer. The host owns plugin-namespace

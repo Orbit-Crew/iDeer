@@ -475,3 +475,229 @@ def test_get_config_returns_503_on_any_load_failure(monkeypatch, exception):
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Configuration not available"}
+
+
+# --- S4 (P0-6.3c): per-request immutable AppConfig snapshot middleware ---
+
+
+def _sentinel_config():
+    return AppConfig(sandbox=SandboxConfig(use="test"), log_level="trace")
+
+
+def _run_asgi(app, scope):
+    import asyncio
+
+    sent: list[dict] = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    return sent
+
+
+def _http_scope(path: str) -> dict:
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+    }
+
+
+def test_snapshot_middleware_loads_once_and_pins_snapshot_for_repeated_reads(monkeypatch):
+    from app.gateway import app as gateway_app_module
+    from deerflow.config.app_config import peek_current_app_config
+
+    sentinel = _sentinel_config()
+    calls = []
+
+    def fake_get_app_config():
+        calls.append(1)
+        return sentinel
+
+    monkeypatch.setattr(gateway_app_module, "get_app_config", fake_get_app_config)
+
+    observed: list[object] = []
+    seen_inside: list[object] = []
+
+    async def inner(scope, receive, send):
+        seen_inside.append(peek_current_app_config())
+        for _ in range(10):
+            observed.append(app_config_module.get_app_config())
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = gateway_app_module.AppConfigSnapshotMiddleware(inner)
+    sent = _run_asgi(middleware, _http_scope("/probe"))
+
+    assert sent[0]["status"] == 200
+    assert calls == [1], "get_app_config must be resolved exactly once per request"
+    assert seen_inside == [sentinel]
+    assert len(observed) == 10
+    assert all(item is sentinel for item in observed)
+    # pop in finally: no ContextVar leak into the next request / test.
+    assert peek_current_app_config() is None
+    assert app_config_module._current_app_config_stack.get() == ()
+
+
+def test_snapshot_middleware_second_request_loads_again(monkeypatch):
+    from app.gateway import app as gateway_app_module
+
+    sentinel = _sentinel_config()
+    calls = []
+
+    def fake_get_app_config():
+        calls.append(1)
+        return sentinel
+
+    monkeypatch.setattr(gateway_app_module, "get_app_config", fake_get_app_config)
+
+    async def inner(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = gateway_app_module.AppConfigSnapshotMiddleware(inner)
+    _run_asgi(middleware, _http_scope("/probe"))
+    _run_asgi(middleware, _http_scope("/probe"))
+    assert calls == [1, 1]
+
+
+def test_snapshot_middleware_bypasses_health(monkeypatch):
+    from app.gateway import app as gateway_app_module
+
+    def fake_get_app_config():
+        raise AssertionError("health must not load config")
+
+    monkeypatch.setattr(gateway_app_module, "get_app_config", fake_get_app_config)
+
+    async def inner(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = gateway_app_module.AppConfigSnapshotMiddleware(inner)
+    sent = _run_asgi(middleware, _http_scope("/health"))
+    assert sent[0]["status"] == 200
+
+
+def test_snapshot_middleware_skips_non_http_scopes(monkeypatch):
+    from app.gateway import app as gateway_app_module
+
+    def fake_get_app_config():
+        raise AssertionError("non-http scopes must not load config")
+
+    monkeypatch.setattr(gateway_app_module, "get_app_config", fake_get_app_config)
+
+    async def inner(scope, receive, send):
+        await send({"type": "websocket.accept"})
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    async def send(message):
+        pass
+
+    middleware = gateway_app_module.AppConfigSnapshotMiddleware(inner)
+    import asyncio
+
+    asyncio.run(middleware({"type": "websocket", "path": "/ws", "headers": []}, receive, send))
+
+
+def test_snapshot_middleware_load_failure_skips_push_and_preserves_downstream(monkeypatch):
+    from app.gateway import app as gateway_app_module
+    from deerflow.config.app_config import peek_current_app_config
+
+    def fake_get_app_config():
+        raise RuntimeError("broken config")
+
+    monkeypatch.setattr(gateway_app_module, "get_app_config", fake_get_app_config)
+    seen_inside: list[object] = []
+
+    async def inner(scope, receive, send):
+        seen_inside.append(peek_current_app_config())
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = gateway_app_module.AppConfigSnapshotMiddleware(inner)
+    sent = _run_asgi(middleware, _http_scope("/probe"))
+    assert sent[0]["status"] == 200
+    assert seen_inside == [None]
+    assert peek_current_app_config() is None
+    assert app_config_module._current_app_config_stack.get() == ()
+
+
+def test_snapshot_middleware_pops_on_downstream_exception(monkeypatch):
+    import asyncio
+
+    from app.gateway import app as gateway_app_module
+    from deerflow.config.app_config import peek_current_app_config
+
+    sentinel = _sentinel_config()
+    monkeypatch.setattr(gateway_app_module, "get_app_config", lambda: sentinel)
+
+    async def inner(scope, receive, send):
+        assert peek_current_app_config() is sentinel
+        raise ValueError("boom")
+
+    middleware = gateway_app_module.AppConfigSnapshotMiddleware(inner)
+
+    async def _invoke():
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            raise AssertionError("no response expected")
+
+        await middleware(_http_scope("/probe"), receive, send)
+
+    with pytest.raises(ValueError, match="boom"):
+        asyncio.run(_invoke())
+    assert peek_current_app_config() is None
+    assert app_config_module._current_app_config_stack.get() == ()
+
+
+def test_snapshot_middleware_pins_snapshot_for_fastapi_probe(monkeypatch):
+    from app.gateway import app as gateway_app_module
+
+    sentinel = _sentinel_config()
+    calls = []
+
+    def fake_get_app_config():
+        calls.append(1)
+        return sentinel
+
+    monkeypatch.setattr(gateway_app_module, "get_app_config", fake_get_app_config)
+
+    app = _build_app()
+    app.add_middleware(gateway_app_module.AppConfigSnapshotMiddleware)
+    client = TestClient(app)
+    assert client.get("/probe").json() == {"log_level": "trace"}
+    assert calls == [1]
+    assert app_config_module.peek_current_app_config() is None
+
+
+def test_snapshot_middleware_preserves_503_when_config_fails(monkeypatch):
+    from app.gateway import app as gateway_app_module
+
+    def _broken():
+        raise RuntimeError("broken config")
+
+    monkeypatch.setattr(gateway_app_module, "get_app_config", _broken)
+    monkeypatch.setattr(gateway_deps, "get_app_config", _broken)
+
+    app = _build_app()
+    app.add_middleware(gateway_app_module.AppConfigSnapshotMiddleware)
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/probe")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Configuration not available"}
