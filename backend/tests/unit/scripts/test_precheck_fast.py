@@ -247,10 +247,10 @@ def test_main_clean_tree_exits_zero(tmp_path: Path) -> None:
     assert precheck_fast.main(["--root", str(make_root(tmp_path))]) == 0
 
 
-def test_main_strict_links_fails_on_banned_url(tmp_path: Path) -> None:
+def test_main_external_links_fail_by_default_and_with_strict_links(tmp_path: Path) -> None:
     root = make_root(tmp_path)
     _write(root, "frontend/src/components/widget.tsx", 'const url = "https://x.deerflow.tech";\n')
-    assert precheck_fast.main(["--root", str(root)]) == 0
+    assert precheck_fast.main(["--root", str(root)]) == 1
     assert precheck_fast.main(["--root", str(root), "--strict-links"]) == 1
 
 

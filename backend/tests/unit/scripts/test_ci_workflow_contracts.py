@@ -172,6 +172,61 @@ def test_srs_offline_smoke_is_blocking_and_runs_on_develop() -> None:
             assert not (isinstance(step, dict) and step.get("continue-on-error")), f"{name} step {step.get('name')!r} must not mask failures"
 
 
+@pytest.mark.parametrize(
+    "workflow_name",
+    [
+        "chart.yaml",
+        "container.yaml",
+        "lark-cli-images.yaml",
+        "lint-check.yml",
+        "sandbox-network-proxy-image.yaml",
+        "triage.yml",
+    ],
+)
+def test_wave_c_workflows_declare_concurrency_group(workflow_name: str) -> None:
+    """Wave C: publish/lint/triage workflows must serialize per ref with a
+    non-empty concurrency group so overlapping runs do not race publishes."""
+    workflow = _load_workflow(workflow_name)
+    concurrency = workflow.get("concurrency")
+    assert isinstance(concurrency, dict), f"{workflow_name} must declare a concurrency mapping"
+    group = concurrency.get("group")
+    assert isinstance(group, str) and group.strip(), f"{workflow_name} concurrency.group must be a non-empty string"
+
+
+@pytest.mark.parametrize(
+    "workflow_name",
+    [
+        "backend-unit-tests.yml",
+        "frontend-unit-tests.yml",
+        "e2e-tests.yml",
+        "container.yaml",
+        "lark-cli-images.yaml",
+        "lint-check.yml",
+    ],
+)
+def test_wave_c_workflows_declare_push_paths(workflow_name: str) -> None:
+    """Wave C: push triggers must declare a non-empty ``paths:`` filter so
+    unrelated pushes do not trigger these workflows."""
+    workflow = _load_workflow(workflow_name)
+    push = _triggers(workflow).get("push")
+    assert isinstance(push, dict), f"{workflow_name} on.push must be a mapping"
+    paths = push.get("paths")
+    assert isinstance(paths, list) and paths, f"{workflow_name} on.push must declare a non-empty paths filter"
+    assert all(isinstance(entry, str) and entry.strip() for entry in paths), f"{workflow_name} on.push.paths entries must be non-empty strings"
+
+
+def test_wave_c_srs_blocking_develop_trigger_preserved() -> None:
+    """Wave C lock: PR #274's blocking develop trigger for the SRS smoke
+    must stay in place (push on ``develop``, no failure masking)."""
+    workflow = _load_workflow("srs-writing-offline.yml")
+    push = _triggers(workflow).get("push")
+    assert isinstance(push, dict) and "develop" in (push.get("branches") or []), "srs-writing-offline.yml must keep a blocking push trigger on develop"
+    for name, job in (workflow.get("jobs") or {}).items():
+        assert not job.get("continue-on-error"), f"{name} must not mask failures with continue-on-error"
+        for step in job.get("steps") or []:
+            assert not (isinstance(step, dict) and step.get("continue-on-error")), f"{name} step {step.get('name')!r} must not mask failures"
+
+
 def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
     """CI invokes ``npx depcruise``; without dependency-cruiser declared, npx resolves a placeholder stub."""
     package_json = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))

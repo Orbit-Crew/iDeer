@@ -9,7 +9,7 @@ Subchecks (each returns a list of finding strings; empty means pass):
   3. ``docs/governance/document-policy.json`` count self-consistency.
   4. ``frontend/src/core/i18n/locales/en-US.ts`` must contain no CJK chars;
      banned external links across ``frontend/src/`` (excluding ``content/``)
-     are only enforced with ``--strict-links``.
+     are always enforced.
    5. Nginx / Helm nginx topology invariants and no ``:latest`` image fallback
       in ``docker/docker-compose.intranet.yaml`` (always enforced).
 
@@ -245,8 +245,7 @@ def run_checks(root: Path, *, args: argparse.Namespace) -> list[str]:
     findings += check_script_exec(root, allow_non_exec=args.allow_non_exec)
     findings += check_document_policy(root)
     findings += check_en_us(root)
-    if args.strict_links:
-        findings += check_external_links(root)
+    findings += check_external_links(root)
     findings += check_nginx_topology(root)
     findings += check_compose_tags(root)
     return findings
@@ -257,7 +256,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--allow-non-exec", action="store_true", help="Skip the script +x check.")
     parser.add_argument("--skip-exec-check", action="store_true", help="Alias for --allow-non-exec.")
-    parser.add_argument("--strict-links", action="store_true", help="Enforce banned external-link check.")
+    parser.add_argument(
+        "--strict-links",
+        action="store_true",
+        help="Retained for compatibility; the banned external-link check is always enabled.",
+    )
     parser.add_argument(
         "--strict-compose-tags",
         action="store_true",
