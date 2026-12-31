@@ -232,3 +232,33 @@ def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
     package_json = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     dev_deps = package_json.get("devDependencies") or {}
     assert "dependency-cruiser" in dev_deps, "frontend/package.json devDependencies must declare dependency-cruiser"
+
+
+def test_pr_workflow_runs_changed_blocking_io_and_intranet_contract_tests() -> None:
+    """W0-2b-2: PRs must fail on changed blocking IO and on intranet-guide edits.
+
+    The blocking-IO scan is pure stdlib and runs on every non-draft PR, so it
+    must use ``--fail-on-findings`` and never be masked with
+    ``continue-on-error``. ``test_intranet_deploy_scripts.py`` also runs when
+    only the intranet deploy guide changes, which ``select_test_lanes.py``
+    would otherwise classify as ``docs_only`` and skip.
+    """
+    workflow = _load_workflow("test-lane-shadow.yml")
+    text = (WORKFLOWS_DIR / "test-lane-shadow.yml").read_text(encoding="utf-8")
+    job = (workflow.get("jobs") or {})["test-contracts"]
+    steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+
+    scan_steps = [step for step in steps if "scripts/scan_changed_blocking_io.py" in str(step.get("run", ""))]
+    assert scan_steps, "test-contracts must scan changed Python lines for blocking IO"
+    assert any("--fail-on-findings" in str(step["run"]) for step in scan_steps), "blocking-IO scan must use --fail-on-findings"
+    assert "continue-on-error" not in text, "blocking-IO scan must fail the PR, not be masked"
+
+    intranet_steps = [step for step in steps if "tests/unit/scripts/test_intranet_deploy_scripts.py" in str(step.get("run", ""))]
+    assert intranet_steps, "test-contracts must run the intranet deploy scripts contract tests"
+    detection_steps = [step for step in steps if step.get("id") == "intranet-guide"]
+    assert detection_steps and any("docs/deployment/禁公网内网离线部署作业指导书.md" in str(step.get("run", "")) for step in detection_steps), "a detection step must diff the PR for the intranet deploy guide"
+    assert any("steps.intranet-guide.outputs.changed" in str(step.get("if", "")) for step in intranet_steps), "intranet contract tests must run when only the intranet deploy guide changes"
+    assert any("backend-standard" in str(step.get("if", "")) for step in intranet_steps), "intranet contract tests must still run for backend-standard PRs"
+
+    install_steps = [step for step in steps if step.get("name") == "Install backend collection dependencies"]
+    assert install_steps and any("intranet-guide" in str(step.get("if", "")) for step in install_steps), "backend deps must also install for guide-only PRs so the intranet tests can run"
