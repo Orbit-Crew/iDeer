@@ -134,6 +134,22 @@ def test_exec_check_allow_non_exec_suppresses(tmp_path: Path) -> None:
     assert precheck_fast.check_script_exec(root, entries=entries, allow_non_exec=True) == []
 
 
+def test_exec_check_allowlists_test_config_version_script(tmp_path: Path) -> None:
+    # Always invoked via ``bash`` (Makefile RUN_SHELL_SCRIPT), never directly,
+    # so its intentional 100644 mode must not be flagged -- but the
+    # allowlist must stay narrow.
+    root = make_root(tmp_path)
+    _write(root, "scripts/test-config-version.sh", "#!/usr/bin/env bash\necho wrapper\n")
+    _write(root, "scripts/bad.sh", "#!/bin/sh\necho bad\n")
+    entries = [
+        ("100644", "scripts/test-config-version.sh"),
+        ("100644", "scripts/bad.sh"),
+    ]
+    findings = precheck_fast.check_script_exec(root, entries=entries)
+    assert len(findings) == 1 and "bad.sh" in findings[0]
+    assert "test-config-version.sh" not in findings[0]
+
+
 def test_document_policy_valid_passes(tmp_path: Path) -> None:
     assert precheck_fast.check_document_policy(make_root(tmp_path)) == []
 
@@ -212,6 +228,21 @@ def test_compose_pinned_passes(tmp_path: Path) -> None:
     assert precheck_fast.check_compose_tags(make_root(tmp_path)) == []
 
 
+def test_compose_versioned_fallback_passes(tmp_path: Path) -> None:
+    root = make_root(tmp_path)
+    _write(
+        root,
+        "docker/docker-compose.intranet.yaml",
+        "services:\n  frontend:\n    image: ${IDEER_FRONTEND_IMAGE:-ideer-frontend:${IDEER_VERSION:-v2.2.0}}\n  gateway:\n    image: ${IDEER_GATEWAY_IMAGE:-ideer-gateway:${IDEER_VERSION:-v2.2.0}}\n",
+    )
+    assert precheck_fast.check_compose_tags(root) == []
+    assert precheck_fast.main(["--root", str(root)]) == 0
+
+
+def test_real_intranet_compose_has_no_latest_fallback() -> None:
+    assert precheck_fast.check_compose_tags(REPO_ROOT) == []
+
+
 def test_main_clean_tree_exits_zero(tmp_path: Path) -> None:
     assert precheck_fast.main(["--root", str(make_root(tmp_path))]) == 0
 
@@ -223,8 +254,8 @@ def test_main_strict_links_fails_on_banned_url(tmp_path: Path) -> None:
     assert precheck_fast.main(["--root", str(root), "--strict-links"]) == 1
 
 
-def test_main_strict_compose_tags_fails_on_latest(tmp_path: Path) -> None:
+def test_main_compose_latest_fails_by_default(tmp_path: Path) -> None:
     root = make_root(tmp_path)
     _write(root, "docker/docker-compose.intranet.yaml", "services:\n  gateway:\n    image: ${IMG:-ideer-gateway:latest}\n")
-    assert precheck_fast.main(["--root", str(root)]) == 0
+    assert precheck_fast.main(["--root", str(root)]) == 1
     assert precheck_fast.main(["--root", str(root), "--strict-compose-tags"]) == 1

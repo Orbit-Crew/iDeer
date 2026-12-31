@@ -10,8 +10,8 @@ Subchecks (each returns a list of finding strings; empty means pass):
   4. ``frontend/src/core/i18n/locales/en-US.ts`` must contain no CJK chars;
      banned external links across ``frontend/src/`` (excluding ``content/``)
      are only enforced with ``--strict-links``.
-  5. Nginx / Helm nginx topology invariants and, with ``--strict-compose-tags``,
-     no ``:latest`` image fallback in ``docker/docker-compose.intranet.yaml``.
+   5. Nginx / Helm nginx topology invariants and no ``:latest`` image fallback
+      in ``docker/docker-compose.intranet.yaml`` (always enforced).
 
 Exit codes: 0 clean, 1 findings, 2 operational error.
 """
@@ -41,6 +41,10 @@ NGINX_FILES = (
     "docker/nginx/nginx.conf",
     "deploy/helm/deer-flow/templates/configmap-nginx.yaml",
 )
+# Tracked at 100644 with a shebang on purpose: always invoked via ``bash``
+# (Makefile ``RUN_SHELL_SCRIPT``), never executed directly, so the exec-bit
+# check must not flag it.
+NON_EXEC_ALLOWLIST = frozenset({"scripts/test-config-version.sh"})
 
 
 def _read(path: Path) -> str | None:
@@ -124,7 +128,7 @@ def check_script_exec(
     findings: list[str] = []
     for mode, rel in entries:
         name = Path(rel).name
-        if mode != "100644" or name.startswith("_"):
+        if mode != "100644" or name.startswith("_") or rel in NON_EXEC_ALLOWLIST:
             continue
         text = _read(root / rel)
         if text is not None and text.startswith("#!"):
@@ -244,8 +248,7 @@ def run_checks(root: Path, *, args: argparse.Namespace) -> list[str]:
     if args.strict_links:
         findings += check_external_links(root)
     findings += check_nginx_topology(root)
-    if args.strict_compose_tags:
-        findings += check_compose_tags(root)
+    findings += check_compose_tags(root)
     return findings
 
 
@@ -255,7 +258,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--allow-non-exec", action="store_true", help="Skip the script +x check.")
     parser.add_argument("--skip-exec-check", action="store_true", help="Alias for --allow-non-exec.")
     parser.add_argument("--strict-links", action="store_true", help="Enforce banned external-link check.")
-    parser.add_argument("--strict-compose-tags", action="store_true", help="Enforce no :latest compose fallbacks.")
+    parser.add_argument(
+        "--strict-compose-tags",
+        action="store_true",
+        help="Retained for compatibility; the no-:latest compose check is always enabled.",
+    )
     args = parser.parse_args(argv)
     if args.skip_exec_check:
         args.allow_non_exec = True

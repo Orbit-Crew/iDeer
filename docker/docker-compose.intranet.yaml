@@ -42,7 +42,7 @@ services:
       retries: 6
 
   frontend:
-    image: ${IDEER_FRONTEND_IMAGE:-ideer-frontend:latest}
+    image: ${IDEER_FRONTEND_IMAGE:-ideer-frontend:${IDEER_VERSION:-v2.2.0}}
     pull_policy: never
     container_name: ideer-frontend
     environment:
@@ -64,7 +64,7 @@ services:
       retries: 6
 
   gateway:
-    image: ${IDEER_GATEWAY_IMAGE:-ideer-gateway:latest}
+    image: ${IDEER_GATEWAY_IMAGE:-ideer-gateway:${IDEER_VERSION:-v2.2.0}}
     pull_policy: never
     container_name: ideer-gateway
     # Non-root runtime identity (08-M5, issue #83): deploy-intranet.sh resolves
@@ -141,7 +141,7 @@ services:
       retries: 6
 
   workflow-worker:
-    image: ${IDEER_GATEWAY_IMAGE:-ideer-gateway:latest}
+    image: ${IDEER_GATEWAY_IMAGE:-ideer-gateway:${IDEER_VERSION:-v2.2.0}}
     pull_policy: never
     container_name: ideer-workflow-worker
     # Same non-root runtime identity as the gateway (see the note above).
