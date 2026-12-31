@@ -23,6 +23,12 @@ async def create_auth_user_with_rbac(
     oauth_id: str | None = None,
 ) -> User:
     """Create matching rows in ``users`` and ``users_ext`` in one transaction."""
+    # Normalize before any uniqueness check / write so case variants
+    # collide on the unique constraint instead of relying on SQLite's
+    # case-sensitive comparison. Non-strings (e.g. None) pass through
+    # unchanged so their existing validation behavior is preserved.
+    if isinstance(email, str):
+        email = email.strip().lower()
     # OAuth-provisioned users carry no local password; guard like
     # local_provider.create_user does instead of hashing None.
     password_hash = await hash_password_async(password) if password else None

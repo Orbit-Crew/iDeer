@@ -259,7 +259,10 @@ async def create_user(
                 role=role,
                 department_id=department_id,
             )
-        except IntegrityError:
+        except (IntegrityError, ValueError):
+            # create_auth_user_with_rbac converts a commit-time
+            # IntegrityError into ValueError("User already exists");
+            # both mean a duplicate, not a server error.
             await session.rollback()
             raise HTTPException(status_code=409, detail="Email or username already exists")
 
