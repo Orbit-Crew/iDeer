@@ -167,7 +167,11 @@ class TestRunWallClockTimeout:
         )
         elapsed = time.monotonic() - started_at
 
-        assert elapsed < 2.0
+        # The 0.05s wall-clock timeout must fire long before the stalled
+        # agent's 60s sleep ends. Keep generous headroom for asyncio
+        # scheduling + teardown under pytest-xdist load (was < 2.0, which
+        # flaked at ~2.1-2.2s); the outer wait_for(3) still bounds the test.
+        assert elapsed < 5.0
         run_manager.set_status_if_not_cancelled.assert_any_call(
             "run_1",
             RunStatus.timeout,
