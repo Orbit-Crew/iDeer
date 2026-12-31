@@ -62,8 +62,6 @@ import { useAgentKnowledgeScope } from "@/core/library";
 import {
   createHumanInputSubmitter,
   hasOpenHumanInputRequest,
-  type HumanInputRequest,
-  type HumanInputResponse,
 } from "@/core/messages/human-input";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
@@ -514,7 +512,7 @@ export default function ChatPage() {
   // Reuse the shared submitter so card replies carry the same run context
   // as composer submits (selection binding + knowledge-scope narrowing);
   // explicit extraContext keeps agent-less chats sendable.
-  const handleSubmitHumanInput = useMemo(
+  const humanInputSubmitter = useMemo(
     () =>
       createHumanInputSubmitter({
         sendMessage,
@@ -530,6 +528,17 @@ export default function ChatPage() {
       }),
     [knowledgeScopeContext, selectionBinding, sendMessage, threadId],
   );
+  const handleSubmitHumanInput: ReturnType<typeof createHumanInputSubmitter> =
+    useCallback(
+      async (request, response) => {
+        if (!selectionBinding.valid) {
+          toast.error(scenarioBindingReason(t, selectionBinding.reasonCode));
+          return false;
+        }
+        return humanInputSubmitter(request, response);
+      },
+      [humanInputSubmitter, selectionBinding, t],
+    );
 
   const affiliatedProjectId =
     !isNewThread && !isMock && threadMetadata.data
@@ -616,9 +625,11 @@ export default function ChatPage() {
                 ) : (
                   <ContextUsageBadge contextUsage={contextUsage} />
                 )}
-                {!isNewThread && !isMock && (
-                  <ThreadBackgroundTasks threadId={threadId} />
-                )}
+                {!isNewThread &&
+                  !isMock &&
+                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                    <ThreadBackgroundTasks threadId={threadId} />
+                  )}
                 {!isNewThread &&
                   !isMock &&
                   env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
