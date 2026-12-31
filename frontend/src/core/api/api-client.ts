@@ -650,7 +650,10 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
         initialStream: originalJoinStream(threadId, runId, sanitizedOptions),
         signal: reconnectSignal,
         reconnectRun,
-        initialLastEventId: sanitizedOptions?.lastEventId,
+        initialLastEventId:
+          sanitizedOptions instanceof AbortSignal
+            ? undefined
+            : sanitizedOptions?.lastEventId,
         resume: (resolvedRunId, lastEventId) =>
           originalJoinStream(threadId, resolvedRunId, {
             ...sanitizedOptions,
