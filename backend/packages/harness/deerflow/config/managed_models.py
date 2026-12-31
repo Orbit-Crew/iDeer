@@ -257,13 +257,23 @@ def merge_managed_models(config: AppConfig) -> AppConfig:
         return config
     with _lock:
         if _cache is not None and _cache[0] is config and _cache[1] == stat_key:
-            return _cache[2]
+            return _cache[3]
     signature = (str(store.path), get_config_signature(store.path), get_config_signature(store.key_path))
     if signature[1] is None:
         return config
     with _lock:
-        if _cache is not None and _cache[0] is config and _cache[1] == stat_key:
-            return _cache[2]
+        if _cache is not None and _cache[0] is config and _cache[2] == signature:
+            # Signature hit: content unchanged since the cached snapshot was
+            # built, so only the stat key moved (e.g. a metadata-only touch).
+            # Return the cached snapshot without decrypting or rebuilding,
+            # refreshing the stat key only when a post-read stat still
+            # matches the pre-read ``stat_key``; an unstable read keeps the
+            # old stat key so the next call re-verifies by signature.
+            cached_result = _cache[3]
+            post_read_stat_key = (str(store.path), _get_stat_key(store.path), _get_stat_key(store.key_path))
+            if post_read_stat_key == stat_key:
+                _cache = (config, post_read_stat_key, signature, cached_result)
+            return cached_result
         yaml_names = {item.name for item in config.models}
         managed = [item.runtime_config() for item in store.list() if item.enabled and item.name not in yaml_names]
         result = config.model_copy(update={"models": [*config.models, *managed]})
@@ -273,5 +283,5 @@ def merge_managed_models(config: AppConfig) -> AppConfig:
         # the decrypt/list above; otherwise the next call re-probes rather
         # than trusting a stat key taken before the read.
         if (str(store.path), _get_stat_key(store.path), _get_stat_key(store.key_path)) == stat_key:
-            _cache = (config, stat_key, result)
+            _cache = (config, stat_key, signature, result)
         return result

@@ -327,16 +327,24 @@ def test_stat_key_mtime_ns_change_reloads_and_refreshes_key(config_path: Path, m
         return original_signature(path)
 
     monkeypatch.setattr(extensions_config_module, "get_config_signature", counting_signature)
-    # A 1ns mtime change is below float-mtime resolution in the signature,
-    # so the stat miss must reload (and refresh the recorded stat key)
-    # rather than trusting the signature's float mtime.
-    reloaded = get_extensions_config()
-    assert reloaded is not first
+    # A metadata-only touch (1ns mtime, content unchanged) must keep the
+    # cached instance via the signature probe and refresh the recorded
+    # stat key, rather than re-parsing and replacing the singleton (which
+    # would cascade a reload into AppConfig).
+    touched = get_extensions_config()
+    assert touched is first
     assert len(signature_calls) == 1
     assert extensions_config_module._extensions_config_stat_key == (recorded_stat_key[0] + 1, recorded_stat_key[1], recorded_stat_key[2])
 
-    assert get_extensions_config() is reloaded
+    assert get_extensions_config() is first
     assert len(signature_calls) == 1
+
+    # A real content change must still reload and replace the instance.
+    _write_from_peer_process(config_path, _filesystem_server_payload("/data/beta"))
+    reloaded = get_extensions_config()
+    assert reloaded is not first
+    assert _allowed_paths_of(reloaded) == ["/data/beta"]
+    assert extensions_config_module._extensions_config_stat_key == (config_path.stat().st_mtime_ns, config_path.stat().st_size, config_path.stat().st_ino)
 
 
 def test_stat_key_records_reload_and_failed_reload_preserves_it(config_path: Path) -> None:
@@ -447,6 +455,28 @@ def test_managed_models_key_stat_change_falls_through_to_signature(tmp_path: Pat
         # Key stat changed, so both files must be re-probed before trusting cache.
         assert store.key_path in signature_calls
         assert store.path in signature_calls
-        assert merged is not first
+        # A metadata-only key touch leaves the content signature unchanged,
+        # so the cached snapshot is returned and its stat key refreshed
+        # without decrypting or rebuilding.
+        assert merged is first
+        assert managed_models_module._cache is not None
+        assert managed_models_module._cache[1] == (
+            str(store.path),
+            managed_models_module._get_stat_key(store.path),
+            managed_models_module._get_stat_key(store.key_path),
+        )
+        assert managed_models_module._cache[1][2][0] == st.st_mtime_ns + 1
+        signature_calls.clear()
+        assert merge_managed_models(base) is first
+        assert signature_calls == []
+
+        # A real content change (new catalog entry) must still rebuild.
+        store.save(
+            ManagedModel(name="managed-second", model="second-model", base_url="https://example.com/v1", api_key="second-secret"),
+            expected_revision=None,
+        )
+        rebuilt = merge_managed_models(base)
+        assert rebuilt is not first
+        assert rebuilt.get_model_config("managed-second") is not None
     finally:
         managed_models_module._cache = None

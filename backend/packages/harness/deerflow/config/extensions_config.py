@@ -982,6 +982,18 @@ def get_extensions_config() -> ExtensionsConfig:
             _keep_last_known_good(current_path, current_signature, "Extensions config at %s is no longer available", _extensions_config_path)
             return _extensions_config
 
+        if current_path == _extensions_config_path and current_signature == _extensions_config_signature:
+            # Signature hit: the stat miss was metadata-only (e.g. a touch)
+            # or a transient concurrent write. Keep the cached instance so
+            # its identity -- and AppConfig's extensions snapshot -- stays
+            # stable, refreshing the stat key only when a post-read stat
+            # still matches the one probed before the signature read; an
+            # unstable read keeps the old stat key so the next call
+            # re-verifies by signature.
+            if current_stat_key is not None and _get_extensions_config_stat_key(current_path) == current_stat_key:
+                _extensions_config_stat_key = current_stat_key
+            return _extensions_config
+
         try:
             # Parse the probed file: a second search could publish an empty
             # config if that file disappeared before parsing. Capture the

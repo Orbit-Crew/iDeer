@@ -163,6 +163,27 @@ def test_recorded_signature_is_the_signature_of_the_parsed_content(tmp_path, mon
     assert recorded != app_config_module._get_config_signature(config_file)  # disk already holds edit #2
 
 
+def test_post_read_stat_change_publishes_no_stat_key(tmp_path, monkeypatch):
+    """A change landing between the pre-read stat and the parse must not publish that stat key.
+
+    Publishing the pre-read key would let a later revert of the file to that
+    key serve the intermediate parse forever; recording ``None`` forces the
+    next call through the signature probe instead.
+    """
+    config_file = tmp_path / "config.yaml"
+    _write_config_yaml(config_file, log_level="info")
+    monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_file))
+    assert get_app_config().log_level == "info"
+
+    _write_config_yaml(config_file, log_level="warning")  # edit #1: triggers a reload
+    _install_edit_during_load(monkeypatch, config_file, log_level="debug")  # edit #2 lands mid-load
+
+    assert get_app_config().log_level == "warning"  # the in-flight load parsed edit #1
+    assert app_config_module._app_config_stat_key is None
+    assert get_app_config().log_level == "debug"  # edit #2 must be visible on the very next call
+    assert app_config_module._app_config_stat_key is not None
+
+
 def test_parsed_content_is_the_signed_content_even_across_an_edit_and_revert(tmp_path, monkeypatch):
     """Signing the file before parsing it is not enough: the parsed bytes must *be* the signed bytes.
 

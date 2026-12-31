@@ -833,11 +833,16 @@ def _load_and_cache_app_config(config_path: str | None = None, *, extensions_sou
     current_stat_key = _get_config_stat_key(resolved_path)
     raw, signature = _read_config_with_signature(resolved_path)
     config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source)
+    # Publish the pre-read stat key only if a post-read stat still matches
+    # it; a change landing between the stat and the read must record
+    # ``None`` so the next call verifies by signature instead of trusting
+    # a key that a revert could make match the intermediate parse again.
+    published_stat_key = current_stat_key if _get_config_stat_key(resolved_path) == current_stat_key else None
     _app_config = config
     _app_config_path = resolved_path
     _app_config_mtime = signature[0]
     _app_config_signature = signature
-    _app_config_stat_key = current_stat_key
+    _app_config_stat_key = published_stat_key
     _app_config_is_custom = False
     _app_config_extensions_source = extensions_source
     return _app_config
