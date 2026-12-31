@@ -1929,7 +1929,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
         return {"status": "healthy", "service": "deer-flow-gateway"}
 
     @app.get("/health/ready", tags=["health"])
-    async def readiness_check(request: Request, response: Response) -> dict[str, str]:
+    async def readiness_check(request: Request, response: Response) -> dict[str, object]:
         """Readiness endpoint: 200 when the backends behind agent runs are reachable.
 
         Probes the ORM engine behind ``database:``, the effective LangGraph
@@ -1943,13 +1943,31 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
         ``status: degraded`` when a gating probe fails or a startup target
         cannot be resolved; the provisioner verdict is informational because
         every replica shares one provisioner.
+
+        On a 503 the summary adds ``failure_class`` to separate a missing
+        startup snapshot or stream bridge (``startup_error``: the process
+        never wired itself up, so fail-fast/repair beats retrying) from a
+        configured backend that is currently unreachable
+        (``degraded_dependency``). When the lifespan
+        ``background_task_supervisor`` is present its ``error_count`` is
+        surfaced as ``background_task_errors`` for observability only; it
+        never changes the 200/503 verdict, which stays owned by the probes.
+        Both fields are conditional so the pre-existing payload shape is
+        unchanged when there is no failure to classify and no supervisor.
         """
         state = request.app.state
+        checkpointer_config = getattr(state, READINESS_CHECKPOINTER_CONFIG_ATTR, None)
+        stream_bridge = getattr(state, "stream_bridge", None)
         status_code, payload = await readiness_payload(
-            getattr(state, READINESS_CHECKPOINTER_CONFIG_ATTR, None),
-            stream_bridge=getattr(state, "stream_bridge", None),
+            checkpointer_config,
+            stream_bridge=stream_bridge,
             provisioner_url=getattr(state, READINESS_PROVISIONER_URL_ATTR, None),
         )
+        if status_code == 503:
+            payload["failure_class"] = "startup_error" if checkpointer_config is None or stream_bridge is None else "degraded_dependency"
+        supervisor = getattr(state, "background_task_supervisor", None)
+        if supervisor is not None and hasattr(supervisor, "error_count"):
+            payload["background_task_errors"] = int(supervisor.error_count)
         response.status_code = status_code
         return payload
 
