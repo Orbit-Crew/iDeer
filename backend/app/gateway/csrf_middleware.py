@@ -163,7 +163,7 @@ def get_configured_cors_origins() -> set[str]:
 
 # Run-creating routes return the run id in this non-safelisted response header;
 # split-origin browser clients need it exposed for the LangGraph SDK.
-CORS_EXPOSED_HEADERS: tuple[str, ...] = ("Content-Location", "X-Trace-Id")
+CORS_EXPOSED_HEADERS: tuple[str, ...] = ("Content-Location", "Location", "X-Trace-Id")
 
 
 def _first_header_value(value: str | None) -> str | None:

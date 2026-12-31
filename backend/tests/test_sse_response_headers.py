@@ -4,8 +4,9 @@ Compressing proxies (Next's rewrite proxy behind ``pnpm start``, and others)
 buffer a response they compress, so a plain ``no-cache`` stream reaches the
 browser in bursts. ``no-transform`` asks them to leave the body alone. These
 tests pin the header on all five SSE routes, keep ``Content-Location`` on the
-two routes that create a run, and fail if a route goes back to a literal
-header dict.
+two routes that create a run, pin ``Location`` (the apiUrl-relative resume
+URL the LangGraph SDK reads) on the ``thread_runs`` routes, and fail if a
+route goes back to a literal header dict.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 
+from app.gateway.csrf_middleware import CORS_EXPOSED_HEADERS
 from app.gateway.routers import runs, thread_runs
 from app.gateway.sse_headers import SSE_CACHE_CONTROL, sse_response_headers
 from deerflow.runtime import RunManager, RunStatus
@@ -80,24 +82,41 @@ def test_helper_shape():
         "X-Accel-Buffering": "no",
     }
     assert sse_response_headers(content_location="/api/threads/t/runs/r")["Content-Location"] == "/api/threads/t/runs/r"
+    assert "Location" not in sse_response_headers()
+    assert sse_response_headers(location="/threads/t/runs/r/stream")["Location"] == "/threads/t/runs/r/stream"
+    combined = sse_response_headers(content_location="/api/threads/t/runs/r", location="/threads/t/runs/r/stream")
+    assert combined["Content-Location"] == "/api/threads/t/runs/r"
+    assert combined["Location"] == "/threads/t/runs/r/stream"
+
+
+def test_cors_exposed_headers_include_location():
+    assert CORS_EXPOSED_HEADERS == ("Content-Location", "Location", "X-Trace-Id")
+    assert "Location" in CORS_EXPOSED_HEADERS
 
 
 @pytest.mark.parametrize(
-    ("method", "path", "json_body", "creates_run"),
+    ("method", "path", "json_body", "creates_run", "expects_location"),
     [
-        ("POST", f"/api/threads/{THREAD_ID}/runs/stream", {"input": {}}, True),
-        ("POST", "/api/runs/stream", {"input": {}, "config": {"configurable": {"thread_id": THREAD_ID}}}, True),
-        ("GET", f"/api/threads/{THREAD_ID}/runs/{{run_id}}/join", None, False),
-        ("GET", f"/api/threads/{THREAD_ID}/runs/{{run_id}}/stream", None, False),
-        ("POST", f"/api/threads/{THREAD_ID}/runs/{{run_id}}/stream", None, False),
+        ("POST", f"/api/threads/{THREAD_ID}/runs/stream", {"input": {}}, True, True),
+        # ``runs.py`` is a follow-up slice: it still emits no ``Location``.
+        ("POST", "/api/runs/stream", {"input": {}, "config": {"configurable": {"thread_id": THREAD_ID}}}, True, False),
+        ("GET", f"/api/threads/{THREAD_ID}/runs/{{run_id}}/join", None, False, True),
+        ("GET", f"/api/threads/{THREAD_ID}/runs/{{run_id}}/stream", None, False, True),
+        ("POST", f"/api/threads/{THREAD_ID}/runs/{{run_id}}/stream", None, False, True),
     ],
     ids=["thread-run-create", "stateless-create", "join", "existing-run-GET", "existing-run-POST"],
 )
-def test_sse_route_headers(client, method: str, path: str, json_body: dict | None, creates_run: bool):
+def test_sse_route_headers(client, method: str, path: str, json_body: dict | None, creates_run: bool, expects_location: bool):
     test_client, run_id = client
     kwargs = {} if json_body is None else {"json": json_body}
     response, body = _stream(test_client, method, path.format(run_id=run_id), **kwargs)
     _assert_sse_headers(response)
+    if expects_location:
+        # Relative to the SDK ``apiUrl`` (``/api/langgraph``), not ``/api/...``,
+        # which would resolve to ``/api/langgraph/api/...`` and 404.
+        assert response.headers["location"] == f"/threads/{THREAD_ID}/runs/{run_id}/stream"
+    else:
+        assert "location" not in response.headers
     if creates_run:
         # Only the two routes that create a run point at it.
         assert response.headers["content-location"] == f"/api/threads/{THREAD_ID}/runs/{run_id}"

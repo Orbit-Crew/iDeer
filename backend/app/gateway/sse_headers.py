@@ -12,11 +12,13 @@ from __future__ import annotations
 SSE_CACHE_CONTROL = "no-cache, no-transform"
 
 
-def sse_response_headers(*, content_location: str | None = None) -> dict[str, str]:
+def sse_response_headers(*, content_location: str | None = None, location: str | None = None) -> dict[str, str]:
     """Return the headers for an SSE streaming response.
 
     ``content_location`` is set only by the routes that create a run, so the
-    LangGraph SDK can read the run id from it.
+    LangGraph SDK can read the run id from it. ``location`` is the
+    ``apiUrl``-relative resume URL (``/threads/.../stream``) the SDK uses to
+    rejoin the stream; it must not carry the ``/api`` prefix.
     """
     headers = {
         "Cache-Control": SSE_CACHE_CONTROL,
@@ -25,4 +27,6 @@ def sse_response_headers(*, content_location: str | None = None) -> dict[str, st
     }
     if content_location is not None:
         headers["Content-Location"] = content_location
+    if location is not None:
+        headers["Location"] = location
     return headers
