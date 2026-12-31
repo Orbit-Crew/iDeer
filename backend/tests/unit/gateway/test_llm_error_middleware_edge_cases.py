@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
+import threading
+import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from langchain_core.messages import AIMessage
+from httpx import ReadError
+from langchain_core.callbacks import AsyncCallbackManager, BaseCallbackManager, CallbackManager
+from langchain_core.callbacks.manager import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGenerationChunk
+from langchain_core.runnables.config import var_child_runnable_config
 
 from deerflow.agents.middlewares.llm_error_handling_middleware import (
     LLMErrorHandlingMiddleware,
@@ -14,6 +24,7 @@ from deerflow.agents.middlewares.llm_error_handling_middleware import (
     _extract_retry_after_ms,
     _extract_status_code,
     _matches_any,
+    _TokenEmissionProbe,
 )
 from deerflow.config.app_config import AppConfig
 from deerflow.config.sandbox_config import SandboxConfig
@@ -28,6 +39,107 @@ def _build_middleware(**attrs: int) -> LLMErrorHandlingMiddleware:
     for key, value in attrs.items():
         setattr(middleware, key, value)
     return middleware
+
+
+def _mid_stream_request(model_name: str) -> SimpleNamespace:
+    """Request with a unique (provider, model) circuit identity.
+
+    Model-less ``SimpleNamespace()`` requests share the instance fallback
+    circuit state; a distinct model name keeps each mid-stream test's
+    circuit accounting isolated from the other tests in this file.
+    """
+    return SimpleNamespace(model=SimpleNamespace(model_name=model_name))
+
+
+def _emit_token_to_ambient_callbacks(token: str) -> None:
+    """Simulate a streaming model dispatching one token to its callbacks.
+
+    The real model handler (``_execute_model_*`` in langchain) calls
+    ``model.invoke`` / ``model.ainvoke`` with no explicit config, so the
+    token reaches every handler in the ambient ``RunnableConfig`` — the
+    same config the middleware sees when it attaches its probe.
+    """
+    config = var_child_runnable_config.get()
+    if not config:
+        return
+    for callback in config.get("callbacks") or []:
+        callback.on_llm_new_token(token, run_id=uuid.uuid4())
+
+
+async def _aemit_token_to_ambient_callbacks(token: str) -> None:
+    config = var_child_runnable_config.get()
+    if not config:
+        return
+    for callback in config.get("callbacks") or []:
+        result = callback.on_llm_new_token(token, run_id=uuid.uuid4())
+        if inspect.iscoroutine(result):
+            await result
+
+
+def _chunk_message(chunk) -> Any:
+    message = getattr(chunk, "message", None)
+    return message if message is not None else chunk
+
+
+def _emit_chunk_to_ambient_callbacks(chunk) -> None:
+    """Dispatch one streamed chunk through the ambient callbacks, as LangChain does.
+
+    LangChain calls ``run_manager.on_llm_new_token(chunk.message.content,
+    chunk=chunk)``. When the ambient ``callbacks`` is a
+    ``BaseCallbackManager``, dispatch through a run manager built from its
+    (possibly probe-patched) handlers so ``handle_event`` / ``run_inline``
+    semantics are exercised; a plain list/tuple is called directly.
+    """
+    config = var_child_runnable_config.get()
+    if not config:
+        return
+    callbacks = config.get("callbacks")
+    message = _chunk_message(chunk)
+    token = getattr(message, "content", "")
+    if isinstance(callbacks, BaseCallbackManager):
+        run_manager = CallbackManagerForLLMRun(
+            run_id=uuid.uuid4(),
+            handlers=list(callbacks.handlers),
+            inheritable_handlers=list(callbacks.inheritable_handlers),
+        )
+        run_manager.on_llm_new_token(token, chunk=chunk)
+    elif callbacks:
+        for callback in callbacks:
+            callback.on_llm_new_token(token, chunk=chunk, run_id=uuid.uuid4())
+
+
+async def _aemit_chunk_to_ambient_callbacks(chunk) -> None:
+    config = var_child_runnable_config.get()
+    if not config:
+        return
+    callbacks = config.get("callbacks")
+    message = _chunk_message(chunk)
+    token = getattr(message, "content", "")
+    if isinstance(callbacks, BaseCallbackManager):
+        run_manager = AsyncCallbackManagerForLLMRun(
+            run_id=uuid.uuid4(),
+            handlers=list(callbacks.handlers),
+            inheritable_handlers=list(callbacks.inheritable_handlers),
+        )
+        await run_manager.on_llm_new_token(token, chunk=chunk)
+    elif callbacks:
+        for callback in callbacks:
+            result = callback.on_llm_new_token(token, chunk=chunk, run_id=uuid.uuid4())
+            if inspect.iscoroutine(result):
+                await result
+
+
+def _tool_call_chunk() -> ChatGenerationChunk:
+    return ChatGenerationChunk(
+        message=AIMessageChunk(
+            content="",
+            tool_call_chunks=[{"name": "bash", "args": '{"cmd":', "id": "call_1", "index": 0}],
+        )
+    )
+
+
+def _reasoning_chunk() -> ChatGenerationChunk:
+    return ChatGenerationChunk(message=AIMessageChunk(content="", additional_kwargs={"reasoning_content": "thinking..."}))
 
 
 # ---------------------------------------------------------------------------
@@ -509,3 +621,276 @@ class TestCircuitBreakerEdgeCases:
         middleware._record_failure()
         assert middleware._circuit_state == "open"
         assert middleware._circuit_probe_in_flight is False
+
+
+# ---------------------------------------------------------------------------
+# Mid-stream drop (P0-4c): no silent retry after the first token
+# ---------------------------------------------------------------------------
+
+
+class TestMidStreamDrop:
+    def test_sync_read_error_after_token_is_not_retried(self):
+        middleware = _build_middleware(retry_max_attempts=3, retry_base_delay_ms=0, retry_cap_delay_ms=0, circuit_failure_threshold=5)
+        calls = 0
+
+        def handler(req):
+            nonlocal calls
+            calls += 1
+            _emit_token_to_ambient_callbacks("partial ")
+            raise ReadError("connection dropped mid-stream")
+
+        ambient_callbacks: list = []
+        token = var_child_runnable_config.set({"callbacks": ambient_callbacks})
+        try:
+            result = middleware.wrap_model_call(_mid_stream_request("mid-stream-sync"), handler)
+            # The probe must not leak into the ambient config.
+            assert var_child_runnable_config.get() == {"callbacks": ambient_callbacks}
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert calls == 1
+        assert isinstance(result, AIMessage)
+        assert result.additional_kwargs["error_reason"] == "mid_stream_drop"
+        assert "interrupted" in result.content.lower()
+
+    def test_sync_read_error_before_any_token_is_retried(self):
+        middleware = _build_middleware(retry_max_attempts=2, retry_base_delay_ms=0, retry_cap_delay_ms=0)
+        calls = 0
+
+        def handler(req):
+            nonlocal calls
+            calls += 1
+            raise ReadError("connection dropped before first token")
+
+        token = var_child_runnable_config.set({"callbacks": []})
+        try:
+            result = middleware.wrap_model_call(_mid_stream_request("mid-stream-sync-no-token"), handler)
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert calls == 2
+        assert isinstance(result, AIMessage)
+        assert result.additional_kwargs["error_reason"] != "mid_stream_drop"
+
+    @pytest.mark.anyio
+    async def test_async_read_error_after_token_is_not_retried(self):
+        middleware = _build_middleware(retry_max_attempts=3, retry_base_delay_ms=0, retry_cap_delay_ms=0, circuit_failure_threshold=5)
+        calls = 0
+
+        async def handler(req):
+            nonlocal calls
+            calls += 1
+            await _aemit_token_to_ambient_callbacks("partial ")
+            raise ReadError("connection dropped mid-stream")
+
+        ambient_callbacks: list = []
+        token = var_child_runnable_config.set({"callbacks": ambient_callbacks})
+        try:
+            result = await middleware.awrap_model_call(_mid_stream_request("mid-stream-async"), handler)
+            assert var_child_runnable_config.get() == {"callbacks": ambient_callbacks}
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert calls == 1
+        assert isinstance(result, AIMessage)
+        assert result.additional_kwargs["error_reason"] == "mid_stream_drop"
+        assert "interrupted" in result.content.lower()
+
+    def test_probe_is_run_inline(self):
+        assert _TokenEmissionProbe.run_inline is True
+
+    @pytest.mark.anyio
+    async def test_probe_runs_inline_on_async_callback_manager(self):
+        """AsyncCallbackManager must dispatch the probe on the loop thread.
+
+        Without ``run_inline = True`` LangChain runs the sync handler through
+        ``run_in_executor`` (a default-executor hop per token); with it, the
+        handler runs inline on the event-loop thread.
+        """
+
+        class _RecordingProbe(_TokenEmissionProbe):
+            def __init__(self) -> None:
+                super().__init__()
+                self.thread_id: int | None = None
+
+            def on_llm_new_token(self, token: Any, **kwargs: Any) -> None:
+                self.thread_id = threading.get_ident()
+                super().on_llm_new_token(token, **kwargs)
+
+        probe = _RecordingProbe()
+        run_manager = AsyncCallbackManagerForLLMRun(
+            run_id=uuid.uuid4(),
+            handlers=[probe],
+            inheritable_handlers=[probe],
+        )
+        await run_manager.on_llm_new_token("partial ", chunk=None)
+        assert probe.emitted is True
+        assert probe.thread_id == threading.get_ident()
+
+    def test_probe_detects_tool_call_chunks_with_empty_content(self):
+        probe = _TokenEmissionProbe()
+        probe.on_llm_new_token("", chunk=_tool_call_chunk())
+        assert probe.emitted is True
+
+    def test_probe_detects_reasoning_content_with_empty_content(self):
+        probe = _TokenEmissionProbe()
+        probe.on_llm_new_token("", chunk=_reasoning_chunk())
+        assert probe.emitted is True
+
+    def test_probe_detects_chunk_carried_directly(self):
+        """A bare AIMessageChunk in kwargs["chunk"] (no .message wrapper) counts too."""
+        probe = _TokenEmissionProbe()
+        probe.on_llm_new_token(
+            "",
+            chunk=AIMessageChunk(
+                content="",
+                tool_call_chunks=[{"name": "bash", "args": '{"cmd":', "id": "call_1", "index": 0}],
+            ),
+        )
+        assert probe.emitted is True
+
+    def test_probe_ignores_empty_tool_call_chunks_and_reasoning(self):
+        probe = _TokenEmissionProbe()
+        probe.on_llm_new_token(
+            "",
+            chunk=ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[], additional_kwargs={"reasoning_content": ""})),
+        )
+        assert probe.emitted is False
+        probe.on_llm_new_token("", chunk=None)
+        assert probe.emitted is False
+
+    def test_sync_tool_call_chunk_then_error_is_not_retried(self):
+        middleware = _build_middleware(retry_max_attempts=3, retry_base_delay_ms=0, retry_cap_delay_ms=0, circuit_failure_threshold=5)
+        calls = 0
+
+        def handler(req):
+            nonlocal calls
+            calls += 1
+            _emit_chunk_to_ambient_callbacks(_tool_call_chunk())
+            raise ReadError("connection dropped mid-stream")
+
+        ambient_callbacks: list = []
+        token = var_child_runnable_config.set({"callbacks": ambient_callbacks})
+        try:
+            result = middleware.wrap_model_call(_mid_stream_request("mid-stream-tool-call-chunk"), handler)
+            assert var_child_runnable_config.get() == {"callbacks": ambient_callbacks}
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert calls == 1
+        assert isinstance(result, AIMessage)
+        assert result.additional_kwargs["error_reason"] == "mid_stream_drop"
+
+    def test_sync_reasoning_chunk_via_callback_manager_is_not_retried(self):
+        middleware = _build_middleware(retry_max_attempts=3, retry_base_delay_ms=0, retry_cap_delay_ms=0, circuit_failure_threshold=5)
+        calls = 0
+
+        def handler(req):
+            nonlocal calls
+            calls += 1
+            _emit_chunk_to_ambient_callbacks(_reasoning_chunk())
+            raise ReadError("connection dropped mid-stream")
+
+        ambient_manager = CallbackManager(handlers=[])
+        token = var_child_runnable_config.set({"callbacks": ambient_manager})
+        try:
+            result = middleware.wrap_model_call(_mid_stream_request("mid-stream-reasoning-manager"), handler)
+            # The probe must live only on the patched copy, never the original.
+            assert var_child_runnable_config.get()["callbacks"] is ambient_manager
+            assert ambient_manager.handlers == []
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert calls == 1
+        assert isinstance(result, AIMessage)
+        assert result.additional_kwargs["error_reason"] == "mid_stream_drop"
+
+    @pytest.mark.anyio
+    async def test_async_tool_call_chunk_via_async_manager_is_not_retried(self):
+        middleware = _build_middleware(retry_max_attempts=3, retry_base_delay_ms=0, retry_cap_delay_ms=0, circuit_failure_threshold=5)
+        calls = 0
+
+        async def handler(req):
+            nonlocal calls
+            calls += 1
+            await _aemit_chunk_to_ambient_callbacks(_tool_call_chunk())
+            raise ReadError("connection dropped mid-stream")
+
+        ambient_manager = AsyncCallbackManager(handlers=[])
+        token = var_child_runnable_config.set({"callbacks": ambient_manager})
+        try:
+            result = await middleware.awrap_model_call(_mid_stream_request("mid-stream-async-tool-call"), handler)
+            assert var_child_runnable_config.get()["callbacks"] is ambient_manager
+            assert ambient_manager.handlers == []
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert calls == 1
+        assert isinstance(result, AIMessage)
+        assert result.additional_kwargs["error_reason"] == "mid_stream_drop"
+
+    @pytest.mark.anyio
+    async def test_async_reasoning_chunk_is_not_retried(self):
+        middleware = _build_middleware(retry_max_attempts=3, retry_base_delay_ms=0, retry_cap_delay_ms=0, circuit_failure_threshold=5)
+        calls = 0
+
+        async def handler(req):
+            nonlocal calls
+            calls += 1
+            await _aemit_chunk_to_ambient_callbacks(_reasoning_chunk())
+            raise ReadError("connection dropped mid-stream")
+
+        ambient_callbacks: list = []
+        token = var_child_runnable_config.set({"callbacks": ambient_callbacks})
+        try:
+            result = await middleware.awrap_model_call(_mid_stream_request("mid-stream-async-reasoning"), handler)
+            assert var_child_runnable_config.get() == {"callbacks": ambient_callbacks}
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert calls == 1
+        assert isinstance(result, AIMessage)
+        assert result.additional_kwargs["error_reason"] == "mid_stream_drop"
+
+    @pytest.mark.anyio
+    async def test_async_read_error_before_any_token_is_retried(self):
+        middleware = _build_middleware(retry_max_attempts=3, retry_base_delay_ms=0, retry_cap_delay_ms=0)
+        calls = 0
+
+        async def handler(req):
+            nonlocal calls
+            calls += 1
+            raise ReadError("connection dropped before first token")
+
+        token = var_child_runnable_config.set({"callbacks": []})
+        try:
+            result = await middleware.awrap_model_call(_mid_stream_request("mid-stream-async-no-token"), handler)
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert calls == 3
+        assert isinstance(result, AIMessage)
+        assert result.additional_kwargs["error_reason"] != "mid_stream_drop"
+
+    @pytest.mark.anyio
+    async def test_async_cancellation_restores_ambient_config(self):
+        middleware = _build_middleware(retry_max_attempts=3, retry_base_delay_ms=0, retry_cap_delay_ms=0)
+        calls = 0
+
+        async def handler(req):
+            nonlocal calls
+            calls += 1
+            raise asyncio.CancelledError()
+
+        ambient_callbacks: list = []
+        token = var_child_runnable_config.set({"callbacks": ambient_callbacks})
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await middleware.awrap_model_call(_mid_stream_request("mid-stream-async-cancelled"), handler)
+            # _attach_token_probe's finally must have restored the ambient
+            # config before the cancellation propagated out.
+            assert var_child_runnable_config.get() == {"callbacks": ambient_callbacks}
+            assert ambient_callbacks == []
+        finally:
+            var_child_runnable_config.reset(token)
+        assert calls == 1
