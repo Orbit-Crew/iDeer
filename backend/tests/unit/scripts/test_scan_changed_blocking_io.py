@@ -173,3 +173,46 @@ def test_format_report_empty_warns_about_cross_file_blind_spot() -> None:
     report = changed.format_report([], base="origin/main")
     assert "No blocking-IO candidates" in report
     assert "defined in another file" in report
+
+
+def _finding(priority: str) -> dict[str, object]:
+    return {
+        "priority": priority,
+        "location": {"path": "backend/app/x.py", "line": 10, "column": 9, "function": "route"},
+        "blocking_call": {"category": "FILE", "operation": "FILE_READ", "symbol": "path.read_text"},
+        "event_loop_exposure": "DIRECT_ASYNC",
+        "code": "path.read_text()",
+    }
+
+
+def test_main_fail_on_findings_exits_1_when_findings_present(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(changed, "find_changed_blocking_io", lambda base: [_finding("HIGH")])
+
+    assert changed.main(["--base", "origin/main", "--fail-on-findings"]) == 1
+    assert "HIGH FILE/FILE_READ backend/app/x.py:10" in capsys.readouterr().out
+
+
+def test_main_fail_on_findings_exits_0_when_clean(monkeypatch) -> None:
+    monkeypatch.setattr(changed, "find_changed_blocking_io", lambda base: [])
+
+    assert changed.main(["--base", "origin/main", "--fail-on-findings"]) == 0
+
+
+def test_main_fail_on_findings_respects_min_priority_high(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(changed, "find_changed_blocking_io", lambda base: [_finding("MEDIUM")])
+
+    assert changed.main(["--base", "origin/main", "--fail-on-findings", "--min-priority", "HIGH"]) == 0
+    assert "No blocking-IO candidates" in capsys.readouterr().out
+
+
+def test_main_min_priority_high_keeps_high_findings(monkeypatch) -> None:
+    monkeypatch.setattr(changed, "find_changed_blocking_io", lambda base: [_finding("HIGH")])
+
+    assert changed.main(["--base", "origin/main", "--fail-on-findings", "--min-priority", "HIGH"]) == 1
+
+
+def test_main_default_exit_0_when_fail_on_findings_omitted(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(changed, "find_changed_blocking_io", lambda base: [_finding("HIGH")])
+
+    assert changed.main(["--base", "origin/main"]) == 0
+    assert "HIGH FILE/FILE_READ backend/app/x.py:10" in capsys.readouterr().out
