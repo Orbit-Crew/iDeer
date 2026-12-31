@@ -2436,12 +2436,14 @@ export function useThreadStream({
         setOptimisticMessages([]);
         setOptimisticThreadId(null);
         setLiveMessagesThreadId(null);
+        // Likewise, a prior run's error must not clear a queued replay's
+        // superseded mask: the replay is still awaiting its own run.
+        pendingPreparedReplayRef.current = null;
+        setPendingSupersededRunIds(new Set());
+        setPendingSupersededMessageIds(new Set());
       }
       settlePendingSend("error", run?.run_id);
       scheduleActiveRunRejoinRetry(run);
-      pendingPreparedReplayRef.current = null;
-      setPendingSupersededRunIds(new Set());
-      setPendingSupersededMessageIds(new Set());
       toast.error(getStreamErrorMessage(error));
       pendingUsageBaselineMessageIdsRef.current = new Set(
         messagesRef.current
@@ -2460,6 +2462,8 @@ export function useThreadStream({
     onFinish(state, run) {
       if (!isPriorRunTerminal(run?.run_id)) {
         turnSubmit.completeTurn();
+        // A prior run finishing must not clear a queued replay's mask.
+        pendingPreparedReplayRef.current = null;
       }
       settlePendingSend("finish", run?.run_id);
       if (run) {
@@ -2467,7 +2471,6 @@ export function useThreadStream({
       }
       settleActiveRunRejoin();
       listeners.current.onFinish?.(state.values);
-      pendingPreparedReplayRef.current = null;
       pendingUsageBaselineMessageIdsRef.current = new Set(
         messagesRef.current
           .map(messageIdentity)
@@ -3242,12 +3245,6 @@ export function useThreadStream({
           onCreated: () => {
             void queryClient.invalidateQueries({
               queryKey: ["thread", threadId],
-            });
-            void queryClient.invalidateQueries({
-              queryKey: ["threads", "search"],
-            });
-            void queryClient.invalidateQueries({
-              queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
             });
             void queryClient.invalidateQueries({
               queryKey: threadHistoryQueryKey(threadId),
