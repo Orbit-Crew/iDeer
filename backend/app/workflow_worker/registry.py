@@ -3,11 +3,35 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 
-async def build_canonical_registry(run: Any, config: Any, session_factory: Any, storage: Any) -> Any:
-    """Build adapters only from the Run's frozen UUID closure and runner policy."""
+async def build_canonical_registry(
+    run: Any,
+    config: Any = None,
+    session_factory: Any = None,
+    storage: Any = None,
+    *,
+    config_provider: Callable[[], Any] | None = None,
+) -> Any:
+    """Build adapters only from the Run's frozen UUID closure and runner policy.
+
+    The config snapshot is resolved fresh on every call: an explicit
+    ``config`` is an override (kept for direct callers/tests), otherwise
+    ``config_provider`` runs, falling back to ``get_app_config()`` so a
+    worker that started with ``models: []`` picks up hot-reloaded models.
+    Refreshing the snapshot never widens ``run.runner_tool_groups`` or the
+    frozen ``RunResourceSnapshot`` UUID closure below.
+    """
+
+    if config is None:
+        if config_provider is not None:
+            config = config_provider()
+        else:
+            from deerflow.config import get_app_config
+
+            config = get_app_config()
 
     from sqlalchemy import select
 
