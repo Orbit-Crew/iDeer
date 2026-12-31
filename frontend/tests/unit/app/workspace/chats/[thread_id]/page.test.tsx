@@ -48,6 +48,10 @@ const {
     daily: "日常办公",
     creative: "创意设计",
     professional: "专业任务",
+    errors: {
+      agentLoading: "当前专家仍在加载，请稍后再提交。",
+      reselectTask: "请重新选择当前专家下的任务后再提交。",
+    },
     pills: {
       "office-docs": "办公文档",
       "data-analysis": "数据分析",
@@ -133,6 +137,12 @@ vi.mock("@/components/workspace/chats", () => ({
 vi.mock("@/components/workspace/thread-scheduled-tasks-link", () => ({
   ThreadScheduledTasksLink: ({ threadId }: { threadId: string }) => (
     <div data-testid="scheduled-tasks-entry" data-thread-id={threadId} />
+  ),
+}));
+
+vi.mock("@/components/workspace/thread-background-tasks", () => ({
+  ThreadBackgroundTasks: ({ threadId }: { threadId: string }) => (
+    <div data-testid="thread-background-tasks" data-thread-id={threadId} />
   ),
 }));
 
@@ -1870,5 +1880,92 @@ describe("ChatPage", () => {
       screen.queryByRole("button", { name: "恢复会话" }),
     ).not.toBeInTheDocument();
     mockEnvValues.NEXT_PUBLIC_STATIC_WEBSITE_ONLY = "false";
+  });
+
+  // --- P0-3c: static-mode guard parity for background tasks ---
+  test("hides ThreadBackgroundTasks in static website only mode", () => {
+    try {
+      const client = new QueryClient();
+      const { rerender } = render(
+        <QueryClientProvider client={client}>
+          <ChatPage />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByTestId("thread-background-tasks")).toBeInTheDocument();
+
+      mockEnvValues.NEXT_PUBLIC_STATIC_WEBSITE_ONLY = "true";
+      rerender(
+        <QueryClientProvider client={client}>
+          <ChatPage />
+        </QueryClientProvider>,
+      );
+      expect(
+        screen.queryByTestId("thread-background-tasks"),
+      ).not.toBeInTheDocument();
+    } finally {
+      mockEnvValues.NEXT_PUBLIC_STATIC_WEBSITE_ONLY = "false";
+    }
+  });
+
+  test("surfaces a toast and returns false when submitting human input with an invalid selection binding", async () => {
+    // Select a pill whose Agent is not in the catalog: the submission
+    // binding is invalid (agent_loading), so the card submit must not
+    // silently drop the reply. The catalog is non-empty so the page's
+    // URL-init effect selects the pill from the raw reference.
+    mockSearchParams = new URLSearchParams("agent=fault-zeroing");
+    mockUseAgents.mockReturnValue({
+      agents: [{ slug: "office-docs", resource_id: "other-resource-id" }],
+    });
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: vi.fn(),
+      isNewThread: true,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ isWelcomeMode: true }),
+    );
+    const fixture = threadPageFixture({ isWelcomeMode: false });
+    const client = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    // Leave welcome mode so MessageList (and its submit handler) mounts,
+    // keeping the invalid selection made from the URL.
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: vi.fn(),
+      isNewThread: false,
+      setIsNewThread: vi.fn(),
+      isMock: false,
+    });
+    mockUseThreadPage.mockReturnValue(fixture);
+    rerender(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+
+    const onSubmitHumanInput = mockLastMessageListProps.current
+      .onSubmitHumanInput as (
+      request: { question: string },
+      response: { value: string },
+    ) => Promise<boolean>;
+    expect(typeof onSubmitHumanInput).toBe("function");
+    let result: boolean | undefined;
+    await act(async () => {
+      result = await onSubmitHumanInput(
+        { question: "Which files?" },
+        { value: "All reports" },
+      );
+    });
+    expect(result).toBe(false);
+    expect(mockToastError).toHaveBeenCalledWith(
+      "当前专家仍在加载，请稍后再提交。",
+    );
+    expect(fixture.sendMessage).not.toHaveBeenCalled();
   });
 });
