@@ -9,6 +9,7 @@ vi.mock("@/env", () => ({
 }));
 
 vi.mock("@/core/api/fetcher", () => ({
+  fetch: vi.fn(async () => new Response("ok", { status: 200 })),
   isStateChangingMethod: vi.fn((m: string) =>
     ["POST", "PUT", "DELETE", "PATCH"].includes(m.toUpperCase()),
   ),
@@ -34,13 +35,20 @@ const langGraphClientMock = vi.hoisted(() => {
   const state: {
     capturedOnRequest?: (url: URL, init: RequestInit) => RequestInit;
     Constructor: ReturnType<typeof vi.fn>;
+    clientConfigs: Array<Record<string, unknown>>;
+    runsConfigs: Array<Record<string, unknown>>;
   } = {
     Constructor: vi.fn(),
+    clientConfigs: [],
+    runsConfigs: [],
   };
-  state.Constructor = vi.fn().mockImplementation(function (config?: {
-    onRequest?: (url: URL, init: RequestInit) => RequestInit;
-  }) {
-    state.capturedOnRequest = config?.onRequest;
+  state.Constructor = vi.fn().mockImplementation(function (
+    config?: Record<string, unknown>,
+  ) {
+    state.clientConfigs.push(config ?? {});
+    state.capturedOnRequest = config?.onRequest as
+      | ((url: URL, init: RequestInit) => RequestInit)
+      | undefined;
     return {
       runs: {
         stream: vi.fn(),
@@ -60,12 +68,19 @@ vi.mock("@langchain/langgraph-sdk/client", () => ({
     stream = vi.fn(() => (async function* () {})());
     joinStream = vi.fn(() => (async function* () {})());
     cancel = vi.fn();
-    constructor(_config?: unknown) {}
+    constructor(config?: Record<string, unknown>) {
+      langGraphClientMock.runsConfigs.push(config ?? {});
+    }
   },
 }));
 
 import { getAPIClient } from "@/core/api/api-client";
-import { readCsrfCookie, isStateChangingMethod } from "@/core/api/fetcher";
+import { UnauthorizedError } from "@/core/api/errors";
+import {
+  fetch as fetcherFetch,
+  readCsrfCookie,
+  isStateChangingMethod,
+} from "@/core/api/fetcher";
 import {
   forceChatRunStreamOptions,
   sanitizeRunStreamOptions,
@@ -79,6 +94,7 @@ import {
 
 const mockIsStaticWebsiteOnly = vi.mocked(isStaticWebsiteOnly);
 const mockReadCsrfCookie = vi.mocked(readCsrfCookie);
+const mockFetcherFetch = vi.mocked(fetcherFetch);
 const mockSanitizeRunStreamOptions = vi.mocked(sanitizeRunStreamOptions);
 const mockForceChatRunStreamOptions = vi.mocked(forceChatRunStreamOptions);
 const mockLoadStaticDemoThreads = vi.mocked(loadStaticDemoThreads);
@@ -90,6 +106,7 @@ beforeEach(() => {
   mockIsStaticWebsiteOnly.mockReturnValue(false);
   mockReadCsrfCookie.mockReturnValue(null);
   mockSanitizeRunStreamOptions.mockImplementation((opts: unknown) => opts);
+  mockFetcherFetch.mockResolvedValue(new Response("ok", { status: 200 }));
 });
 
 // ── getAPIClient ─────────────────────────────────────────────────────────────
@@ -133,7 +150,7 @@ describe("injectCsrfHeader (via getAPIClient)", () => {
 // ── CSRF header injection via onRequest hook ─────────────────────────────────
 
 describe("CSRF header injection in onRequest", () => {
-  test("injectCsrfHeader skips non-state-changing methods", () => {
+  test("injectCsrfHeader always sets credentials include for non-state-changing methods", () => {
     getAPIClient();
     const init = { method: "GET" };
 
@@ -142,7 +159,9 @@ describe("CSRF header injection in onRequest", () => {
       init,
     );
 
-    expect(result).toBe(init);
+    expect(result).not.toBe(init);
+    expect(result?.credentials).toBe("include");
+    expect(result?.headers).toBeInstanceOf(Headers);
     expect(mockReadCsrfCookie).not.toHaveBeenCalled();
   });
 
@@ -157,13 +176,14 @@ describe("CSRF header injection in onRequest", () => {
       },
     );
 
+    expect(result?.credentials).toBe("include");
     expect(result?.headers).toBeInstanceOf(Headers);
     expect((result?.headers as Headers).get("X-CSRF-Token")).toBe(
       "csrf-token-value",
     );
   });
 
-  test("injectCsrfHeader skips when no cookie present", () => {
+  test("injectCsrfHeader still sets credentials include when no cookie present", () => {
     mockReadCsrfCookie.mockReturnValue(null);
     getAPIClient();
     const init = { method: "DELETE" };
@@ -173,7 +193,9 @@ describe("CSRF header injection in onRequest", () => {
       init,
     );
 
-    expect(result).toBe(init);
+    expect(result).not.toBe(init);
+    expect(result?.credentials).toBe("include");
+    expect((result?.headers as Headers).has("X-CSRF-Token")).toBe(false);
   });
 
   test("injectCsrfHeader preserves existing token header", () => {
@@ -188,9 +210,135 @@ describe("CSRF header injection in onRequest", () => {
       },
     );
 
+    expect(result?.credentials).toBe("include");
     expect((result?.headers as Headers).get("X-CSRF-Token")).toBe(
       "existing-token",
     );
+  });
+});
+
+type CapturedClientConfig = {
+  callerOptions?: {
+    fetch?: (...args: unknown[]) => unknown;
+    maxRetries?: number;
+  };
+  onRequest?: (url: URL, init: RequestInit) => RequestInit;
+};
+
+function capturedFetch(config: CapturedClientConfig, label: string) {
+  const fetchFn = config.callerOptions?.fetch;
+  if (!fetchFn)
+    throw new Error(`Expected ${label} to capture callerOptions.fetch`);
+  return fetchFn;
+}
+
+describe("SDK fetch helper (credentials, 401, SSE timeout)", () => {
+  test("main client fetch uses fetcher with credentials and no timeout override for non-stream calls", async () => {
+    getAPIClient();
+    const config = langGraphClientMock.clientConfigs[0] as CapturedClientConfig;
+    const fetchFn = capturedFetch(config, "main client");
+
+    await fetchFn("http://localhost/api/threads/t1", { method: "GET" });
+
+    expect(mockFetcherFetch).toHaveBeenCalledTimes(1);
+    const calledInit = mockFetcherFetch.mock.calls[0]?.[1] as RequestInit & {
+      timeoutMs?: unknown;
+    };
+    expect(calledInit).toMatchObject({
+      credentials: "include",
+      method: "GET",
+    });
+    expect(calledInit.timeoutMs).toBeUndefined();
+  });
+
+  test("main client fetch passes timeoutMs 0 for SSE joinStream requests", async () => {
+    getAPIClient();
+    const config = langGraphClientMock.clientConfigs[0] as CapturedClientConfig;
+    const fetchFn = capturedFetch(config, "main client");
+
+    await fetchFn("http://localhost/api/threads/t1/runs/r1/stream", {
+      method: "GET",
+    });
+
+    const calledInit = mockFetcherFetch.mock.calls[0]?.[1] as RequestInit & {
+      timeoutMs?: unknown;
+    };
+    expect(calledInit).toMatchObject({ credentials: "include" });
+    expect(calledInit.timeoutMs).toBe(0);
+  });
+
+  test("streamRecoveryClient fetch passes timeoutMs 0", async () => {
+    getAPIClient();
+    const config = langGraphClientMock.runsConfigs[0] as CapturedClientConfig;
+    const fetchFn = capturedFetch(config, "streamRecoveryClient");
+
+    await fetchFn("http://localhost/api/threads/t1/runs/r1/stream", {
+      method: "GET",
+    });
+
+    const calledInit = mockFetcherFetch.mock.calls[0]?.[1] as RequestInit & {
+      timeoutMs?: unknown;
+    };
+    expect(calledInit).toMatchObject({ credentials: "include" });
+    expect(calledInit.timeoutMs).toBe(0);
+  });
+
+  test("runCreationClient keeps maxRetries 0 and POST passes timeoutMs 0", async () => {
+    getAPIClient();
+    const config = langGraphClientMock.runsConfigs[1] as CapturedClientConfig;
+    expect(config.callerOptions?.maxRetries).toBe(0);
+    const fetchFn = capturedFetch(config, "runCreationClient");
+
+    await fetchFn("http://localhost/api/threads/t1/runs/stream", {
+      method: "POST",
+    });
+
+    const calledInit = mockFetcherFetch.mock.calls[0]?.[1] as RequestInit & {
+      timeoutMs?: unknown;
+    };
+    expect(calledInit).toMatchObject({ credentials: "include" });
+    expect(calledInit.timeoutMs).toBe(0);
+  });
+
+  test("runCreationClient routes GET through the recovery client, not bare fetcher", async () => {
+    getAPIClient();
+    const config = langGraphClientMock.runsConfigs[1] as CapturedClientConfig;
+    const fetchFn = capturedFetch(config, "runCreationClient");
+
+    await fetchFn("http://localhost/api/threads/t1/runs/r1/stream", {
+      method: "GET",
+    });
+
+    expect(mockFetcherFetch).not.toHaveBeenCalled();
+  });
+
+  test("401 in the browser returns a 401 response instead of throwing (redirect already done by fetcher)", async () => {
+    getAPIClient();
+    const config = langGraphClientMock.clientConfigs[0] as CapturedClientConfig;
+    const fetchFn = capturedFetch(config, "main client");
+    mockFetcherFetch.mockRejectedValue(new UnauthorizedError());
+
+    const result = await fetchFn("http://localhost/api/threads/t1", {
+      method: "GET",
+    });
+
+    expect(result).toBeInstanceOf(Response);
+    expect((result as Response).status).toBe(401);
+  });
+
+  test("401 in SSR rethrows UnauthorizedError", async () => {
+    getAPIClient();
+    const config = langGraphClientMock.clientConfigs[0] as CapturedClientConfig;
+    const fetchFn = capturedFetch(config, "main client");
+    mockFetcherFetch.mockRejectedValue(new UnauthorizedError());
+    vi.stubGlobal("window", undefined);
+    try {
+      await expect(
+        fetchFn("http://localhost/api/threads/t1", { method: "GET" }),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -244,6 +392,7 @@ describe("static client (isStaticWebsiteOnly = true)", () => {
       },
     }));
     vi.doMock("@/core/api/fetcher", () => ({
+      fetch: vi.fn(async () => new Response("ok", { status: 200 })),
       isStateChangingMethod: vi.fn((m: string) =>
         ["POST", "PUT", "DELETE", "PATCH"].includes(m.toUpperCase()),
       ),
@@ -428,112 +577,6 @@ describe("static client (isStaticWebsiteOnly = true)", () => {
       results.push(item);
     }
     expect(results).toEqual([]);
-  });
-});
-
-// ── injectCsrfHeader direct unit tests ───────────────────────────────────────
-
-describe("injectCsrfHeader", () => {
-  const isStateChangingMethod = (m: string) =>
-    ["POST", "PUT", "DELETE", "PATCH"].includes(m.toUpperCase());
-
-  function injectCsrfHeader(readCookie: () => string | null) {
-    return (_url: URL, init: RequestInit): RequestInit => {
-      if (!isStateChangingMethod(init.method ?? "GET")) {
-        return init;
-      }
-      const token = readCookie();
-      if (!token) return init;
-      const headers = new Headers(init.headers);
-      if (!headers.has("X-CSRF-Token")) {
-        headers.set("X-CSRF-Token", token);
-      }
-      return { ...init, headers };
-    };
-  }
-
-  test("returns init unchanged for non-state-changing method", () => {
-    const fn = injectCsrfHeader(() => "token");
-    const result = fn(new URL("http://example.com"), { method: "GET" });
-    expect(result).toEqual({ method: "GET" });
-  });
-
-  test("sets X-CSRF-Token for POST when cookie present", () => {
-    const fn = injectCsrfHeader(() => "csrf-token-123");
-    const result = fn(new URL("http://example.com"), { method: "POST" });
-    expect(result.headers).toBeInstanceOf(Headers);
-    expect((result.headers as Headers).get("X-CSRF-Token")).toBe(
-      "csrf-token-123",
-    );
-  });
-
-  test("does not overwrite existing X-CSRF-Token", () => {
-    const fn = injectCsrfHeader(() => "new-token");
-    const existingHeaders = new Headers({ "X-CSRF-Token": "existing-token" });
-    const result = fn(new URL("http://example.com"), {
-      method: "POST",
-      headers: existingHeaders,
-    });
-    expect((result.headers as Headers).get("X-CSRF-Token")).toBe(
-      "existing-token",
-    );
-  });
-
-  test("returns init unchanged when no CSRF cookie", () => {
-    const fn = injectCsrfHeader(() => null);
-    const result = fn(new URL("http://example.com"), { method: "POST" });
-    expect(result).toEqual({ method: "POST" });
-  });
-
-  test("works with PUT method", () => {
-    const fn = injectCsrfHeader(() => "put-token");
-    const result = fn(new URL("http://example.com"), { method: "PUT" });
-    expect((result.headers as Headers).get("X-CSRF-Token")).toBe("put-token");
-  });
-
-  test("works with DELETE method", () => {
-    const fn = injectCsrfHeader(() => "delete-token");
-    const result = fn(new URL("http://example.com"), { method: "DELETE" });
-    expect((result.headers as Headers).get("X-CSRF-Token")).toBe(
-      "delete-token",
-    );
-  });
-
-  test("works with PATCH method", () => {
-    const fn = injectCsrfHeader(() => "patch-token");
-    const result = fn(new URL("http://example.com"), { method: "PATCH" });
-    expect((result.headers as Headers).get("X-CSRF-Token")).toBe("patch-token");
-  });
-
-  test("returns init unchanged for HEAD method", () => {
-    const fn = injectCsrfHeader(() => "token");
-    const result = fn(new URL("http://example.com"), { method: "HEAD" });
-    expect(result).toEqual({ method: "HEAD" });
-  });
-
-  test("returns init unchanged for OPTIONS method", () => {
-    const fn = injectCsrfHeader(() => "token");
-    const result = fn(new URL("http://example.com"), { method: "OPTIONS" });
-    expect(result).toEqual({ method: "OPTIONS" });
-  });
-
-  test("uses default GET when method is undefined", () => {
-    const fn = injectCsrfHeader(() => "token");
-    const result = fn(new URL("http://example.com"), {});
-    expect(result).toEqual({});
-  });
-
-  test("merges with existing non-CSRF headers", () => {
-    const fn = injectCsrfHeader(() => "token");
-    const existingHeaders = new Headers({ "Content-Type": "application/json" });
-    const result = fn(new URL("http://example.com"), {
-      method: "POST",
-      headers: existingHeaders,
-    });
-    expect((result.headers as Headers).get("X-CSRF-Token")).toBe("token");
-    expect((result.headers as Headers).get("Content-Type")).toBe(
-      "application/json",
-    );
   });
 });
 

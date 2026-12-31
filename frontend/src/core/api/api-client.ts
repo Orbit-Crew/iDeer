@@ -14,7 +14,13 @@ import {
 } from "../threads/static-demo";
 import type { AgentThreadState } from "../threads/types";
 
-import { isStateChangingMethod, readCsrfCookie } from "./fetcher";
+import { UnauthorizedError } from "./errors";
+import {
+  fetch as fetcherFetch,
+  isStateChangingMethod,
+  readCsrfCookie,
+} from "./fetcher";
+import type { FetchOptions } from "./fetcher";
 import { forceChatRunStreamOptions } from "./stream-mode";
 
 /**
@@ -47,14 +53,103 @@ function injectCsrfHeader(_url: URL, init: RequestInit): RequestInit {
     headers.set("X-Trace-Id", traceId);
   }
 
-  if (!isStateChangingMethod(init.method ?? "GET")) {
-    return traceId ? { ...init, headers } : init;
+  if (isStateChangingMethod(init.method ?? "GET")) {
+    const token = readCsrfCookie();
+    if (token && !headers.has("X-CSRF-Token")) {
+      headers.set("X-CSRF-Token", token);
+    }
   }
-  const token = readCsrfCookie();
-  if (token && !headers.has("X-CSRF-Token")) {
-    headers.set("X-CSRF-Token", token);
+  // Always send credentials, even on GET/HEAD and when no CSRF cookie or
+  // trace ID exists: the HttpOnly access_token cookie must accompany every
+  // call, including cross-origin ones.
+  return { ...init, headers, credentials: "include" };
+}
+
+/**
+ * Whether the SDK request targets an SSE stream endpoint
+ * (``runs.stream`` / ``joinStream`` and their reconnects).
+ */
+function isStreamRequest(input: RequestInfo | URL): boolean {
+  const raw =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.pathname
+        : input.url;
+  try {
+    return new URL(raw).pathname.split("/").includes("stream");
+  } catch {
+    return raw.includes("/stream");
   }
-  return token || traceId ? { ...init, headers } : init;
+}
+
+function unauthorizedResponse(): Response {
+  return new Response(JSON.stringify({ detail: "Unauthorized" }), {
+    status: 401,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/**
+ * Shared transport for the LangGraph SDK clients.
+ *
+ * Delegates to ``fetcher.ts`` so ``credentials: "include"``, CSRF injection
+ * and the 401 -> login redirect / ``account_disabled`` handling stay in one
+ * place. The only adaptation is the 401 return value: ``fetcher`` throws
+ * ``UnauthorizedError`` after redirecting, but the SDK's ``AsyncCaller``
+ * would retry a plain ``Error`` (it only treats its own ``HTTPError`` with
+ * a 4xx status as non-retryable). In the browser the redirect has already
+ * happened, so return a 401 response instead and let ``AsyncCaller`` raise
+ * a single non-retryable ``HTTPError``. In SSR there is no redirect, so
+ * preserve ``UnauthorizedError``.
+ */
+async function callFetcher(
+  input: RequestInfo | URL,
+  options: FetchOptions,
+): Promise<Response> {
+  try {
+    return await fetcherFetch(
+      input instanceof URL ? input.toString() : input,
+      options,
+    );
+  } catch (error) {
+    if (error instanceof UnauthorizedError && typeof window !== "undefined") {
+      return unauthorizedResponse();
+    }
+    throw error;
+  }
+}
+
+/**
+ * SDK ``callerOptions.fetch`` for ordinary (non-stream) calls. Stream
+ * requests get ``timeoutMs: 0`` so S7b's 30s default never aborts an SSE
+ * stream; other calls keep the default (or a caller-supplied signal).
+ */
+async function sdkFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  return callFetcher(input, {
+    ...init,
+    credentials: "include",
+    ...(isStreamRequest(input) ? { timeoutMs: 0 } : {}),
+  });
+}
+
+/**
+ * SDK ``callerOptions.fetch`` for stream-only clients (run creation and
+ * recovery): always ``timeoutMs: 0`` so long-running LLM streams are never
+ * cut off, while a caller-supplied signal is preserved by ``fetcher``.
+ */
+async function sdkStreamFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  return callFetcher(input, {
+    ...init,
+    credentials: "include",
+    timeoutMs: 0,
+  });
 }
 
 // Run statuses that have reached a terminal state where no further streaming
@@ -526,6 +621,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
   const apiUrl = getLangGraphBaseURL(isMock);
   const client = new LangGraphClient({
     apiUrl,
+    callerOptions: { fetch: sdkFetch },
     onRequest: injectCsrfHeader,
   });
 
@@ -535,6 +631,8 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
   // GETs, which must retain normal HTTP retries (including transient 5xx).
   const streamRecoveryClient = new StreamRecoveryClient({
     apiUrl,
+    callerOptions: { fetch: sdkStreamFetch },
+    onRequest: injectCsrfHeader,
   });
   const runCreationClient = new RunsClient({
     apiUrl,
@@ -543,7 +641,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
       fetch: (...args: Parameters<typeof fetch>) =>
         args[1]?.method === "GET"
           ? streamRecoveryClient.fetchWithRetries(...args)
-          : fetch(...args),
+          : sdkStreamFetch(...args),
     },
     onRequest: injectCsrfHeader,
   });
