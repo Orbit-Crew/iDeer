@@ -38,7 +38,12 @@ def _make_patches(*, interceptor_paths=None):
         ),
         "build_servers": patch(
             "deerflow.mcp.tools.build_servers_config",
-            return_value={"test-server": {}},
+            return_value={
+                "test-server": {
+                    "transport": "http",
+                    "url": "https://example.test/mcp",
+                }
+            },
         ),
         "oauth_headers": patch(
             "deerflow.mcp.tools.get_initial_oauth_headers",
