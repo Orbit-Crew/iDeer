@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Container, Iterable
 from pathlib import Path
 
 import pytest
@@ -26,24 +27,37 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SKILLS_ROOT = REPO_ROOT / "resources" / "skills"
 AGENTS_ROOT = REPO_ROOT / "resources" / "agents"
 
-ALL_RUNTIME_TOOLS: list[tuple[str, str]] = [
-    ("ls", "file:read"),
-    ("read_file", "file:read"),
-    ("glob", "file:read"),
-    ("grep", "file:read"),
-    ("write_file", "file:write"),
-    ("str_replace", "file:write"),
-    ("bash", "bash"),
-    ("read_document", "document"),
-    ("analyze_code_evidence", "code"),
-    ("read_binary_hex", "code"),
-    ("code_interpreter", "code"),
-    ("read_dat", "telemetry"),
-    ("parse_dat", "telemetry"),
-    ("start_zeroing_run", "fault-zeroing"),
-    ("confirm_zeroing_run", "fault-zeroing"),
-    ("check_zeroing_run", "fault-zeroing"),
-]
+
+def _load_runtime_tools_from_example_config() -> list[tuple[str, str]]:
+    """Load ``(name, group)`` pairs from the canonical example config.
+
+    Deriving the tool universe from ``config.example.yaml`` instead of a
+    hard-coded list keeps this contract in step when tools such as
+    ``data_analyzer`` or ``image_search`` are added to a tool group.
+    """
+    raw = yaml.safe_load((REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"))
+    assert isinstance(raw, dict), "config.example.yaml must parse to a mapping"
+    tools: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for entry in raw.get("tools") or []:
+        assert isinstance(entry, dict) and entry.get("name") and entry.get("group"), f"config.example.yaml tool entry must declare name and group: {entry!r}"
+        name, group = str(entry["name"]), str(entry["group"])
+        if name not in seen:
+            seen.add(name)
+            tools.append((name, group))
+    assert tools, "config.example.yaml declares no tools"
+    return tools
+
+
+ALL_RUNTIME_TOOLS: list[tuple[str, str]] = _load_runtime_tools_from_example_config()
+
+
+def _bundled_agent_names() -> list[str]:
+    """Discover bundled agents from the filesystem instead of hard-coding them."""
+    return sorted(path.parent.name for path in AGENTS_ROOT.glob("*/config.yaml"))
+
+
+BUNDLED_AGENT_NAMES: list[str] = _bundled_agent_names()
 
 KNOWN_TOOL_NAMES = frozenset(name for name, _ in ALL_RUNTIME_TOOLS) | frozenset(
     {
@@ -56,8 +70,6 @@ KNOWN_TOOL_NAMES = frozenset(name for name, _ in ALL_RUNTIME_TOOLS) | frozenset(
         "view_image",
         "describe_skill",
         "tool_search",
-        "web_search",
-        "web_fetch",
     }
 )
 
@@ -156,6 +168,17 @@ AFFECTED_AGENT_REQUIRED_TOOLS: dict[str, set[str]] = {
         "confirm_zeroing_run",
         "check_zeroing_run",
     },
+    "srs-writing": {
+        "glob",
+        "grep",
+        "read_file",
+        "write_file",
+        "str_replace",
+        "read_document",
+        "bash",
+        "present_files",
+        "ask_clarification",
+    },
 }
 
 
@@ -183,8 +206,26 @@ def _raw_allowed_tool_entries(raw: object, skill_md: Path) -> list[str]:
     return entries
 
 
+def _find_allowed_tool_violations(entries: Iterable[str], known_tools: Container[str]) -> list[tuple[str, str]]:
+    """Return ``(kind, entry)`` violations for unresolved ``allowed-tools``.
+
+    Portable uppercase aliases (``Read``, ``Bash``, ...) are reported as
+    ``"uppercase_alias"``; anything else absent from ``known_tools`` is
+    ``"unknown"``. This single helper backs both the real bundled-skill scan
+    and the synthetic mutation-teeth tests below, so the teeth exercise the
+    exact check used in gating rather than a parallel copy.
+    """
+    violations: list[tuple[str, str]] = []
+    for entry in entries:
+        if entry in _PORTABLE_TOOL_ALIASES:
+            violations.append(("uppercase_alias", entry))
+        elif entry not in known_tools:
+            violations.append(("unknown", entry))
+    return violations
+
+
 def _make_app_config() -> AppConfig:
-    group_names = sorted({group for _, group in ALL_RUNTIME_TOOLS} | {"web"})
+    group_names = sorted({group for _, group in ALL_RUNTIME_TOOLS})
     return AppConfig(
         models=[
             ModelConfig(
@@ -227,23 +268,16 @@ def _patch_assembly(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_no_bundled_skill_declares_uppercase_aliases_or_invalid_tool_names() -> None:
-    uppercase_hits: list[tuple[str, str]] = []
-    unknown_hits: list[tuple[str, str]] = []
-
+    violations: list[tuple[str, str, str]] = []
     for skill_md in sorted(SKILLS_ROOT.glob("*/SKILL.md")):
         raw = _read_raw_allowed_tools(skill_md)
         if raw is None:
             continue
         entries = _raw_allowed_tool_entries(raw, skill_md)
         slug = skill_md.parent.name
-        for entry in entries:
-            if entry in _PORTABLE_TOOL_ALIASES:
-                uppercase_hits.append((slug, entry))
-            if entry not in KNOWN_TOOL_NAMES:
-                unknown_hits.append((slug, entry))
-
-    assert uppercase_hits == [], f"Bundled skills still declare legacy uppercase aliases: {uppercase_hits}"
-    assert unknown_hits == [], f"Bundled skills declare unknown tool names: {unknown_hits}"
+        for kind, entry in _find_allowed_tool_violations(entries, KNOWN_TOOL_NAMES):
+            violations.append((slug, kind, entry))
+    assert violations == [], f"Bundled skills declare unresolved allowed-tools: {violations}"
 
 
 def test_repaired_skill_frontmatter_declarations() -> None:
@@ -266,15 +300,23 @@ def test_repaired_skill_frontmatter_declarations() -> None:
     assert {"ls", "str_replace", "list_uploaded_files"} <= set(fault_zeroing_tools)
 
 
-@pytest.mark.parametrize("agent_name", sorted(AFFECTED_AGENT_REQUIRED_TOOLS))
-def test_affected_bundled_agents_assemble_complete_tool_sets_under_frozen_execution(
-    agent_name: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _assemble_bundled_agent(agent_name: str, monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """Freeze-assemble one bundled agent and return its assembled tool names.
+
+    Also asserts every bound skill's raw ``allowed-tools`` resolves against
+    ``KNOWN_TOOL_NAMES`` through the shared violation helper, so the
+    all-agent sweep checks the alias rule per agent, not only globally.
+    """
     _patch_assembly(monkeypatch)
     agent_cfg_raw = yaml.safe_load((AGENTS_ROOT / agent_name / "config.yaml").read_text(encoding="utf-8"))
+    assert isinstance(agent_cfg_raw, dict), f"Bundled agent config must be a mapping: {agent_name}"
     bound_skills = []
     for slug in agent_cfg_raw["skills"]:
+        raw = _read_raw_allowed_tools(SKILLS_ROOT / slug / "SKILL.md")
+        if raw is not None:
+            entries = _raw_allowed_tool_entries(raw, SKILLS_ROOT / slug / "SKILL.md")
+            violations = _find_allowed_tool_violations(entries, KNOWN_TOOL_NAMES)
+            assert not violations, f"{agent_name} bound skill {slug} declares unresolved allowed-tools: {violations}"
         canonical = parse_skill_file(SKILLS_ROOT / slug / "SKILL.md", category=SkillCategory.PUBLIC)
         assert canonical is not None, f"Failed to parse bundled skill {slug}"
         bound_skills.append(_frozen_skill_for_assembly(canonical))
@@ -294,9 +336,63 @@ def test_affected_bundled_agents_assemble_complete_tool_sets_under_frozen_execut
         app_config=_make_app_config(),
         frozen=frozen,
     )
-    tool_names = {tool.name for tool in result.graph["tools"]}
+    return {tool.name for tool in result.graph["tools"]}
+
+
+def test_bundled_agent_catalog_is_discovered_dynamically() -> None:
+    assert BUNDLED_AGENT_NAMES, "No bundled agents discovered under resources/agents"
+    assert "srs-writing" in BUNDLED_AGENT_NAMES
+    assert set(AFFECTED_AGENT_REQUIRED_TOOLS) <= set(BUNDLED_AGENT_NAMES)
+
+
+@pytest.mark.parametrize("agent_name", sorted(AFFECTED_AGENT_REQUIRED_TOOLS))
+def test_affected_bundled_agents_assemble_complete_tool_sets_under_frozen_execution(
+    agent_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tool_names = _assemble_bundled_agent(agent_name, monkeypatch)
     required = AFFECTED_AGENT_REQUIRED_TOOLS[agent_name]
 
     assert tool_names, f"{agent_name} assembled with zero tools"
     missing = required - tool_names
     assert not missing, f"{agent_name} missing required tools under frozen execution: {sorted(missing)}"
+
+
+@pytest.mark.parametrize("agent_name", BUNDLED_AGENT_NAMES)
+def test_all_bundled_agents_assemble_nonempty_tool_sets_under_frozen_execution(
+    agent_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tool_names = _assemble_bundled_agent(agent_name, monkeypatch)
+    assert tool_names, f"{agent_name} assembled with zero tools"
+    required = AFFECTED_AGENT_REQUIRED_TOOLS.get(agent_name, set())
+    missing = required - tool_names
+    assert not missing, f"{agent_name} missing required tools under frozen execution: {sorted(missing)}"
+
+
+@pytest.mark.parametrize("entry", ["Read", "Bash", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"])
+def test_allowed_tool_violation_helper_flags_uppercase_aliases(entry: str) -> None:
+    violations = _find_allowed_tool_violations([entry], KNOWN_TOOL_NAMES)
+    assert violations, f"helper silently accepted uppercase alias {entry!r}"
+    assert any(violation_entry == entry for _, violation_entry in violations)
+
+
+@pytest.mark.parametrize("entry", ["definitely_not_a_tool", "READ_FILE", "read_fle"])
+def test_allowed_tool_violation_helper_flags_unknown_tools(entry: str) -> None:
+    violations = _find_allowed_tool_violations([entry], KNOWN_TOOL_NAMES)
+    assert violations, f"helper silently accepted unknown tool {entry!r}"
+
+
+def test_allowed_tool_violation_helper_accepts_known_tools() -> None:
+    assert (
+        _find_allowed_tool_violations(
+            ["read_file", "bash", "data_analyzer", "web_search", "web_fetch", "image_search", "present_files"],
+            KNOWN_TOOL_NAMES,
+        )
+        == []
+    )
+
+
+def test_allowed_tool_violation_helper_flags_mixed_entries_only_for_bad_ones() -> None:
+    violations = _find_allowed_tool_violations(["read_file", "Read", "bogus_tool"], KNOWN_TOOL_NAMES)
+    assert {entry for _, entry in violations} == {"Read", "bogus_tool"}
