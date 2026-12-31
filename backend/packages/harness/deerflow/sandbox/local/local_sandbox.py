@@ -37,6 +37,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 600
 _COMMAND_CAPTURE_LIMIT_BYTES = 10 * 1024 * 1024
 _PIPE_DRAIN_JOIN_TIMEOUT_SECONDS = 0.2
+_SIGTERM_GRACE_SECONDS = 2.0
+_SIGKILL_WAIT_SECONDS = 2.0
+_POST_KILL_PIPE_DRAIN_JOIN_SECONDS = 1.0
 
 
 #: Script suffixes a host interpreter opens by path but the shared skill-package
@@ -1018,7 +1021,7 @@ class LocalSandbox(Sandbox):
                 stderr_capture.mark_split_tail()
             returncode = process.returncode if process.returncode is not None else 0
         finally:
-            join_timeout = 10 if timed_out else _PIPE_DRAIN_JOIN_TIMEOUT_SECONDS
+            join_timeout = _POST_KILL_PIPE_DRAIN_JOIN_SECONDS if timed_out else _PIPE_DRAIN_JOIN_TIMEOUT_SECONDS
             for thread in (stdout_thread, stderr_thread):
                 thread.join(timeout=join_timeout)
                 if thread.is_alive():
@@ -1136,7 +1139,7 @@ class LocalSandbox(Sandbox):
                 LocalSandbox._terminate_process_group(process, process_group_id)
             returncode = process.returncode if process.returncode is not None else 0
         finally:
-            join_timeout = 10 if timed_out or not LocalSandbox._process_group_exists(process_group_id) else _PIPE_DRAIN_JOIN_TIMEOUT_SECONDS
+            join_timeout = _POST_KILL_PIPE_DRAIN_JOIN_SECONDS if timed_out or not LocalSandbox._process_group_exists(process_group_id) else _PIPE_DRAIN_JOIN_TIMEOUT_SECONDS
             for thread in (stdout_thread, stderr_thread):
                 thread.join(timeout=join_timeout)
                 if thread.is_alive():
@@ -1148,16 +1151,43 @@ class LocalSandbox(Sandbox):
 
     @staticmethod
     def _terminate_process_group(process: subprocess.Popen, process_group_id: int) -> None:
-        """Kill the command's whole process group, then reap it.
+        """Terminate the command's whole process group, then reap it.
+
+        SIGTERM is sent first and given ``_SIGTERM_GRACE_SECONDS`` to shut
+        down cleanly; only a group that survives the grace window is
+        escalated to SIGKILL (bounded by ``_SIGKILL_WAIT_SECONDS``), so the
+        worst-case kill grace stays under 5s.
 
         Falls back to killing just the direct child if the group is already
         gone (e.g. the command exited between the timeout and this call).
         """
+        sigterm_delivered = False
         try:
-            os.killpg(process_group_id, signal.SIGKILL)
+            os.killpg(process_group_id, signal.SIGTERM)
+            sigterm_delivered = True
         except (ProcessLookupError, PermissionError, OSError):
             # The process group is already gone (the command exited in the race
             # between the timeout and this call); fall back to killing just the
+            # direct child.
+            try:
+                process.terminate()
+            except OSError:
+                # Direct child already reaped too — nothing left to kill.
+                logger.debug("Process %s already exited before fallback terminate", process.pid)
+        try:
+            process.wait(timeout=_SIGTERM_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            # The leader exited on SIGTERM, but descendants may still be
+            # alive in the group (e.g. a SIGTERM-ignoring child). Only
+            # return when the whole group is gone; otherwise escalate.
+            if not sigterm_delivered or not LocalSandbox._process_group_exists(process_group_id):
+                return
+        try:
+            os.killpg(process_group_id, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            # The process group is already gone; fall back to killing just the
             # direct child.
             try:
                 process.kill()
@@ -1165,7 +1195,7 @@ class LocalSandbox(Sandbox):
                 # Direct child already reaped too — nothing left to kill.
                 logger.debug("Process %s already exited before fallback kill", process.pid)
         try:
-            process.wait(timeout=10)
+            process.wait(timeout=_SIGKILL_WAIT_SECONDS)
         except subprocess.TimeoutExpired:
             logger.warning("Process group for pid %s did not exit after SIGKILL", process.pid)
 

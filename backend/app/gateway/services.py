@@ -2972,7 +2972,9 @@ async def start_run(
                 elif isinstance(original, list):
                     human_text = "\n".join(block["text"] for block in original if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str))
             scheduler_capability = None
-            if scheduler_tools_enabled(getattr(run_ctx, "app_config", None)):
+            # A run already failed by fail_start_if_pending above must not pay
+            # for scheduler capability setup before run_agent reports its error.
+            if not (metadata_failure is not None and require_existing_thread) and scheduler_tools_enabled(getattr(run_ctx, "app_config", None)):
                 client_timezone = await _client_timezone_from_context(getattr(body, "context", None))
                 try:
                     scheduler_capability = await prepare_scheduler_capability(

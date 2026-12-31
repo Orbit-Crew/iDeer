@@ -3242,3 +3242,37 @@ def test_gpt6_explicit_responses_config_wins_on_custom_endpoint(monkeypatch):
 
     assert captured.get("use_responses_api") is True
     assert captured.get("output_version") == "responses/v1"
+
+
+# ---------------------------------------------------------------------------
+# SDK max_retries is always zero (single retry authority: middleware)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "use_path",
+    [
+        "langchain_openai:ChatOpenAI",
+        "deerflow.models.mindie_provider:MindIEChatModel",
+    ],
+    ids=["openai-compatible", "mindie"],
+)
+def test_sdk_max_retries_zero_without_request_admission(monkeypatch, use_path):
+    """SDK-internal retries must be disabled even when ``request_admission`` is
+    unset (the default): otherwise the SDK retries (default 2, MindIE 1) stack
+    on top of ``LLMErrorHandlingMiddleware`` retries. An explicit caller
+    ``max_retries`` is forced to 0 too, not just defaulted, matching the
+    long-standing admission-gated behavior."""
+    real_cls = resolve_class(use_path, BaseChatModel)
+    model = _make_model(use=use_path)
+    assert model.request_admission is None
+    cfg = _make_app_config([model])
+
+    captured: dict = {}
+    _patch_factory(monkeypatch, cfg, model_class=_capturing_class(real_cls, captured))
+
+    factory_module.create_chat_model(name="test-model", max_retries=3)
+    assert captured.get("max_retries") == 0
+
+    factory_module.create_chat_model(name="test-model")
+    assert captured.get("max_retries") == 0

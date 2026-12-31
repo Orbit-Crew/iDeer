@@ -65,7 +65,7 @@ class TestModuleConstants:
     def test_max_retries(self):
         from deerflow.models.claude_provider import MAX_RETRIES
 
-        assert MAX_RETRIES == 3
+        assert MAX_RETRIES == 1
 
     def test_thinking_budget_ratio(self):
         from deerflow.models.claude_provider import THINKING_BUDGET_RATIO
@@ -95,6 +95,46 @@ class TestModuleConstants:
             else:
                 os.environ["ANTHROPIC_BILLING_HEADER"] = old_val
             importlib.reload(mod)
+
+
+# ===================================================================
+# Default retry_max_attempts (single retry authority: middleware)
+# ===================================================================
+
+
+class TestDefaultRetryAttempts:
+    """The wrapper must not stack retries on top of LLMErrorHandlingMiddleware.
+
+    The default is 1 whether or not a ``RequestAdmission`` rate limiter is
+    attached; previously only the admission path was clamped to 1.
+    """
+
+    @patch("deerflow.models.claude_provider.ChatAnthropic.model_post_init")
+    @patch("deerflow.models.credential_loader.load_claude_code_credential", return_value=None)
+    @patch("deerflow.models.credential_loader.is_oauth_token", return_value=False)
+    def test_default_is_one_without_request_admission(self, mock_is_oauth, mock_load_cred, mock_super_init):
+        from deerflow.models.claude_provider import ClaudeChatModel
+
+        mock_super_init.side_effect = lambda ctx: None
+
+        model = ClaudeChatModel(model="claude-sonnet-4-6", anthropic_api_key=API_KEY)
+
+        assert model.retry_max_attempts == 1
+
+    @patch("deerflow.models.claude_provider.ChatAnthropic.model_post_init")
+    @patch("deerflow.models.credential_loader.load_claude_code_credential", return_value=None)
+    @patch("deerflow.models.credential_loader.is_oauth_token", return_value=False)
+    def test_default_is_one_with_request_admission(self, mock_is_oauth, mock_load_cred, mock_super_init):
+        from deerflow.config.model_config import RequestAdmissionConfig
+        from deerflow.models import request_admission as admission
+        from deerflow.models.claude_provider import ClaudeChatModel
+
+        mock_super_init.side_effect = lambda ctx: None
+        limiter = admission.RequestAdmission(RequestAdmissionConfig(requests_per_minute=60))
+
+        model = ClaudeChatModel(model="claude-sonnet-4-6", anthropic_api_key=API_KEY, rate_limiter=limiter)
+
+        assert model.retry_max_attempts == 1
 
 
 # ===================================================================
