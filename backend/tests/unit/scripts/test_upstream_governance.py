@@ -171,12 +171,40 @@ def test_failed_current_verification_result_blocks_candidate(tmp_path):
     path, baseline = make_repo(tmp_path)
     path.write_text("changed\n")
     changed = entry()
-    changed["current_verification"]["result"] = "1 failed"
+    # Prose mentioning failure/error must not trigger the retired regex.
+    changed["current_verification"]["result"] = "3 passed; 0 failed (fixed error path)"
+    ledger(tmp_path, [changed])
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["status"] == "pass"
+    assert not any("must report success" in error for error in report["errors"])
+
+    # An empty result still fails closed.
+    changed["current_verification"]["result"] = ""
     ledger(tmp_path, [changed])
 
     errors = gate.check(tmp_path, baseline, None, baseline)["errors"]
 
-    assert any("current verification result must report success" in error for error in errors)
+    assert any("current verification result" in error for error in errors)
+
+    # A structured non-zero exit_code fails closed; zero passes.
+    changed["current_verification"] = {
+        "command": "pytest tests/test_runtime_contract.py -q",
+        "result": "1 passed",
+        "exit_code": 1,
+    }
+    ledger(tmp_path, [changed])
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["status"] == "fail"
+    assert any("exit_code" in error for error in report["errors"])
+
+    changed["current_verification"]["exit_code"] = 0
+    ledger(tmp_path, [changed])
+
+    assert gate.check(tmp_path, baseline, None, baseline)["status"] == "pass"
 
 
 def test_placeholder_metadata_and_invalid_paths_are_rejected(tmp_path):
@@ -437,3 +465,81 @@ def test_non_governed_package_path_is_rejected_in_registry(tmp_path):
     assert report["status"] == "fail"
     for bad_path in bad_paths:
         assert any(f"invalid harness path {bad_path}" in error for error in report["errors"])
+
+
+def _make_harness_pyproject_repo(tmp_path):
+    run(tmp_path, "init")
+    run(tmp_path, "config", "user.email", "test@example.com")
+    run(tmp_path, "config", "user.name", "Test")
+    pyproject = tmp_path / "backend/packages/harness/pyproject.toml"
+    pyproject.parent.mkdir(parents=True)
+    pyproject.write_text('[project]\nname = "harness"\n')
+    run(tmp_path, "add", ".")
+    run(tmp_path, "commit", "-m", "baseline")
+    return pyproject, run(tmp_path, "rev-parse", "HEAD")
+
+
+def _harness_pyproject_entry(paths=None, status="current"):
+    item = entry(status)
+    item["id"] = "PATCH-059"
+    item["paths"] = paths or ["backend/packages/harness/pyproject.toml"]
+    return item
+
+
+def test_harness_pyproject_unregistered_change_is_blocked(tmp_path):
+    pyproject, baseline = _make_harness_pyproject_repo(tmp_path)
+    pyproject.write_text('[project]\nname = "harness"\n# changed\n')
+    ledger(tmp_path, [], budget=1)
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["status"] == "fail"
+    assert report["total_files"] == 1
+    assert "unregistered patch: backend/packages/harness/pyproject.toml" in report["errors"]
+
+    ledger(tmp_path, [_harness_pyproject_entry()], budget=1)
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["status"] == "pass"
+    assert report["total_files"] == 1
+    assert report["code_files"] == 1
+    assert report["errors"] == []
+
+    # The exact-path match must not be bypassed by a suffixed sibling.
+    ledger(
+        tmp_path,
+        [_harness_pyproject_entry(paths=["backend/packages/harness/pyproject.toml.bak"])],
+        budget=1,
+    )
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["status"] == "fail"
+    assert any("invalid harness path backend/packages/harness/pyproject.toml.bak" in error for error in report["errors"])
+
+
+def test_agents_and_claude_md_excluded_from_patch_budget(tmp_path):
+    run(tmp_path, "init")
+    run(tmp_path, "config", "user.email", "test@example.com")
+    run(tmp_path, "config", "user.name", "Test")
+    agents = tmp_path / "backend/packages/harness/deerflow/AGENTS.md"
+    claude = tmp_path / "backend/packages/harness/deerflow/CLAUDE.md"
+    agents.parent.mkdir(parents=True)
+    agents.write_text("# Agents\n")
+    claude.write_text("# Claude\n")
+    run(tmp_path, "add", ".")
+    run(tmp_path, "commit", "-m", "baseline")
+    baseline = run(tmp_path, "rev-parse", "HEAD")
+
+    agents.write_text("# Agents changed\n")
+    claude.write_text("# Claude changed\n")
+    ledger(tmp_path, [], budget=0)
+
+    report = gate.check(tmp_path, baseline, None, baseline)
+
+    assert report["total_files"] == 0
+    assert report["code_files"] == 0
+    assert report["document_files"] == 0
+    assert report["status"] == "pass"
+    assert report["errors"] == []
