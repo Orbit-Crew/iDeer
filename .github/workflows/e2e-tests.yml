@@ -11,6 +11,11 @@ on:
         default: false
   push:
     branches: [develop, "product/offline-*"]
+    paths:
+      - "frontend/**"
+      - "backend/**"
+      - "scripts/**"
+      - ".github/workflows/e2e-tests.yml"
 
 concurrency:
   group: e2e-tests-${{ github.ref }}
