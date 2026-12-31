@@ -84,3 +84,11 @@ def test_gate8_capture_keeps_nonzero_scenarios_incomplete(tmp_path: Path) -> Non
 
     assert artifact["verdict"] == "incomplete"
     assert all(artifact["scenarios"][name]["result"] == "incomplete" and artifact["scenarios"][name]["exit_status"] == 7 for name in _REQUIRED_SCENARIOS)
+
+
+def test_gate8_scenario_uses_real_external_config_and_spec() -> None:
+    script = (Path(__file__).resolve().parents[3] / "scripts" / "acceptance" / "run_gate8_scenario.py").read_text(encoding="utf-8")
+
+    assert '"--config=playwright.real-external.config.ts"' in script
+    assert '"tests/e2e/real-external/knowledge-evaluation-gate8.spec.ts"' in script
+    assert "tests/e2e/real/knowledge-evaluation-gate8.spec.ts" not in script

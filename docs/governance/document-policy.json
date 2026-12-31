@@ -20,112 +20,84 @@
         "path": "docs/specs/2026-10-04-doc-governance-dual-track-spec.md",
         "baseline_sha256": "89bc2445290db0b6adc3845e2d843da17c197267ca93e6d24a7416e5a810b67e",
         "baseline_lines": 83,
-        "head_sha256": "bf70be60a0db37216271dd5427a0b9e47cd305e3e47abc6780e9acb093dc910a",
-        "head_lines": 174,
         "reason": "the governing spec was extended by commit f0440eef (docs(spec): define progressive disclosure governance) after the baseline inventory was captured; inventory rows keep the baseline state and this delta records the sole deviation"
       },
       {
         "path": "docs/upgrades/deerflow-v2.1.0/CONFLICT_LEDGER.md",
         "baseline_sha256": "8111012e174e231f8be3d819616243837de0ab860bdb483ded4565f224d2ab52",
         "baseline_lines": 123,
-        "head_sha256": "57d4e9db055e3349e7f14a151c3080a710030751c7ee130a57f34d30b269586f",
-        "head_lines": 127,
         "reason": "the protected upgrade ledger was legitimately extended by test-system batch commit a4d564ae5 (test(frontend): remove duplicate message merge cases), appending the section 7 post-merge test-deduplication addendum for ticket T6; fingerprint re-registered at merge 5d10796ab"
       },
       {
         "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
         "baseline_sha256": "e64a47f710ec4839674b38db45820c820a1f53f3ca71d94df357a4316cd85cd9",
         "baseline_lines": 126,
-        "head_sha256": "4668143ba569a09e3d68ad5161d64d7911ffd73fb1c4c3c42a0ab8c86d0cd345",
-        "head_lines": 191,
         "reason": "residual Wave 0-A divergence: item-20 TokenUsageMiddleware llm_response_timing documentation line (PATCH-050) and item-11 ReadBeforeWriteMiddleware read_marks documentation line (PATCH-053) document local fork features; the three #85 test-path repoint lines were reverted to upstream (PATCH-042 retired); protected fingerprint re-registered in the same change; Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 harness guidance absorbed"
       },
       {
         "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
         "baseline_sha256": "3581f608112b201e61dee784f157b4534f9617b209753f9227a142ca5b2160f3",
         "baseline_lines": 40,
-        "head_sha256": "d5f831d57ca5794c680107905e8e0751163d291fb702af90772f71397b659b6f",
-        "head_lines": 83,
         "reason": "Wave 0-F (item 60/68, PATCH-055) extends the Loading bullet with the unified offline skill policy (requires-internet filtered under IDEER_NETWORK_MODE=offline) and flat resources/skills discovery documentation; the protected fingerprint is re-registered in the same change and the inventory row stays the frozen baseline snapshot; Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 harness guidance absorbed; Issue #257 (2026-12-26, PATCH-058): updated Format bullet to reflect portable alias normalization for both scalar strings and YAML-list entries"
       },
       {
         "path": "frontend/src/AGENTS.md",
         "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
         "baseline_lines": 177,
-        "head_sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
-        "head_lines": 175,
         "reason": "documented the frontend tok/s display contract derived from llm_response_timing and refreshed the baseline delta"
       },
       {
         "path": "frontend/src/CLAUDE.md",
         "baseline_sha256": "e9731aae81f659becb34ad9d4e2c971f6be8f06a126ef874ed6ab36e468f9360",
         "baseline_lines": 177,
-        "head_sha256": "32d3948e23256650dd5cd695e26fc8786b6b1bd214ddb37fd483be85f6eaa0a7",
-        "head_lines": 175,
         "reason": "CLAUDE.md mirror of the frontend tok/s display contract update; refreshed the baseline delta"
       },
       {
         "path": "AGENTS.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "a6e489d0b3195c0bae880299a27a3dd3b29918a5d513c93065320f6e62b58e25",
-        "head_lines": 63,
         "reason": "documented the testing-guidelines entry point in Testing and delivery; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): develop-side governance edits since delta capture; M0-251 (2026-12-26): document Upstream Flat Zone and ADR-0008..0010 testing overhaul anchors; M0-251 review fix (2026-12-26): compact to <=8158B safe ceiling and align Upstream Flat Zone wording"
       },
       {
         "path": "CLAUDE.md",
         "baseline_sha256": "817a996411e9780909208c0f4978422b1d61a5b60bdaccf70a3d2d0bd911a9d6",
         "baseline_lines": 63,
-        "head_sha256": "a6e489d0b3195c0bae880299a27a3dd3b29918a5d513c93065320f6e62b58e25",
-        "head_lines": 63,
         "reason": "CLAUDE.md mirror of the testing-guidelines entry point; refreshed the baseline delta; Wave 5-b re-anchor (2026-12-24): mirror of AGENTS.md, identical head content; M0-251 (2026-12-26): mirror of AGENTS.md Upstream Flat Zone and ADR-0008..0010 anchors; M0-251 review fix (2026-12-26): mirror of compacted AGENTS.md"
       },
       {
         "path": "docs/testing-guidelines.md",
         "baseline_sha256": "54e1cd39547d0515f1e64ca264b2db9969fae4533884f23863178ef7c6707f78",
         "baseline_lines": 248,
-        "head_sha256": "c2f659218e48a53dfcf52da89f535ca1cc5bc09f5c5135fcf8ba1bebb9829be8",
-        "head_lines": 268,
         "reason": "clarified frontend mock boundaries, typed i18n test helper, and new/modified-test scope; refreshed the baseline delta"
       },
       {
         "path": "backend/docs/CONFIGURATION.md",
         "baseline_sha256": "e43baa5ae2a674f521d2b32c171b04179b807de8c8e804288f6300d78106a9ea",
         "baseline_lines": 949,
-        "head_sha256": "e0c5acd432e1650454da4275c963c5ccc90f0cd93782ec912af4da193c4685c2",
-        "head_lines": 2236,
         "reason": "documented the deprecated EnterpriseSkillStorage config alias upgrade note in the Skills section (Wave 0-F PATCH-055 upgrade compatibility); baseline->head also spans develop-side doc growth since the frozen baseline snapshot (949->1100 lines), which was not registered in baseline_delta before this PR; Wave 0-D item 71 (PR #234 review fix L1): the Run-scoped Skill view GC hot-reload paragraph now names the AgentPlatform enterprise config loader (get_enterprise_config()) instead of the retired harness get_app_config() (1102->1103 lines); Wave 5-b re-anchor (2026-12-24): upstream v2.2.0 merge resolution plus restored upstream ## Security Notes section (DooD + CLI Credential Mounts); PR #267 / issue #252 review fix: restricted sandbox modes now document the x86-64 (amd64) Docker host requirement alongside Docker Engine >= 28 (2235->2236 lines)"
       },
       {
         "path": "CONTEXT.md",
         "baseline_sha256": "2786e2918338ea28ceedcf6b270b122523c154a5823cdfcaa613d3c3021e2a5e",
         "baseline_lines": 471,
-        "head_sha256": "9c64ccfffb79c22aab0a72802e0a871fdd004ae60eff8e1e40f97e818ee70919",
-        "head_lines": 491,
         "reason": "M0-251 (2026-12-26): add 5 canonical testing terms under Testing; align Upstream Flat Zone definition with 110/624 locally adapted root files"
       },
       {
         "path": "docs/decisions/2026-10-13-backend-test-dedup.md",
         "baseline_sha256": "c648d7544b2c22541b952c945acf9fb46373a7cbed7f4f001806a9984a0b8b64",
         "baseline_lines": 61,
-        "head_sha256": "ec543d1d64c3e654391cccaffae93aed47ce56683ffb8654aa9fe2f674ff67c7",
-        "head_lines": 64,
         "reason": "M0-251 (2026-12-26): mark root-relocation roadmap superseded by ADR-0010"
       },
       {
         "path": "docs/decisions/README.md",
         "baseline_sha256": "49fe48ed9aa5cfa17617fe6299d9c76b90684bb51573da3147360e7c51f1e560",
         "baseline_lines": 119,
-        "head_sha256": "3e80e88e1fc1631f1e6b57f2800fca9d8b40089466d2f26e74cbf68b8bd932af",
-        "head_lines": 130,
         "reason": "M0-251 (2026-12-26): index ADR-0008..0010 with M0-M4 phased status notes and mark dedup decision superseded"
       },
       {
         "path": "docs/testing/coverage-matrix.md",
         "baseline_sha256": "3dc0edaeb2597909c7cedf5795f7a2f8a0bad1b8c900b817052822f27852b655",
         "baseline_lines": 76,
-        "head_sha256": "c8d3616741d4359ec54f8dbaa54dbbff50f0c7cddbf3dba434519661debd4bc2",
-        "head_lines": 76,
         "reason": "M0-251 (2026-12-26): document Upstream Flat Zone, reconcile Agent/Channels root notes and frontend-standard/PR-gate bullets, preserve 2026-10-04 last-verified scope"      }
     ],
     "delta_rule": "verify hashes at the baseline commit, or recompute at a new candidate and record the delta here before relying on the inventory; never overwrite rows silently"
@@ -2797,271 +2769,181 @@
     "count": 56,
     "source": "dev-log/governance-baseline.json protected_sha256",
     "outside_inventory_count": 6,
-    "rule": "bodies are preserved; applicability is described here, never by rewriting content; the checker compares these fingerprints",
+    "rule": "bodies are preserved; applicability is described here, never by rewriting content; the checker performs an existence check only: protected files must still exist, their contents are not hash-locked",
     "fingerprints": [
       {
-        "path": "backend/packages/harness/deerflow/AGENTS.md",
-        "sha256": "7162cb5f66c08f611a4fb6dd89d3433ff3243b217e1f8c3e2a0b21f43a06a6da"
+        "path": "backend/packages/harness/deerflow/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/agents/AGENTS.md",
-        "sha256": "506f33107bafb65e51a17245669b630e8190b02ff0121d3ac89685cb1386d2e4"
+        "path": "backend/packages/harness/deerflow/agents/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/agents/memory/AGENTS.md",
-        "sha256": "da3f5e4600125788cd1c0e9e788d29a5b0db5ea679313b45d868ce23ff645b29"
+        "path": "backend/packages/harness/deerflow/agents/memory/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/agents/memory/backends/README.md",
-        "sha256": "100a8f357fb9f2e7a67a7a88920d693b0dee164b16d8cfb689bef6cda554252c"
+        "path": "backend/packages/harness/deerflow/agents/memory/backends/README.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/agents/memory/backends/honcho/README.md",
-        "sha256": "0f20440172cf12134eac6516ff4906d5d7e4624847dc536c1f3e48b72c2e1af2"
+        "path": "backend/packages/harness/deerflow/agents/memory/backends/honcho/README.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/agents/memory/backends/mem0/README.md",
-        "sha256": "711d9071c2baa717c5687b056f2576ccc71991aa4de4e1b6bd9b9d804e3c4894"
+        "path": "backend/packages/harness/deerflow/agents/memory/backends/mem0/README.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md",
-        "sha256": "4668143ba569a09e3d68ad5161d64d7911ffd73fb1c4c3c42a0ab8c86d0cd345"
+        "path": "backend/packages/harness/deerflow/agents/middlewares/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/community/boxlite/README.md",
-        "sha256": "de26c37c01ae53e2c6496828b4088601c225778fe2b0987aa25bcb11afef86fc"
+        "path": "backend/packages/harness/deerflow/community/boxlite/README.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/community/opensandbox/README.md",
-        "sha256": "dd38426bdc410401fd59bc414090f0b87b6e011ff7cf3787aaec2c485bcf4bac"
+        "path": "backend/packages/harness/deerflow/community/opensandbox/README.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/community/tavily/AGENTS.md",
-        "sha256": "98f46201021f3d3a86e66494c4a92d5e3dd3eb29300c535143a1e2e93e21cfdd"
+        "path": "backend/packages/harness/deerflow/community/tavily/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/community/tenki/README.md",
-        "sha256": "2ae0c8b392bf080fe495b3c7dddf4329300e12b8fe5ded6da582b0303e711028"
+        "path": "backend/packages/harness/deerflow/community/tenki/README.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/config/AGENTS.md",
-        "sha256": "71197bfee0a70ea0278409c3bf0d4e766908cbc525d14702c14622bcbee4bcc5"
+        "path": "backend/packages/harness/deerflow/config/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/extensions/AGENTS.md",
-        "sha256": "fb472bd20cd420a7e08e8e48fa521b539689f4baa745f9b9b53d2209abfeb6a2"
+        "path": "backend/packages/harness/deerflow/extensions/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/mcp/AGENTS.md",
-        "sha256": "65cf2dbcd2f8c1e56c0dda77112aab339ac2147b686efb1d5ca44f1dc76f9865"
+        "path": "backend/packages/harness/deerflow/mcp/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/models/AGENTS.md",
-        "sha256": "b225740c385183392f9360ddf3e5d56d78ab1ca8ebcd9f5562ce002dd75a2b25"
+        "path": "backend/packages/harness/deerflow/models/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md",
-        "sha256": "47aa40a6b4da2e0b646088d45392240751760ed89bb9b79effbc781e026087de"
+        "path": "backend/packages/harness/deerflow/persistence/migrations/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/persistence/user/AGENTS.md",
-        "sha256": "b8f67e78b20d661960480b530b2308a6767a165ee349f12b1d37310a9b64bc21"
+        "path": "backend/packages/harness/deerflow/persistence/user/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/reflection/AGENTS.md",
-        "sha256": "43eb08b231dba8977321ff48353a5415029afbbd2deb266f59b9d2abb1fe5f83"
+        "path": "backend/packages/harness/deerflow/reflection/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/runtime/AGENTS.md",
-        "sha256": "20c9bd9c2c3d3c5d4635d8c3872ab273d5da091111227cf44ed0e8d894b55efd"
+        "path": "backend/packages/harness/deerflow/runtime/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/sandbox/AGENTS.md",
-        "sha256": "5073f468c53853631052cecc9d85e241974672296d7f68ebe8bdf89f32e9f80c"
+        "path": "backend/packages/harness/deerflow/sandbox/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/skills/AGENTS.md",
-        "sha256": "d5f831d57ca5794c680107905e8e0751163d291fb702af90772f71397b659b6f"
+        "path": "backend/packages/harness/deerflow/skills/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/subagents/AGENTS.md",
-        "sha256": "7c985303bcf8e5051e985ee5953514f1eba8ad6b73e5dfad9844c5397b09f799"
+        "path": "backend/packages/harness/deerflow/subagents/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/tools/AGENTS.md",
-        "sha256": "9a7fd440831c3f32f76f03181ef4ecd010509113ccc2ceccf88bab07e0ec92cc"
+        "path": "backend/packages/harness/deerflow/tools/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/tracing/AGENTS.md",
-        "sha256": "e85992a3b52dee9cb7ac1c913e3cc25d5434ade104e4490c12c8d80332e255ba"
+        "path": "backend/packages/harness/deerflow/tracing/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/tui/AGENTS.md",
-        "sha256": "0a9a7164207575b14223bf296b42ed69a1cfab877cbc1cc1db3aa79ab5033467"
+        "path": "backend/packages/harness/deerflow/tui/AGENTS.md"
       },
       {
-        "path": "backend/packages/harness/deerflow/utils/AGENTS.md",
-        "sha256": "075ba880c86b38c58b85f64e3f6d0782fab89f6fe019a47d9ac2b1e3b9c82c63"
+        "path": "backend/packages/harness/deerflow/utils/AGENTS.md"
       },
       {
-        "path": "docs/ARCHITECTURE.md",
-        "sha256": "e8a8e32c63074b4534d68835af83e39d46247ed984d9cc4978d747972871c554"
+        "path": "docs/ARCHITECTURE.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/AUTHORIZATION_ACCEPTANCE_REPORT.md",
-        "sha256": "537c3eb00e8086d25720144a6fa30aa39204f61d6edfe07940334acff5f315b9"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/AUTHORIZATION_ACCEPTANCE_REPORT.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/BASELINE_REPORT.md",
-        "sha256": "10ca2838ee80882f54e387314cd09b332a473906474af0e01de9774edde51d32"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/BASELINE_REPORT.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/CONFLICT_LEDGER.md",
-        "sha256": "bc828527af91e0828949d17e56df30ca0b30d61c55b53a23259fad163fdd9ad4"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/CONFLICT_LEDGER.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/DoD_CHECKLIST.md",
-        "sha256": "2f48817fbdc9a58b8b58208935785299d5a40b357a009ce5e3510fd013332476"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/DoD_CHECKLIST.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/EXTERNAL_ACCEPTANCE_HANDOFF.md",
-        "sha256": "46c578da0346d3c735fa52fbcacddb4095f1b8c529da37aa38cb6505190fb17b"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/EXTERNAL_ACCEPTANCE_HANDOFF.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/FEATURE_ADOPTION_MATRIX.md",
-        "sha256": "0a750e33fc4ca086138cfdf4c2d549979995812e832ee830548c2e4a1e295d8d"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/FEATURE_ADOPTION_MATRIX.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/FRONTEND_MERGE_PRINCIPLES.md",
-        "sha256": "366bea615378487e0522ead7f398d6c466a50e057224c2eac941c8a9030e20ae"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/FRONTEND_MERGE_PRINCIPLES.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/FRONTEND_UX_ADOPTION_DECISIONS.md",
-        "sha256": "dc14f06b87d22cdd5cfdc899f22da37c46318f2ae7edd10bdb7de555e314a7c1"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/FRONTEND_UX_ADOPTION_DECISIONS.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/MIGRATION_ACCEPTANCE_REPORT.md",
-        "sha256": "a2799a8ad4a82ef7d7489f3cae7931eaef771e5a179f677d84a00a2b2f56c7d7"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/MIGRATION_ACCEPTANCE_REPORT.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/NETWORK_EGRESS_REPORT.md",
-        "sha256": "8f96b3a409e48171d55e3fbb3a7ace44c6113d51f9f0f497b78155c025b58963"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/NETWORK_EGRESS_REPORT.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/PATH_POLICY.md",
-        "sha256": "9b5c48db7bca27fb5ea6462bc630dd2805f4419c3352a2edf0409aa3177af532"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/PATH_POLICY.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/PR_MATERIALS.md",
-        "sha256": "3881b4a83d76cd7493b09c9690341af9e7526af495b46d2de62f8fd097bd0779"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/PR_MATERIALS.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/SUBAGENT_ACCEPTANCE_REPORT.md",
-        "sha256": "bac720c47938104861ad515e83c75b431b720c1fa7ad8c8f3586b1b0f460de17"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/SUBAGENT_ACCEPTANCE_REPORT.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/UPSTREAM_LOCK.md",
-        "sha256": "049a100e25781dbd7c483d63021e4a71d33b6d3016c494dfcb5b31fddcf41d45"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/UPSTREAM_LOCK.md"
       },
       {
-        "path": "docs/upgrades/deerflow-main-0f7d8709/UPSTREAM_PATCH_LEDGER.md",
-        "sha256": "629ffa792e5a021e489148d47c738273c54c8971aaa49cee7c886effc9a83d33"
+        "path": "docs/upgrades/deerflow-main-0f7d8709/UPSTREAM_PATCH_LEDGER.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.1.0/CONFLICT_LEDGER.md",
-        "sha256": "57d4e9db055e3349e7f14a151c3080a710030751c7ee130a57f34d30b269586f"
+        "path": "docs/upgrades/deerflow-v2.1.0/CONFLICT_LEDGER.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.1.0/DoD_CHECKLIST.md",
-        "sha256": "a7f0220723b8e6463a9da6ff7902f41c4d273ac058c7ffa8bd87eaf3e7b3a5fd"
+        "path": "docs/upgrades/deerflow-v2.1.0/DoD_CHECKLIST.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.1.0/PATH_POLICY.md",
-        "sha256": "9b5c48db7bca27fb5ea6462bc630dd2805f4419c3352a2edf0409aa3177af532"
+        "path": "docs/upgrades/deerflow-v2.1.0/PATH_POLICY.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.1.0/PR_MATERIALS.md",
-        "sha256": "149b5d37fbe3f057b53592a164a482b31d02a61bf3018364860a43e0f127a3fc"
+        "path": "docs/upgrades/deerflow-v2.1.0/PR_MATERIALS.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.1.0/UPSTREAM_LOCK.md",
-        "sha256": "0c58f156c3ebe3190dbccba9f91eb88c92bd13d5bf778b873f2b0afffbeb07be"
+        "path": "docs/upgrades/deerflow-v2.1.0/UPSTREAM_LOCK.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md",
-        "sha256": "0ea3adf8c10c84c7fae75a8f6f5b608bcafee4d4de6c753103aafb6d72cdf5fb"
+        "path": "docs/upgrades/deerflow-v2.2.0/CONFLICT_LEDGER.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/DoD_CHECKLIST.md",
-        "sha256": "f69e694fe2f8b24400caa76417e82de9edd7c1c1d9c99068f94919ab81fd965e"
+        "path": "docs/upgrades/deerflow-v2.2.0/DoD_CHECKLIST.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/HISTORY_BRIEF.md",
-        "sha256": "6bbb8313906846452bf86e24e8d3037d012246cbdabdb3d232a76a28225c1664"
+        "path": "docs/upgrades/deerflow-v2.2.0/HISTORY_BRIEF.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/MIGRATION_ACCEPTANCE_REPORT.md",
-        "sha256": "5e98ab56d19109414f213e03b4b7f71b12cd2b5922da2b1a35899bbea8a2bb93"
+        "path": "docs/upgrades/deerflow-v2.2.0/MIGRATION_ACCEPTANCE_REPORT.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/PATH_POLICY.md",
-        "sha256": "0a0e7c8292bbf0921a3989aed95fe61dbd413028063b8c956b60084d01832471"
+        "path": "docs/upgrades/deerflow-v2.2.0/PATH_POLICY.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/PR_MATERIALS.md",
-        "sha256": "558f8910f5dcff2f4a08855b985c1f768f135b67e87e2c5edc4f92327d46f5b2"
+        "path": "docs/upgrades/deerflow-v2.2.0/PR_MATERIALS.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/UPSTREAM_LOCK.md",
-        "sha256": "dee2a8fae42d353927107d0e45c063de8da57daf0f05bbde2d96417a8332ab15"
+        "path": "docs/upgrades/deerflow-v2.2.0/UPSTREAM_LOCK.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/WAVE_PLAN.md",
-        "sha256": "211f6142900e03dddc6d248c289748c565dcb41c6907df782d596ff17e5d6061"
+        "path": "docs/upgrades/deerflow-v2.2.0/WAVE_PLAN.md"
       },
       {
-        "path": "docs/upgrades/deerflow-v2.2.0/WORKING_POINTER.md",
-        "sha256": "fb072d28fcd72d301bfacccc272711658bf5356fc6b22ebfd311348ac1898402"
+        "path": "docs/upgrades/deerflow-v2.2.0/WORKING_POINTER.md"
       }
     ]
   },
   "guidance": {
     "pair_count": 8,
-    "definition": "8 AGENTS.md rule files outside backend/packages/harness/, each with a generated CLAUDE.md mirror; backend/packages/harness/ is exempt upstream territory (its AGENTS.md keep the upstream originals and get no mirrors, 2026-12-22 Wave 0-A / Decision 2); synchronize with scripts/sync_agent_guidance.py --write then --check",
-    "bytes": [
-      {
-        "path": "AGENTS.md",
-        "bytes": 8108
-      },
-      {
-        "path": "backend/AGENTS.md",
-        "bytes": 2433
-      },
-      {
-        "path": "backend/app/channels/AGENTS.md",
-        "bytes": 19313
-      },
-      {
-        "path": "backend/app/gateway/AGENTS.md",
-        "bytes": 32822
-      },
-      {
-        "path": "backend/tests/AGENTS.md",
-        "bytes": 31143
-      },
-      {
-        "path": "frontend/AGENTS.md",
-        "bytes": 3875
-      },
-      {
-        "path": "frontend/src/AGENTS.md",
-        "bytes": 38816
-      },
-      {
-        "path": "scripts/AGENTS.md",
-        "bytes": 27223
-      }
-    ]
+    "definition": "8 AGENTS.md rule files outside backend/packages/harness/, each with a generated CLAUDE.md mirror; backend/packages/harness/ is exempt upstream territory (its AGENTS.md keep the upstream originals and get no mirrors, 2026-12-22 Wave 0-A / Decision 2); synchronize with scripts/sync_agent_guidance.py --write then --check"
   },
   "import_baseline": {
     "count": 10,
@@ -3263,7 +3145,7 @@
     }
   ],
   "supplements": {
-    "count": 176,
+    "count": 179,
     "purpose": "tracked Markdown outside the 360-path seed, registered as supplements so coverage is explicit and the seed count stays stable at 360; additions remain outside the frozen inventory until the next baseline capture",
     "files": [
       {

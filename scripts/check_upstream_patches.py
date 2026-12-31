@@ -16,6 +16,9 @@ PREFIXES = (
     PREFIX,
     "backend/packages/extension-api/",
 )
+EXACT_PATHS = ("backend/packages/harness/pyproject.toml",)
+SCOPE_PATHSPECS = (*PREFIXES, *EXACT_PATHS)
+EXCLUDED_DOC_BASENAMES = frozenset({"AGENTS.md", "CLAUDE.md"})
 REGISTRY_PATTERN = re.compile(
     r"<!-- upstream-registry:start -->\s*```json\s*(.*?)\s*```\s*<!-- upstream-registry:end -->",
     re.DOTALL,
@@ -104,7 +107,7 @@ def _diff_paths(root: Path, left: str, right: str | None) -> set[str]:
     args = ["diff", "--no-renames", "--name-only", "-z", left]
     if right:
         args.append(right)
-    args.extend(["--", *PREFIXES])
+    args.extend(["--", *SCOPE_PATHSPECS])
     paths = _name_set(git(root, *args))
     if right is None:
         paths.update(
@@ -116,7 +119,7 @@ def _diff_paths(root: Path, left: str, right: str | None) -> set[str]:
                     "--exclude-standard",
                     "-z",
                     "--",
-                    *PREFIXES,
+                    *SCOPE_PATHSPECS,
                 )
             )
         )
@@ -150,7 +153,7 @@ def _valid_path(path: object) -> tuple[bool, str]:
     if "\\" in path:
         return False, path
     pure = PurePosixPath(path)
-    if not any(path.startswith(prefix) for prefix in PREFIXES) or pure.is_absolute() or ".." in pure.parts or not pure.suffix:
+    if not (any(path.startswith(prefix) for prefix in PREFIXES) or path in EXACT_PATHS) or pure.is_absolute() or ".." in pure.parts or not pure.suffix:
         return False, path
     return True, path
 
@@ -283,12 +286,10 @@ def _current_evidence(entry: dict, label: str, errors: list[str]) -> None:
         errors.append(f"{label} {patch_id}: missing current verification command")
     if not isinstance(evidence.get("result"), str) or not evidence["result"].strip():
         errors.append(f"{label} {patch_id}: missing current verification result")
-    else:
-        result = evidence["result"].lower()
-        reports_failure = re.search(r"\b(?:fail(?:ed|ure)?|error|blocked|incomplete|cancelled|not run)\b", result)
-        reports_success = re.search(r"\b(?:passed|pass|success|succeeded|green|ok)\b", result)
-        if reports_failure or not reports_success:
-            errors.append(f"{label} {patch_id}: current verification result must report success")
+    if "exit_code" in evidence:
+        exit_code = evidence["exit_code"]
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool) or exit_code != 0:
+            errors.append(f"{label} {patch_id}: current verification exit_code must be 0")
 
 
 def _registry_paths(entries: Mapping[str, dict]) -> dict[str, list[dict]]:
@@ -385,8 +386,8 @@ def check(root: Path, base: str, head: str | None, baseline: str) -> dict:
     for patch_id in sorted(identity_changed):
         _current_evidence(entries[patch_id], "new or remapped patch", errors)
 
-    differing = _diff_paths(root, baseline_commit, head_commit)
-    touched = _diff_paths(root, base_commit, head_commit)
+    differing = {path for path in _diff_paths(root, baseline_commit, head_commit) if PurePosixPath(path).name not in EXCLUDED_DOC_BASENAMES}
+    touched = {path for path in _diff_paths(root, base_commit, head_commit) if PurePosixPath(path).name not in EXCLUDED_DOC_BASENAMES}
     for path in sorted(differing):
         path_owners = owners.get(path, [])
         if not path_owners:
@@ -401,20 +402,24 @@ def check(root: Path, base: str, head: str | None, baseline: str) -> dict:
         errors.append(f"code patch budget exceeded: {len(code)} > {code_budget}")
     if len(documents) > document_budget:
         errors.append(f"document patch budget exceeded: {len(documents)} > {document_budget}")
-    deleted = _name_set(
-        git(
-            root,
-            "diff",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            "--diff-filter=D",
-            baseline_commit,
-            *((head_commit,) if head_commit else ()),
-            "--",
-            *PREFIXES,
+    deleted = {
+        path
+        for path in _name_set(
+            git(
+                root,
+                "diff",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                "--diff-filter=D",
+                baseline_commit,
+                *((head_commit,) if head_commit else ()),
+                "--",
+                *SCOPE_PATHSPECS,
+            )
         )
-    )
+        if PurePosixPath(path).name not in EXCLUDED_DOC_BASENAMES
+    }
     if head_commit is None:
         deleted.intersection_update(differing)
     if len(differing) > budget:

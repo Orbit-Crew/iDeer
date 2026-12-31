@@ -62,8 +62,8 @@ def main() -> int:
         "playwright",
         "test",
         "--config",
-        "playwright.real.config.ts",
-        "tests/e2e/real/knowledge-evidence-gate7.spec.ts",
+        "playwright.real-external.config.ts",
+        "tests/e2e/real-external/knowledge-evidence-gate7.spec.ts",
     ]
     env = os.environ.copy()
     env.update(

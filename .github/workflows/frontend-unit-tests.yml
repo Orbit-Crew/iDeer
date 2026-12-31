@@ -3,6 +3,11 @@ name: Frontend Unit Tests
 on:
   push:
     branches: [develop, "product/offline-*"]
+    paths:
+      - "frontend/**"
+      - "scripts/**"
+      - "contracts/**"
+      - ".github/workflows/frontend-unit-tests.yml"
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:

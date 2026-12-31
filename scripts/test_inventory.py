@@ -123,7 +123,7 @@ def _target_bucket(path: Path) -> str:
             return "frontend/e2e/visual"
         if "a11y" in parts:
             return "frontend/e2e/a11y"
-        if "real" in parts or any(part.startswith("e2e-real") for part in parts):
+        if "real" in parts or "real-external" in parts or any(part.startswith("e2e-real") for part in parts):
             return "frontend/e2e/real"
         if "stagehand" in parts or "stagehand" in name:
             return "frontend/e2e/stagehand"
@@ -165,7 +165,7 @@ def _lanes(path: Path) -> list[str]:
             return ["frontend-visual"]
         if "a11y" in parts:
             return ["frontend-a11y"]
-        if "real" in parts or any(part.startswith("e2e-real") for part in parts):
+        if "real" in parts or "real-external" in parts or any(part.startswith("e2e-real") for part in parts):
             return ["frontend-real"]
         if "stagehand" in parts or "stagehand" in name:
             return ["frontend-stagehand"]

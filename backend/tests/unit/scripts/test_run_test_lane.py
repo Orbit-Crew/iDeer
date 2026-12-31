@@ -116,6 +116,22 @@ def _assert_status_consistent(
         assert evidence["outcome"] == expected_outcome
 
 
+def _frontend_mock_e2e_targets() -> set[str]:
+    block = re.search(r"  frontend-mock-e2e\)(.*?)\n    ;;", RUNNER.read_text(encoding="utf-8"), re.S)
+    assert block is not None, "frontend-mock-e2e lane not found in run-test-lane.sh"
+    command = next(line for line in block.group(1).splitlines() if "playwright test" in line)
+    return set(re.findall(r"tests/e2e/[^\s)]+", command))
+
+
+def test_frontend_mock_e2e_enrolls_every_non_dedicated_e2e_subdirectory() -> None:
+    targets = _frontend_mock_e2e_targets()
+    assert "tests/e2e/chats" in targets
+    assert "tests/e2e/library" in targets
+    dedicated = {"auth", "real", "visual", "a11y", "stagehand", "fixtures", "utils", "real-external"}
+    omitted = sorted(child.name for child in (ROOT / "frontend" / "tests" / "e2e").iterdir() if child.is_dir() and child.name not in dedicated and any(child.rglob("*.spec.ts")) and f"tests/e2e/{child.name}" not in targets)
+    assert omitted == [], f"frontend-mock-e2e omits e2e subdirectories with specs: {omitted}"
+
+
 def test_missing_stagehand_credentials_are_recorded_as_unexecuted(tmp_path: Path) -> None:
     result, artifacts, summary = _run_lane(tmp_path, "frontend-stagehand", credentials=False)
 

@@ -202,11 +202,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="List blocking-IO candidates this change introduces: findings on added lines plus findings new versus the merge base (diff against --base).")
     parser.add_argument("--base", default="origin/main", help="Base ref to diff against (default: origin/main).")
     parser.add_argument("--format", choices=("text", "json"), default="text", help="Output format.")
+    parser.add_argument("--fail-on-findings", action="store_true", help="Exit 1 when filtered findings are non-empty (default: always exit 0).")
+    parser.add_argument("--min-priority", choices=("HIGH", "MEDIUM", "LOW"), default="LOW", help="Only report findings at or above this priority (default: LOW).")
     args = parser.parse_args(argv)
 
-    findings = find_changed_blocking_io(args.base)
+    order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+    threshold = order[args.min_priority]
+    findings = [finding for finding in find_changed_blocking_io(args.base) if order.get(str(finding["priority"]), 9) <= threshold]
     if args.format == "json":
         print(json.dumps(findings, indent=2))
     else:
         print(format_report(findings, args.base))
-    return 0
+    return 1 if args.fail_on_findings and findings else 0

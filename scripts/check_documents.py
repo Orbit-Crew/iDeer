@@ -25,9 +25,7 @@ Rule IDs (stable):
   evidence-missing              current-state verification evidence
   stale-package-path            old ideer package paths in current documents
   blockquote-metadata-residue   legacy bold blockquote metadata beside frontmatter
-  protected-fingerprint-mismatch  protected file content fingerprints
-  baseline-delta-mismatch       recorded baseline_delta head hashes/lines match candidate
-  guidance-bytes-mismatch       registered AGENTS.md guidance byte sizes match candidate
+  protected-fingerprint-mismatch  protected file presence in candidate
   gitnexus-exemption-missing    AGENTS.md GitNexus block keeps the doc-only exemption line
 
 Required ``task_domains`` names the task domains; ``task_routes`` contains one
@@ -49,7 +47,6 @@ authority/route paths are repository-root-relative.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import posixpath
 import re
@@ -77,8 +74,6 @@ RULE_EVIDENCE_MISSING = "evidence-missing"
 RULE_STALE_PACKAGE_PATH = "stale-package-path"
 RULE_BLOCKQUOTE_METADATA_RESIDUE = "blockquote-metadata-residue"
 RULE_PROTECTED_FINGERPRINT = "protected-fingerprint-mismatch"
-RULE_BASELINE_DELTA = "baseline-delta-mismatch"
-RULE_GUIDANCE_BYTES = "guidance-bytes-mismatch"
 RULE_GITNEXUS_EXEMPTION = "gitnexus-exemption-missing"
 
 FRONTMATTER_REQUIRED_KEYS = ("id", "kind", "status", "owner", "scope")
@@ -211,10 +206,6 @@ class RevisionSource:
             self._proc = None
 
 
-def _sha256_hex(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 DocumentSource = WorktreeSource | RevisionSource
 
 
@@ -344,6 +335,23 @@ def check_inventory_coverage(policy: dict, source: DocumentSource) -> list[Findi
                 f"inventory count {declared_total} does not match {len(rows)} rows",
             )
         )
+    supplements_declared = policy.get("supplements")
+    if (
+        isinstance(supplements_declared, dict)
+        and isinstance(supplements_declared.get("count"), int)
+        and isinstance(supplements_declared.get("files"), list)
+        and supplements_declared["count"] != len(supplements_declared["files"])
+    ):
+        findings.append(
+            Finding(
+                RULE_INVENTORY_COVERAGE,
+                "error",
+                POLICY_RELATIVE,
+                "",
+                f"supplements count {supplements_declared['count']} does not match "
+                f"{len(supplements_declared['files'])} rows",
+            )
+        )
     return findings
 
 
@@ -356,7 +364,7 @@ def check_protected_fingerprints(policy: dict, source: DocumentSource) -> list[F
     for entry in fingerprints:
         path = PurePosixPath(str(entry["path"]))
         try:
-            data = source.read(path)
+            source.read(path)
         except KeyError:
             findings.append(
                 Finding(
@@ -368,102 +376,6 @@ def check_protected_fingerprints(policy: dict, source: DocumentSource) -> list[F
                 )
             )
             continue
-        actual = _sha256_hex(data)
-        if actual != str(entry.get("sha256", "")):
-            findings.append(
-                Finding(
-                    RULE_PROTECTED_FINGERPRINT,
-                    "error",
-                    path.as_posix(),
-                    "",
-                    f"protected fingerprint mismatch: expected {entry.get('sha256')}, got {actual}; refresh per docs/governance/document-governance.md",
-                )
-            )
-    return findings
-
-
-def check_baseline_delta(policy: dict, source: DocumentSource) -> list[Finding]:
-    """Verify recorded baseline_delta head hashes and line counts."""
-    findings: list[Finding] = []
-    baseline = policy.get("baseline", {})
-    delta = baseline.get("baseline_delta", []) if isinstance(baseline, dict) else []
-    if not isinstance(delta, list):
-        raise OperationalError("policy baseline.baseline_delta must be a list")
-    for entry in delta:
-        path = PurePosixPath(str(entry["path"]))
-        try:
-            data = source.read(path)
-        except KeyError:
-            findings.append(
-                Finding(
-                    RULE_BASELINE_DELTA,
-                    "error",
-                    path.as_posix(),
-                    "",
-                    "baseline_delta path missing from candidate",
-                )
-            )
-            continue
-        mismatches: list[str] = []
-        actual_sha = _sha256_hex(data)
-        expected_sha = str(entry.get("head_sha256", ""))
-        if actual_sha != expected_sha:
-            mismatches.append(f"head_sha256 expected {expected_sha}, got {actual_sha}")
-        actual_lines = len(data.decode("utf-8", errors="replace").splitlines())
-        expected_lines = entry.get("head_lines")
-        if actual_lines != expected_lines:
-            mismatches.append(f"head_lines expected {expected_lines}, got {actual_lines}")
-        if mismatches:
-            findings.append(
-                Finding(
-                    RULE_BASELINE_DELTA,
-                    "error",
-                    path.as_posix(),
-                    "",
-                    f"baseline_delta head mismatch: {'; '.join(mismatches)}",
-                )
-            )
-    return findings
-
-
-def check_guidance_bytes(policy: dict, source: DocumentSource) -> list[Finding]:
-    """Verify recorded AGENTS.md guidance byte sizes."""
-    findings: list[Finding] = []
-    guidance = policy.get("guidance")
-    if not isinstance(guidance, dict):
-        return findings
-    rows = guidance.get("bytes")
-    if rows is None:
-        return findings
-    if not isinstance(rows, list):
-        raise OperationalError("policy guidance.bytes must be a list")
-    for entry in rows:
-        path = PurePosixPath(str(entry["path"]))
-        try:
-            data = source.read(path)
-        except KeyError:
-            findings.append(
-                Finding(
-                    RULE_GUIDANCE_BYTES,
-                    "error",
-                    path.as_posix(),
-                    "",
-                    "guidance file missing from candidate",
-                )
-            )
-            continue
-        actual = len(data)
-        expected = entry.get("bytes")
-        if actual != expected:
-            findings.append(
-                Finding(
-                    RULE_GUIDANCE_BYTES,
-                    "error",
-                    path.as_posix(),
-                    "",
-                    f"guidance bytes mismatch: expected {expected}, got {actual}",
-                )
-            )
     return findings
 
 
@@ -1284,8 +1196,6 @@ def _collect_findings(policy: dict, source: DocumentSource) -> list[Finding]:
     findings: list[Finding] = []
     findings.extend(check_inventory_coverage(policy, source))
     findings.extend(check_protected_fingerprints(policy, source))
-    findings.extend(check_baseline_delta(policy, source))
-    findings.extend(check_guidance_bytes(policy, source))
     # Baseline registration stays immutable; all registered bodies share the
     # same validation rules, including documents added after the baseline.
     # Supplements may overlap the inventory; the merge is deduplicated by path

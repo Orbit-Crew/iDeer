@@ -472,7 +472,7 @@ def do_browser_review(state: dict[str, Any], client: httpx.Client) -> None:
         raise AssertionError("fresh browser retrieval evidence did not contain the canonical marker")
     state["trial_retrieval_id"] = latest_hit["id"]
     save_state(state)
-    command = ["pnpm", "exec", "playwright", "test", "--config=playwright.real.config.ts", "tests/e2e/real/knowledge-evaluation-gate8.spec.ts"]
+    command = ["pnpm", "exec", "playwright", "test", "--config=playwright.real-external.config.ts", "tests/e2e/real-external/knowledge-evaluation-gate8.spec.ts"]
     env = {
         **os.environ,
         "IDEER_INTERNAL_GATEWAY_BASE_URL": BASE_URL,

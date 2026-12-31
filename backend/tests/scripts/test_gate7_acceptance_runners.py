@@ -232,3 +232,23 @@ def test_workflow_probe_pins_a_published_agent_to_the_frozen_revision() -> None:
     assert "G7D3B1CA71-BROWSER-CITATION-6F8C" in action["params"]["prompt"]
     assert result["frozen_knowledge_revision"]["revision_id"] == "rev-2"
     assert result["knowledge_tool_event_count"] == 1
+
+
+def _acceptance_script(name: str) -> str:
+    return (Path(__file__).resolve().parents[3] / "scripts" / "acceptance" / name).read_text(encoding="utf-8")
+
+
+def test_gate7_browser_scenario_uses_real_external_config_and_spec() -> None:
+    script = _acceptance_script("run_gate7_browser_scenario.py")
+
+    assert '"playwright.real-external.config.ts"' in script
+    assert '"tests/e2e/real-external/knowledge-evidence-gate7.spec.ts"' in script
+    assert "tests/e2e/real/knowledge-evidence-gate7.spec.ts" not in script
+
+
+def test_gate7_loading_error_restricted_uses_real_external_config_and_spec() -> None:
+    script = _acceptance_script("run_gate7_loading_error_restricted.py")
+
+    assert '"playwright.real-external.config.ts"' in script
+    assert '"tests/e2e/real-external/gate7-evidence-states.spec.ts"' in script
+    assert "tests/e2e/real/gate7-evidence-states.spec.ts" not in script
