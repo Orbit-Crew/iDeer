@@ -344,6 +344,23 @@ def check_inventory_coverage(policy: dict, source: DocumentSource) -> list[Findi
                 f"inventory count {declared_total} does not match {len(rows)} rows",
             )
         )
+    supplements_declared = policy.get("supplements")
+    if (
+        isinstance(supplements_declared, dict)
+        and isinstance(supplements_declared.get("count"), int)
+        and isinstance(supplements_declared.get("files"), list)
+        and supplements_declared["count"] != len(supplements_declared["files"])
+    ):
+        findings.append(
+            Finding(
+                RULE_INVENTORY_COVERAGE,
+                "error",
+                POLICY_RELATIVE,
+                "",
+                f"supplements count {supplements_declared['count']} does not match "
+                f"{len(supplements_declared['files'])} rows",
+            )
+        )
     return findings
 
 

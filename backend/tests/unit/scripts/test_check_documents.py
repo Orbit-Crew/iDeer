@@ -854,6 +854,47 @@ def test_null_supplements_preserve_clean_candidate(tmp_path: Path, capsys) -> No
     assert payload["findings"] == []
 
 
+def test_supplements_count_must_match_files(tmp_path: Path, capsys) -> None:
+    def _supplement_files() -> dict[str, bytes]:
+        files = _base_files()
+        files["docs/supplement.md"] = OTHER_MD.replace("id: other-doc", "id: supplement").encode()
+        return files
+
+    stale_root = tmp_path / "stale"
+    files = _supplement_files()
+    policy = _base_policy(files)
+    policy["supplements"] = {
+        "count": 2,
+        "files": [_row("docs/supplement.md", "engineering-body-review", files["docs/supplement.md"])],
+    }
+    _materialize(stale_root, files, policy)
+    code, payload, _ = _invoke_json(capsys, stale_root)
+    assert code == 1
+    reasons = " ".join(hit["reason"] for hit in _findings_by_rule(payload, "inventory-coverage"))
+    assert "2" in reasons and "1" in reasons
+
+    matching_root = tmp_path / "matching"
+    files = _supplement_files()
+    policy = _base_policy(files)
+    policy["supplements"] = {
+        "count": 1,
+        "files": [_row("docs/supplement.md", "engineering-body-review", files["docs/supplement.md"])],
+    }
+    _materialize(matching_root, files, policy)
+    code, payload, _ = _invoke_json(capsys, matching_root)
+    assert code == 0, payload
+    assert payload["findings"] == []
+
+    null_root = tmp_path / "null"
+    files = _base_files()
+    policy = _base_policy(files)
+    policy["supplements"] = None
+    _materialize(null_root, files, policy)
+    code, payload, _ = _invoke_json(capsys, null_root)
+    assert code == 0, payload
+    assert payload["findings"] == []
+
+
 def _overlap_policy(files: dict[str, bytes]) -> dict:
     # The same path registered under both inventory and supplements: the merge
     # must keep one row per path instead of validating the file twice.

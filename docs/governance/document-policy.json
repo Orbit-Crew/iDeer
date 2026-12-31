@@ -3263,7 +3263,7 @@
     }
   ],
   "supplements": {
-    "count": 176,
+    "count": 179,
     "purpose": "tracked Markdown outside the 360-path seed, registered as supplements so coverage is explicit and the seed count stays stable at 360; additions remain outside the frozen inventory until the next baseline capture",
     "files": [
       {
