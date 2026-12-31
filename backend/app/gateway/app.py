@@ -1452,6 +1452,8 @@ def _http_exception_payload(exc: HTTPException, *, include_auth_details: bool = 
         "LOGIN_CONFIRMATION_REQUIRED",
         "LOCAL_APPROVAL_REQUIRED",
         "CANONICAL_RUN_REQUIRED",
+        "invalid_model",
+        "model_key_or_capabilities",
     }:
         return {
             "success": False,
