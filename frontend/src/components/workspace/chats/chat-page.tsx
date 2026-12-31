@@ -53,10 +53,8 @@ import {
   type KnowledgeScopeSelection,
 } from "@/core/knowledge";
 import {
-  buildHumanInputResponseText,
+  createHumanInputSubmitter,
   hasOpenHumanInputRequest,
-  type HumanInputRequest,
-  type HumanInputResponse,
 } from "@/core/messages/human-input";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
@@ -105,7 +103,7 @@ export default function ChatPage() {
   const { tokenUsageEnabled } = useModels();
   const threadTokenUsage = useThreadTokenUsage(
     isNewThread || isMock ? undefined : threadId,
-    { enabled: !isMock },
+    { enabled: tokenUsageEnabled && !isMock },
   );
   const backendTokenUsage = threadTokenUsageToTokenUsage(threadTokenUsage.data);
   const contextUsage = selectContextUsage(threadTokenUsage.data);
@@ -228,31 +226,17 @@ export default function ChatPage() {
     [currentKnowledgeScopeSnapshot, prepareModelSubmission],
   );
 
-  const handleSubmitHumanInput = useCallback(
-    async (request: HumanInputRequest, response: HumanInputResponse) => {
-      let sent = false;
-      await sendMessage(
+  const handleSubmitHumanInput = useMemo(
+    () =>
+      createHumanInputSubmitter({
+        sendMessage,
         threadId,
-        {
-          text: buildHumanInputResponseText(request, response),
-          files: [],
-        },
-        undefined,
-        {
-          additionalKwargs: {
-            hide_from_ui: true,
-            human_input_response: response,
-            ...(currentKnowledgeScopeSnapshot
-              ? { [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot }
-              : {}),
-          },
-          onSent: () => {
-            sent = true;
-          },
-        },
-      );
-      return sent;
-    },
+        agentName: undefined,
+        extraContext: {},
+        additionalKwargs: currentKnowledgeScopeSnapshot
+          ? { [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot }
+          : undefined,
+      }),
     [currentKnowledgeScopeSnapshot, sendMessage, threadId],
   );
 
