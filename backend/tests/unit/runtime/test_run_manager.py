@@ -461,6 +461,56 @@ async def test_fail_start_if_pending_marks_pending_run_error_and_persists():
 
 
 @pytest.mark.anyio
+async def test_fail_start_if_pending_then_run_agent_preserves_error_status():
+    """A metadata-failed start must stay ``error`` through ``run_agent``.
+
+    ``fail_start_if_pending`` sets ``error`` and the abort event; ``run_agent``
+    then sees ``try_start`` return ``cancelled`` and must not overwrite the
+    error with ``interrupted`` via ``_finish_cancellation``.
+    """
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from deerflow.runtime.runs.worker import RunContext, run_agent
+
+    store = MemoryRunStore()
+    manager = RunManager(store=store)
+    record = await manager.create_or_reject("thread-1")
+    error = "thread metadata unavailable"
+
+    assert await manager.fail_start_if_pending(record.run_id, error=error) is True
+
+    bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock(), finish_producer_lease=AsyncMock())
+
+    def agent_factory(**_kwargs):
+        raise AssertionError("agent factory must not run for a failed start")
+
+    await run_agent(
+        bridge,
+        manager,
+        record,
+        ctx=RunContext(checkpointer=None),
+        agent_factory=agent_factory,
+        graph_input={"messages": []},
+        config={},
+    )
+
+    assert record.status == RunStatus.error
+    assert record.error == error
+    stored = await store.get(record.run_id)
+    assert stored is not None
+    assert stored["status"] == RunStatus.error.value
+    assert stored["error"] == error
+    # The terminal error frame (not an interruption) is published.
+    bridge.publish.assert_awaited_once_with(
+        record.run_id,
+        "error",
+        {"message": error, "name": "RunStartupError"},
+    )
+    bridge.publish_end.assert_awaited_once_with(record.run_id)
+
+
+@pytest.mark.anyio
 async def test_completion_persistence_recreates_missing_store_row():
     """Completion updates should recreate a missing row and persist final counters."""
     store = MissingCompletionRunStore()

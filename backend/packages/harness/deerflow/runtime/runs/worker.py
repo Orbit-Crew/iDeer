@@ -1208,7 +1208,14 @@ async def run_agent(
 
         start_outcome = await run_manager.try_start(run_id)
         if start_outcome is not RunStartOutcome.started:
-            if record.abort_event.is_set():
+            if record.status == RunStatus.error:
+                # Already failed before start (e.g. metadata failure): do not
+                # overwrite the terminal error with ``interrupted``. The
+                # finally block publishes this error frame and finishes the
+                # producer lease.
+                terminal_error_frame = {"message": record.error or "Run failed before start", "name": "RunStartupError"}
+                return
+            if record.status != RunStatus.error and record.abort_event.is_set():
                 await _finish_cancellation(
                     record.abort_action,
                     restore_checkpoint=False,
