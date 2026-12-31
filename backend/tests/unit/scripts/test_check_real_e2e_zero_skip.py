@@ -70,3 +70,9 @@ def test_zero_skip_detector_ignores_non_spec_files(tmp_path: Path) -> None:
     helper = tmp_path / "helpers.ts"
     helper.write_text("// test.skip( is only mentioned in prose here\n", encoding="utf-8")
     assert find_zero_skip_violations(tmp_path) == []
+
+
+def test_live_real_e2e_dir_has_zero_skips() -> None:
+    real_dir = _REPO_ROOT / "frontend" / "tests" / "e2e" / "real"
+    assert real_dir.is_dir()
+    assert find_zero_skip_violations(real_dir) == []

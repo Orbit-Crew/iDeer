@@ -1,17 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 import {
-  hasRealE2EEnvironment,
   loginAsRealUser,
   requireRealE2EEnvironment,
   seedWorkflowResourceId,
   seedWorkflowRunId,
 } from "./real-e2e";
-
-test.skip(
-  !hasRealE2EEnvironment(),
-  "requires the Real E2E harness (GitHub Actions Real E2E lane), not the mock lane",
-);
 
 test.describe("real workflow run snapshot", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
