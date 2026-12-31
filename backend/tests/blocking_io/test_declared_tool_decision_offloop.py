@@ -11,7 +11,6 @@ bottom proves the probe has teeth by calling the decision inline on the loop.
 
 from __future__ import annotations
 
-import importlib
 import sys
 import threading
 from types import ModuleType, SimpleNamespace
@@ -19,60 +18,15 @@ from unittest.mock import MagicMock
 
 import pytest
 
-# Same cycle-breaking parent mocks as tests/test_subagent_executor.py: the real
-# executor must be imported behind them (conftest.py keeps a mock in
-# sys.modules["deerflow.subagents.executor"] for collection).
-_MOCKED_MODULE_NAMES = [
-    "deerflow.agents",
-    "deerflow.agents.thread_state",
-    "deerflow.agents.middlewares",
-    "deerflow.agents.middlewares.thread_data_middleware",
-    "deerflow.sandbox",
-    "deerflow.sandbox.middleware",
-    "deerflow.sandbox.security",
-    "deerflow.models",
-    "deerflow.skills.storage",
-]
-
-
-def _import_real_executor():
-    """Import the real SubagentExecutor at module scope (imports do one-time IO
-    that must not run inside a gated test item), then restore sys.modules."""
-    original_modules = {name: sys.modules.get(name) for name in _MOCKED_MODULE_NAMES}
-    original_executor = sys.modules.get("deerflow.subagents.executor")
-    # Preload the real leafs the executor imports at runtime so no import IO
-    # happens inside the gated test either.
-    tool_declarations_module = importlib.import_module("deerflow.agents.middlewares.tool_declarations")
-    audit_context_module = importlib.import_module("deerflow.agents.middlewares.audit_context")
-
-    sys.modules.pop("deerflow.subagents.executor", None)
-    subagents_pkg = sys.modules.get("deerflow.subagents")
-    had_executor_attr = subagents_pkg is not None and hasattr(subagents_pkg, "executor")
-    if had_executor_attr:
-        delattr(subagents_pkg, "executor")
-
-    for name in _MOCKED_MODULE_NAMES:
-        sys.modules[name] = MagicMock()
-    sys.modules["deerflow.agents.middlewares.tool_declarations"] = tool_declarations_module
-    sys.modules["deerflow.agents.middlewares.audit_context"] = audit_context_module
-    try:
-        module = importlib.import_module("deerflow.subagents.executor")
-    finally:
-        for name, original in original_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-        if original_executor is not None:
-            sys.modules["deerflow.subagents.executor"] = original_executor
-    return module
-
-
-executor_module = _import_real_executor()
-SubagentExecutor = executor_module.SubagentExecutor
-SubagentConfig = importlib.import_module("deerflow.subagents.config").SubagentConfig
-LayerOneOutcome = importlib.import_module("deerflow.agents.middlewares.tool_declarations").LayerOneOutcome
-tool_declarations = sys.modules["deerflow.agents.middlewares.tool_declarations"]
+# The import cycle that previously forced cycle-breaking parent mocks and a
+# sys.modules pop/restore around the real executor is broken (MAX_CONCURRENT_
+# SUBAGENTS now lives in deerflow.config.subagents_config), so the real
+# executor imports directly at module scope — outside the gated test items.
+import deerflow.agents.middlewares.tool_declarations as tool_declarations
+import deerflow.subagents.executor as executor_module
+from deerflow.agents.middlewares.tool_declarations import LayerOneOutcome
+from deerflow.subagents.config import SubagentConfig
+from deerflow.subagents.executor import SubagentExecutor
 
 pytestmark = pytest.mark.asyncio
 
