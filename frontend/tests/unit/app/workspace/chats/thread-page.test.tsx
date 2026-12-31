@@ -1,8 +1,24 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { SidebarProvider } from "@/components/ui/sidebar";
+const showcaseMocks = vi.hoisted(() => ({
+  chat: {
+    threadId: "test-thread-id",
+    setThreadId: vi.fn(),
+    isNewThread: false,
+    setIsNewThread: vi.fn(),
+    isMock: false,
+  },
+  tokenUsageEnabled: false,
+  scopeSelectionEnabled: false,
+  sendMessage: vi.fn(async (...args: any[]) => {
+    args[3]?.onSent?.();
+  }),
+  tokenUsageCalls: [] as unknown[][],
+  lastMessageListProps: { current: null as unknown },
+}));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -55,7 +71,7 @@ vi.mock("@/core/models/use-model-control", () => ({
 vi.mock("@/core/features", () => ({
   useBrowserControlEnabled: () => ({ enabled: false, isLoading: false }),
   useKnowledgeBaseEnabled: () => ({
-    scopeSelectionEnabled: false,
+    scopeSelectionEnabled: showcaseMocks.scopeSelectionEnabled,
     isLoading: false,
   }),
   useKnowledgeCapability: () => ({
@@ -127,15 +143,16 @@ vi.mock("@/core/threads/hooks", () => ({
       stop: vi.fn(),
     },
     pendingUsageMessages: [],
-    sendMessage: vi.fn(),
+    sendMessage: showcaseMocks.sendMessage,
     isUploading: false,
     isHistoryLoading: false,
     hasMoreHistory: false,
     loadMoreHistory: vi.fn(),
   }),
-  useThreadTokenUsage: () => ({
-    data: null,
-  }),
+  useThreadTokenUsage: (...args: unknown[]) => {
+    showcaseMocks.tokenUsageCalls.push(args);
+    return { data: null };
+  },
   useThreads: () => ({ data: [] }),
   useThreadMetadata: () => ({ data: null }),
   useBranchThread: () => ({ mutate: vi.fn() }),
@@ -148,13 +165,7 @@ vi.mock("@/components/workspace/chats", () => ({
     </div>
   ),
   useSpecificChatMode: () => {},
-  useThreadChat: () => ({
-    threadId: "test-thread-id",
-    setThreadId: vi.fn(),
-    isNewThread: false,
-    setIsNewThread: vi.fn(),
-    isMock: false,
-  }),
+  useThreadChat: () => showcaseMocks.chat,
 }));
 
 vi.mock("@/components/workspace/thread-scheduled-tasks-link", () => ({
@@ -164,8 +175,37 @@ vi.mock("@/components/workspace/thread-scheduled-tasks-link", () => ({
 }));
 
 vi.mock("@/components/workspace/messages", () => ({
-  MessageList: () => <div data-testid="message-list" />,
+  MessageList: (props: any) => {
+    showcaseMocks.lastMessageListProps.current = props;
+    return <div data-testid="message-list" />;
+  },
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM: 96,
+}));
+
+vi.mock("../../../../../src/components/workspace/chats/chat-box", () => ({
+  ChatBox: ({ children }: any) => (
+    <div data-testid="showcase-chat-box">{children}</div>
+  ),
+}));
+vi.mock("../../../../../src/components/workspace/chats/use-chat-mode", () => ({
+  useSpecificChatMode: () => {},
+}));
+vi.mock(
+  "../../../../../src/components/workspace/chats/use-thread-chat",
+  () => ({ useThreadChat: () => showcaseMocks.chat }),
+);
+vi.mock("@/components/workspace/knowledge-scope-selector", () => ({
+  KnowledgeScopeSelector: () => null,
+}));
+vi.mock("@/components/workspace/sidecar", () => ({
+  SidecarProvider: ({ children }: any) => <div>{children}</div>,
+  SidecarTrigger: () => null,
+}));
+vi.mock("@/components/workspace/thread-archive-status", () => ({
+  ThreadArchiveStatus: () => null,
+}));
+vi.mock("@/components/workspace/thread-background-tasks", () => ({
+  ThreadBackgroundTasks: () => null,
 }));
 
 vi.mock("@/components/workspace/messages/context", () => ({
@@ -246,7 +286,7 @@ vi.mock("@/core/i18n/hooks", () => ({
 vi.mock("@/core/models/hooks", () => ({
   useModels: () => ({
     models: [],
-    tokenUsageEnabled: false,
+    tokenUsageEnabled: showcaseMocks.tokenUsageEnabled,
   }),
 }));
 
@@ -302,6 +342,7 @@ vi.mock("@/components/ai-elements/prompt-input", () => ({
 }));
 
 import ChatPage from "@/app/workspace/chats/[thread_id]/page";
+import ShowcaseChatPage from "@/components/workspace/chats/chat-page";
 
 // jsdom has no matchMedia; the workspace sidebar's useIsMobile hook needs it.
 vi.stubGlobal("matchMedia", (query: string) => ({
@@ -382,5 +423,60 @@ describe("ChatPage", () => {
   test("wraps content in thread context provider", () => {
     renderWithProviders(<ChatPage />);
     expect(screen.getByTestId("thread-context")).toBeInTheDocument();
+  });
+});
+
+describe("Showcase ChatPage", () => {
+  beforeEach(() => {
+    showcaseMocks.chat = {
+      ...showcaseMocks.chat,
+      threadId: "showcase-thread",
+      setThreadId: vi.fn(),
+      setIsNewThread: vi.fn(),
+    };
+    showcaseMocks.tokenUsageEnabled = false;
+    showcaseMocks.scopeSelectionEnabled = false;
+    showcaseMocks.tokenUsageCalls.length = 0;
+  });
+
+  test("keeps useThreadTokenUsage disabled when token usage is disabled, even when not mock", () => {
+    renderWithProviders(<ShowcaseChatPage />);
+    const lastCall = showcaseMocks.tokenUsageCalls.at(-1);
+    expect(lastCall?.[1]).toEqual({ enabled: false });
+  });
+
+  test("HumanInputCard reply sends hidden human_input_response with knowledge_scope", async () => {
+    showcaseMocks.scopeSelectionEnabled = true;
+    renderWithProviders(<ShowcaseChatPage />);
+    const handler = (showcaseMocks.lastMessageListProps.current as any)
+      ?.onSubmitHumanInput;
+    const request = {
+      version: 1,
+      kind: "human_input_request",
+      source: "ask_clarification",
+      request_id: "req-1",
+      question: "Which?",
+      input_mode: "free_text",
+    };
+    const response = {
+      version: 1,
+      kind: "human_input_response",
+      source: "user",
+      request_id: "req-1",
+      response_kind: "text",
+      value: "yes",
+    };
+    await act(async () => {
+      await handler(request, response);
+    });
+    const [threadId, , extraContext, options] =
+      showcaseMocks.sendMessage.mock.calls[0]!;
+    expect(threadId).toBe("showcase-thread");
+    expect(extraContext).toEqual({});
+    expect(options.additionalKwargs).toMatchObject({
+      hide_from_ui: true,
+      human_input_response: response,
+      knowledge_scope: { version: 1, mode: "all" },
+    });
   });
 });
