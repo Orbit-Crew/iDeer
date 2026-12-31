@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.agentplatform.rbac_models import UserModel, UserRole
@@ -29,6 +30,11 @@ async def create_auth_user_with_rbac(
     # unchanged so their existing validation behavior is preserved.
     if isinstance(email, str):
         email = email.strip().lower()
+        # The unique constraint is case-sensitive, so it cannot catch a
+        # canonical address colliding with a mixed-case legacy row.
+        existing_id = await session.scalar(select(UserRow.id).where(func.lower(UserRow.email) == email).limit(1))
+        if isinstance(existing_id, str):
+            raise ValueError("User already exists")
     # OAuth-provisioned users carry no local password; guard like
     # local_provider.create_user does instead of hashing None.
     password_hash = await hash_password_async(password) if password else None

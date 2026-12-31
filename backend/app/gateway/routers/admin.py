@@ -268,10 +268,10 @@ async def create_user(
 
     user_id = str(auth_user.id)
 
-    logger.info("User created: id=%s, email=%s, role=%s, by=%s", user_id, body.email, role.value, current_user.id)
+    logger.info("User created: id=%s, email=%s, role=%s, by=%s", user_id, auth_user.email, role.value, current_user.id)
     return {
         "id": user_id,
-        "email": body.email,
+        "email": auth_user.email,
         "username": body.username.strip(),
         "role": role.value,
         "department_id": department_id,

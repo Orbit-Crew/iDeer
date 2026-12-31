@@ -10,6 +10,7 @@ SQLite's case-sensitive uniqueness check.
 from __future__ import annotations
 
 import asyncio
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -63,10 +64,22 @@ async def _stored_emails() -> list[str]:
         return list((await session.execute(select(UserRow.email))).scalars().all())
 
 
+async def _seed_legacy_user(email: str) -> None:
+    """Insert a pre-normalization mixed-case row directly, as legacy data."""
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.user.model import UserRow
+
+    sf = get_session_factory()
+    async with sf() as session:
+        session.add(UserRow(id=str(uuid.uuid4()), email=email, password_hash=None, system_role="user"))
+        await session.commit()
+
+
 def test_mixed_case_email_stored_lowercase_and_case_variant_duplicate_is_409():
     with TestClient(_make_app()) as client:
         first = _post_user(client, "Alice@Example.com", "alice")
         assert first.status_code == 201, first.text
+        assert first.json()["email"] == "alice@example.com"
 
         assert asyncio.run(_stored_emails()) == ["alice@example.com"]
 
@@ -74,6 +87,26 @@ def test_mixed_case_email_stored_lowercase_and_case_variant_duplicate_is_409():
         duplicate = _post_user(client, "alice@example.com", "alice-2")
         assert duplicate.status_code == 409, duplicate.text
         assert asyncio.run(_stored_emails()) == ["alice@example.com"]
+
+
+def test_lowercase_first_then_mixed_case_duplicate_is_409():
+    with TestClient(_make_app()) as client:
+        first = _post_user(client, "alice@example.com", "alice")
+        assert first.status_code == 201, first.text
+        assert first.json()["email"] == "alice@example.com"
+
+        duplicate = _post_user(client, "Alice@Example.com", "alice-2")
+        assert duplicate.status_code == 409, duplicate.text
+        assert asyncio.run(_stored_emails()) == ["alice@example.com"]
+
+
+def test_legacy_mixed_case_row_blocks_lowercase_duplicate():
+    asyncio.run(_seed_legacy_user("Legacy@Example.com"))
+    with TestClient(_make_app()) as client:
+        duplicate = _post_user(client, "legacy@example.com", "legacy-2")
+        assert duplicate.status_code == 409, duplicate.text
+        # Still exactly the one legacy row: no second, shadowing account.
+        assert asyncio.run(_stored_emails()) == ["Legacy@Example.com"]
 
 
 def test_exact_duplicate_email_is_409_not_500():
@@ -84,32 +117,30 @@ def test_exact_duplicate_email_is_409_not_500():
         assert asyncio.run(_stored_emails()) == ["bob@example.com"]
 
 
-def test_helper_lowercases_email_before_write():
+@pytest.mark.asyncio
+async def test_helper_lowercases_email_before_write():
     """Direct seam: helper normalizes before touching the DB."""
     from app.gateway.rbac_users import create_auth_user_with_rbac
     from deerflow.persistence.engine import get_session_factory
 
-    async def _run():
-        sf = get_session_factory()
-        async with sf() as session:
-            user = await create_auth_user_with_rbac(
+    sf = get_session_factory()
+    async with sf() as session:
+        user = await create_auth_user_with_rbac(
+            session,
+            email="  Carol@Example.COM ",
+            password="password123",
+            username="carol",
+            role=UserRole.USER,
+        )
+    assert user.email == "carol@example.com"
+    # Case-variant second attempt raises ValueError (router maps it to 409).
+    async with sf() as session:
+        with pytest.raises(ValueError):
+            await create_auth_user_with_rbac(
                 session,
-                email="  Carol@Example.COM ",
+                email="CAROL@example.com",
                 password="password123",
-                username="carol",
+                username="carol-2",
                 role=UserRole.USER,
             )
-        assert user.email == "carol@example.com"
-        # Case-variant second attempt raises ValueError (router maps it to 409).
-        async with sf() as session:
-            with pytest.raises(ValueError):
-                await create_auth_user_with_rbac(
-                    session,
-                    email="CAROL@example.com",
-                    password="password123",
-                    username="carol-2",
-                    role=UserRole.USER,
-                )
-        assert await _stored_emails() == ["carol@example.com"]
-
-    asyncio.run(_run())
+    assert await _stored_emails() == ["carol@example.com"]
