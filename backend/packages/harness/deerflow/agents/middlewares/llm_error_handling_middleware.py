@@ -183,14 +183,17 @@ def _consume_empty_response_retry(request: ModelRequest) -> bool:
 
 
 class _TokenEmissionProbe(BaseCallbackHandler):
-    """Record whether any non-empty token was dispatched during one attempt.
+    """Record whether any streamed output was dispatched during one attempt.
 
-    A sync handler suffices for both paths: ``AsyncCallbackManager`` dispatches
-    a non-coroutine ``on_llm_new_token`` via ``run_in_executor`` when it is
-    awaited, and the sync manager calls it directly. The flag is only read
-    after the handler call returns or raises, so the executor hop is ordered
-    before that read.
+    ``run_inline = True`` keeps ``AsyncCallbackManager`` from dispatching this
+    pure in-memory flag update through the default executor: every streamed
+    chunk (including empty-content tool-call / reasoning chunks) is observed
+    on the event-loop thread with zero per-token thread hops, matching
+    ``RunJournal``. The flag is only read after the handler call returns or
+    raises, so no ordering guarantee beyond that is needed.
     """
+
+    run_inline = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -199,6 +202,27 @@ class _TokenEmissionProbe(BaseCallbackHandler):
     def on_llm_new_token(self, token: Any, **kwargs: Any) -> None:
         if token:
             self.emitted = True
+            return
+        # LangChain dispatches ``on_llm_new_token(chunk.message.content,
+        # chunk=chunk)``, so a streamed chunk with empty visible content
+        # still carries output when it starts a tool call or reasoning.
+        # Treating only non-empty ``token`` strings as emission would let
+        # such a chunk silently retry and splice a duplicate tool call.
+        chunk = kwargs.get("chunk")
+        if chunk is None:
+            return
+        message = getattr(chunk, "message", None)
+        candidates = [message] if message is not None else []
+        if not candidates or message is not chunk:
+            candidates.append(chunk)
+        for candidate in candidates:
+            if getattr(candidate, "tool_call_chunks", None):
+                self.emitted = True
+                return
+            additional_kwargs = getattr(candidate, "additional_kwargs", None)
+            if isinstance(additional_kwargs, dict) and (additional_kwargs.get("reasoning_content") or additional_kwargs.get("reasoning")):
+                self.emitted = True
+                return
 
 
 @contextmanager
