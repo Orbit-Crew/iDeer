@@ -2419,14 +2419,17 @@ export function useThreadStream({
       }
     },
     onError(error, run) {
-      if (!isPriorRunTerminal(run?.run_id)) {
+      const priorRun = isPriorRunTerminal(run?.run_id);
+      if (!priorRun) {
         turnSubmit.failTurn();
+        // A prior run's error must not wipe a queued send's optimistic
+        // bubble, which is still awaiting its own run creation.
+        setOptimisticMessages([]);
+        setOptimisticThreadId(null);
+        setLiveMessagesThreadId(null);
       }
       settlePendingSend("error", run?.run_id);
       scheduleActiveRunRejoinRetry(run);
-      setOptimisticMessages([]);
-      setOptimisticThreadId(null);
-      setLiveMessagesThreadId(null);
       pendingPreparedReplayRef.current = null;
       setPendingSupersededRunIds(new Set());
       setPendingSupersededMessageIds(new Set());
@@ -2527,6 +2530,10 @@ export function useThreadStream({
     rejoin.attempts += 1;
     rejoin.inFlight = true;
     rememberReconnectRun(resolvedThreadId, resolvedRunId);
+    // Track the rejoined run as the current one: no `onCreated` fires
+    // for it, so a later send must still recognise its terminal events
+    // as belonging to a prior run.
+    submittedRunIdRef.current = resolvedRunId;
     void joinStream(resolvedRunId);
   }, [
     activeRunId,
@@ -3010,7 +3017,10 @@ export function useThreadStream({
         pendingSawLoadingRef.current = false;
         pendingSendSettlementRef.current = {
           token,
-          createdRunId: submittedRunIdRef.current,
+          // Fall back to the server-reported active run: a native
+          // `reconnectOnMount` never reaches the `joinStream` effect
+          // above, so `submittedRunIdRef` alone misses it.
+          createdRunId: submittedRunIdRef.current ?? activeRunId ?? null,
         };
         await thread.submit(
           {
@@ -3071,6 +3081,7 @@ export function useThreadStream({
       }
     },
     [
+      activeRunId,
       thread,
       t.uploads.uploadingFiles,
       locale,

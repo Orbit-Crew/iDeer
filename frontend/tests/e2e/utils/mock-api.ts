@@ -4275,7 +4275,7 @@ export function handleRunStream(
     // this header, matching the real Gateway; without it `onSent` never
     // fires and composer one-time state is never retired.
     headers: {
-      "Content-Location": `/threads/${threadId}/runs/${options?.runId ?? MOCK_RUN_ID}`,
+      "Content-Location": `/api/threads/${threadId}/runs/${options?.runId ?? MOCK_RUN_ID}`,
     },
     body,
   });

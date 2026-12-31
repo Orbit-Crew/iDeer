@@ -1779,6 +1779,73 @@ describe("useThreadStream", () => {
     expect(mockSubmit).toHaveBeenCalledTimes(3);
   });
 
+  it("does not let a rejoined run's onFinish settle a queued send's pending settlement", async () => {
+    window.sessionStorage.removeItem("lg:stream:t1");
+    mockGetAPIClient.mockReturnValue({
+      threads: {
+        search: vi.fn().mockResolvedValue([]),
+        update: vi.fn().mockResolvedValue(undefined),
+        updateState: vi.fn().mockResolvedValue(undefined),
+        delete: vi.fn().mockResolvedValue(undefined),
+      },
+      runs: {
+        list: vi
+          .fn()
+          .mockResolvedValue([
+            { run_id: "rejoined-1", status: "running", thread_id: "t1" },
+          ]),
+        get: vi.fn().mockResolvedValue({}),
+      },
+    });
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const mockJoinStream = vi.fn().mockResolvedValue(undefined);
+    const onSent = vi.fn();
+    const onSendCompleted = vi.fn();
+    let capturedOptions: CapturedStreamOptions | undefined;
+    mockUseStream.mockImplementation((options: CapturedStreamOptions = {}) => {
+      capturedOptions = options;
+      return {
+        messages: [] as Message[],
+        isLoading: false,
+        submit: mockSubmit,
+        stop: vi.fn().mockResolvedValue(undefined),
+        joinStream: mockJoinStream,
+      } as ReturnType<typeof mockUseStream>;
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => useThreadStream({ threadId: "t1", context: defaultContext }),
+      { wrapper },
+    );
+
+    // The rejoin effect attaches to the server-reported active run; its
+    // id must be tracked even though no onCreated ever fired for it.
+    await waitFor(() =>
+      expect(mockJoinStream).toHaveBeenCalledWith("rejoined-1"),
+    );
+
+    await sendText(result, "queued", { onSent, onSendCompleted });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(onSent).not.toHaveBeenCalled();
+
+    // The rejoined run finishing must not settle the queued send.
+    act(() =>
+      capturedOptions?.onFinish?.(
+        { values: { messages: [] } },
+        { thread_id: "t1", run_id: "rejoined-1" },
+      ),
+    );
+    expect(onSent).not.toHaveBeenCalled();
+    expect(onSendCompleted).not.toHaveBeenCalled();
+    await sendText(result, "blocked while queued send is unsettled");
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+
+    act(() =>
+      capturedOptions?.onCreated?.({ thread_id: "t1", run_id: "run-2" }),
+    );
+    expect(onSent).toHaveBeenCalledOnce();
+  });
+
   it("releases the fence when the stream goes idle without onCreated", async () => {
     const mockSubmit = vi.fn().mockResolvedValue(undefined);
     const onSent = vi.fn();
