@@ -17,16 +17,28 @@ import type { UploadResponse } from "@/core/uploads/api";
 const mocks = rs.hoisted(() => ({
   events: [] as string[],
   submit: rs.fn(async () => undefined),
+  streamOptions: undefined as
+    | {
+        onCreated?: (meta: { thread_id: string; run_id: string }) => void;
+      }
+    | undefined,
 }));
 
 rs.mock("@langchain/langgraph-sdk/react", () => ({
-  useStream: () => ({
-    isLoading: false,
-    messages: [],
-    stop: rs.fn(async () => undefined),
-    submit: mocks.submit,
-    values: { artifacts: [], messages: [], title: "", todos: [] },
-  }),
+  useStream: (
+    options: {
+      onCreated?: (meta: { thread_id: string; run_id: string }) => void;
+    } = {},
+  ) => {
+    mocks.streamOptions = options;
+    return {
+      isLoading: false,
+      messages: [],
+      stop: rs.fn(async () => undefined),
+      submit: mocks.submit,
+      values: { artifacts: [], messages: [], title: "", todos: [] },
+    };
+  },
 }));
 
 const UPLOAD_RESPONSE: UploadResponse = {
@@ -100,6 +112,18 @@ async function flushFrames() {
   }
 }
 
+// The SDK only fires `onCreated` once the run is created (via the
+// `Content-Location` response header); `submit` alone no longer reports
+// the send, so tests drive it explicitly after the submit returns.
+async function driveOnCreated() {
+  await act(async () => {
+    mocks.streamOptions?.onCreated?.({
+      thread_id: "thread-1",
+      run_id: "run-1",
+    });
+  });
+}
+
 async function renderThreadStream() {
   const { useThreadStream } = await import("@/core/threads/hooks");
   const rendered = renderHook(
@@ -153,7 +177,7 @@ test("does not report a send whose attachment upload fails", async () => {
   expect(onSent).not.toHaveBeenCalled();
 });
 
-test("reports the send after its attachments upload, right before the run is submitted", async () => {
+test("reports the send on run creation after its attachments upload", async () => {
   let finishUpload!: () => void;
   stubUploadFetch(
     () =>
@@ -189,11 +213,16 @@ test("reports the send after its attachments upload, right before the run is sub
     await sendPromise;
   });
 
-  expect(mocks.events).toEqual(["upload", "onSent", "submit"]);
+  // `submit` only queues the run; `onSent` waits for run creation.
+  expect(mocks.events).toEqual(["upload", "submit"]);
+  expect(onSent).not.toHaveBeenCalled();
+
+  await driveOnCreated();
+  expect(mocks.events).toEqual(["upload", "submit", "onSent"]);
   expect(onSent).toHaveBeenCalledTimes(1);
 });
 
-test("reports a text-only send before the run is submitted", async () => {
+test("reports a text-only send on run creation", async () => {
   stubUploadFetch(async () => {
     throw new Error("no upload expected");
   });
@@ -211,5 +240,10 @@ test("reports a text-only send before the run is submitted", async () => {
     );
   });
 
-  expect(mocks.events).toEqual(["onSent", "submit"]);
+  expect(mocks.events).toEqual(["submit"]);
+  expect(onSent).not.toHaveBeenCalled();
+
+  await driveOnCreated();
+  expect(mocks.events).toEqual(["submit", "onSent"]);
+  expect(onSent).toHaveBeenCalledTimes(1);
 });

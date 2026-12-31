@@ -1490,8 +1490,14 @@ describe("useThreadStream", () => {
 
   type CapturedStreamOptions = {
     onCreated?: (meta: { thread_id: string; run_id: string }) => void;
-    onError?: (error: unknown) => void;
-    onFinish?: (state: { values: { messages: Message[] } }) => void;
+    onError?: (
+      error: unknown,
+      run?: { thread_id: string; run_id: string },
+    ) => void;
+    onFinish?: (
+      state: { values: { messages: Message[] } },
+      run?: { thread_id: string; run_id: string },
+    ) => void;
   };
 
   function captureStreamOptions(
@@ -1725,6 +1731,86 @@ describe("useThreadStream", () => {
     expect(onSendFailed).toHaveBeenCalledOnce();
 
     // The fence was released, so a retry goes through.
+    await sendText(result, "retry");
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let a prior run's onFinish settle a queued send's pending settlement", async () => {
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const onSent1 = vi.fn();
+    const onSent2 = vi.fn();
+    const onSendCompleted2 = vi.fn();
+    const captured = captureStreamOptions(mockSubmit);
+    const { result } = renderStream();
+
+    await sendText(result, "first", { onSent: onSent1 });
+    act(() =>
+      captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-1" }),
+    );
+    expect(onSent1).toHaveBeenCalledOnce();
+
+    // Second send is queued behind the still-streaming first run.
+    await sendText(result, "second", {
+      onSent: onSent2,
+      onSendCompleted: onSendCompleted2,
+    });
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+    expect(onSent2).not.toHaveBeenCalled();
+
+    // The first run finishing must not clear the second send's pending
+    // settlement, complete its lifecycle, or release its fence early.
+    act(() =>
+      captured.current?.onFinish?.(
+        { values: { messages: [] } },
+        { thread_id: "t1", run_id: "run-1" },
+      ),
+    );
+    expect(onSent2).not.toHaveBeenCalled();
+    expect(onSendCompleted2).not.toHaveBeenCalled();
+    await sendText(result, "blocked while second is unsettled");
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+
+    act(() =>
+      captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-2" }),
+    );
+    expect(onSent2).toHaveBeenCalledOnce();
+
+    await sendText(result, "third");
+    expect(mockSubmit).toHaveBeenCalledTimes(3);
+  });
+
+  it("releases the fence when the stream goes idle without onCreated", async () => {
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const onSent = vi.fn();
+    const onSendFailed = vi.fn();
+    let loading = false;
+    mockUseStream.mockImplementation(() => ({
+      messages: [] as Message[],
+      isLoading: loading,
+      submit: mockSubmit,
+      stop: vi.fn().mockResolvedValue(undefined),
+    }));
+    const { wrapper } = createWrapper();
+    const { result, rerender } = renderHook(
+      () => useThreadStream({ threadId: "t1", context: defaultContext }),
+      { wrapper },
+    );
+
+    await sendText(result, "hello", { onSent, onSendFailed });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(onSent).not.toHaveBeenCalled();
+
+    // The SDK swallows abort/timeout errors, so neither onError nor
+    // onCreated fires; the isLoading true->false transition is the only
+    // signal that the queued run ended.
+    loading = true;
+    rerender();
+    loading = false;
+    rerender();
+
+    expect(onSent).not.toHaveBeenCalled();
+    expect(onSendFailed).toHaveBeenCalledOnce();
+
     await sendText(result, "retry");
     expect(mockSubmit).toHaveBeenCalledTimes(2);
   });

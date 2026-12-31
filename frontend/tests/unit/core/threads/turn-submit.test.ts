@@ -41,6 +41,17 @@ describe("turn-submit gate", () => {
     expect(gate.beginSend()).toBe(false);
   });
 
+  it("reports isSendPending only while the send phase is entered", () => {
+    const gate = createTurnSubmitGate();
+    expect(gate.isSendPending()).toBe(false);
+    gate.openTurn(lifecycleSpy());
+    expect(gate.isSendPending()).toBe(false);
+    gate.beginSend();
+    expect(gate.isSendPending()).toBe(true);
+    gate.endSend();
+    expect(gate.isSendPending()).toBe(false);
+  });
+
   it("fires onSent exactly once when the send is dispatched", () => {
     const gate = createTurnSubmitGate();
     const lifecycle = lifecycleSpy();
@@ -203,6 +214,36 @@ describe("turn-submit controller", () => {
     releaseSend();
     await first;
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the fence held when the send port hands off without markDispatched", async () => {
+    const gate = createTurnSubmitGate();
+    // The stream module's sendMessage returns as soon as the SDK queues
+    // the run, before onCreated fires markDispatched; the controller
+    // finally must not close the turn or restore the draft in that case.
+    const send = vi.fn(async () => {
+      gate.beginSend();
+    });
+    const { controller } = makeController({ gate, send });
+    const lifecycle = lifecycleSpy();
+    const draftPorts = makeRecordingDraftPorts();
+    await controller.submit(makeRequest({ lifecycle, draft: draftPorts }));
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(gate.isSendPending()).toBe(true);
+    expect(lifecycle.onSent).not.toHaveBeenCalled();
+    expect(draftPorts.restoredIntoComposer).toEqual([]);
+
+    // Still fenced: a second submit is rejected, not dispatched.
+    await expect(controller.submit(makeRequest())).rejects.toThrow(
+      "A message is already being submitted.",
+    );
+
+    // Run creation settles the send from the stream callback.
+    gate.markDispatched();
+    gate.endSend();
+    expect(lifecycle.onSent).toHaveBeenCalledOnce();
+    expect(gate.isSendPending()).toBe(false);
   });
 
   it("rejects with a controlled error when the page admission guard rejects", async () => {

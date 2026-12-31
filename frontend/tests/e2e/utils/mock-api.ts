@@ -4271,6 +4271,12 @@ export function handleRunStream(
   return route.fulfill({
     status: 200,
     contentType: "text/event-stream",
+    // The SDK only fires `onRunCreated` (and therefore `onCreated`) from
+    // this header, matching the real Gateway; without it `onSent` never
+    // fires and composer one-time state is never retired.
+    headers: {
+      "Content-Location": `/threads/${threadId}/runs/${options?.runId ?? MOCK_RUN_ID}`,
+    },
     body,
   });
 }
