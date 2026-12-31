@@ -3,9 +3,9 @@ id: docs-architecture-overview
 kind: reference
 status: current
 owner: repository maintainers
-scope: iDeer architecture baseline: gateway/frontend/nginx topology, harness/app layering, runtime subsystems (agents, middleware, sandbox, tools, MCP, skills, models, channels, memory), and local run/test commands
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ 0e9cd4562
+scope: iDeer enterprise architecture baseline (post-v2.2.0): gateway/frontend/nginx topology, AgentPlatform control plane, Resource Governance V2, RBAC/approvals, knowledge three-layer split, ToolAssembler seam, Workflow V2, Local Runtime server plane, harness/app layering, runtime subsystems, and local run/test commands
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 
 # iDeer 架构概览
@@ -13,27 +13,29 @@ verified-against: worktree docs/agent-doc-disclosure @ 0e9cd4562
 > audience: developers, architects<br>
 > status: current<br>
 > owner: engineering maintainers<br>
-> last-verified: 2026-10-04<br>
+> last-verified: 2026-12-31<br>
 > canonical-path: `docs/architecture/overview.md`
 
 本文件描述 iDeer 当前的系统边界与执行关系，是[架构索引](README.md)下的架构基线参考之一。工程术语以根目录 [CONTEXT.md](../../CONTEXT.md) 为权威；[UI 术语对照表](../plans/2026-08-26-term-glossary.md) 仅覆盖界面显示语言（i18n 文案），不构成工程术语定义。按任务进入文档见[工程文档入口](../README.md)与[任务路由](../agents/task-routing.md)。
 
 ## 项目概览
 
-iDeer 是一个基于 LangGraph 的 AI 超级智能体系统，采用全栈架构。后端提供“超级智能体”能力，包含沙箱执行、持久化记忆、子智能体委托以及可扩展工具集成，且所有能力都运行在线程级隔离环境中。
+iDeer 是 `Orbit-Crew/iDeer` 维护的企业/内网/离线优先 AI 超级智能体平台，基于 [`bytedance/deer-flow`](https://github.com/bytedance/deer-flow)（上游 remote `upstream`）构建。企业能力遵循 `Extension → Adapter → registered minimal runtime patch` 分层纪律：上游 harness 负责通用智能体执行内核，AgentPlatform 控制面与扩展包负责资源治理、RBAC/审批、知识库、Workflow V2、设备控制面与运行证据。
 
-## 当前集成进展（2026-09-21）
+## 当前架构与集成基线（2026-12-31，v2.2.0 收敛后）
 
-本节是 2026-09-21 的时点集成状态快照，属于历史时点记录，不是当前架构边界或当前验收状态；历史测试结果不作为当前候选的验证依据。
+本节对照 `origin/develop @ 3f989eadd` 核实（历史 2026-09-21 快照已由当前实现取代）：
 
-| 工作包 | 代码状态 | 验收状态 |
-| --- | --- | --- |
-| M5 检索证据闭环 | 已整合到当前本机候选 | RAGFlow provider probe 已通过；真实 Agent 来源链、16 项矩阵和浏览器链路待外部环境 |
-| M6 检索测试与发布门禁 | 已整合到当前本机候选 | 单案例评估与 Profile A/B 已通过；完整 Gate 8 artifact、发布拒绝场景和浏览器链路待外部环境 |
-| M9 本地 MCP、Secrets、Tray | 已整合到当前本机候选 | 本机测试通过；Windows 7 原生验收待测试机 |
-| 多附件 TTFT 诊断 | 上传 trace_id 关联能力已保留；诊断边界测试通过 | 真实业务 Agent 0/1/5/10/20 文件配对实验待外部环境；行为优化延期 |
-
-本机候选的标准测试入口是 `scripts/run-test-lane.sh`；后端本地测试使用 `cd backend && make test`，前端使用 `cd frontend && pnpm test`。正式收口仍要求 Gate 7、Gate 8、Windows 7 及真实业务链路的独立证据。
+| 域 / 里程碑 | 当前代码状态与权威入口 |
+| --- | --- |
+| 上游 DeerFlow v2.2.0 收敛 | 已合入 `origin/develop`（PR #236 `0dd430733`，锚定上游 `v2.2.0` / `58fc5bd5`；收敛修复 PR #244–#250、#238）；`config.example.yaml` `config_version: 63`；补丁注册表见 [UPSTREAM_PATCH_LEDGER.md](../../UPSTREAM_PATCH_LEDGER.md)（`file_budget = 71`，67 代码 + 4 文档） |
+| 资源治理 V2 与 RBAC/审批 | canonical-only `/api/resources`（88 个路由处理器），权限契约见[权限模型](../permission-model-redesign.md)与[资源治理 V2 决策](../decisions/2026-08-14-resource-governance-v2.md)；角色操作与 actor 接缝见 `backend/app/agentplatform/resources/actors.py` |
+| 知识三层与 RAGFlow 写操作外移 | M1–M6 已交付，分层与红线见[知识架构](../knowledge/KNOWLEDGE_ARCHITECTURE.md)；Wave 0-C 将 RAGFlow 管理写操作迁至 `backend/app/agentplatform/knowledge/ragflow_admin_client.py`，harness `community/ragflow/client.py` 恢复只读；统一两目录 Alembic 单 head 为 `20261227_fix_vis_pending_idx`（父修订 `20261223_rejoin_upstream_v220`） |
+| 工具装配接缝（ToolAssembler） | 生产环境工具装配与每 Run 作用域收窄经 `backend/app/agentplatform/tool_adapter.py`（`ToolAssembler`、`TOOL_ASSEMBLER`、`bind_lead_tool_assembly`、`install_tool_scopes`）；`tools/assembly.py:assemble_tools` 仅作纯函数辅助/单测保留 |
+| Workflow V2 与独立 Worker | 声明式工作流与耐久执行由 `backend/app/agentplatform/workflows/` 与独立进程包 `backend/app/workflow_worker/`（`entrypoint.py`、`registry.py`、`run_session.py`）承载；对外资源运行入口位于 `/api/resources/{id}/workflow-runs` |
+| Local Runtime（Server / Desktop 拆分） | M7–M9 已交付；**Issue #106（PR #142）已将客户端 `local-runtime/` 整棵树迁出至 `Orbit-Crew/iDeer-Desktop`**。本仓保留 Server 控制面 `backend/app/device_control/` 与扩展包 `backend/packages/agentplatform-extension/agentplatform_extension/local_runtime/`，契约见[本地运行时架构](../local-runtime/ARCHITECTURE.md)与[安全模型](../local-runtime/SECURITY_MODEL.md) |
+| 前端核心深化模块 | `frontend/src/core/capabilities/presentation.ts`（含 `curated-copy.ts`）、`core/agents/identity.ts`、`core/skills/identity.ts`、`core/skills/selection.ts`、`core/resources/catalog.ts`、`core/threads/use-thread-page.ts` |
+| 测试治理与 ADR-0008..0010 | PR #264 落仓 5 条测试术语与 `docs/adr/0008..0010`（Upstream Flat Zone 约束）；标准入口为 `scripts/run-test-lane.sh`，后端 `cd backend && make test`，前端 `cd frontend && pnpm test` |
 
 **架构**：
 
@@ -57,6 +59,8 @@ ideer/
 │   ├── Makefile               # 仅后端命令（dev、gateway、lint）
 │   ├── langgraph.json         # LangGraph Studio 图配置
 │   ├── packages/
+│   │   ├── extension-api/     # deerflow-extension-api 契约包
+│   │   ├── agentplatform-extension/  # 企业扩展包（knowledge / local_runtime / evidence / network_policy）
 │   │   └── harness/           # deerflow-harness 包（导入：deerflow.*）
 │   │       ├── pyproject.toml
 │   │       └── deerflow/
@@ -85,16 +89,18 @@ ideer/
 │   │           ├── utils/             # 工具函数（network、readability）
 │   │           └── client.py          # 嵌入式 Python 客户端（DeerFlowClient）
 │   ├── app/                   # 应用层（导入：app.*）
+│   │   ├── agentplatform/     # 企业控制面（resources / knowledge / workflows / fault_zeroing / config / tool_adapter / runtime_adapter / rbac_models）
+│   │   ├── device_control/    # Local Runtime Server 控制面与 Broker（设备端实现在 Orbit-Crew/iDeer-Desktop）
+│   │   ├── workflow_worker/   # Workflow V2 独立执行 Worker 包
 │   │   ├── gateway/           # FastAPI Gateway API
-│   │   │   ├── app.py         # FastAPI 应用
-│   │   │   └── routers/       # FastAPI 路由模块（models、mcp、memory、resources、uploads、threads、thread_runs、runs、artifacts、admin、auth、projects、skills、agents、channels 等，完整清单见该目录）
+│   │   │   ├── app.py         # FastAPI 应用（挂载 49 个路由；agents / subagents 故意不挂载）
+│   │   │   └── routers/       # FastAPI 路由模块（完整挂载清单见下文「Gateway API」）
 │   │   └── channels/          # IM 平台集成
-│   ├── tests/                 # 测试套件
+│   ├── tests/                 # 测试套件（上游根扁平区 test_*.py + iDeer 分层 unit/integration/contracts/blocking_io）
 │   └── docs/                  # 文档
-├── frontend/                   # Next.js 前端应用
-└── skills/                     # 智能体技能目录（默认位置，可经 skills.path 配置）
-    ├── public/                # 公共技能（提交到仓库）
-    └── custom/                # 自定义技能（按需创建）
+├── frontend/                   # Next.js 前端应用（src/core/ 含 capabilities/presentation、agents/identity、skills/identity|selection、resources/catalog、threads/use-thread-page）
+├── resources/skills/           # iDeer 运行时技能规范树（如 data-report/SKILL.md）
+└── skills/public/              # 仅作上游技能落地区（upstream landing zone）
 ```
 
 ## 重要开发指南
@@ -229,21 +235,18 @@ FastAPI 应用运行在端口 8001，健康检查为 `GET /health`。生产环�
 
 当请求通过端口 2026 的 nginx 进入时，CORS 默认为同源。拆分源或端口转发的浏览器客户端必须通过 `GATEWAY_CORS_ORIGINS`（逗号分隔的精确 origin）显式允许；Gateway 的 `CORSMiddleware` 和 `CSRFMiddleware` 都读取该变量，因此浏览器 CORS 与认证 origin 检查会保持一致。
 
-**路由**：
+**路由**（`backend/app/gateway/app.py` 当前共挂载 **49** 个 router；`/api/agents` 与 `subagents` router **故意未挂载**，见 `backend/app/gateway/routers/agents.py` 文档说明与 `app.py:1761-1765`）：
 
-| Router                                                | Endpoints                                                                                                                                                                                                                                                                                 |
+| Router family                                         | Prefix / Endpoints                                                                                                                                                                                                                                                                       |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Models**（`/api/models`）                             | `GET /`：列出模型；`GET /{name}`：模型详情                                                                                                                                                                                                                                                           |
-| **MCP**（`/api/mcp`）                                   | `GET /config`：获取配置；`PUT /config`：更新配置（保存到 extensions_config.json）                                                                                                                                                                                                                         |
-| **Resources**（`/api/resources`）                       | Skill、Agent、Workflow 统一资源目录（canonical）：`GET /` 列表；`POST /` 创建（agent-draft/publish）；`GET /{id}/published`、`GET /{id}/export`；`PUT /{id}/agent-draft`、`PUT /{id}/workflow-draft`、`PUT /{id}/archive-draft`；`POST /{id}/publish`、`/fork`、`/archive`、`/suspend`、`/restore`、`/transfer`、`/visibility-applications`、`/favorite`（DELETE 取消）；`PUT /{id}/visibility`、`PUT /{id}/dependencies`；`GET /aliases/{type}/{slug}` 旧名称解析；`GET /notifications`；`POST /import/agent`。`/api/workflows` 旧路由已删除；`/api/agents`（自定义 Agent 管理）与 `/api/skills/custom*` 管理路由仍以 legacy 形式存在（`backend/app/gateway/routers/agents.py`、`skills.py`）                                                                                                                                                 |
-| **Memory**（`/api/memory`）                             | `GET /`：记忆数据；`POST /reload`：强制重新加载；`GET /config`：配置；`GET /status`：配置 + 数据                                                                                                                                                                                                                 |
-| **Uploads**（`/api/threads/{id}/uploads`）              | `POST /`：上传文件（自动转换 PDF/PPT/Excel/Word）；`GET /list`：列表；`DELETE /{filename}`：删除                                                                                                                                                                                                             |
-| **Threads**（`/api/threads/{id}`）                      | `DELETE /`：在 LangGraph 删除线程后移除 iDeer 管理的本地线程数据；意外失败会在服务端记录日志，并返回通用 500 detail                                                                                                                                                                                                          |
-| **Artifacts**（`/api/threads/{id}/artifacts`）          | `GET /{path}`：提供 artifact；活跃内容类型（`text/html`、`application/xhtml+xml`、`image/svg+xml`）始终强制作为下载附件，以降低 XSS 风险；`?download=true` 对其他文件类型仍会强制下载                                                                                                                                                 |
-| **Suggestions**（`/api/threads/{id}/suggestions`）      | `POST /`：生成后续问题；富列表/块模型内容会在 JSON 解析前规范化                                                                                                                                                                                                                                                   |
-| **Thread Runs**（`/api/threads/{id}/runs`）             | `POST /`：创建后台 run；`POST /stream`：创建 + SSE 流；`POST /wait`：创建 + 阻塞等待；`GET /`：列出 run；`GET /{rid}`：run 详情；`POST /{rid}/cancel`：取消；`GET /{rid}/join`：加入 SSE；`GET /{rid}/messages`：分页消息 `{data, has_more}`；`GET /{rid}/events`：完整事件流；`GET /../messages`：带反馈的线程消息；`GET /../token-usage`：聚合 token |
-| **Feedback**（`/api/threads/{id}/runs/{rid}/feedback`） | `PUT /`：upsert 反馈；`DELETE /`：删除用户反馈；`POST /`：创建反馈；`GET /`：列出反馈；`GET /stats`：聚合统计；`DELETE /{fid}`：删除指定反馈                                                                                                                                                                                   |
-| **Runs**（`/api/runs`）                                 | `POST /stream`：无状态 run + SSE；`POST /wait`：无状态 run + 阻塞等待；`GET /{rid}/messages`：按 run_id 获取分页消息 `{data, has_more}`（游标：`after_seq`/`before_seq`）；`GET /{rid}/feedback`：按 run_id 列出反馈                                                                                                        |
+| **Resources**（`/api/resources`，88 个端点）           | Skill、Agent、Workflow、KnowledgeBase 统一资源目录（canonical）：CRUD、publish/fork/archive/suspend/restore/transfer、visibility 与审批申请、favorites、notifications、aliases；知识文档/修订/graph/wiki/local-imports/local-publication/eval-cases；skill 导入预览与确认、skill script 授权与执行、`/skill-trigger-preferences`；workflow runs（含 `with-files`） |
+| **Knowledge / Admin Knowledge**                       | `/api/knowledge`（capabilities 与只读检索目录）；`/api/resources`（`knowledge_tests.router`）；`/api/admin/knowledge`（对账运维）                                                                                                                                                          |
+| **Skills / Skill Mutations**                          | `/api/skills` 与 `/api/skills/custom*`（`skills.router` 在 `app.py:1839` 挂载，承载上游合并 UI 的列表/诊断/导出/编辑/删除/历史/回滚）；`/api/skill-mutations`（v2.2.0 受控技能演化宿主 API）；`/api/admin/skill-applications`（legacy）                                                         |
+| **Auth / RBAC / Admin / Audit / Approvals**           | `/api/v1/auth`（含 `/preferences`）；`/api/admin`；`/api/admin/audit-logs`；`/api/visibility-applications`；`/api/tools`                                                                                                                                                                    |
+| **Devices / Local Tasks / Artifacts**                 | `/api/devices`（含配对、生命周期、WS broker、`receipts/{task_id}`）；`/api/threads/{thread_id}/local-tasks`；`/api/threads/{thread_id}/mcp-tasks`；`/api/threads/{thread_id}/artifacts`（含 `desktop_artifacts`）；`/updates`                                                               |
+| **Models / MCP / Connectors / Plugins / Features**    | `/api/models`、`/api/managed-models`、`/api/mcp`、`/api/mcp/personal/config`、`/api/connectors`、`/api/plugins`、`/api/capabilities`、`/api/features`、`/api/integrations`、`/api/assistants`、`/api/input-polish`                                                                           |
+| **Projects / Automations / Channels / Threads / Runs**| `/api/projects`（含 documents/thread-files）、`/api/trash`、`/api/automations`、`/api/scheduled-tasks`、`/api/channels`（含 connections/notification-preferences）、`/api/webhooks`（按配置）、`/api/threads`、`/api/thread-activity`、`/api/threads/{thread_id}/subagent-batches`、`/api/runs`、`/api/memory`、`/api/threads/{thread_id}/uploads`、`/api/threads/{thread_id}/suggestions`、`/api/threads/{thread_id}/feedback` |
+| **未挂载路由（刻意屏蔽）**                              | `routers/agents.py`（`/api/agents`）与 `routers/subagents.py`（`/api/subagents`）故意未挂载，Agent 管理统一收口于 `/api/resources`；`/api/workflows` 路由文件不存在                                                                                                                         |
 
 **RunManager / RunStore 契约**：
 - `RunManager.get()` 是异步方法；直接调用方必须使用 `await`。
@@ -334,7 +337,16 @@ FastAPI 应用运行在端口 8001，健康检查为 `GET /health`。生产环�
 - **位置**：项目根目录 `skills/`（默认；可经 `skills.path` 配置，容器路径经 `skills.container_path`）。技能经可配置的 `SkillStorage`（默认 `LocalSkillStorage`）与 canonical 资源目录管理，见 `resources/` 模块
 - **格式**：包含 `SKILL.md` 的目录（YAML frontmatter：name、description、license、allowed-tools）
 - **加载**：`SkillStorage.load_skills()` 发现并解析技能元数据，读取启用状态后注入智能体系统提示词（含容器路径）
-- **管理**：Skill 的创建、发布、可见性、归档、下架、Fork 走 `/api/resources`（`/api/skills/custom*` 管理路由以 legacy 形式保留）
+- **管理**：Skill 的创建、发布、可见性、归档、下架、Fork 走 `/api/resources`；兼容期 `/api/skills` 与 `/api/skills/custom*` 仍由 `skills.router`（`app.py:1839`）挂载，受控演化宿主 API 位于 `/api/skill-mutations`（`skill_mutations.py`）。运行时技能规范树位于 `resources/skills/`，`skills/public/` 仅作上游落地区。
+
+### 企业控制面与演进接缝（AgentPlatform）
+
+- **Resource Governance V2 与权限/审批**：`backend/app/agentplatform/resources/`（含 `service.py`、`actors.py`、`runtime.py`、`importer.py`、`publisher.py`、`retention.py`）实现 UUID 版本化、依赖闭包冻结、visibility 审批与审计；详细规则见[资源治理 V2 决策](../decisions/2026-08-14-resource-governance-v2.md)与[权限模型](../permission-model-redesign.md)。
+- **ToolAssembler 装配接缝**：`backend/app/agentplatform/tool_adapter.py` 的 `ToolAssembler` / `TOOL_ASSEMBLER` / `bind_lead_tool_assembly` / `install_tool_scopes` 负责把控制面授权、knowledge scope 与本地设备工具按每 Run `ContextVar` 收窄挂载，不侵入上游工具实现。
+- **知识三层架构**：层 1 `backend/app/agentplatform/knowledge/`（含 `ragflow_admin_client.py` 承接写/管理端）、层 3 `backend/packages/agentplatform-extension/agentplatform_extension/knowledge/`（含 `retrieval_receipts.py`）、层 2 只读 `deerflow/community/ragflow/`。详见[知识架构](../knowledge/KNOWLEDGE_ARCHITECTURE.md)。
+- **Workflow V2 与独立 Worker**：声明式图与资源化 Run 存储在 `backend/app/agentplatform/workflows/`，耐久执行由 `backend/app/workflow_worker/`（`entrypoint.py`、`registry.py`、`run_session.py`）驱动。
+- **Local Runtime Server 控制面**：`backend/app/device_control/` + `backend/packages/agentplatform-extension/agentplatform_extension/local_runtime/` 承载设备配对、签发、WSS broker、授权交集与回执；设备端实现已于 #106（PR #142）迁至 `Orbit-Crew/iDeer-Desktop`。
+- **前端核心深化接缝**：`frontend/src/core/capabilities/presentation.ts`（含 `curated-copy.ts`）、`core/agents/identity.ts`、`core/skills/identity.ts`、`core/skills/selection.ts`、`core/resources/catalog.ts`、`core/threads/use-thread-page.ts`。
 
 ### 模型工厂（`packages/harness/deerflow/models/factory.py`）
 

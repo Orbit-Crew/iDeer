@@ -4,8 +4,8 @@ kind: plan
 status: current
 owner: repository maintainers
 scope: 三线工作统一编排——里程碑映射、依赖图与 M0~M12 任务卡索引，及 2026-09-08 评审决策记录
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ be5e328e3
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 
 # AgentPlatform 后续工作总方案
@@ -15,7 +15,7 @@ verified-against: worktree docs/agent-doc-disclosure @ be5e328e3
 > **上位文档**：《AgentPlatform 总体架构与模块边界基线》（Baseline v1.0，2026-09-06）
 > **下位文档**：三份专项实施方案（DeerFlow 收敛 / 知识库 / Local Runtime，均 2026-09-04）
 > **决策来源**：2026-09-08 设计评审会话（见 §2 决策记录）
-> **何时读**：按 M 编号开工、查阅 D1~D5 评审决策或 C1~C5 冲突裁决时读取对应任务卡与章节，不整包装载。M0~M3 已交付，当前推进至 M4（知识主线收尾）；各里程碑的 Gate 验证状态与当前候选能力以[项目状态页](../docs/project-state.md)为准，本方案 §3 仅是 2026-09-08 编码前基线快照。
+> **当前状态（2026-12-31 刷新）**：M0–M9（含知识主线 Phase 0–8 与 Local Runtime Phase 0–8）均已交付合入 `origin/develop`，上游 `bytedance/deer-flow v2.2.0`（`58fc5bd5`）已完成收敛（PR #236 及修复 PR #244–#250、#238）；M10–M12（Workflow `USER_DEVICE`、Local Knowledge、Offline Distribution）尚未实施。**Issue #106（PR #142）已将设备端客户端 `local-runtime/` 迁出至 `Orbit-Crew/iDeer-Desktop`**，本仓仅保留 Server 侧 `backend/app/device_control/` 与扩展包 `local_runtime/`。按 M 编号开工时请对照[架构概览](../docs/architecture/overview.md)与对应契约文档，不整包装载。
 
 ---
 
@@ -77,8 +77,8 @@ verified-against: worktree docs/agent-doc-disclosure @ be5e328e3
 **未开始：**
 
 - `ResourceType` 仍只有 `skill / agent / workflow`（`backend/app/agentplatform/resource_models.py:18`），无 `KNOWLEDGE_BASE`；（2026-10-04 复核：已含 `knowledge_base`，M2 已落地）
-- `knowledge/`、`devices/`、`local_runtime/` 模块均不存在；（2026-10-04 复核：`backend/app/agentplatform/knowledge/` 与 `backend/packages/agentplatform-extension/agentplatform_extension/local_runtime/` 已存在；`backend/app/agentplatform/devices/`、`backend/app/agentplatform/local_runtime/` 仍不存在，M7 未开工）
-- 无任何 RAGFlow 部署（D3）。（2026-10-04 复核：`docker/docker-compose-knowledge-dev.yaml` profile 已在树中；实例运行状态未复核）
+- `knowledge/`、`devices/`、`local_runtime/` 模块均不存在；（2026-12-31 复核：`backend/app/agentplatform/knowledge/`、`backend/app/device_control/` 与 `backend/packages/agentplatform-extension/agentplatform_extension/local_runtime/` 均已落地；设备端客户端迁至 `Orbit-Crew/iDeer-Desktop`，见 #106）
+- 无任何 RAGFlow 部署（D3）。（历史快照；`docker/docker-compose-knowledge-dev.yaml` profile 已在树中，且 Wave 0-C 已将写/管理客户端外移至 `knowledge/ragflow_admin_client.py`）
 
 **未清偿债务（Patch Ledger，均 open）：**
 
@@ -92,21 +92,21 @@ verified-against: worktree docs/agent-doc-disclosure @ be5e328e3
 
 三个编号体系对应关系如下。**后续沟通、commit、任务卡一律使用 M 编号**，引用专项方案时注明其原 Phase 号。
 
-| 总方案 | 基线 Phase | 知识方案 Phase | Local 方案 Phase | 名称 | 可并行 |
-|---|---|---|---|---|---|
-| M0 | Phase 1 收尾（本次评审新增） | — | — | 收敛债务清偿 | — |
-| M1 | Phase 3 | Phase 1（含环境准备前置） | — | dev RAGFlow + Runtime Smoke | — |
-| M2 | Phase 4 + Phase 2（knowledge 部分） | Phase 2 + 3 | — | KnowledgeBase Resource Governance | — |
-| M3 | — | Phase 4 | — | 文档管理 + Knowledge Center | — |
-| M4 | Phase 5 前半 | Phase 5 + 6 | — | Revision + Publish + Run Snapshot | — |
-| M5 | Phase 5 后半 | Phase 7 | — | Retrieval Receipt + Evidence UI | — |
-| M6 | — | Phase 8 | — | Retrieval Test + Eval | — |
-| M7 | Phase 6 + 7 | — | Phase 1 + 2 | Device Control Plane + Secure WSS | ✅ 唯一并行线 |
-| M8 | Phase 8 + 9 + 10 | — | Phase 3 + 4 + 5 | Local Files / Python / Tool Integration | — |
-| M9 | Phase 11 | — | Phase 6 + 7 + 8 | Local MCP + Local Secrets + Tray | — |
-| M10 | Phase 12 | — | Phase 9 | Workflow ExecutionTarget | — |
-| M11 | Phase 13 | — | Phase 10 | Local Knowledge | — |
-| M12 | Phase 14 + 15 | Phase 10 | Phase 11 | 统一 Evidence E2E + Offline Distribution | — |
+| 总方案 | 基线 Phase | 知识方案 Phase | Local 方案 Phase | 名称 | 可并行 | 状态（2026-12-31） |
+|---|---|---|---|---|---|---|
+| M0 | Phase 1 收尾（本次评审新增） | — | — | 收敛债务清偿 | — | ✅ 已交付 |
+| M1 | Phase 3 | Phase 1（含环境准备前置） | — | dev RAGFlow + Runtime Smoke | — | ✅ 已交付 |
+| M2 | Phase 4 + Phase 2（knowledge 部分） | Phase 2 + 3 | — | KnowledgeBase Resource Governance | — | ✅ 已交付 |
+| M3 | — | Phase 4 | — | 文档管理 + Knowledge Center | — | ✅ 已交付 |
+| M4 | Phase 5 前半 | Phase 5 + 6 | — | Revision + Publish + Run Snapshot | — | ✅ 已交付 |
+| M5 | Phase 5 后半 | Phase 7 | — | Retrieval Receipt + Evidence UI | — | ✅ 已交付 |
+| M6 | — | Phase 8 | — | Retrieval Test + Eval | — | ✅ 已交付 |
+| M7 | Phase 6 + 7 | — | Phase 1 + 2 | Device Control Plane + Secure WSS | ✅ 唯一并行线 | ✅ 已交付（客户端归 `Orbit-Crew/iDeer-Desktop`） |
+| M8 | Phase 8 + 9 + 10 | — | Phase 3 + 4 + 5 | Local Files / Python / Tool Integration | — | ✅ 已交付（#106 后客户端迁至 Desktop 仓） |
+| M9 | Phase 11 | — | Phase 6 + 7 + 8 | Local MCP + Local Secrets + Tray | — | ✅ 已交付（#106 后客户端迁至 Desktop 仓） |
+| M10 | Phase 12 | — | Phase 9 | Workflow ExecutionTarget | — | ⏳ 未实施 |
+| M11 | Phase 13 | — | Phase 10 | Local Knowledge | — | ⏳ 未实施 |
+| M12 | Phase 14 + 15 | Phase 10 | Phase 11 | 统一 Evidence E2E + Offline Distribution | — | ⏳ 未实施 |
 
 **延后不排期**：知识方案 Phase 9（Knowledge Routing）——待单 Agent 可见 KB 数量实际增长后再启动（知识方案 §68 已明确不要提前复杂化）。
 
@@ -279,7 +279,7 @@ M12 统一 Evidence E2E + Offline Distribution
 - **主要交付**：
   - `backend/app/agentplatform/devices/`（models / service / pairing）：Device 为 Control Plane Entity（不是 Resource）；
   - `backend/app/agentplatform/local_runtime/` broker：outbound-only 认证 WSS、session/heartbeat、task envelope、ack/timeout/cancel、replay protection、protocol version 协商；
-  - `local-runtime/` 客户端骨架（Python core，顶层新目录，不入 frontend / harness）：device key pair、pairing 流程、capability 上报。
+  - 设备端客户端骨架（原为顶层 `local-runtime/`，**2026-10-24 Issue #106 / PR #142 已迁出至 `Orbit-Crew/iDeer-Desktop` 唯一维护**，不入 frontend / harness）：device key pair、pairing 流程、capability 上报。
 - **Gate**：Local 方案 Phase 1 + 2 Gate（pair → online → disconnect → revoke → reconnect denied；signed test task → receipt）。
 - **测试 lane**：`make test` → `pr-standard`（authz 高风险）。
 - **收尾**：Patch Ledger 巡检——本里程碑必须零 harness diff。

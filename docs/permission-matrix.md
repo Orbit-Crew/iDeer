@@ -4,19 +4,19 @@ kind: reference
 status: current
 owner: repository maintainers
 scope: resource-management requirement baseline: role-by-operation matrix, visibility semantics, and approval flow; API/DB sections are the 2026-07 design baseline annotated against resource governance V2
-last-verified: 2026-10-05
-verified-against: worktree docs/doc-disclosure-followup @ d80af8a87
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 # 资源管理体系需求文档
 
 > audience: developers, security reviewers, maintainers<br>
 > status: current<br>
 > owner: security and platform maintainers<br>
-> last-verified: 2026-10-04<br>
+> last-verified: 2026-12-31<br>
 > canonical-path: `docs/permission-matrix.md`
 
-> **实现状态注记（2026-10-04 核对）**：本文的角色 × 操作矩阵与 visibility 语义仍是现行契约（`docs/agents/task-routing.md` 路由、`docs/project-state.md` 引用），但第「API 接口定义」「数据库表结构」「前端页面设计」「迁移方案」各节描述的是 2026-07 设计基线，与当前实现存在差异：
-> - 统一资源契约由[资源治理 V2 决策](decisions/2026-08-14-resource-governance-v2.md)与 [cutover 记录](governance/resource-governance-v2-cutover.md)定义，实现入口为 `backend/app/gateway/routers/resources.py`（`/api/resources` 系列，含 `/{id}/visibility`、`/{id}/visibility-applications`、`/admin/visibility-applications/{id}/review`）；
+> **实现状态注记（2026-12-31 刷新，对照 `origin/develop @ 3f989eadd`）**：**本文的角色 × 操作矩阵、visibility 语义与审批流程仍是现行契约**（`docs/agents/routes/permissions.md` 引用），但「API 接口定义」「数据库表结构」「前端页面设计」「迁移方案」各节为 2026-07 设计基线（仓库内保留以维持历史追溯，外部语料/NotebookLM 仅应使用现行契约章节摘录）：
+> - 统一资源契约由[资源治理 V2 决策](decisions/2026-08-14-resource-governance-v2.md)与 [cutover 记录](governance/resource-governance-v2-cutover.md)定义，实现入口为 `backend/app/gateway/routers/resources.py`（`/api/resources` 系列，含 `/{id}/visibility`、`/{id}/visibility-applications`、`/admin/visibility-applications/{id}/review`）；`/api/agents` 未挂载、`/api/workflows` 不存在、`/api/skills` 与 `/api/skills/custom*` 兼容期仍挂载（`skills.py`）；
 > - visibility 申请独立路由为 `backend/app/gateway/routers/visibility_applications.py`（`/api/visibility-applications`），撤回为 `PUT /{id}/withdraw`（下表原写作 `DELETE /{id}`，已按当前实现更正）；
 > - 旧 Skill 审批路由 `/api/admin/skill-applications`（`admin_skill_applications.py`）仍保留为 legacy；`/api/user/skill-preferences`、`/api/admin/skill-defaults` 及设置页技能开关已移除；
 > - Agent 导入/导出已迁至 `/api/resources/import/agent` 与 `/api/resources/{id}/export`；文中 `resource_metadata` 表未按原文实现，由 V2 资源治理模型替代；

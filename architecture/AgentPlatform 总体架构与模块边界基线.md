@@ -4,17 +4,17 @@ kind: policy
 status: current
 owner: repository maintainers
 scope: 三线建设（DeerFlow Runtime 收敛、企业知识库、Local Runtime）的规范性总体架构与模块边界基线——Upstream First 原则、Resource/Workflow/ExecutionTarget/Evidence 边界、架构不变量与架构评审检查清单；当前已实现边界的描述以 docs/architecture/overview.md 为权威
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ dc35cf985
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 
 # AgentPlatform 总体架构与模块边界基线
 
 > **文档性质**：总体架构基线 / 模块边界基线 / 开发约束基线（Baseline v1.0）  
 > **适用对象**：架构设计人员、项目维护者、Coding Agent、测试人员、部署人员  
-> **适用版本**：DeerFlow `main` 已收敛进入 AgentPlatform `develop` 后的目标架构  
+> **适用版本**：DeerFlow `main`（及后续 `v2.2.0` / `58fc5bd5`）收敛进入 AgentPlatform `develop` 后的目标架构  
 > source date: 2026-09-06  
-> **现行实现参考**：[架构概览](../docs/architecture/overview.md)描述当前已实现的系统边界与执行关系；本文件规定三线建设的**目标**架构与约束基线，两者范围不同、互不替代。
+> **现行实现参考（目标 vs 现状）**：本文件规定三线建设的**目标**架构与约束基线；当前已实现的系统边界、49 个实际挂载路由与最新路径落点以[架构概览](../docs/architecture/overview.md)（2026-12-31 已刷新）为准。关键目标-现状路径差异：① 客户端设备端 `local-runtime/` 整棵树已于 #106（PR #142）迁出至独立仓库 **`Orbit-Crew/iDeer-Desktop`**；② 服务端实际落点为 `backend/app/device_control/`、`backend/packages/agentplatform-extension/agentplatform_extension/local_runtime/`、`backend/app/agentplatform/knowledge/`（含 `ragflow_admin_client.py`）、`backend/app/workflow_worker/`；③ 生产工具装配接缝实际位于 `backend/app/agentplatform/tool_adapter.py:ToolAssembler`。
 
 ---
 
@@ -1568,24 +1568,26 @@ backend/
 │   │   ├── receipts.py
 │   │   └── evals.py
 │   │
-│   ├── devices/
+│   ├── devices/                    # [目标示意] 当前实际落点：backend/app/device_control/
 │   │   ├── models.py
 │   │   ├── service.py
 │   │   └── pairing.py
 │   │
-│   └── local_runtime/
+│   └── local_runtime/              # [目标示意] 服务端扩展在 agentplatform-extension/.../local_runtime/
 │       ├── broker.py
 │       ├── connection.py
 │       ├── tasks.py
 │       ├── service.py
 │       └── receipts.py
 │
-└── alembic/
+└── alembic/                        # [目标示意] 当前实际为双目录统一链（harness + app/agentplatform/persistence/migrations）
 ```
 
 ---
 
 # 33. Local Runtime 代码边界
+
+> **2026-10-24 / Issue #106（PR #142）迁移注记**：原仓库根目录 `local-runtime/` 客户端整棵树已从本仓库删除，**唯一设备端实现由独立仓库 `Orbit-Crew/iDeer-Desktop` 维护**（见 `docs/acceptance/issue-106/report.md`）。本仓库仅保留 Server 侧控制面 `backend/app/device_control/` 与扩展包 `backend/packages/agentplatform-extension/agentplatform_extension/local_runtime/`。以下目录树仅作设备端模块职责边界示意：
 
 Local Runtime 独立于 Web Frontend 和 DeerFlow Harness：
 

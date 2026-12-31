@@ -4,8 +4,8 @@ kind: decision
 status: current
 owner: engineering maintainers
 scope: 2026-10-07 全仓审查批次 6 四项"待产品确认"语义的统一决策(票 67)——archived 资源的快照加载边界、知识数据集部署层 veto 的缺省语义、list_devices 管理员全局可见、NetworkPolicy 私网判定口径
-last-verified: 2026-10-15
-verified-against: worktree fix/issue-67-84 @ 8fca6d510
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 
 # 批次 6 产品语义确认包(02-L6/L7、03-L9、04-M1)
@@ -13,7 +13,7 @@ verified-against: worktree fix/issue-67-84 @ 8fca6d510
 > audience: developers, security reviewers, maintainers
 > status: accepted
 > owner: engineering maintainers
-> last-verified: 2026-10-15
+> last-verified: 2026-12-31
 > canonical-path: `docs/decisions/2026-10-15-product-semantics-decision-package.md`
 
 ## 决策摘要
@@ -94,6 +94,6 @@ site_local);判定测试覆盖私网变体与云元数据端点。**
 ## 验证
 
 - `backend/tests/unit/workflows/test_v2_knowledge_freeze.py`(部署层 veto 回归)、
-  `backend/tests/test_agentplatform_extension_boundary.py`(私网判定回归)、
+  `backend/tests/contracts/test_agentplatform_extension_boundary.py`(私网判定回归)、
   `backend/tests/unit/resources/test_resource_runtime.py`(archived 契约,既有)。
 - 决策被接受只回答"定了什么";实现与验证的候选级状态见[项目状态页](../project-state.md)。

@@ -4,8 +4,8 @@ kind: reference
 status: current
 owner: engineering maintainers
 scope: three-layer knowledge responsibility split (AgentPlatform governance / runtime extension adapter / DeerFlow RAGFlow runtime) with per-layer seams, injection path, and red lines for the knowledge domain
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ e7a3d3677
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 
 # Knowledge Architecture — 三层职责在本仓库的落点（M2 Ticket 01 产出）
@@ -13,7 +13,7 @@ verified-against: worktree docs/agent-doc-disclosure @ e7a3d3677
 > audience: developers, architects, security reviewers<br>
 > canonical-path: `docs/knowledge/KNOWLEDGE_ARCHITECTURE.md`
 
-知识模型三层职责由双层真源 ADR（`docs/decisions/2026-09-08-knowledge-dual-source-of-truth.md`）固定：**AgentPlatform 管治理、Provider 管解析/索引/检索、DeerFlow 管 `knowledge_search` 工具运行时与回执**。本文把三层映射到本仓库的具体目录与接缝，原作为 M2 三张实施票（02/03/04）的结构约束；三票与后续 M4（Revision/Publish）、M5（Retrieval Receipt）均已实施，本文继续作为现行分层参考（2026-10-04 按当前候选复核）。M2 时期勘察细节见 `IMPLEMENTATION_INVENTORY.md`（已归档，历史记录）。
+知识模型三层职责由双层真源 ADR（`docs/decisions/2026-09-08-knowledge-dual-source-of-truth.md`）固定：**AgentPlatform 管治理、Provider 管解析/索引/检索、DeerFlow 管 `knowledge_search` 工具运行时与回执**。本文把三层映射到本仓库的具体目录与接缝，原作为 M2 三张实施票（02/03/04）的结构约束；M2–M6（含文档管理、Revision/Publish、Retrieval Receipt、Eval）均已交付，本文继续作为现行分层参考（2026-12-31 对照 `origin/develop @ 3f989eadd` 复核，已反映 v2.2.0 `knowledge_scope` 契约与 Wave 0-C RAGFlow 写操作外移）。M2 时期勘察细节见 `IMPLEMENTATION_INVENTORY.md`（已归档，历史记录）。
 
 ## 1. 总览
 
@@ -47,7 +47,8 @@ verified-against: worktree docs/agent-doc-disclosure @ e7a3d3677
 - 目录：`backend/app/agentplatform/knowledge/`（总方案裁决 C3——**不是**知识方案 §19 原文的 `backend/app/knowledge/`；与 `resources/`、`workflows/` 同级。已落地：`scope.py` / `revisions.py` / `documents.py` / `reconciliation.py` / `models.py` 等）。
 - 治理语义不新写：KB 经 `ResourceType.KNOWLEDGE_BASE` 挂进 `ResourceService`（`backend/app/agentplatform/resources/service.py:120`）与 canonical `/api/resources`（`backend/app/gateway/routers/resources.py`），继承 owner/visibility/lifecycle/audit/快照全套机制（M2 时期清单见 `IMPLEMENTATION_INVENTORY.md` §1–2，历史记录）。知识子资源路由委托 ResourceService，**禁止** `/api/knowledge-bases` 第二身份真源（基线不变量 5，知识方案 §74；`/api/admin/knowledge` 仅为管理面对账运维面，非身份真源）。
 - Scope 计算是控制面职责（票 04，已落地 `knowledge/scope.py calculate_effective_knowledge_scope`）：`资源依赖 ∩ caller 权限 ∩ Workflow 策略 ∩ 运行时授权`，在 Run 装配期算出、随 Run 冻结；依据是既有闭包解析（`resolve_dependency_closure`，service.py:1451）与 Run 快照写入（`create_run_snapshot`，service.py:1523）的同一模式。
-- Schema：`knowledge_bases` 等表见 `backend/app/agentplatform/knowledge/models.py`（草案见 `SCHEMA_PLAN.md`，已归档）；迁移走统一链（单 head；2026-10-04 核对 head 为 `20261001_rejoin_upstream_line`）。
+- Schema：`knowledge_bases` 等表见 `backend/app/agentplatform/knowledge/models.py`（草案见 `SCHEMA_PLAN.md`，已归档）；迁移走统一两目录链（单 head；2026-12-31 核对合并后 `alembic` 单 head 为 `20261227_fix_vis_pending_idx`，父修订为 v2.2.0 收敛合流点 `20261223_rejoin_upstream_v220`，后者合入本地尾部 `20261027_connectors` 与上游尾部 `0048_extension_execution_leases`）。
+- 近期扩展：`/api/resources/{resource_id}/knowledge-revisions/...` 下已落地 `graph`、`wiki`、`local-imports`、`local-publication` 与 `eval-cases` 等子路由；`backend/app/gateway/routers/knowledge.py` 提供只读能力与检索目录查询，`/api/admin/knowledge`（`admin_knowledge.py`）负责对账运维。
 
 **红线**：不做 chunking/embedding/向量检索/rerank（知识方案 §16）；不在治理 API 暴露 provider dataset ID；不复制治理字段进 `knowledge_bases` 造成双真源。
 
@@ -72,7 +73,7 @@ verified-against: worktree docs/agent-doc-disclosure @ e7a3d3677
 
 - 运行时：`backend/packages/harness/deerflow/community/ragflow/`——`tools.py`（`knowledge_search_tool`，query-only，:435-440）、`client.py`（`RAGFlowClient`，retrieval-only）、`formatting.py`（`format_retrieval_result`，dataset ID 只映射为名称）。工具注册经 config `tools:` 列表 + `deerflow/tools/tools.py get_available_tools`，企业可见性/授权在 `app/agentplatform/tool_adapter.py` 的 ToolAssembler 接缝装配后追加（knowledge scope 原位适配与本地工具按每 Run 绑定挂载）。
 - Provider：RAGFlow，部署形态 `docker/docker-compose-knowledge-dev.yaml`（dev profile）+ `docker/ragflow/bootstrap.sh`（smoke dataset `ideer-knowledge-smoke`、`RAGFLOW_API_KEY` 产出，M1 交接物清单见 `IMPLEMENTATION_INVENTORY.md` §8，历史记录）。连接配置真源是部署侧 `knowledge_search` 工具配置组（`config.example.yaml` 的注释示例项，2026-10-04 核对位于 :826 起；另有 LightRAG 备选项，启用值在未跟踪 `config.yaml`）——票 02 的 KB 绑定**沿用此配置源**，不出现第二份连接配置。
-- 未来管理写操作（M3 上传/解析）由层 1 的 Provider 封装调用，必须复用/包装 `RAGFlowClient` 共享 base_url/认证/timeout/错误映射/脱敏，禁止另写不一致的第二套 HTTP client（知识方案 §18）。
+- 管理写操作（上传/解析/数据集管理）：Wave 0-C（`PATCH-001` 于 2026-12-22 退役）已将 RAGFlow 写/管理客户端外移至层 1 的 `backend/app/agentplatform/knowledge/ragflow_admin_client.py`（由 `backend/app/agentplatform/knowledge/ragflow.py` 调用）；harness 侧 `backend/packages/harness/deerflow/community/ragflow/client.py` 已恢复为只读检索客户端，与上游 v2.2.0 保持零差异。
 
 **红线**：Provider dataset ID 不进任何模型可见面；Provider 侧人工编辑造成漂移属禁止形态（ADR 后果条款，正式 Published Dataset 不从 Provider UI 编辑）。
 
