@@ -266,6 +266,7 @@ test("logout clears query consumers immediately, before the server confirms logo
     method: "POST",
     credentials: "include",
     redirectOn401: false,
+    signal: expect.any(AbortSignal),
   });
   await act(async () => {
     pending.resolve(new Response(null, { status: 204 }));
