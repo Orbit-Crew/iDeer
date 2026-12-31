@@ -198,6 +198,43 @@ def test_worker_processes_auto_and_high_worker_connections(path):
     assert "worker_connections 1024;" not in content, f"{path}: stale `worker_connections 1024;` still present"
 
 
+def _extract_map_block(content: str, source: str, target: str) -> str:
+    """Return the single ``map <source> <target> { ... }`` block via brace matching."""
+    import re
+
+    match = re.search(r"map\s+" + re.escape(source) + r"\s+" + re.escape(target) + r"\s*\{", content)
+    assert match, f"could not find `map {source} {target}` block"
+    start = match.end() - 1
+    depth = 0
+    for i, ch in enumerate(content[start:], start=start):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return content[start : i + 1]
+    raise AssertionError(f"unbalanced braces in `map {source} {target}` block")
+
+
+@pytest.mark.parametrize("path", NGINX_CONFIGS)
+def test_connection_upgrade_map_clears_connection_for_non_upgrades(path):
+    """Non-upgrade requests must send an empty ``Connection`` so keepalive works.
+
+    ``location /`` is the only location proxying to the frontend upstream and
+    sends ``proxy_set_header Connection $connection_upgrade;``. Mapping the
+    empty ``$http_upgrade`` case to ``close`` makes every normal request send
+    ``Connection: close``, defeating ``keepalive 64;`` on the frontend pool.
+    The empty case must map to an empty string; upgrades still hit
+    ``default upgrade;``.
+    """
+    content = _read(path)
+    block = _extract_map_block(content, "$http_upgrade", "$connection_upgrade")
+
+    assert "default upgrade;" in block, f"{path}: $connection_upgrade map must keep `default upgrade;` for WebSocket upgrades"
+    assert "'' '';" in block, f"{path}: $connection_upgrade map must map empty $http_upgrade to '' (empty Connection) so frontend keepalive is reused"
+    assert "'' close;" not in block, f"{path}: stale `'' close;` in $connection_upgrade map defeats keepalive 64 on the frontend upstream"
+
+
 @pytest.mark.parametrize("path", NGINX_CONFIGS)
 def test_gateway_and_frontend_upstreams_use_keepalive_64(path):
     """Upstream connection pools must hold 64 idle connections."""
