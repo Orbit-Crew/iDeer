@@ -16,6 +16,55 @@ def _load_workflow(filename: str) -> dict:
     return yaml.safe_load((WORKFLOWS_DIR / filename).read_text(encoding="utf-8")) or {}
 
 
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate mapping keys.
+
+    ``yaml.safe_load`` silently overwrites duplicate keys (last wins), so a
+    duplicated key in a workflow parses cleanly here while GitHub Actions
+    rejects the file with a 0s failure and no jobs. The strict loader makes
+    such duplicates observable in CI.
+    """
+
+
+def _construct_mapping_no_duplicates(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+    seen: dict[object, int] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                f"found duplicate key {key!r} (first at line {seen[key] + 1}, duplicate at line {key_node.start_mark.line + 1})",
+                key_node.start_mark,
+            )
+        seen[key] = key_node.start_mark.line
+        loader.construct_object(value_node, deep=deep)
+    return {loader.construct_object(key, deep=deep): loader.construct_object(value, deep=deep) for key, value in node.value}
+
+
+_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping_no_duplicates)
+
+
+def _load_workflow_strict(filename: str) -> dict:
+    return yaml.load((WORKFLOWS_DIR / filename).read_text(encoding="utf-8"), Loader=_StrictLoader) or {}
+
+
+def test_workflows_have_no_duplicate_yaml_keys() -> None:
+    """Every workflow must parse under a duplicate-key-rejecting loader.
+
+    ``yaml.safe_load`` masks duplicate mapping keys, which GitHub Actions
+    rejects before any job starts (0s failure, ``jobs: []``). This guard
+    covers all ``.github/workflows/*.y*ml`` files.
+    """
+    failures: list[str] = []
+    for path in sorted(WORKFLOWS_DIR.glob("*.y*ml")):
+        try:
+            _load_workflow_strict(path.name)
+        except Exception as exc:  # noqa: BLE001 - report every bad file, not just the first
+            failures.append(f"{path.name}: {exc}")
+    assert not failures, "duplicate YAML keys in workflow files:\n" + "\n".join(failures)
+
+
 def _triggers(workflow: dict) -> dict:
     # PyYAML 1.1 parses bare ``on:`` as boolean ``True``.
     return workflow.get("on") or workflow.get(True) or {}
@@ -267,7 +316,7 @@ def test_publish_workflows_do_not_cancel_in_flight_publishes(workflow_name: str,
 def test_triage_concurrency_group_is_scoped_by_event_name() -> None:
     """triage.yml must scope its workflow-level concurrency by event name.
 
-    ``pull_request_target`` and ``pull_request_review`` for the same PR must
+    ``pull_request`` and ``pull_request_review`` for the same PR must
     never share a queue: with at most one pending run per group, a third
     event would cancel the pending review triage and drop its labels.
     """
@@ -276,7 +325,7 @@ def test_triage_concurrency_group_is_scoped_by_event_name() -> None:
     assert isinstance(concurrency, dict), "triage.yml must declare a concurrency mapping"
     group = concurrency.get("group")
     assert isinstance(group, str) and "github.event_name" in group, "triage.yml concurrency.group must be scoped by github.event_name"
-    assert concurrency.get("cancel-in-progress") == "${{ github.event_name == 'pull_request_target' }}", "triage.yml must only cancel in-progress runs for pull_request_target"
+    assert concurrency.get("cancel-in-progress") == "${{ github.event_name == 'pull_request' }}", "triage.yml must only cancel in-progress runs for pull_request"
 
 
 @pytest.mark.parametrize(
