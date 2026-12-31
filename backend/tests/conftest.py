@@ -9,7 +9,6 @@ import asyncio
 import importlib.util
 import logging
 import os
-import re
 import sys
 import tempfile
 from functools import wraps
@@ -45,59 +44,6 @@ _CONTRACTS_ROOT = Path(__file__).resolve().parent / "contracts"
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "allow_error_log(*prefixes, patterns=..., prefixes=...): allow listed ERROR/CRITICAL logs for a tests/contracts/ test under the zero-silence guard")
     config.addinivalue_line("markers", "allow_unretrieved_task_exception(*names, types=..., messages=..., patterns=...): allow listed unretrieved task exceptions for a tests/contracts/ test; bare marker allows all")
-
-
-def _error_log_allowlist(request: pytest.FixtureRequest) -> tuple[tuple[str, ...], tuple[re.Pattern[str], ...]]:
-    from support.zero_silence import reject_empty_allowlist_entries, validate_allowlist_entries
-
-    prefixes: list[str] = []
-    patterns: list[re.Pattern[str]] = []
-    for marker in request.node.iter_markers("allow_error_log"):
-        for arg in marker.args:
-            if isinstance(arg, re.Pattern):
-                reject_empty_allowlist_entries([arg], name="allow_error_log")
-                patterns.append(arg)
-            elif isinstance(arg, str):
-                reject_empty_allowlist_entries([arg], name="allow_error_log")
-                prefixes.append(arg)
-            else:
-                raise TypeError(f"allow_error_log positional args must be str or re.Pattern, not {type(arg).__name__}")
-        for value in validate_allowlist_entries(marker.kwargs.get("prefixes"), name="allow_error_log prefixes"):
-            if not isinstance(value, str):
-                raise TypeError(f"allow_error_log prefixes must be str, not {type(value).__name__}")
-            reject_empty_allowlist_entries([value], name="allow_error_log prefixes")
-            prefixes.append(value)
-        for value in validate_allowlist_entries(marker.kwargs.get("patterns"), name="allow_error_log patterns"):
-            reject_empty_allowlist_entries([value], name="allow_error_log patterns")
-            patterns.append(value if isinstance(value, re.Pattern) else re.compile(str(value)))
-    return tuple(prefixes), tuple(patterns)
-
-
-def _unretrieved_exception_allowed(record, markers: list[pytest.Mark]) -> bool:
-    from support.zero_silence import reject_empty_allowlist_entries, validate_allowlist_entries
-
-    for marker in markers:
-        if not marker.args and not marker.kwargs:
-            return True
-    type_name = type(record.exception).__name__ if record.exception is not None else ""
-    allowed: list[str] = []
-    patterns: list[re.Pattern[str]] = []
-    for marker in markers:
-        for arg in marker.args:
-            if not isinstance(arg, str):
-                raise TypeError(f"allow_unretrieved_task_exception args must be str, not {type(arg).__name__}")
-            reject_empty_allowlist_entries([arg], name="allow_unretrieved_task_exception")
-            allowed.append(arg)
-        for key in ("types", "messages"):
-            for value in validate_allowlist_entries(marker.kwargs.get(key), name=f"allow_unretrieved_task_exception {key}"):
-                if not isinstance(value, str):
-                    raise TypeError(f"allow_unretrieved_task_exception {key} must be str, not {type(value).__name__}")
-                reject_empty_allowlist_entries([value], name=f"allow_unretrieved_task_exception {key}")
-                allowed.append(value)
-        for value in validate_allowlist_entries(marker.kwargs.get("patterns"), name="allow_unretrieved_task_exception patterns"):
-            reject_empty_allowlist_entries([value], name="allow_unretrieved_task_exception patterns")
-            patterns.append(value if isinstance(value, re.Pattern) else re.compile(str(value)))
-    return bool(any(pattern.search(record.message) or pattern.search(type_name) for pattern in patterns) or any(name == type_name or name in record.message or name in type_name for name in allowed))
 
 
 def _install_unretrieved_recorder(request: pytest.FixtureRequest):
@@ -148,7 +94,7 @@ def _zero_silence_guard(request: pytest.FixtureRequest):
         return
     # Strong in-repo dependency: fail fast if it cannot be imported, rather
     # than silently disabling the guard.
-    from support.zero_silence import ErrorLogCapture
+    from support.zero_silence import ErrorLogCapture, _error_log_allowlist, _unretrieved_exception_allowed
 
     prefixes, patterns = _error_log_allowlist(request)
     capture = ErrorLogCapture(allow_prefixes=prefixes, allow_patterns=patterns)

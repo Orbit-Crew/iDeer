@@ -5,8 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from conftest import _error_log_allowlist, _unretrieved_exception_allowed
-from support.zero_silence import UnretrievedExceptionRecord
+from support.zero_silence import UnretrievedExceptionRecord, _error_log_allowlist, _unretrieved_exception_allowed
 
 
 class _FakeNode:
