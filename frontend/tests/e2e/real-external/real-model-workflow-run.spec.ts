@@ -6,7 +6,7 @@ import {
   requireRealE2EEnvironment,
   seedRealModelManifestHash,
   seedRealModelWorkflowResourceId,
-} from "./real-e2e";
+} from "../real/real-e2e";
 
 test.skip(
   !hasRealModelEnvironment(),
