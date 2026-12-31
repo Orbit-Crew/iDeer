@@ -6,6 +6,8 @@ pinning the mount surface and DI factories narrower router tests cannot see.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -158,3 +160,44 @@ async def test_langgraph_runtime_sqlite_wires_all_required_di_factories(isolated
                 assert exc_info.value.status_code == 503, f"{getter_name}() must fail closed with 503"
             finally:
                 setattr(isolated_app.state, attr, saved)
+
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def _run_probe(source: str) -> subprocess.CompletedProcess[str]:
+    """Run ``source`` in a fresh interpreter so import order cannot mask side effects."""
+    return subprocess.run(
+        [sys.executable, "-c", source],
+        capture_output=True,
+        text=True,
+        cwd=_BACKEND_DIR,
+        timeout=120,
+    )
+
+
+def test_clean_subprocess_imports_executor_middleware_and_gateway_together() -> None:
+    """The real executor, limit middleware and gateway must import jointly.
+
+    A fresh subprocess has no ``sys.modules`` mocks (unlike the pytest
+    process), so a circular import between ``deerflow.subagents.executor``
+    and ``SubagentLimitMiddleware`` would surface here even if the test
+    process masked it.
+    """
+    probe = "\n".join(
+        [
+            "import deerflow.subagents.executor as executor",
+            "from deerflow.agents.middlewares.subagent_limit_middleware import SubagentLimitMiddleware",
+            "from app.gateway.app import create_app",
+            "from fastapi import FastAPI",
+            "from pathlib import Path",
+            "assert Path(executor.__file__).name == 'executor.py', 'executor is not the real module'",
+            "assert executor.MAX_CONCURRENT_SUBAGENTS == 3",
+            "assert isinstance(SubagentLimitMiddleware, type), 'SubagentLimitMiddleware did not import as a class'",
+            "assert callable(create_app), 'create_app is not callable'",
+            "app = create_app()",
+            "assert isinstance(app, FastAPI), 'create_app() did not return a FastAPI app'",
+        ]
+    )
+    result = _run_probe(probe)
+    assert result.returncode == 0, result.stderr
