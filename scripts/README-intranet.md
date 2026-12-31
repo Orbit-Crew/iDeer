@@ -23,10 +23,36 @@ This produces a self-contained bundle in `dist/intranet/ideer-<version>/` contai
 - `wheels/` — offline skill runtime wheels (data-analysis, PPT generation, data-report), pinned to exact versions
 
 The `wheels/` directory pins the same exact runtime versions baked into the
-custom sandbox image and declared in `resources/skills/data-report/requirements.txt`:
+custom sandbox image. The full set is shared between
+`scripts/package-intranet-offline.sh` (`SKILL_WHEEL_PINS`) and
+`docker/sandbox/Dockerfile`; `resources/skills/data-report/requirements.txt`
+only declares the `data-report` subset (`pandas`, `openpyxl`, `numpy`, plus
+comments for the four transitive deps), not all 17 pins:
 `pandas==2.3.3`, `numpy==2.2.6`, `openpyxl==3.1.5`,
 `python-dateutil==2.9.0.post0`, `six==1.17.0`, `pytz==2026.6`,
-`tzdata==2026.2`, `duckdb==1.5.2`, `python-pptx==1.0.2`, `pillow==12.3.0`.
+`tzdata==2026.2`, `duckdb==1.5.2`, `python-pptx==1.0.2`, `pillow==12.3.0`,
+`python-docx==1.2.0`, `defusedxml==0.7.1`, `lxml==6.2.1`, `pypdf==7.4.2`,
+`pdfplumber==0.11.10`, `pdf2image==1.17.1`, `pyyaml==6.0.5` (the last seven
+are the #260 offline skill runtime deps for all 62 bundled skills). The
+custom sandbox image also bakes in `soffice` (LibreOffice), `pdftoppm`
+(poppler), `pandoc`, `qpdf` and the `ocr` CLI (`@alibaba-group/open-code-review@1.15.6`);
+`node` is verified in the base image rather than reinstalled. The packager
+proves the built image with `--network=none` via
+`scripts/verify-sandbox-offline.py` before shipping it. The base image ships
+a Chromium binary at `/usr/local/bin/chromium`, but the Python `playwright`
+package is intentionally not bundled, so
+`data-report/scripts/browser_check.py` falls back to 8 static HTML checks.
+`docker/sandbox/Dockerfile` also bakes in `OCR_NO_UPDATE=1`, so the `ocr`
+CLI never emits external npm update checks in air-gapped deployments.
+
+Not every helper mentioned in the bundled skills' `SKILL.md` files is
+bundled (no skill is removed from `bundled-skills.txt`): `anthropic-docx`
+expects npm `docx` (`require('docx')`); `anthropic-pptx` expects npm
+`pptxgenjs`, `sharp`, `react-icons` and CLI `markitdown`; `anthropic-xlsx`
+expects CLI `markitdown`; and `anthropic-pdf` expects Python `reportlab`
+and CLIs `pdftk`, `tesseract` (Python `pytesseract` exists in the base
+image) and `magick` (`convert` exists; `poppler-utils` supplies
+`pdftoppm`/`pdfinfo`/`pdftotext`/`pdfimages`).
 `numpy==2.2.6` requires Python >=3.10 (set
 `SKILL_WHEELS_PYTHON_VERSION=3.11` on the build host when the target Python
 differs from the default 3.12). `pandas` must stay on 2.x: pandas 3.x turns
