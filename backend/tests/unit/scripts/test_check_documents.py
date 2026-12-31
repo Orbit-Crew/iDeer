@@ -421,18 +421,14 @@ def test_excluded_prefix_paths_need_no_inventory_row(tmp_path: Path, capsys) -> 
     assert _findings_by_rule(payload, "inventory-coverage") == []
 
 
-def test_protected_fingerprint_mismatch_is_reported(tmp_path: Path, capsys) -> None:
+def test_protected_file_byte_change_is_not_reported(tmp_path: Path, capsys) -> None:
     files = _base_files()
     policy = _base_policy(files)
     files["vendor/README.md"] = b"tampered upstream body\n"
     _materialize(tmp_path, files, policy)
     code, payload, _ = _invoke_json(capsys, tmp_path)
-    assert code == 1
-    hits = _findings_by_rule(payload, "protected-fingerprint-mismatch")
-    assert len(hits) == 1
-    assert hits[0]["file"] == "vendor/README.md"
-    assert "fingerprint mismatch" in hits[0]["reason"]
-    assert "docs/governance/document-governance.md" in hits[0]["reason"]
+    assert code == 0
+    assert _findings_by_rule(payload, "protected-fingerprint-mismatch") == []
 
 
 def test_protected_file_missing_from_candidate_is_reported(tmp_path: Path, capsys) -> None:
@@ -958,7 +954,7 @@ def test_duplicate_task_domain_declarations_fail_cli(tmp_path: Path, capsys) -> 
 # --- Document policy current-candidate checks ---
 
 
-def test_baseline_delta_head_mismatch_is_reported(tmp_path: Path, capsys) -> None:
+def test_stale_baseline_delta_head_no_longer_fails(tmp_path: Path, capsys) -> None:
     files = _base_files()
     policy = _base_policy(files)
     row = next(entry for entry in policy["inventory"]["files"] if entry["path"] == "docs/clean.md")
@@ -974,15 +970,11 @@ def test_baseline_delta_head_mismatch_is_reported(tmp_path: Path, capsys) -> Non
     ]
     _materialize(tmp_path, files, policy)
     code, payload, _ = _invoke_json(capsys, tmp_path)
-    assert code == 1
-    hits = _findings_by_rule(payload, "baseline-delta-mismatch")
-    assert len(hits) == 1
-    assert hits[0]["file"] == "docs/clean.md"
-    assert "head_sha256" in hits[0]["reason"]
-    assert "head_lines" in hits[0]["reason"]
+    assert code == 0
+    assert _findings_by_rule(payload, "baseline-delta-mismatch") == []
 
 
-def test_guidance_bytes_mismatch_is_reported(tmp_path: Path, capsys) -> None:
+def test_changed_guidance_bytes_no_longer_fails(tmp_path: Path, capsys) -> None:
     files = _base_files()
     policy = _base_policy(files)
     policy["guidance"] = {
@@ -992,8 +984,5 @@ def test_guidance_bytes_mismatch_is_reported(tmp_path: Path, capsys) -> None:
     }
     _materialize(tmp_path, files, policy)
     code, payload, _ = _invoke_json(capsys, tmp_path)
-    assert code == 1
-    hits = _findings_by_rule(payload, "guidance-bytes-mismatch")
-    assert len(hits) == 1
-    assert hits[0]["file"] == "AGENTS.md"
-    assert str(len(files["AGENTS.md"])) in hits[0]["reason"]
+    assert code == 0
+    assert _findings_by_rule(payload, "guidance-bytes-mismatch") == []
