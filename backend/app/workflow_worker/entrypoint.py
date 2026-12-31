@@ -6,7 +6,6 @@ import asyncio
 import logging
 import os
 import socket
-from functools import partial
 from typing import Any
 
 from app.agentplatform.config.enterprise_config import get_workflow_runtime_config
@@ -15,7 +14,6 @@ from app.agentplatform.resources.canonical_sandbox import (
 )
 from app.agentplatform.resources.run_skill_views import (
     SWEEP_SCOPE_WORKFLOW,
-    cancel_task_bounded,
     load_run_skill_view_gc_settings,
     run_skill_view_gc_loop,
 )
@@ -32,6 +30,7 @@ from deerflow.persistence.engine import (
     get_session_factory,
     init_engine_from_config,
 )
+from deerflow.runtime.task_supervisor import BackgroundTaskSupervisor
 
 from .run_session import execute
 
@@ -39,6 +38,32 @@ logger = logging.getLogger(__name__)
 
 _WORKFLOW_CLEANUP_TERMINAL_STATUSES = frozenset({"completed", "cancelled"})
 _WORKERS_SOFT_LIMIT = 4096
+
+
+def _spawn_sweep_task(lifecycle: Any, supervisor: BackgroundTaskSupervisor) -> asyncio.Task[Any]:
+    """Spawn the run-skill-view TTL sweep under the background supervisor."""
+
+    return supervisor.spawn(
+        run_skill_view_gc_loop(
+            scope=SWEEP_SCOPE_WORKFLOW,
+            lifecycle_provider=lambda: lifecycle,
+        ),
+        name="workflow-run-skill-view-gc",
+    )
+
+
+def _execute_with_fresh_config(store: WorkflowV2Store) -> Any:
+    """Return an ``execute`` adapter that re-reads config on every task.
+
+    Binding a startup ``get_app_config()`` snapshot into the queue callback
+    froze ``models: []`` for the process lifetime; resolving it per task
+    lets hot-reloaded models take effect without a restart.
+    """
+
+    async def execute_with_fresh_config(task: Any) -> None:
+        await execute(task, store=store, config=get_app_config())
+
+    return execute_with_fresh_config
 
 
 def build_run_skill_view_lifecycle(session_factory: Any) -> Any:
@@ -136,14 +161,12 @@ async def run_worker() -> None:
     lifecycle = build_run_skill_view_lifecycle(sf)
     store.event_sink = build_record_sink(store, lifecycle)
 
+    # ``config`` above is startup-only (database init); per-run execution
+    # resolves a fresh snapshot through _execute_with_fresh_config.
+    supervisor = BackgroundTaskSupervisor()
     # Periodic TTL fallback for Workflow run views (the workflow-worker process
     # owns the provider guard for workflow sandboxes; the Gateway skips them).
-    sweep_task = asyncio.create_task(
-        run_skill_view_gc_loop(
-            scope=SWEEP_SCOPE_WORKFLOW,
-            lifecycle_provider=lambda: lifecycle,
-        )
-    )
+    _spawn_sweep_task(lifecycle, supervisor)
     try:
         runtime = get_workflow_runtime_config()
         # Default to a per-host, per-process id: two workers on one machine or
@@ -151,14 +174,14 @@ async def run_worker() -> None:
         # lease owner, or they race to claim the same task.
         await WorkflowWorker(
             store,
-            partial(execute, store=store, config=config),
+            _execute_with_fresh_config(store),
             default_worker_id(),
             lease_seconds=runtime.lease_seconds,
             heartbeat_seconds=runtime.heartbeat_seconds,
             max_attempts=runtime.max_attempts,
         ).run_forever()
     finally:
-        await cancel_task_bounded(sweep_task, label="Workflow run skill view GC loop")
+        await supervisor.shutdown(timeout=5.0)
         await close_engine()
 
 

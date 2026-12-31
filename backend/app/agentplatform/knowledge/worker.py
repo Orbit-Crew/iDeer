@@ -19,6 +19,7 @@ from app.agentplatform.resource_models import Resource
 from app.agentplatform.resources.actors import actor_from_user
 from app.agentplatform.resources.service import ResourceAction, ResourceActor
 from deerflow.persistence.engine import get_session_factory
+from deerflow.runtime.task_supervisor import BackgroundTaskSupervisor
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 class KnowledgeWorker:
     def __init__(self) -> None:
         self._task: asyncio.Task[None] | None = None
+        self._supervisor = BackgroundTaskSupervisor()
         self._stop = asyncio.Event()
         self._owner = f"{socket.gethostname()}:{uuid.uuid4()}"
         self._lease_seconds = 30
@@ -33,14 +35,13 @@ class KnowledgeWorker:
     def start(self) -> None:
         if self._task is None or self._task.done():
             self._stop.clear()
-            self._task = asyncio.create_task(self._run(), name="knowledge-worker")
+            self._task = self._supervisor.spawn(self._run(), name="knowledge-worker")
 
-    async def stop(self) -> None:
+    async def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
-        if self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self._task = None
+        if self._task is not None or self._supervisor.active_count:
+            await self._supervisor.shutdown(timeout=timeout)
+        self._task = None
 
     async def _run(self) -> None:
         while not self._stop.is_set():

@@ -87,6 +87,7 @@ from app.gateway.trace_middleware import TraceMiddleware
 from deerflow.config import app_config as deerflow_app_config
 from deerflow.config.app_config import apply_logging_level
 from deerflow.extensions.gateway import include_contributed_routers
+from deerflow.runtime.task_supervisor import BackgroundTaskSupervisor
 from deerflow.sandbox.sandbox_provider import hold_sandbox_shutdown_ownership
 from deerflow.tracing.monocle import setup_monocle_tracing_if_enabled
 from deerflow.utils.file_io import await_drained
@@ -1039,6 +1040,15 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     async with personal_mcp_authority(), mcp_oauth_token_persistence(startup_config), _runtime_with_mcp_pool_shutdown(app, startup_config):
         logger.info("LangGraph runtime initialised")
+        # Supervises the lifespan-owned background loops below: strong
+        # references prevent GC and the done callback retrieves/logs any
+        # exception. Per-task shutdown stays with the existing bounded
+        # helpers (``_shutdown_startup_trash_sweep``,
+        # ``_stop_run_skill_view_gc_task`` and the reconciliation cancel),
+        # so the shutdown-hook budget in ``_gateway_shutdown_budget`` is
+        # unchanged.
+        background_tasks = BackgroundTaskSupervisor()
+        app.state.background_task_supervisor = background_tasks
         from app.agentplatform.knowledge.worker import KnowledgeWorker
 
         knowledge_worker = KnowledgeWorker()
@@ -1089,7 +1099,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # on it, a failure is logged by the task itself, and shutdown gives the
         # in-flight sweep a bounded graceful budget before cancelling it; any
         # already-started file worker drains before the runtime is torn down.
-        app.state.startup_trash_sweep_task = asyncio.create_task(_run_startup_trash_sweep(app, startup_config))
+        app.state.startup_trash_sweep_task = background_tasks.spawn(_run_startup_trash_sweep(app, startup_config), name="startup-trash-sweep")
 
         # Best-effort per-document summary generation.
         # Workers start only when projects.summaries_enabled is true; the
@@ -1270,12 +1280,12 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         # Periodic published-revision reconciliation (read-only, ticket 05).
         # Disabled unless knowledge.reconciliation_interval_seconds > 0.
-        reconciliation_task = asyncio.create_task(_knowledge_reconciliation_loop())
+        reconciliation_task = background_tasks.spawn(_knowledge_reconciliation_loop(), name="knowledge-reconciliation")
 
         # Periodic TTL fallback GC for run-skill-view directories (chat runs,
         # orphans, staging/trash); keyed off run_skill_views.gc_interval_seconds
         # hot-reloaded each iteration (0 disables).
-        run_skill_view_gc_task = asyncio.create_task(_run_skill_view_gc_loop(app))
+        run_skill_view_gc_task = background_tasks.spawn(_run_skill_view_gc_loop(app), name="run-skill-view-gc")
         app.state.run_skill_view_gc_task = run_skill_view_gc_task
 
         yield
@@ -1919,7 +1929,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
         return {"status": "healthy", "service": "deer-flow-gateway"}
 
     @app.get("/health/ready", tags=["health"])
-    async def readiness_check(request: Request, response: Response) -> dict[str, str]:
+    async def readiness_check(request: Request, response: Response) -> dict[str, object]:
         """Readiness endpoint: 200 when the backends behind agent runs are reachable.
 
         Probes the ORM engine behind ``database:``, the effective LangGraph
@@ -1933,13 +1943,31 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
         ``status: degraded`` when a gating probe fails or a startup target
         cannot be resolved; the provisioner verdict is informational because
         every replica shares one provisioner.
+
+        On a 503 the summary adds ``failure_class`` to separate a missing
+        startup snapshot or stream bridge (``startup_error``: the process
+        never wired itself up, so fail-fast/repair beats retrying) from a
+        configured backend that is currently unreachable
+        (``degraded_dependency``). When the lifespan
+        ``background_task_supervisor`` is present its ``error_count`` is
+        surfaced as ``background_task_errors`` for observability only; it
+        never changes the 200/503 verdict, which stays owned by the probes.
+        Both fields are conditional so the pre-existing payload shape is
+        unchanged when there is no failure to classify and no supervisor.
         """
         state = request.app.state
+        checkpointer_config = getattr(state, READINESS_CHECKPOINTER_CONFIG_ATTR, None)
+        stream_bridge = getattr(state, "stream_bridge", None)
         status_code, payload = await readiness_payload(
-            getattr(state, READINESS_CHECKPOINTER_CONFIG_ATTR, None),
-            stream_bridge=getattr(state, "stream_bridge", None),
+            checkpointer_config,
+            stream_bridge=stream_bridge,
             provisioner_url=getattr(state, READINESS_PROVISIONER_URL_ATTR, None),
         )
+        if status_code == 503:
+            payload["failure_class"] = "startup_error" if checkpointer_config is None or stream_bridge is None else "degraded_dependency"
+        supervisor = getattr(state, "background_task_supervisor", None)
+        if supervisor is not None and hasattr(supervisor, "error_count"):
+            payload["background_task_errors"] = int(supervisor.error_count)
         response.status_code = status_code
         return payload
 
