@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from dataclasses import dataclass, field
 
 import pytest
 
+from deerflow.sandbox import lease as lease_module
 from deerflow.sandbox.exceptions import SandboxNotFoundError
 from deerflow.sandbox.lease import (
     SandboxLeaseManager,
+    _drain_task_after_cancellation,
     discard_sandbox_lease_manager,
     get_sandbox_lease_manager,
 )
@@ -922,3 +925,129 @@ def test_new_acquire_waits_until_last_release_transition_finishes() -> None:
     assert not acquire_thread.is_alive()
     assert provider.release_calls == ["shared"]
     assert manager.binding_for("second") == "shared"
+
+
+@pytest.mark.anyio
+async def test_cancelled_drain_unblocks_after_grace_and_consumes_late_exception(caplog) -> None:
+    release_inner = asyncio.Event()
+
+    async def slow_work() -> None:
+        await release_inner.wait()
+        raise RuntimeError("late drain failure")
+
+    inner = asyncio.create_task(slow_work())
+    drain_task = asyncio.create_task(_drain_task_after_cancellation(inner, timeout=0.2))
+    try:
+        await asyncio.sleep(0.05)
+        started = time.monotonic()
+        drain_task.cancel()
+        await asyncio.sleep(0)
+        # A repeated cancellation must not extend the monotonic deadline.
+        drain_task.cancel()
+        with caplog.at_level("WARNING", logger="deerflow.sandbox.lease"):
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.shield(drain_task), timeout=2)
+        assert time.monotonic() - started < 1.0
+        # The background worker is still alive when the caller is freed.
+        assert not inner.done()
+        assert "exceeded" in caplog.text
+
+        release_inner.set()
+        await asyncio.gather(inner, return_exceptions=True)
+        await asyncio.sleep(0)
+        # The done-callback consumed (and logged) the late exception.
+        assert "late drain failure" in caplog.text
+    finally:
+        release_inner.set()
+        if not drain_task.done():
+            drain_task.cancel()
+        await asyncio.gather(drain_task, inner, return_exceptions=True)
+
+
+@pytest.mark.anyio
+async def test_timed_out_acquire_drain_defers_rollback_until_late_acquire_returns(monkeypatch) -> None:
+    monkeypatch.setattr(lease_module, "_CANCEL_DRAIN_GRACE_SECONDS", 0.2)
+    acquire_started = asyncio.Event()
+    allow_acquire = asyncio.Event()
+
+    class _BlockingAsyncProvider(_LeaseProvider):
+        async def acquire_async(self, thread_id=None, *, user_id=None):
+            self.acquire_calls.append((thread_id, user_id))
+            acquire_started.set()
+            await allow_acquire.wait()
+            return self.sandbox.id
+
+    provider = _BlockingAsyncProvider()
+    manager = SandboxLeaseManager(provider)
+    acquire_task = asyncio.create_task(manager.acquire_async("child", "thread-1", user_id="user-1"))
+    try:
+        await acquire_started.wait()
+        started = time.monotonic()
+        acquire_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(acquire_task), timeout=2)
+        assert time.monotonic() - started < 1.5
+        assert manager.binding_for("child") is None
+        assert provider.release_calls == []
+
+        allow_acquire.set()
+        for _ in range(50):
+            if provider.release_calls:
+                break
+            await asyncio.sleep(0.05)
+        assert provider.release_calls == ["shared"]
+        assert manager.binding_for("child") is None
+    finally:
+        allow_acquire.set()
+        if not acquire_task.done():
+            acquire_task.cancel()
+        await asyncio.gather(acquire_task, return_exceptions=True)
+        manager.close()
+
+
+@pytest.mark.anyio
+async def test_timed_out_release_drain_keeps_teardown_fence_until_worker_finishes(monkeypatch) -> None:
+    monkeypatch.setattr(lease_module, "_CANCEL_DRAIN_GRACE_SECONDS", 0.2)
+    release_started = threading.Event()
+    allow_release = threading.Event()
+
+    class _BlockingPreviousReleaseProvider(_LeaseProvider):
+        def release(self, sandbox_id):
+            if sandbox_id == "old":
+                release_started.set()
+                assert allow_release.wait(timeout=10)
+            super().release(sandbox_id)
+
+    provider = _BlockingPreviousReleaseProvider()
+    manager = SandboxLeaseManager(provider)
+    manager.retain("owner", "old", thread_id="thread-1", user_id="user-1")
+    rebind_task = asyncio.create_task(manager.retain_async("owner", "new", thread_id="thread-1", user_id="user-1"))
+    try:
+        assert await asyncio.to_thread(release_started.wait, 1)
+        started = time.monotonic()
+        rebind_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(rebind_task), timeout=2)
+        assert time.monotonic() - started < 1.5
+        # Caller freed, but the worker thread is still inside the teardown
+        # fence for "old": a new binding to it must still be rejected, not
+        # silently admitted against a half-torn-down client.
+        assert not allow_release.is_set()
+        with pytest.raises(RuntimeError, match="teardown"):
+            manager.retain("fork", "old", thread_id="fork-thread", user_id="user-1")
+        assert manager.binding_for("fork") is None
+
+        allow_release.set()
+        for _ in range(50):
+            if provider.release_calls:
+                break
+            await asyncio.sleep(0.05)
+        assert provider.release_calls == ["old"]
+        manager.retain("fork", "old", thread_id="fork-thread", user_id="user-1")
+        assert manager.binding_for("fork") == "old"
+    finally:
+        allow_release.set()
+        if not rebind_task.done():
+            rebind_task.cancel()
+        await asyncio.gather(rebind_task, return_exceptions=True)
+        manager.close()

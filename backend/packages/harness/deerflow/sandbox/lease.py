@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_CANCEL_DRAIN_GRACE_SECONDS = 5.0
+
 
 SANDBOX_PREWARM_CONTEXT_KEY = "__deerflow_sandbox_prewarm"
 SANDBOX_PREWARM_CLEANUP_CONTEXT_KEY = "__deerflow_sandbox_prewarm_cleanup"
@@ -42,16 +44,56 @@ SANDBOX_SERVER_OWNED_CONTEXT_KEYS = frozenset(
 )
 
 
-async def _drain_task_after_cancellation[T](task: asyncio.Task[T]) -> T:
+def _consume_late_drain_exception(task: asyncio.Task[Any]) -> None:
+    """Consume a late failure from a task whose drain grace already expired.
+
+    The caller was freed when the grace expired, so nobody is left to await
+    the task. Retrieving its exception here prevents an
+    ``exception was never retrieved`` warning and keeps the failure visible
+    in the logs without replacing the caller's original cancellation.
+    """
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning(
+            "Cancelled sandbox drain task failed after grace expiry",
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+
+
+async def _drain_task_after_cancellation[T](task: asyncio.Task[T], timeout: float | None = _CANCEL_DRAIN_GRACE_SECONDS) -> T:
     """Wait for ``task`` even if the current task is cancelled again.
 
     Lifecycle reconciliation must keep its serializer until provider work has
     finished. Repeated cancellation is therefore remembered by the caller but
     cannot propagate into the reconciliation task or interrupt this drain.
+    The wait is nevertheless bounded by a monotonic deadline fixed when the
+    drain starts: repeated cancellations never extend it. On expiry the
+    caller is freed within ``timeout`` (default 5s) while the still-running
+    task keeps whatever fence it already holds (e.g. a
+    ``reserve_idle_teardown`` reservation owned by its worker thread), and a
+    done-callback consumes any late exception. ``timeout=None`` restores the
+    previous unbounded drain.
     """
+    loop = asyncio.get_running_loop()
+    deadline = None if timeout is None else loop.time() + timeout
     while True:
+        if task.done():
+            return task.result()
+        remaining = None if deadline is None else deadline - loop.time()
+        if remaining is not None and remaining <= 0:
+            logger.warning(
+                "Cancelled sandbox drain exceeded %.1fs grace; task %r still running, deferring cleanup to done-callback",
+                timeout,
+                task.get_name(),
+            )
+            task.add_done_callback(_consume_late_drain_exception)
+            raise asyncio.CancelledError
         try:
-            return await asyncio.shield(task)
+            return await asyncio.wait_for(asyncio.shield(task), timeout=remaining)
+        except TimeoutError:
+            continue
         except asyncio.CancelledError:
             if task.done():
                 return task.result()
@@ -64,15 +106,16 @@ async def run_sync_lifecycle_operation[T](func: Callable[..., T], /, *args: Any,
     cancelled. Sandbox cleanup must therefore wait for the worker before an
     outer execution/request fence is allowed to release its client holder.
     Repeated cancellation is remembered and propagated only after the worker
-    has terminated; a late worker failure is logged without replacing the
-    caller's cancellation.
+    has terminated or the drain grace expires. On expiry the caller is freed
+    while the worker thread keeps its own fences until it terminates; a late
+    worker failure is logged without replacing the caller's cancellation.
     """
     operation_task = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
     try:
         return await asyncio.shield(operation_task)
     except asyncio.CancelledError as cancellation:
         try:
-            await _drain_task_after_cancellation(operation_task)
+            await _drain_task_after_cancellation(operation_task, timeout=_CANCEL_DRAIN_GRACE_SECONDS)
         except Exception:
             logger.warning(
                 "Cancelled sandbox client operation failed while draining",
@@ -277,6 +320,37 @@ class SandboxLeaseManager:
             self._release_pending_by_sandbox.add(sandbox_id)
         self._release_if_idle(sandbox_id)
 
+    async def _deferred_release_unbound_acquire(self, key: tuple[str, str], sandbox_id: str) -> None:
+        """Roll back a late acquire result after the caller was freed.
+
+        Re-taking the originating serializer keeps the owner check and
+        provider release one transition against the next acquire for the
+        same thread, even though the cancelled caller already returned.
+        """
+        try:
+            async with self._serializer.hold_async(key):
+                await run_sync_lifecycle_operation(self._release_unbound_acquire, sandbox_id)
+        except Exception:
+            logger.warning(
+                "Deferred sandbox acquire rollback failed after drain grace expiry",
+                exc_info=True,
+            )
+
+    def _attach_late_acquire_rollback(self, key: tuple[str, str], acquire_task: asyncio.Task[str]) -> None:
+        def _rollback_when_acquire_finishes(done: asyncio.Task[str]) -> None:
+            if done.cancelled():
+                return
+            exc = done.exception()
+            if exc is not None:
+                logger.warning(
+                    "Cancelled sandbox acquire failed after drain grace expiry",
+                    exc_info=(type(exc), exc, exc.__traceback__),
+                )
+                return
+            asyncio.create_task(self._deferred_release_unbound_acquire(key, done.result()))
+
+        acquire_task.add_done_callback(_rollback_when_acquire_finishes)
+
     @contextmanager
     def reserve_idle_teardown(self, sandbox_id: str) -> Iterator[bool]:
         """Atomically exclude holders without holding metadata locks over IO.
@@ -422,9 +496,15 @@ class SandboxLeaseManager:
         except asyncio.CancelledError as cancellation:
             # Provider implementations commonly offload container startup to a
             # worker thread, which cannot be stopped by cancelling the awaiter.
-            # Reconcile the result before relinquishing the serializer.
+            # Reconcile the result before relinquishing the serializer, but
+            # only for the drain grace: if the acquire is still in flight
+            # after that, free the caller and let a done-callback roll back
+            # the late result instead of holding the serializer for minutes.
             try:
-                sandbox_id = await _drain_task_after_cancellation(acquire_task)
+                sandbox_id = await _drain_task_after_cancellation(acquire_task, timeout=_CANCEL_DRAIN_GRACE_SECONDS)
+            except asyncio.CancelledError:
+                self._attach_late_acquire_rollback(key, acquire_task)
+                raise
             except Exception:
                 logger.warning(
                     "Cancelled sandbox acquire failed during reconciliation",
@@ -438,7 +518,7 @@ class SandboxLeaseManager:
                 )
             )
             try:
-                await _drain_task_after_cancellation(rollback_task)
+                await _drain_task_after_cancellation(rollback_task, timeout=_CANCEL_DRAIN_GRACE_SECONDS)
             except Exception:
                 logger.warning(
                     "Cancelled sandbox acquire rollback failed during reconciliation",
@@ -681,9 +761,11 @@ class SandboxLeaseManager:
             await asyncio.shield(release_task)
         except asyncio.CancelledError as cancellation:
             # Complete lifecycle cleanup before allowing cancellation to leave
-            # the agent's finally block.
+            # the agent's finally block, but only for the drain grace: the
+            # release worker keeps its serializer/teardown fences until it
+            # terminates, and a done-callback consumes any late failure.
             try:
-                await _drain_task_after_cancellation(release_task)
+                await _drain_task_after_cancellation(release_task, timeout=_CANCEL_DRAIN_GRACE_SECONDS)
             except Exception:
                 logger.warning(
                     "Cancelled sandbox release failed during reconciliation",
