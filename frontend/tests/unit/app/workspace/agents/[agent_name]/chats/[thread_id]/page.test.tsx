@@ -1,5 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, cleanup } from "@testing-library/react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const { mockEnvValues, mockResolveThreadContext } = vi.hoisted(() => ({
@@ -863,6 +865,110 @@ describe("AgentChatPage", () => {
     expect(screen.getByTestId("input-box").getAttribute("data-disabled")).toBe(
       "false",
     );
+  });
+
+  // --- P0-3a guard parity with the main workspace chat page ---
+  test("input box is disabled when isMock is true", () => {
+    mockUseThreadChat.mockReturnValue({
+      threadId: "test-thread",
+      setThreadId: mockSetThreadId,
+      isNewThread: false,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: true,
+    });
+
+    renderPage();
+    expect(screen.getByTestId("input-box").getAttribute("data-disabled")).toBe(
+      "true",
+    );
+    expect(lastInputBoxProps.disabled).toBe(true);
+  });
+
+  test("renders a placeholder before mount, then InputBox after mount", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      const client = new QueryClient();
+      // flushSync commits the initial render without flushing passive
+      // effects, so the mounted gate is still closed at this point.
+      flushSync(() => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <AgentChatPage />
+          </QueryClientProvider>,
+        );
+      });
+      expect(screen.queryByTestId("input-box")).not.toBeInTheDocument();
+      expect(container.querySelector('div[aria-hidden="true"]')).not.toBeNull();
+
+      // A second synchronous render flushes the pending passive effect
+      // (setMounted(true)), opening the gate.
+      flushSync(() => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <AgentChatPage />
+          </QueryClientProvider>,
+        );
+      });
+
+      expect(screen.getByTestId("input-box")).toBeInTheDocument();
+      expect(container.querySelector('div[aria-hidden="true"]')).toBeNull();
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  test("onReferenceFileAttached adopts a new thread id via replaceState", () => {
+    const replaceStateSpy = vi
+      .spyOn(window.history, "replaceState")
+      .mockImplementation(() => undefined);
+    agentNameParam = "ops/team";
+    mockUseThreadChat.mockReturnValue({
+      threadId: "thread/#1",
+      setThreadId: mockSetThreadId,
+      isNewThread: true,
+      setIsNewThread: mockSetIsNewThread,
+      isMock: false,
+    });
+
+    try {
+      renderPage();
+      expect(typeof lastInputBoxProps.onReferenceFileAttached).toBe("function");
+      act(() => {
+        lastInputBoxProps.onReferenceFileAttached();
+      });
+      expect(replaceStateSpy).toHaveBeenCalledWith(
+        null,
+        "",
+        "/workspace/agents/ops%2Fteam/chats/thread%2F%231",
+      );
+      expect(mockSetThreadId).toHaveBeenCalledWith("thread/#1");
+      expect(mockSetIsNewThread).toHaveBeenCalledWith(false);
+    } finally {
+      replaceStateSpy.mockRestore();
+    }
+  });
+
+  test("onReferenceFileAttached is a no-op for an existing thread", () => {
+    const replaceStateSpy = vi
+      .spyOn(window.history, "replaceState")
+      .mockImplementation(() => undefined);
+
+    try {
+      renderPage();
+      act(() => {
+        lastInputBoxProps.onReferenceFileAttached();
+      });
+      expect(replaceStateSpy).not.toHaveBeenCalled();
+      expect(mockSetThreadId).not.toHaveBeenCalled();
+      expect(mockSetIsNewThread).not.toHaveBeenCalled();
+    } finally {
+      replaceStateSpy.mockRestore();
+    }
   });
 
   // --- tokenUsageInlineMode when tokenUsageEnabled is false ---

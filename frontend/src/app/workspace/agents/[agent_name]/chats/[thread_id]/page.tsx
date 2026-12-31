@@ -117,6 +117,10 @@ export default function AgentChatPage() {
   );
   const backendTokenUsage = threadTokenUsageToTokenUsage(threadTokenUsage.data);
   const contextUsage = selectContextUsage(threadTokenUsage.data);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // The page-level wiring seam (stream, welcome state, redirect, stop/
   // regenerate, turn-submit controller); this route contributes the agent
@@ -196,7 +200,7 @@ export default function AgentChatPage() {
       threadId,
       isNewThread,
     };
-  }, [agent_name, isNewThread, selectorVisible, threadId]);
+  }, [agent_name, isNewThread, threadId]);
   const currentKnowledgeScopeSnapshot = useMemo(
     () =>
       selectorVisible && agentKnowledgeEnabled && knowledgeScope
@@ -478,76 +482,96 @@ export default function AgentChatPage() {
                     </div>
                   )}
 
-                  <InputBox
-                    className={cn(
-                      "bg-background/5 w-full",
-                      isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
-                    )}
-                    isWelcomeMode={isWelcomeMode}
-                    threadId={threadId}
-                    projectId={
-                      !isNewThread && threadMetadata.data
-                        ? projectIdOfThread(threadMetadata.data)
-                        : null
-                    }
-                    draftThreadId={isNewThread ? "new" : threadId}
-                    draftAgentName={agent_name}
-                    defaultModelName={agent?.model}
-                    agentSkillNames={agent?.skills}
-                    knowledgeScopeControl={
-                      selectorVisible && knowledgeScope ? (
-                        <KnowledgeScopeSelector
-                          agentName={agent_name}
-                          disabled={thread.isLoading || isUploading}
-                          selection={knowledgeScope}
-                          unavailableReason={
-                            agentKnowledgeEnabled
-                              ? undefined
-                              : t.knowledge.scope.agentUnavailable
-                          }
-                          onChange={setKnowledgeScopeOverride}
-                        />
-                      ) : undefined
-                    }
-                    autoFocus={isWelcomeMode}
-                    status={
-                      thread.error
-                        ? "error"
-                        : thread.isLoading
-                          ? "streaming"
-                          : "ready"
-                    }
-                    context={{
-                      ...settings.context,
-                      agent_name,
-                    }}
-                    // The expert session's slash skill panel only offers the
-                    // Agent's dependency closure (the published config's Skill
-                    // list); the backend rejects anything else with
-                    // skill_outside_agent_closure. Unfiltered while the
-                    // details load — same fallback as the workspace chat page.
-                    allowedSkillNames={agent ? (agent.skills ?? []) : undefined}
-                    disabled={
-                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
-                      isUploading ||
-                      modelControl.busy ||
-                      (selectorVisible && agent === null) ||
-                      (!isNewThread && isHistoryLoading)
-                    }
-                    onContextChange={(context, options) => {
-                      if (options?.automatic) {
-                        resolveThreadContext(threadId, context);
-                      } else {
-                        setSettings("context", context);
+                  {mounted ? (
+                    <InputBox
+                      className={cn(
+                        "bg-background/5 w-full",
+                        isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
+                      )}
+                      isWelcomeMode={isWelcomeMode}
+                      threadId={threadId}
+                      projectId={
+                        !isNewThread && threadMetadata.data
+                          ? projectIdOfThread(threadMetadata.data)
+                          : null
                       }
-                    }}
-                    onGoalChange={setLocalGoal}
-                    turnSubmit={turnSubmit}
-                    onPrepareSubmit={handlePrepareSubmit}
-                    onStop={handleStop}
-                    canStopStreaming={canStopStreaming}
-                    canCreateRuns={canCreateRuns}
-                  />
+                      draftThreadId={isNewThread ? "new" : threadId}
+                      draftAgentName={agent_name}
+                      defaultModelName={agent?.model}
+                      agentSkillNames={agent?.skills}
+                      knowledgeScopeControl={
+                        selectorVisible && knowledgeScope ? (
+                          <KnowledgeScopeSelector
+                            agentName={agent_name}
+                            disabled={thread.isLoading || isUploading}
+                            selection={knowledgeScope}
+                            unavailableReason={
+                              agentKnowledgeEnabled
+                                ? undefined
+                                : t.knowledge.scope.agentUnavailable
+                            }
+                            onChange={setKnowledgeScopeOverride}
+                          />
+                        ) : undefined
+                      }
+                      autoFocus={isWelcomeMode}
+                      status={
+                        thread.error
+                          ? "error"
+                          : thread.isLoading
+                            ? "streaming"
+                            : "ready"
+                      }
+                      context={{
+                        ...settings.context,
+                        agent_name,
+                      }}
+                      // The expert session's slash skill panel only offers the
+                      // Agent's dependency closure (the published config's Skill
+                      // list); the backend rejects anything else with
+                      // skill_outside_agent_closure. Unfiltered while the
+                      // details load — same fallback as the workspace chat page.
+                      allowedSkillNames={
+                        agent ? (agent.skills ?? []) : undefined
+                      }
+                      disabled={
+                        isMock ||
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
+                        isUploading ||
+                        modelControl.busy ||
+                        (selectorVisible && agent === null) ||
+                        (!isNewThread && isHistoryLoading)
+                      }
+                      onContextChange={(context, options) => {
+                        if (options?.automatic) {
+                          resolveThreadContext(threadId, context);
+                        } else {
+                          setSettings("context", context);
+                        }
+                      }}
+                      onGoalChange={setLocalGoal}
+                      turnSubmit={turnSubmit}
+                      onPrepareSubmit={handlePrepareSubmit}
+                      onStop={handleStop}
+                      canStopStreaming={canStopStreaming}
+                      canCreateRuns={canCreateRuns}
+                      onReferenceFileAttached={() => {
+                        if (!isNewThread) return;
+                        history.replaceState(
+                          null,
+                          "",
+                          pathOfThread(threadId, { agent_name }),
+                        );
+                        setThreadId(threadId);
+                        setIsNewThread(false);
+                      }}
+                    />
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="bg-background/5 h-32 w-full rounded-2xl"
+                    />
+                  )}
                   {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
                     <div className="text-muted-foreground/67 type-body w-full translate-y-12 text-center">
                       {t.common.notAvailableInDemoMode}
