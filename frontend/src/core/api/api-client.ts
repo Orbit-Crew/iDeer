@@ -382,10 +382,16 @@ async function* recoverStreamReplayGaps({
 }): AsyncGenerator<StreamPart> {
   let stream = initialStream;
   let recoveryAttempts = 0;
+  let cleanEofAttempts = 0;
+  let lastEventId: string | undefined;
 
   while (true) {
     let gap: StreamReplayGapData | undefined;
+    let sawEnd = false;
     for await (const entry of stream) {
+      if (typeof entry.id === "string" && entry.id.length > 0)
+        lastEventId = entry.id;
+      if (entry.event === "end") sawEnd = true;
       if (entry.event === "gap") {
         gap = parseStreamReplayGap(entry.data);
         break;
@@ -393,6 +399,28 @@ async function* recoverStreamReplayGaps({
       yield entry;
     }
 
+    const cleanEofRunId =
+      !gap && !sawEnd && threadId && lastEventId ? expectedRunId() : undefined;
+    if (
+      cleanEofRunId &&
+      !signal?.aborted &&
+      cleanEofAttempts < MAX_STREAM_GAP_RECOVERIES
+    ) {
+      cleanEofAttempts += 1;
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException("AbortError", "AbortError"));
+        };
+        const delay =
+          Math.min(1000 * 2 ** (cleanEofAttempts - 1), 5000) +
+          Math.random() * 1000;
+        const timer = setTimeout(resolve, delay);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      stream = resume(cleanEofRunId, lastEventId);
+      continue;
+    }
     if (!gap) {
       return;
     }
@@ -497,7 +525,10 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
   // can create the same run more than once after the backend accepted the
   // original request. The SDK also uses this client's transport for recovery
   // GETs, which must retain normal HTTP retries (including transient 5xx).
-  const streamRecoveryClient = new StreamRecoveryClient({ apiUrl });
+  const streamRecoveryClient = new StreamRecoveryClient({
+    apiUrl,
+    onRequest: injectCsrfHeader,
+  });
   const runCreationClient = new RunsClient({
     apiUrl,
     callerOptions: {

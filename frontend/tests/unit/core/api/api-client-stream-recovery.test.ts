@@ -1495,3 +1495,121 @@ test.each(["initial", "join"] as const)(
     expect(sessionStorage.setItem).not.toHaveBeenCalled();
   },
 );
+
+const v1Frame = (n: number) =>
+  `id: ${n}\nevent: custom\ndata: ${JSON.stringify({ text: "t" + n + ";" })}\n\n`;
+async function runV1Drop(
+  dropAt: number,
+  kind: "error" | "eof",
+  signal?: AbortSignal,
+  captureTimers = false,
+) {
+  let dropController: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const initialBody = new ReadableStream<Uint8Array>({
+    start(controller) {
+      dropController = controller;
+      for (let n = 1; n <= dropAt; n += 1) {
+        controller.enqueue(new TextEncoder().encode(v1Frame(n)));
+      }
+      if (kind === "eof") controller.close();
+    },
+  });
+  const requests: [string | undefined, string | null][] = [];
+  const fetchFn = rs.fn(async (_url: string | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    requests.push([init?.method, headers.get("Last-Event-ID")]);
+    if (init?.method === "POST") {
+      return new Response(initialBody, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Content-Location": "/threads/thread-v1/runs/run-v1",
+          Location: "/threads/thread-v1/runs/run-v1/stream",
+        },
+      });
+    }
+    if (init?.method === "GET") {
+      let body = "";
+      const from = Number(headers.get("Last-Event-ID") ?? "0") + 1;
+      for (let n = from; n <= 250; n += 1) {
+        body += v1Frame(n);
+      }
+      return makeSSEResponse(`${body}event: end\ndata: null\n\n`);
+    }
+    return new Response(JSON.stringify({ detail: "unexpected request" }), {
+      status: 500,
+    });
+  });
+  const pendingTimers: (() => void)[] = [];
+  rs.stubGlobal("window", {
+    location: { origin: "http://localhost:2026" },
+    sessionStorage: makeSessionStorage(),
+  });
+  rs.stubGlobal("fetch", fetchFn);
+  rs.stubGlobal("setTimeout", (callback: () => void) => {
+    pendingTimers.push(callback);
+    if (!captureTimers) callback();
+    return pendingTimers.length;
+  });
+  const received: { id?: string; event: string; data: unknown }[] = [];
+  const consume = (async () => {
+    for await (const entry of getAPIClient(true).runs.stream(
+      "thread-v1",
+      "lead_agent",
+      { input: { messages: [] }, signal },
+    )) {
+      received.push(entry);
+      if (kind === "error" && "id" in entry && entry.id === String(dropAt)) {
+        dropController?.error(new TypeError("connection interrupted"));
+      }
+    }
+  })();
+  return { consume, received, requests, pendingTimers };
+}
+
+test.each([
+  [10, "error"],
+  [10, "eof"],
+  [50, "error"],
+  [50, "eof"],
+  [200, "error"],
+  [200, "eof"],
+  [10, "abort"],
+] as const)(
+  "V1 chaos drop at token %s (%s) resumes without recreating the run or losing parity",
+  async (dropAt, kind) => {
+    const controller = new AbortController();
+    const { consume, received, requests, pendingTimers } = await runV1Drop(
+      dropAt,
+      kind === "abort" ? "eof" : kind,
+      kind === "abort" ? controller.signal : undefined,
+      kind === "abort",
+    );
+    if (kind === "abort") {
+      for (let i = 0; i < 10_000 && pendingTimers.length === 0; i += 1) {
+        await Promise.resolve();
+      }
+      expect(pendingTimers).toHaveLength(1);
+      controller.abort();
+      await expect(consume).rejects.toMatchObject({ name: "AbortError" });
+      expect(requests.some((request) => request[0] === "GET")).toBe(false);
+      return;
+    }
+    await consume;
+    let baseline = "";
+    for (let i = 1; i <= 250; i += 1) baseline += "t" + i + ";";
+    expect(
+      received
+        .filter((entry) => entry.event === "custom")
+        .map((entry) => (entry.data as { text: string }).text)
+        .join(""),
+    ).toBe(baseline);
+    expect(received.filter((entry) => entry.event === "end")).toHaveLength(1);
+    expect(requests.filter((request) => request[0] === "POST")).toHaveLength(1);
+    const recoveryGets = requests.filter((request) => request[0] === "GET");
+    expect(recoveryGets.length).toBeGreaterThanOrEqual(1);
+    for (const recovery of recoveryGets) {
+      expect(recovery[1]).toBe(String(dropAt));
+    }
+  },
+);
