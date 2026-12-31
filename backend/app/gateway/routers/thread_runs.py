@@ -892,7 +892,10 @@ async def stream_run(
         # LangGraph Platform includes run metadata in Content-Location.
         # The SDK uses a greedy regex to extract the run id from this path,
         # so it must point at the canonical run resource without extra suffixes.
-        headers=sse_response_headers(content_location=f"/api/threads/{thread_id}/runs/{record.run_id}"),
+        headers=sse_response_headers(
+            content_location=f"/api/threads/{thread_id}/runs/{record.run_id}",
+            location=f"/threads/{thread_id}/runs/{record.run_id}/stream",
+        ),
     )
 
 
@@ -1186,7 +1189,7 @@ async def join_run(thread_id: ThreadId, run_id: str, request: Request) -> Stream
     return StreamingResponse(
         sse_consumer(bridge, record, request, run_mgr, apply_on_disconnect=False),
         media_type="text/event-stream",
-        headers=sse_response_headers(),
+        headers=sse_response_headers(location=f"/threads/{thread_id}/runs/{record.run_id}/stream"),
     )
 
 
@@ -1227,7 +1230,7 @@ async def _stream_existing_run(
     if record is None or record.thread_id != thread_id:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     bridge = getattr(request.app.state, "stream_bridge", None)
-    if record.store_only and action is None:
+    if record.store_only and action is None and (bridge is None or getattr(bridge, "supports_cross_process", False) is not True):
         raise HTTPException(status_code=409, detail=f"Run {run_id} is not active on this worker and cannot be streamed")
 
     # Cancel if an action was requested (stop-button / interrupt flow). The
@@ -1271,7 +1274,7 @@ async def _stream_existing_run(
     return StreamingResponse(
         sse_consumer(bridge, record, request, run_mgr, apply_on_disconnect=False),
         media_type="text/event-stream",
-        headers=sse_response_headers(),
+        headers=sse_response_headers(location=f"/threads/{thread_id}/runs/{record.run_id}/stream"),
     )
 
 
