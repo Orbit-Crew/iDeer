@@ -4,14 +4,21 @@ kind: reference
 status: current
 owner: repository maintainers
 scope: Local Runtime line architecture — the M7 control-plane boundary (server control plane → extension contract → device runtime), layers and dependency direction, main objects, integration seams, and invariants
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ 4d2496136
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 
 # Local Runtime architecture
 
 This document fixes the M7 boundary for the Local Runtime line. It describes the
 current AgentPlatform host and the seams where device control-plane code belongs.
+
+> **Device-side ownership note (Issue #106, PR #142, 2026-10-24):** The former
+> root `local-runtime/` client tree was removed from this repository; the sole
+> device-side implementation now lives in **`Orbit-Crew/iDeer-Desktop`** (see
+> `docs/acceptance/issue-106/report.md`). This repository owns only the Server
+> control plane (`backend/app/device_control/` and
+> `backend/packages/agentplatform-extension/agentplatform_extension/local_runtime/`).
 
 ## Durable receipt recovery, issue 101
 
@@ -129,10 +136,12 @@ live under `backend/packages/extension-api/`.
 - The extension contract already provides `RunEvidenceEnvelope`, task
   lifecycle hooks, runtime dependencies, and an extension registry in
   `backend/packages/extension-api/deerflow_extension_api/contracts.py`.
-- Model-visible tools are assembled through the pure
-  `backend/app/agentplatform/tools/assembly.py:assemble_tools` seam. Device
-  capabilities must be intersected before this seam; the model must only see
-  authorized tools.
+- Model-visible tools are assembled through the
+  `backend/app/agentplatform/tool_adapter.py:ToolAssembler` seam
+  (`TOOL_ASSEMBLER`, `bind_lead_tool_assembly`, `install_tool_scopes`). Device
+  capabilities must be intersected before exposure so the model only sees
+  authorized tools (`backend/app/agentplatform/tools/assembly.py:assemble_tools`
+  remains only as a pure helper referenced by unit tests).
 
 ## Invariants
 

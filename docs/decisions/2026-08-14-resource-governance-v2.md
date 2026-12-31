@@ -4,8 +4,8 @@ kind: decision
 status: current
 owner: engineering maintainers
 scope: Skill/Agent/Workflow resources share one UUID-versioned canonical catalog with canonical-only semantics (no mode switch, legacy name routes removed); every new Run resolves and freezes the full dependency closure before its first side effect; Tool metadata stays in resource_metadata, and per-user install copies, anonymous public access, and pre-clearance data deletion are out of scope
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ b9e0ca1c3
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 
 # Skill、Agent、Workflow 资源治理 V2 架构决策
@@ -13,7 +13,7 @@ verified-against: worktree docs/agent-doc-disclosure @ b9e0ca1c3
 > audience: developers, architects, security reviewers, operators
 > status: implemented
 > owner: engineering maintainers
-> last-verified: 2026-08-17
+> last-verified: 2026-12-31
 > canonical-path: `docs/decisions/2026-08-14-resource-governance-v2.md`
 > switch-to-canonical: 2026-08-16, branch `refactor/resource-governance-v2` 定案为 canonical-only（无模式开关）
 
@@ -142,7 +142,11 @@ Agent 和 Workflow 依赖保存 UUID，不固定版本。新 Run 在任何副作
 
 ## 兼容与切换
 
-本版本为 canonical-only 定案，不提供 `legacy | dual | canonical` 模式开关（`IDEER_RESOURCE_CATALOG_MODE` 已移除）。`/api/agents`、`/api/skills`、`/api/workflows` 等旧名称路由已删除，统一由 `/api/resources` 提供资源 API；旧端点返回 404，外部集成需切换。
+本版本为 canonical-only 定案，不提供 `legacy | dual | canonical` 模式开关（`IDEER_RESOURCE_CATALOG_MODE` 已移除）。统一资源 API 由 `/api/resources` 提供：
+
+- `/api/agents`：**未挂载**（`backend/app/gateway/routers/agents.py` 声明 deliberately NOT mounted，见 `app.py`），返回 404；
+- `/api/workflows`：路由文件不存在，返回 404；
+- `/api/skills` 与 `/api/skills/custom*`：**兼容期仍挂载**（`backend/app/gateway/routers/skills.py` 于 `app.py:1839` 挂载，承载上游 v2.1.0/v2.2.0 合并 UI 的列表、诊断、导出、编辑、删除、历史与回滚路由，受统一 `AuthMiddleware` + `authz` 权限校验保护）；另新增 `/api/skill-mutations`（`skill_mutations.py`）承载上游 v2.2.0 受控技能演化宿主 API。
 
 旧名称解析仅保留在确定性场景：`/api/resources/aliases/{type}/{slug}` 与运行时 alias 解析（当前 owner 优先，其次唯一可见共享资源；多匹配 409）。`lead_agent` 保留为特殊 assistant 值，其余 `assistant_id` 接受资源 UUID。
 

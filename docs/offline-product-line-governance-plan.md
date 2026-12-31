@@ -3,21 +3,21 @@ id: docs-offline-product-line-governance
 kind: policy
 status: current
 owner: repository maintainers
-scope: offline product-line governance: origin/deerflow remote roles, branch and release model, dual-track upstream update policy, and acceptance gates
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ bfb00cc49
+scope: offline product-line governance: origin/upstream remote roles, branch and release model, dual-track upstream update policy, and acceptance gates
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 # iDeer 离线产品线长期治理方案
 
 > audience: maintainers, release owners, operators<br>
 > status: current<br>
 > owner: product-line maintainers<br>
-> last-verified: 2026-10-01<br>
+> last-verified: 2026-12-31<br>
 > canonical-path: `docs/offline-product-line-governance-plan.md`
 
 ## 一句话核心思想
 
-项目有两个远程仓库（`origin` 是团队自有仓库，`deerflow` 是字节官方上游）。本方案定下一套规矩，让团队在 origin 上独立开发离线功能，不受上游日常改动干扰，同时定期从上游吸收稳定标签的安全与功能更新，并行不悖。
+项目有两个远程仓库（`origin` 是团队自有仓库，`upstream` 是字节官方上游）。本方案定下一套规矩，让团队在 origin 上独立开发离线功能，不受上游日常改动干扰，同时定期从上游吸收稳定标签的安全与功能更新，并行不悖。
 
 ---
 
@@ -25,12 +25,10 @@ verified-against: worktree docs/agent-doc-disclosure @ bfb00cc49
 
 | 远程 | 角色 | 说明 |
 |------|------|------|
-| `origin` (AgentPlatform，本仓库) | 唯一正式工作仓库 | 所有开发、发布都在此进行；开发主线 `develop` |
-| `deerflow` (bytedance/deer-flow) | 只读上游"水库" | 只看不写，按双轨制从中吸收更新 |
+| `origin` (`Orbit-Crew/iDeer`，本仓库) | 唯一正式工作仓库 | 所有开发、发布都在此进行；开发主线 `develop` |
+| `upstream` (`bytedance/deer-flow`) | 只读上游"水库" | 只看不写，按双轨制从中吸收更新 |
 
-> 2026-10-01 修正：本文档早期版本把 `origin` 写成 bytedance 上游、团队仓库写作
-> `agentplatform`。当前实际 remote 配置以 `git remote -v` 为准：`origin` = 团队
-> AgentPlatform 仓库，`deerflow` = bytedance 上游。下文所有 remote 名均按此口径。
+> 2026-12-31 修正：当前 `git remote -v` 配置为 `origin = https://github.com/Orbit-Crew/iDeer.git`、`upstream = https://github.com/bytedance/deer-flow.git`（本文 2026-10-01 版本曾称上游 remote 为 `deerflow`，已统一修正为 `upstream`）。
 
 ---
 
@@ -53,8 +51,7 @@ verified-against: worktree docs/agent-doc-disclosure @ bfb00cc49
 默认只验证，显式选择 apply 后才更新 main。首次建立 main 还需显式选择 bootstrap。非快进更新立即停止，不强推，不批量同步标签。
 main 更新、产品合入、兼容验证分别登记状态，镜像更新不代表产品完成升级。
 
-当前兼容基线仍为 `0f7d8709d3bbf0be26460b6277fbad9329302243`。
-v2.1.0 升级继续由 `docs/upgrades/deerflow-v2.1.0/` 的独立任务处理。
+当前兼容基线为上游 **`v2.2.0` (`58fc5bd5b8e6ea46538e9481ba06ca2a46e14e2a`)**（已通过 PR #236、`0dd430733` 及收敛修复 PR #244–#250、#238 合入 `origin/develop`，记录见 `docs/upgrades/deerflow-v2.2.0/`）。历史收敛轮次 `docs/upgrades/deerflow-main-0f7d8709/` 与 `docs/upgrades/deerflow-v2.1.0/` 均已完成归档。
 
 ---
 
@@ -64,11 +61,11 @@ v2.1.0 升级继续由 `docs/upgrades/deerflow-v2.1.0/` 的独立任务处理。
 
 ### 收敛轨（tag 收敛）
 
-1. **锚点**：上游 minor tag（v2.0.0→2026-06、v2.1.0→2026-09，约季度节奏）。
-   不按 `deerflow/main` 提交数量做合并决策；功能与架构升级只锚定正式标签。
+1. **锚点**：上游 minor tag（v2.0.0→2026-06、v2.1.0→2026-09、v2.2.0→2026-11，约季度节奏）。
+   不按 `upstream/main` 提交数量做合并决策；功能与架构升级只锚定正式标签。
 2. **流程**：每轮收敛独立建档 `docs/upgrades/deerflow-vX.Y.0/`（UPSTREAM_LOCK /
    PATH_POLICY / CONFLICT_LEDGER / DoD_CHECKLIST，方法论沿用
-   `deerflow-main-0f7d8709` 与 `deerflow-v2.1.0` 两轮先例）。
+   `deerflow-main-0f7d8709`、`deerflow-v2.1.0` 与 `deerflow-v2.2.0` 三轮先例）。
 3. **ref 约定**（每轮固定）：
    - 快照 tag `deerflow-vX.Y.0` 打在合并前的 develop HEAD（本地回滚锚点）；
      ⚠ 与上游锚点 tag `vX.Y.0`（deerflow 的上游代码树）名字相近、含义相反，
@@ -85,18 +82,11 @@ v2.1.0 升级继续由 `docs/upgrades/deerflow-v2.1.0/` 的独立任务处理。
    退役 → 内网不激活的能力收代码不配置、部署敏感默认值由 intranet overlay
    显式覆盖 → 前端按 P1-P6 超集原则 → 最终由验收 lane 与内网 bundle 裁决。
 5. **补丁卫生**：每轮收敛强制 reassess 补丁台账（根 `UPSTREAM_PATCH_LEDGER.md`
-   为唯一权威登记处）移除条件；harness 原始补丁面为 44 文件，本轮规则副本文档增量及明确预算变更见根账本；代码补丁与文档分别报告；可上游化的
-   通用修复提 PR 回上游（候选：P003 文档行、P011 SQLite 异步桥、P014 迁移守卫、
-   P032 readability 守卫等；前端面候选：07-H1 memory 代理穿越校验，票 59，
-   草稿见 `docs/upgrades/upstream-pr-candidates/memory-proxy-path-traversal.md`；
-   渠道面候选：03-H1/H2/M3/M4/M6+M5 渠道生命周期状态收敛与事件循环亲和，票 61，
-   草稿见 `docs/upgrades/upstream-pr-candidates/channel-lifecycle-loop-affinity.md`；
-   harness 面候选：04-M5 registry runtime evidence hooks 重复注册确定性语义，
-   票 63——上游比对确认该注册缝尚为 fork 本地面，候选为条件性 rider，草稿见
-   `docs/upgrades/upstream-pr-candidates/registry-duplicate-evidence-hooks.md`；
-   harness 面候选：02-M6 三处企业接缝扩展点（tool-scope/子代理 middleware/builtin
-   覆盖），票 64——上游无对应缝，候选为条件性 rider，草稿见
-   `docs/upgrades/upstream-pr-candidates/host-seam-extension-points.md`）。
+   为唯一权威登记处，本文不重复复制逐行计数或完整清单）。截至 `origin/develop @ 3f989eadd`：
+   - 锁定基线：`upstream_baseline = 58fc5bd5b8e6ea46538e9481ba06ca2a46e14e2a`（`v2.2.0`）；
+   - Wave 0（2026-12-22，PR #230–#235）与 v2.2.0 收敛（PR #236）已退役 `PATCH-001`（RAGFlow 写操作外移）、`PATCH-003`、`PATCH-004`/`023`（配置回迁企业 loader）、`PATCH-013`、`PATCH-035`、`PATCH-037`（依赖外移宿主）、`PATCH-042`/`043`、`PATCH-044`、`PATCH-045`；
+   - PR #246（2026-12-29）已重开 `PATCH-032`（readability 纯 Python 回退与离线无条件 `node_modules` 预检）与 `PATCH-049`（loop_detection 预算与收尾引导）；
+   - 当前结构化注册表配额 `file_budget = 71`（67 代码 + 4 文档，49 条活跃 PATCH，含 `PATCH-056..061`；扩展点与 `extension-api` 监督范围见 `scripts/check_upstream_patches.py`）。可上游化的通用修复继续按 `docs/upgrades/upstream-pr-candidates/` 草稿推进。
 
 ### 修复轨（定向 cherry-pick）
 

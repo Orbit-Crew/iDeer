@@ -4,11 +4,17 @@ kind: reference
 status: current
 owner: repository maintainers
 scope: project overview, quick start, and feature summary for the public repository
-last-verified: 2026-10-04
-verified-against: worktree docs/agent-doc-disclosure @ ba5c37163
+last-verified: 2026-12-31
+verified-against: origin/develop @ 3f989eadd
 ---
 
 # 🦌 iDeer - 2.0
+
+> [!IMPORTANT]
+> **Enterprise / Intranet / Offline-First Edition (`Orbit-Crew/iDeer`)**  
+> This repository is the productized enterprise fork of [`bytedance/deer-flow`](https://github.com/bytedance/deer-flow) (upstream remote `upstream`, converged at **`v2.2.0` / `58fc5bd5`** via PR #236 and convergence PRs #244–#250, #238). It keeps enterprise logic outside the harness (`Extension → Adapter → registered minimal runtime patch`).
+>
+> **Core enterprise capabilities & docs**: [Domain glossary (`CONTEXT.md`)](./CONTEXT.md) · [Architecture overview](./docs/architecture/overview.md) · [Resource Governance V2](./docs/decisions/2026-08-14-resource-governance-v2.md) · [RBAC & permissions](./docs/permission-model-redesign.md) · [Knowledge three-layer architecture](./docs/knowledge/KNOWLEDGE_ARCHITECTURE.md) · [Workflow V2 & ADRs](./docs/decisions/README.md) · [Local Runtime (Server control plane)](./docs/local-runtime/ARCHITECTURE.md) (device client lives in `Orbit-Crew/iDeer-Desktop`, Issue #106) · [Offline analytics skill (`data-report`)](./resources/skills/data-report/SKILL.md) · [Offline governance plan](./docs/offline-product-line-governance-plan.md).
 
 English | [中文](./README_zh.md) | [日本語](./README_ja.md) | [Français](./README_fr.md) | [Русский](./README_ru.md) | [Português](./README_pt.md) | [한국어](./README_ko.md)
 
@@ -24,7 +30,7 @@ iDeer (**D**eep **E**xploration and **E**fficient **R**esearch **Flow**) is an o
 https://github.com/user-attachments/assets/a8bcadc4-e040-4cf2-8fda-dd768b999c18
 
 > [!NOTE]
-> **iDeer 2.0 is a ground-up rewrite.** It shares no code with v1. If you're looking for the original Deep Research framework, it's maintained on the [`1.x` branch](https://github.com/bytedance/ideer/tree/main-1.x) — contributions there are still welcome. Active development has moved to 2.0.
+> **Upstream DeerFlow 2.0** is a ground-up rewrite that shares no code with v1. The original upstream Deep Research framework is maintained on the [`1.x` branch of `bytedance/deer-flow`](https://github.com/bytedance/deer-flow/tree/main-1.x). Active enterprise development in this repository targets `origin/develop`.
 
 ## Official Website
 
@@ -129,7 +135,7 @@ iDeer has newly integrated the intelligent search and crawling toolset independe
 If you use Claude Code, Codex, Cursor, Windsurf, or another coding agent, you can hand it the setup instructions in one sentence:
 
 ```text
-Help me clone iDeer if needed, then bootstrap it for local development by following https://raw.githubusercontent.com/bytedance/ideer/main/Install.md
+Help me clone iDeer if needed, then bootstrap it for local development by following https://raw.githubusercontent.com/bytedance/deer-flow/main/Install.md
 ```
 
 That prompt is intended for coding agents. It tells the agent to clone the repo if needed, choose Docker when available, and stop with the exact next command plus any missing config the user still needs to provide.
@@ -172,7 +178,8 @@ fences, including unclosed fences, in complete and streamed replies.
 
 
    ```bash
-   git clone https://github.com/bytedance/ideer.git
+   git clone https://github.com/Orbit-Crew/iDeer.git
+   # Upstream reference remote: git remote add upstream https://github.com/bytedance/deer-flow.git
    cd ideer
    ```
 
@@ -2039,7 +2046,7 @@ The `claude-to-ideer` skill lets you interact with a running iDeer instance dire
 **Install the skill**:
 
 ```bash
-npx skills add https://github.com/bytedance/ideer --skill claude-to-ideer
+npx skills add https://github.com/bytedance/deer-flow --skill claude-to-deer-flow
 ```
 
 Then make sure iDeer is running (default at `http://localhost:2026`) and use the `/claude-to-ideer` command in Claude Code.
@@ -4020,4 +4027,4 @@ Your unwavering commitment and expertise have been the driving force behind iDee
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=bytedance/ideer&type=Date)](https://star-history.com/#bytedance/ideer&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=bytedance/deer-flow&type=Date)](https://star-history.com/#bytedance/deer-flow&Date)
