@@ -1676,16 +1676,21 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         Handles SIGTERM, SIGINT, and SIGHUP (terminal close) to ensure
         sandbox containers are cleaned up even when the user closes the terminal.
-        A host that owns sandbox shutdown (the Gateway lifespan) keeps SIGTERM
-        and SIGINT: it drains in-flight runs before shutting the provider down,
-        and this synchronous teardown would run first on the event-loop thread.
-        SIGHUP keeps the fallback because uvicorn does not handle it.
+        A host that owns sandbox shutdown (the Gateway lifespan) installs no
+        handlers at all: it drains in-flight runs before shutting the provider
+        down, and this synchronous teardown would run first on the event-loop
+        thread. SIGHUP is included in that skip — Gateway/uvicorn owns
+        teardown, and calling ``self.shutdown()`` from the signal frame can
+        self-deadlock on ``self._lock`` or logging/Docker I/O and kill
+        in-flight runs before the drain. Without a host owner, the handler
+        still forwards to (or re-raises) the original handler after teardown.
         """
         self._original_sigterm = signal.getsignal(signal.SIGTERM)
         self._original_sigint = signal.getsignal(signal.SIGINT)
         self._original_sighup = signal.getsignal(signal.SIGHUP) if hasattr(signal, "SIGHUP") else None
-        signums = [] if host_owns_sandbox_shutdown() else [signal.SIGTERM, signal.SIGINT]
-        if hasattr(signal, "SIGHUP"):
+        host_owns = host_owns_sandbox_shutdown()
+        signums = [] if host_owns else [signal.SIGTERM, signal.SIGINT]
+        if not host_owns and hasattr(signal, "SIGHUP"):
             signums.append(signal.SIGHUP)
 
         def signal_handler(signum, frame):
