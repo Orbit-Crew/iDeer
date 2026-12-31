@@ -8,7 +8,10 @@ knowledge group, and ship no legacy v1 or dangling-agent workflow templates.
 
 from __future__ import annotations
 
+import copy
+import importlib
 import re
+from collections.abc import Container, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +29,7 @@ INTRANET_CONFIG = REPO_ROOT / "config.intranet.yaml"
 EXAMPLE_CONFIG = REPO_ROOT / "config.example.yaml"
 HELM_VALUES = REPO_ROOT / "deploy" / "helm" / "deer-flow" / "values.yaml"
 BUNDLED_AGENTS_DIR = REPO_ROOT / "resources" / "agents"
+SKILLS_ROOT = REPO_ROOT / "resources" / "skills"
 ACTIVE_WORKFLOW_DIRS = (REPO_ROOT / "workflows", REPO_ROOT / "resources" / "workflows")
 
 # Offline intranet deployments intentionally disable outbound web tools (Decision 8).
@@ -37,6 +41,11 @@ ENTERPRISE_TOOL_GROUPS = {
     "code": {"analyze_code_evidence", "read_binary_hex", "code_interpreter", "data_analyzer"},
     "telemetry": {"read_dat", "parse_dat"},
 }
+
+# ``/mnt/skills/<slug>/<path>`` as written in workflow YAML. The character
+# classes stop at prose punctuation (e.g. a trailing CJK bracket) while still
+# matching dots, dashes and underscores in real file names.
+_MNT_SKILLS_PATH = re.compile(r"/mnt/skills/([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)")
 
 
 def _load_template(name: str) -> dict[str, Any]:
@@ -70,6 +79,30 @@ def _tools_by_group(raw_config: dict[str, Any]) -> dict[str, set[str]]:
     return grouped
 
 
+def _find_missing_template_groups(
+    raw_cfg: dict[str, Any],
+    declared_by_agent: Mapping[str, set[str]],
+    exempt: Container[str] = frozenset(),
+) -> dict[str, set[str]]:
+    """Map each bundled agent to its tool groups absent from a template.
+
+    A group counts as present only when the template declares it (via
+    ``tool_groups`` or a tool assigned to it); ``exempt`` groups (``web``
+    for the offline intranet template) are never required. Only agents
+    with at least one missing group are returned, so an aligned template
+    yields ``{}``. This single helper backs both the real template checks
+    and the synthetic mutation-teeth tests, so the teeth exercise the exact
+    check used in gating rather than a parallel copy.
+    """
+    grouped = _tools_by_group(raw_cfg)
+    missing_by_agent: dict[str, set[str]] = {}
+    for agent_slug in sorted(declared_by_agent):
+        missing = (set(declared_by_agent[agent_slug]) - set(exempt)) - set(grouped)
+        if missing:
+            missing_by_agent[agent_slug] = missing
+    return missing_by_agent
+
+
 def test_intranet_template_exposes_required_enterprise_groups_and_disables_web() -> None:
     raw = _load_template("intranet")
     grouped = _tools_by_group(raw)
@@ -80,9 +113,8 @@ def test_intranet_template_exposes_required_enterprise_groups_and_disables_web()
         assert group_name in grouped, f"config.intranet.yaml missing tool group {group_name!r}"
         assert expected_tools <= grouped[group_name], f"config.intranet.yaml group {group_name!r} missing tools: {sorted(expected_tools - grouped[group_name])}"
 
-    for agent_slug, required_groups in _declared_groups_by_agent().items():
-        missing = (required_groups - INTRANET_EXEMPT_GROUPS) - set(grouped)
-        assert not missing, f"config.intranet.yaml missing tool groups for bundled agent {agent_slug!r}: {sorted(missing)}"
+    missing = _find_missing_template_groups(raw, _declared_groups_by_agent(), INTRANET_EXEMPT_GROUPS)
+    assert missing == {}, f"config.intranet.yaml missing tool groups for bundled agents: {missing}"
 
     app_config = AppConfig.model_validate(raw)
     loaded_names = {tool.name for tool in get_available_tools(include_mcp=False, app_config=app_config)}
@@ -99,9 +131,8 @@ def test_example_and_helm_templates_cover_all_bundled_agent_tool_groups(template
         assert group_name in grouped, f"{template_name} template missing tool group {group_name!r}"
         assert expected_tools <= grouped[group_name], f"{template_name} template group {group_name!r} missing tools: {sorted(expected_tools - grouped[group_name])}"
 
-    for agent_slug, required_groups in _declared_groups_by_agent().items():
-        missing = required_groups - set(grouped)
-        assert not missing, f"{template_name} template missing tool groups for bundled agent {agent_slug!r}: {sorted(missing)}"
+    missing = _find_missing_template_groups(raw, _declared_groups_by_agent())
+    assert missing == {}, f"{template_name} template missing tool groups for bundled agents: {missing}"
 
     app_config = AppConfig.model_validate(raw)
     loaded_names = {tool.name for tool in get_available_tools(include_mcp=False, app_config=app_config)}
@@ -272,3 +303,100 @@ def test_workflow_action_templates_render_fully_with_written_state() -> None:
                 rendered = render_template(value, render_state)
                 for text in _iter_strings(rendered):
                     assert "{{" not in text and "}}" not in text, f"{workflow_path.relative_to(REPO_ROOT)} node {node.id!r} leaves an unrendered placeholder after rendering with written state only: {text!r}"
+
+
+def _mentioned_known_tools(text: str, known_tools: Iterable[str]) -> set[str]:
+    """Known tool names mentioned in ``text`` as whole words.
+
+    Word boundaries keep e.g. ``ls`` from matching inside other words and
+    ``read_file`` from matching a longer identifier.
+    """
+    return {tool for tool in known_tools if re.search(rf"\b{re.escape(tool)}\b", text)}
+
+
+def test_workflow_skill_paths_schema_files_and_validators_resolve() -> None:
+    # A ``/mnt/skills/<slug>/...`` reference only works at runtime when the
+    # bundled skill ships that path, and a ``result_contract.validator`` only
+    # gates a run when it imports to a callable. parse_workflow_v2_file
+    # already checks the validator, but the skill paths (prompts, file
+    # access roots and schema gates) need this filesystem closure.
+    for workflow_path in _active_workflow_files():
+        workflow = parse_workflow_v2_file(workflow_path)
+        relative_paths: set[str] = set()
+        for text in _iter_strings(workflow.model_dump()):
+            relative_paths.update(_MNT_SKILLS_PATH.findall(text))
+        # Schema gates explicitly: a schema_file under /mnt/skills/ must
+        # resolve even if a future prompt scan stops covering node.schemas.
+        for node in workflow.nodes:
+            for schema in node.schemas:
+                if schema.schema_file.startswith("/mnt/skills/"):
+                    relative_paths.add(schema.schema_file.removeprefix("/mnt/skills/"))
+        for relative_path in sorted(relative_paths):
+            assert (SKILLS_ROOT / relative_path).exists(), f"{workflow_path.relative_to(REPO_ROOT)} references missing skill path /mnt/skills/{relative_path}"
+        if workflow.result_contract is not None:
+            validator = workflow.result_contract.validator
+            module_name, separator, attr = validator.partition(":")
+            assert separator and module_name and attr, f"{workflow_path.relative_to(REPO_ROOT)} declares malformed result_contract.validator {validator!r} (expected 'module:attr')"
+            module = importlib.import_module(module_name)
+            assert callable(getattr(module, attr, None)), f"{workflow_path.relative_to(REPO_ROOT)} result_contract.validator {validator!r} is not callable"
+
+
+def test_workflow_agent_prompts_only_reference_tools_in_declared_groups() -> None:
+    # Prompts are instructions, not declarations: a prompt that tells the
+    # agent to use a tool outside its declared tool_groups (and therefore
+    # outside every deployment template) can never succeed. The vocabulary
+    # is the full tool set of config.example.yaml, matched on word
+    # boundaries; intranet's exempt ``web`` group is not required there.
+    raw_example = _load_template("example")
+    tool_group = {tool["name"]: tool["group"] for tool in raw_example.get("tools") or [] if isinstance(tool, dict) and tool.get("name") and tool.get("group")}
+    declared = _declared_groups_by_agent()
+    templates = {name: _tools_by_group(_load_template(name)) for name in ("example", "intranet")}
+    for workflow_path in _active_workflow_files():
+        workflow = parse_workflow_v2_file(workflow_path)
+        for node in workflow.nodes:
+            if node.type != "action" or node.action is None or node.action.kind != "agent":
+                continue
+            agent_slug = node.action.name
+            assert agent_slug in declared, f"{workflow_path.relative_to(REPO_ROOT)} node {node.id!r} references undeclared agent {agent_slug!r}"
+            mentioned: set[str] = set()
+            for text in _iter_strings(node.action.params):
+                mentioned.update(_mentioned_known_tools(text, tool_group))
+            if not mentioned:
+                continue
+            for template_name, grouped in templates.items():
+                exempt = INTRANET_EXEMPT_GROUPS if template_name == "intranet" else frozenset()
+                exempt_tools = {name for name, group in tool_group.items() if group in exempt}
+                available = set().union(*(grouped.get(group, set()) for group in declared[agent_slug])) if declared[agent_slug] else set()
+                missing = mentioned - available - exempt_tools
+                assert not missing, (
+                    f"{workflow_path.relative_to(REPO_ROOT)} node {node.id!r} prompt for agent {agent_slug!r} mentions tools outside its declared tool groups in {template_name} template: {sorted(missing)} (mentioned: {sorted(mentioned)})"
+                )
+
+
+def _drop_tool_group(raw_cfg: dict[str, Any], group_name: str) -> dict[str, Any]:
+    """In-memory copy of a template with one tool group removed entirely.
+
+    Both the ``tool_groups`` declaration and every tool assigned to the
+    group are dropped; removing only one would leave ``_tools_by_group``
+    resurrecting the group from the other side.
+    """
+    dropped = copy.deepcopy(raw_cfg)
+    dropped["tool_groups"] = [group for group in dropped.get("tool_groups") or [] if not (isinstance(group, dict) and group.get("name") == group_name)]
+    dropped["tools"] = [tool for tool in dropped.get("tools") or [] if not (isinstance(tool, dict) and tool.get("group") == group_name)]
+    return dropped
+
+
+@pytest.mark.parametrize("template_name", ["intranet", "example"])
+@pytest.mark.parametrize("group_name", ["fault-zeroing", "code"])
+def test_missing_template_group_helper_flags_deleted_required_group(template_name: str, group_name: str) -> None:
+    raw = _load_template(template_name)
+    declared = _declared_groups_by_agent()
+    exempt = INTRANET_EXEMPT_GROUPS if template_name == "intranet" else frozenset()
+    # Control: the shipped template is aligned, so the helper is quiet.
+    assert _find_missing_template_groups(raw, declared, exempt) == {}
+    assert group_name not in exempt
+    assert any(group_name in required for required in declared.values()), f"group {group_name!r} is not required by any bundled agent"
+    missing = _find_missing_template_groups(_drop_tool_group(raw, group_name), declared, exempt)
+    assert missing, f"helper silently accepted {template_name} template without required tool group {group_name!r}"
+    assert any(group_name in absent for absent in missing.values()), f"helper did not report deleted group {group_name!r} in {missing}"
+    assert group_name in missing.get("fault-zeroing", set()), f"helper did not report {group_name!r} missing for fault-zeroing agent: {missing}"
