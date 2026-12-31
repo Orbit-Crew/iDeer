@@ -1590,8 +1590,12 @@ test.each([
         await Promise.resolve();
       }
       expect(pendingTimers).toHaveLength(1);
+      const clearTimeoutSpy = rs.fn((_id: unknown) => undefined);
+      rs.stubGlobal("clearTimeout", clearTimeoutSpy);
       controller.abort();
       await expect(consume).rejects.toMatchObject({ name: "AbortError" });
+      expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(1);
       expect(requests.some((request) => request[0] === "GET")).toBe(false);
       return;
     }
@@ -1607,9 +1611,100 @@ test.each([
     expect(received.filter((entry) => entry.event === "end")).toHaveLength(1);
     expect(requests.filter((request) => request[0] === "POST")).toHaveLength(1);
     const recoveryGets = requests.filter((request) => request[0] === "GET");
-    expect(recoveryGets.length).toBeGreaterThanOrEqual(1);
+    expect(recoveryGets.length).toBe(1);
     for (const recovery of recoveryGets) {
       expect(recovery[1]).toBe(String(dropAt));
     }
   },
 );
+
+test("joinStream resumes from initial lastEventId after a 0-frame clean EOF", async () => {
+  const streamRequests: Array<string | null> = [];
+  let streamAttempts = 0;
+  const fetchFn = rs.fn(async (url: string | URL, init?: RequestInit) => {
+    const path = new URL(url.toString()).pathname;
+    if (path.endsWith("/runs/run-initial-id")) {
+      return new Response(JSON.stringify({ status: "running" }));
+    }
+    if (path.endsWith("/runs/run-initial-id/stream")) {
+      streamAttempts += 1;
+      streamRequests.push(new Headers(init?.headers).get("Last-Event-ID"));
+      if (streamAttempts === 1) {
+        return makeSSEResponse("");
+      }
+      return makeSSEResponse(
+        'id: 43\nevent: custom\ndata: {"text":"resumed"}\n\nevent: end\ndata: null\n\n',
+      );
+    }
+    return new Response(JSON.stringify({ detail: "unexpected request" }), {
+      status: 500,
+    });
+  });
+  rs.stubGlobal("window", {
+    location: { origin: "http://localhost:2026" },
+    sessionStorage: makeSessionStorage(),
+  });
+  rs.stubGlobal("fetch", fetchFn);
+  rs.stubGlobal("setTimeout", (callback: () => void) => {
+    callback();
+    return 0;
+  });
+
+  const received: Array<{ id?: string; event: string; data: unknown }> = [];
+  for await (const entry of getAPIClient(true).runs.joinStream(
+    "thread-initial-id",
+    "run-initial-id",
+    { lastEventId: "42" },
+  )) {
+    received.push(entry);
+  }
+
+  expect(received).toEqual([
+    { id: "43", event: "custom", data: { text: "resumed" } },
+    { id: "43", event: "end", data: null },
+  ]);
+  expect(streamAttempts).toBe(2);
+  expect(streamRequests).toEqual(["42", "42"]);
+});
+
+test("joinStream does not retry a clean EOF after event: end", async () => {
+  let streamAttempts = 0;
+  const fetchFn = rs.fn(async (url: string | URL) => {
+    const path = new URL(url.toString()).pathname;
+    if (path.endsWith("/runs/run-ended")) {
+      return new Response(JSON.stringify({ status: "running" }));
+    }
+    if (path.endsWith("/runs/run-ended/stream")) {
+      streamAttempts += 1;
+      return makeSSEResponse(
+        'id: 1\nevent: custom\ndata: {"text":"done"}\n\nevent: end\ndata: null\n\n',
+      );
+    }
+    return new Response(JSON.stringify({ detail: "unexpected request" }), {
+      status: 500,
+    });
+  });
+  rs.stubGlobal("window", {
+    location: { origin: "http://localhost:2026" },
+    sessionStorage: makeSessionStorage(),
+  });
+  rs.stubGlobal("fetch", fetchFn);
+  rs.stubGlobal("setTimeout", (callback: () => void) => {
+    callback();
+    return 0;
+  });
+
+  const received: Array<{ id?: string; event: string; data: unknown }> = [];
+  for await (const entry of getAPIClient(true).runs.joinStream(
+    "thread-ended",
+    "run-ended",
+  )) {
+    received.push(entry);
+  }
+
+  expect(received).toEqual([
+    { id: "1", event: "custom", data: { text: "done" } },
+    { id: "1", event: "end", data: null },
+  ]);
+  expect(streamAttempts).toBe(1);
+});

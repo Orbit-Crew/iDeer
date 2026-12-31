@@ -370,6 +370,7 @@ async function* recoverStreamReplayGaps({
   signal,
   reconnectRun,
   submittedInput,
+  initialLastEventId,
 }: {
   client: LangGraphClient;
   threadId: string | null | undefined;
@@ -379,19 +380,23 @@ async function* recoverStreamReplayGaps({
   signal?: AbortSignal;
   reconnectRun?: Awaited<ReturnType<LangGraphClient["runs"]["get"]>>;
   submittedInput?: unknown;
+  initialLastEventId?: string;
 }): AsyncGenerator<StreamPart> {
   let stream = initialStream;
   let recoveryAttempts = 0;
   let cleanEofAttempts = 0;
-  let lastEventId: string | undefined;
+  let lastEventId: string | undefined = initialLastEventId;
 
   while (true) {
     let gap: StreamReplayGapData | undefined;
     let sawEnd = false;
     for await (const entry of stream) {
-      if (typeof entry.id === "string" && entry.id.length > 0)
+      if (typeof entry.id === "string" && entry.id.length > 0) {
         lastEventId = entry.id;
-      if (entry.event === "end") sawEnd = true;
+      }
+      if (entry.event === "end") {
+        sawEnd = true;
+      }
       if (entry.event === "gap") {
         gap = parseStreamReplayGap(entry.data);
         break;
@@ -415,7 +420,10 @@ async function* recoverStreamReplayGaps({
         const delay =
           Math.min(1000 * 2 ** (cleanEofAttempts - 1), 5000) +
           Math.random() * 1000;
-        const timer = setTimeout(resolve, delay);
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, delay);
         signal?.addEventListener("abort", onAbort, { once: true });
       });
       stream = resume(cleanEofRunId, lastEventId);
@@ -527,7 +535,6 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
   // GETs, which must retain normal HTTP retries (including transient 5xx).
   const streamRecoveryClient = new StreamRecoveryClient({
     apiUrl,
-    onRequest: injectCsrfHeader,
   });
   const runCreationClient = new RunsClient({
     apiUrl,
@@ -643,6 +650,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
         initialStream: originalJoinStream(threadId, runId, sanitizedOptions),
         signal: reconnectSignal,
         reconnectRun,
+        initialLastEventId: sanitizedOptions?.lastEventId,
         resume: (resolvedRunId, lastEventId) =>
           originalJoinStream(threadId, resolvedRunId, {
             ...sanitizedOptions,
