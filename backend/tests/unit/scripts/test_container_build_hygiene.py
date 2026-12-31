@@ -132,7 +132,17 @@ def test_package_script_forwards_aligned_gateway_build_args(tmp_path: Path) -> N
         """#!/usr/bin/env sh
 set -eu
 case "$1" in
-  compose|info|pull|tag|load) exit 0 ;;
+  compose|pull|tag|load) exit 0 ;;
+  version) echo "28.0.0"; exit 0 ;;
+  info)
+    if [ "${2:-}" = "--format" ]; then
+      case "${3:-}" in
+        *Architecture*) echo "x86_64"; exit 0 ;;
+        *ServerVersion*) echo "28.0.0"; exit 0 ;;
+      esac
+    fi
+    exit 0
+    ;;
   build) printf '%s\\n' "build $*" >> "${FAKE_DOCKER_LOG}"; exit 0 ;;
   save)
     while [ "$#" -gt 0 ]; do
