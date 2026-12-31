@@ -1045,19 +1045,12 @@ def test_subagent_chain_arms_skill_activate_check(monkeypatch):
 def test_subagent_executor_resolves_skill_authorization_for_chain(monkeypatch):
     """SubagentExecutor._create_agent passes a resolved ResolvedSkillAuthorization
     into build_subagent_runtime_middlewares, built from the executor identity."""
-    import importlib
-    import sys
     from types import SimpleNamespace
 
     import deerflow.authz.skill_filter as skill_filter_module
+    import deerflow.subagents.executor as executor_module
     from deerflow.authz.skill_filter import ResolvedSkillAuthorization
-
-    # tests/conftest.py injects a MagicMock for deerflow.subagents.executor to
-    # break a production circular import; load the real module for this test
-    # (same pattern as tests/test_delegation_ledger_live.py).
-    sys.modules.pop("deerflow.subagents.executor", None)
-    executor_module = importlib.import_module("deerflow.subagents.executor")
-    SubagentExecutor = executor_module.SubagentExecutor
+    from deerflow.subagents.executor import SubagentExecutor
 
     app_config = _make_app_config()
     _enable_authz(app_config)
@@ -1393,15 +1386,11 @@ def test_subagent_executor_shares_one_skill_authorization_instance(monkeypatch):
     ``_create_agent`` see the same ResolvedSkillAuthorization (one resolve per
     executor assembly)."""
     import asyncio
-    import importlib
-    import sys
 
     import deerflow.authz.skill_filter as skill_filter_module
+    import deerflow.subagents.executor as executor_module
     from deerflow.authz.skill_filter import ResolvedSkillAuthorization
-
-    sys.modules.pop("deerflow.subagents.executor", None)
-    executor_module = importlib.import_module("deerflow.subagents.executor")
-    SubagentExecutor = executor_module.SubagentExecutor
+    from deerflow.subagents.executor import SubagentExecutor
 
     resolved_providers: list = []
 

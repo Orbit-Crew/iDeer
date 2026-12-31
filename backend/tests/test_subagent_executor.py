@@ -8,10 +8,6 @@ Covers:
 - Async tool support (MCP tools)
 - Cooperative cancellation via cancel_event
 - Parent/child checkpoint-lineage and message-stream isolation
-
-Note: Due to circular import issues in the main codebase, conftest.py mocks
-deerflow.subagents.executor. This test file uses delayed import via fixture to test
-the real implementation in isolation.
 """
 
 import asyncio
@@ -141,12 +137,6 @@ def _patch_default_get_app_config(executor_module):
     return executor_module
 
 
-def _clear_stale_executor_package_attr() -> None:
-    subagents_pkg = sys.modules.get("deerflow.subagents")
-    if subagents_pkg is not None and hasattr(subagents_pkg, "executor"):
-        delattr(subagents_pkg, "executor")
-
-
 @pytest.fixture(autouse=True)
 def _setup_executor_classes():
     """Set up mocked modules and import real executor classes.
@@ -156,7 +146,6 @@ def _setup_executor_classes():
     """
     # Save original modules
     original_modules = {name: sys.modules.get(name) for name in _MOCKED_MODULE_NAMES}
-    original_executor = sys.modules.get("deerflow.subagents.executor")
     original_audit_context = sys.modules.get("deerflow.agents.middlewares.audit_context")
     original_tool_declarations = sys.modules.get("deerflow.agents.middlewares.tool_declarations")
     original_tool_search = sys.modules.get("deerflow.tools.builtins.tool_search")
@@ -173,11 +162,6 @@ def _setup_executor_classes():
     sandbox_provider_module = importlib.import_module("deerflow.sandbox.sandbox_provider")
     sandbox_overwrite_module = importlib.import_module("deerflow.sandbox.overwrite")
     sandbox_prewarm_module = importlib.import_module("deerflow.sandbox.prewarm")
-
-    # Remove mocked executor if exists (from conftest.py)
-    if "deerflow.subagents.executor" in sys.modules:
-        del sys.modules["deerflow.subagents.executor"]
-    _clear_stale_executor_package_attr()
 
     # Set up mocks
     for name in _MOCKED_MODULE_NAMES:
@@ -231,11 +215,6 @@ def _setup_executor_classes():
         elif name in sys.modules:
             del sys.modules[name]
 
-    # Restore executor module (conftest.py mock)
-    if original_executor is not None:
-        sys.modules["deerflow.subagents.executor"] = original_executor
-    elif "deerflow.subagents.executor" in sys.modules:
-        del sys.modules["deerflow.subagents.executor"]
     if original_audit_context is not None:
         sys.modules["deerflow.agents.middlewares.audit_context"] = original_audit_context
     else:

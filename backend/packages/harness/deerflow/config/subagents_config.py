@@ -15,6 +15,9 @@ MIN_TOTAL_SUBAGENTS_PER_RUN = 1
 MAX_TOTAL_SUBAGENTS_PER_RUN = 50
 MIN_CONCURRENT_SUBAGENT_CALLS = 1
 MAX_CONCURRENT_SUBAGENT_CALLS = 64
+# Default concurrent-subagent cap, moved here from ``deerflow.subagents.executor``
+# so ``SubagentLimitMiddleware`` need not import the executor (breaking that cycle).
+MAX_CONCURRENT_SUBAGENTS = 3
 
 
 def clamp_subagent_concurrency(value: int, *, execution_capacity: int | None = None) -> int:
