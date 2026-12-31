@@ -5,6 +5,12 @@ on:
     tags:
       - "ideer-*"
 
+# Push-only publish workflow: never cancel a publish mid-flight; concurrent
+# runs for the same tag queue instead of corrupting tags/manifests.
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   verify-versions:
     uses: ./.github/workflows/verify-versions.yml

@@ -25,6 +25,12 @@ on:
       - "scripts/check_chart_sandbox_storage.sh"
       - "scripts/check_chart_skill_upload_size.sh"
 
+# Cancel superseded PR validation, but never cancel a tag publish mid-flight:
+# publishes queue per ref instead of corrupting/overwriting OCI artifacts.
+concurrency:
+  group: chart-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate-chart:
     # Runs on PRs and release tags: catch a broken render or a stale

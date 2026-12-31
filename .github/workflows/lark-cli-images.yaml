@@ -15,6 +15,12 @@ on:
     tags:
       - "lark-cli-v*"
 
+# Publish-only (dispatch/tag) workflow: never cancel a publish mid-flight;
+# concurrent runs for the same ref queue instead of corrupting tags/manifests.
+concurrency:
+  group: lark-cli-images-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
 
