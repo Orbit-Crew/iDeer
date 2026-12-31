@@ -164,6 +164,8 @@ export type TurnSubmitGate = {
   markDispatched(): void;
   /** Settle the send phase and release the fence. */
   endSend(): void;
+  /** Whether the send phase is still entered (fence held, not yet settled). */
+  isSendPending(): boolean;
   /** Terminal failure: fire `onSendFailed` once and clear the lifecycle. */
   failTurn(): void;
   /** Terminal success: fire `onSendCompleted` once and clear the lifecycle. */
@@ -243,6 +245,10 @@ export function createTurnSubmitGate(): TurnSubmitGate {
       }
       sendEntered = false;
       turnOpen = false;
+    },
+
+    isSendPending() {
+      return sendEntered;
     },
 
     failTurn() {
@@ -634,7 +640,9 @@ export function createTurnSubmitController(
           options: dispatchOptions,
         });
       } finally {
-        if (!status.dispatched) {
+        // While the send phase is still entered, `onCreated` has not yet
+        // fired `markDispatched`; keep the fence for stream callbacks.
+        if (!status.dispatched && !gate.isSendPending()) {
           // Dropped before dispatch (admission, preparation, pre-upload,
           // staleness): put the composer's draft back and release the fence
           // silently so a retry can proceed. A null preparation consumed

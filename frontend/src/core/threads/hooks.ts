@@ -2199,6 +2199,40 @@ export function useThreadStream({
     [],
   );
 
+  // `thread.submit` only queues the run, so settlement (`markDispatched`,
+  // cache invalidation, fence release) waits for a stream callback; the
+  // single pending send settles exactly once, on the first terminal one.
+  const pendingSendSettlementRef = useRef<{ dispatched: boolean } | null>(null);
+  const settlePendingSend = useCallback(
+    (outcome: "created" | "error" | "finish" | "aborted") => {
+      const pending = pendingSendSettlementRef.current;
+      if ((outcome === "created" || outcome === "aborted") && !pending) {
+        return;
+      }
+      pendingSendSettlementRef.current = null;
+      if (outcome === "created") {
+        turnSubmit.markDispatched();
+        void queryClient.invalidateQueries({
+          queryKey: ["threads", "search"],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
+        });
+        turnSubmit.endSend();
+      } else if (outcome === "aborted") {
+        // Surface pre-creation stops so the composer restores its text.
+        if (!pending?.dispatched) {
+          turnSubmit.failTurn();
+        }
+        turnSubmit.endSend();
+      } else {
+        // `onError`/`onFinish` already ran `failTurn`/`completeTurn`.
+        turnSubmit.endSend();
+      }
+    },
+    [queryClient, turnSubmit],
+  );
+
   const thread = useStream<AgentThreadState>({
     client: getAPIClient(isMock),
     assistantId,
@@ -2221,6 +2255,7 @@ export function useThreadStream({
       }
     },
     onCreated(meta) {
+      settlePendingSend("created");
       submittedRunIdRef.current = meta.run_id;
       handleStreamStart(meta.thread_id, meta.run_id);
       const now = new Date().toISOString();
@@ -2366,6 +2401,7 @@ export function useThreadStream({
     },
     onError(error, run) {
       turnSubmit.failTurn();
+      settlePendingSend("error");
       scheduleActiveRunRejoinRetry(run);
       setOptimisticMessages([]);
       setOptimisticThreadId(null);
@@ -2390,6 +2426,7 @@ export function useThreadStream({
     },
     onFinish(state, run) {
       turnSubmit.completeTurn();
+      settlePendingSend("finish");
       if (run) {
         completedRunIdsRef.current.add(run.run_id);
       }
@@ -2478,6 +2515,9 @@ export function useThreadStream({
   );
 
   const stopThread = useCallback(async () => {
+    // Settle an unsettled send first: abort/timeout errors skip
+    // `onError`, so without this the fence could leak permanently.
+    settlePendingSend("aborted");
     const stoppedThreadId =
       threadIdRef.current ?? displayThreadId ?? threadId ?? null;
     const pendingReplay = pendingPreparedReplayRef.current;
@@ -2497,6 +2537,7 @@ export function useThreadStream({
     displayThreadId,
     isMock,
     queryClient,
+    settlePendingSend,
     thread,
     threadId,
   ]);
@@ -2581,6 +2622,7 @@ export function useThreadStream({
     // Open the send-phase fence for the new conversation even if the previous
     // conversation's send is still settling; its terminal events still reach
     // the gate's lifecycle (matching the old in-flight flag reset).
+    pendingSendSettlementRef.current = null;
     turnSubmit.endSend();
     activeTraceIdRef.current = null;
     firstDisplayedTraceIdRef.current = null;
@@ -2788,6 +2830,9 @@ export function useThreadStream({
       // user sees are exactly the files that are sent.
       let uploadedFiles: FileInMessage[] = [];
       let uploadedFileInfo: UploadedFileInfo[] = [];
+      // Set once `thread.submit` returns; a throw before that is a
+      // pre-handoff failure, while a returned submit settles via callbacks.
+      let handedOff = false;
 
       try {
         // T6: start thread creation and file conversion concurrently. The
@@ -2915,10 +2960,9 @@ export function useThreadStream({
           }
         }
 
-        // Attachments are uploaded, so the send is genuinely dispatched and
-        // callers can drop one-time state. A failed upload rejected above
-        // without reaching here, leaving that state for a retry.
-        turnSubmit.markDispatched();
+        // The run is not created yet: arm settlement so a stream callback
+        // fires `onSent`, invalidates caches, and releases the fence.
+        pendingSendSettlementRef.current = { dispatched: false };
         await thread.submit(
           {
             messages: buildThreadSubmitMessages({
@@ -2957,12 +3001,12 @@ export function useThreadStream({
             },
           },
         );
-        void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-        void queryClient.invalidateQueries({
-          queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-        });
+        handedOff = true;
       } catch (error) {
-        turnSubmit.failTurn();
+        if (!handedOff) {
+          turnSubmit.failTurn();
+          pendingSendSettlementRef.current = null;
+        }
         setOptimisticMessages([]);
         setOptimisticThreadId(null);
         setLiveMessagesThreadId(null);
@@ -2970,7 +3014,9 @@ export function useThreadStream({
         localTurnAnchorRef.current = null;
         throw error;
       } finally {
-        turnSubmit.endSend();
+        if (!handedOff) {
+          turnSubmit.endSend();
+        }
       }
     },
     [
