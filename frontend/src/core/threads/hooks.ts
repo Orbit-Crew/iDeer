@@ -2199,6 +2199,59 @@ export function useThreadStream({
     [],
   );
 
+  // `thread.submit` only queues the run, so settlement (`markDispatched`,
+  // cache invalidation, fence release) waits for a stream callback; the
+  // single pending send settles exactly once, on the first terminal one.
+  // Each arm gets a monotonic token plus the run that was current when it
+  // was armed, so a prior run's terminal event cannot settle a newer send.
+  const pendingSendSettlementRef = useRef<{
+    token: number;
+    createdRunId: string | null;
+  } | null>(null);
+  const sendSettlementTokenRef = useRef(0);
+  const pendingSawLoadingRef = useRef(false);
+  const isPriorRunTerminal = useCallback((runId: string | undefined) => {
+    const createdRunId = pendingSendSettlementRef.current?.createdRunId;
+    return Boolean(createdRunId) && runId === createdRunId;
+  }, []);
+  const settlePendingSend = useCallback(
+    (outcome: "created" | "error" | "finish" | "aborted", runId?: string) => {
+      const pending = pendingSendSettlementRef.current;
+      if ((outcome === "created" || outcome === "aborted") && !pending) {
+        return;
+      }
+      // A terminal event for the run that was current when this send was
+      // armed belongs to that earlier run, not to the pending send.
+      if (
+        (outcome === "error" || outcome === "finish") &&
+        isPriorRunTerminal(runId)
+      ) {
+        return;
+      }
+      pendingSendSettlementRef.current = null;
+      pendingSawLoadingRef.current = false;
+      if (outcome === "created") {
+        turnSubmit.markDispatched();
+        void queryClient.invalidateQueries({
+          queryKey: ["threads", "search"],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
+        });
+        turnSubmit.endSend();
+      } else if (outcome === "aborted") {
+        // Pending implies undispatched: `onCreated` would have settled it.
+        // Surface the failure so the composer restores its text.
+        turnSubmit.failTurn();
+        turnSubmit.endSend();
+      } else {
+        // `onError`/`onFinish` already ran `failTurn`/`completeTurn`.
+        turnSubmit.endSend();
+      }
+    },
+    [isPriorRunTerminal, queryClient, turnSubmit],
+  );
+
   const thread = useStream<AgentThreadState>({
     client: getAPIClient(isMock),
     assistantId,
@@ -2221,6 +2274,7 @@ export function useThreadStream({
       }
     },
     onCreated(meta) {
+      settlePendingSend("created");
       submittedRunIdRef.current = meta.run_id;
       handleStreamStart(meta.thread_id, meta.run_id);
       const now = new Date().toISOString();
@@ -2365,11 +2419,17 @@ export function useThreadStream({
       }
     },
     onError(error, run) {
-      turnSubmit.failTurn();
+      const priorRun = isPriorRunTerminal(run?.run_id);
+      if (!priorRun) {
+        turnSubmit.failTurn();
+        // A prior run's error must not wipe a queued send's optimistic
+        // bubble, which is still awaiting its own run creation.
+        setOptimisticMessages([]);
+        setOptimisticThreadId(null);
+        setLiveMessagesThreadId(null);
+      }
+      settlePendingSend("error", run?.run_id);
       scheduleActiveRunRejoinRetry(run);
-      setOptimisticMessages([]);
-      setOptimisticThreadId(null);
-      setLiveMessagesThreadId(null);
       pendingPreparedReplayRef.current = null;
       setPendingSupersededRunIds(new Set());
       setPendingSupersededMessageIds(new Set());
@@ -2389,7 +2449,10 @@ export function useThreadStream({
       }
     },
     onFinish(state, run) {
-      turnSubmit.completeTurn();
+      if (!isPriorRunTerminal(run?.run_id)) {
+        turnSubmit.completeTurn();
+      }
+      settlePendingSend("finish", run?.run_id);
       if (run) {
         completedRunIdsRef.current.add(run.run_id);
       }
@@ -2405,6 +2468,22 @@ export function useThreadStream({
     },
   });
   const { isLoading: isThreadLoading, joinStream } = thread;
+
+  // Safety net for runs that end without `onCreated`: the SDK swallows
+  // `AbortError`/`TimeoutError` (skipping `onError`) and only forwards
+  // `onFinish` when a head refetch succeeds, so a silent termination
+  // would leave the fence held forever. A `true` -> `false` `isLoading`
+  // transition with a still-armed pending send is exactly that case.
+  useEffect(() => {
+    if (isThreadLoading) {
+      pendingSawLoadingRef.current = true;
+      return;
+    }
+    if (pendingSawLoadingRef.current && pendingSendSettlementRef.current) {
+      pendingSawLoadingRef.current = false;
+      settlePendingSend("aborted");
+    }
+  }, [isThreadLoading, settlePendingSend]);
 
   // reconnectOnMount only knows the run id stored in this tab's
   // sessionStorage. A reopened browser or a new tab has no pointer, so recover
@@ -2451,6 +2530,10 @@ export function useThreadStream({
     rejoin.attempts += 1;
     rejoin.inFlight = true;
     rememberReconnectRun(resolvedThreadId, resolvedRunId);
+    // Track the rejoined run as the current one: no `onCreated` fires
+    // for it, so a later send must still recognise its terminal events
+    // as belonging to a prior run.
+    submittedRunIdRef.current = resolvedRunId;
     void joinStream(resolvedRunId);
   }, [
     activeRunId,
@@ -2478,6 +2561,10 @@ export function useThreadStream({
   );
 
   const stopThread = useCallback(async () => {
+    const hadPendingSend = pendingSendSettlementRef.current !== null;
+    // Settle an unsettled send first: abort/timeout errors skip
+    // `onError`, so without this the fence could leak permanently.
+    settlePendingSend("aborted");
     const stoppedThreadId =
       threadIdRef.current ?? displayThreadId ?? threadId ?? null;
     const pendingReplay = pendingPreparedReplayRef.current;
@@ -2487,7 +2574,9 @@ export function useThreadStream({
       stoppedThreadId,
       isMock,
     );
-    if (pendingReplay) {
+    if (pendingReplay || hadPendingSend) {
+      // The composer restores its text via `failTurn`; the aborted
+      // optimistic bubble must not stay visible alongside it.
       setOptimisticMessages([]);
       setOptimisticThreadId(null);
       clearPreparedReplayMasks(pendingReplay);
@@ -2497,6 +2586,7 @@ export function useThreadStream({
     displayThreadId,
     isMock,
     queryClient,
+    settlePendingSend,
     thread,
     threadId,
   ]);
@@ -2581,6 +2671,8 @@ export function useThreadStream({
     // Open the send-phase fence for the new conversation even if the previous
     // conversation's send is still settling; its terminal events still reach
     // the gate's lifecycle (matching the old in-flight flag reset).
+    pendingSendSettlementRef.current = null;
+    pendingSawLoadingRef.current = false;
     turnSubmit.endSend();
     activeTraceIdRef.current = null;
     firstDisplayedTraceIdRef.current = null;
@@ -2788,6 +2880,10 @@ export function useThreadStream({
       // user sees are exactly the files that are sent.
       let uploadedFiles: FileInMessage[] = [];
       let uploadedFileInfo: UploadedFileInfo[] = [];
+      // Set once `thread.submit` returns; a throw before that is a
+      // pre-handoff failure, while a returned submit settles via callbacks.
+      let handedOff = false;
+      let token: number | undefined;
 
       try {
         // T6: start thread creation and file conversion concurrently. The
@@ -2915,10 +3011,17 @@ export function useThreadStream({
           }
         }
 
-        // Attachments are uploaded, so the send is genuinely dispatched and
-        // callers can drop one-time state. A failed upload rejected above
-        // without reaching here, leaving that state for a retry.
-        turnSubmit.markDispatched();
+        // The run is not created yet: arm settlement so a stream callback
+        // fires `onSent`, invalidates caches, and releases the fence.
+        token = ++sendSettlementTokenRef.current;
+        pendingSawLoadingRef.current = false;
+        pendingSendSettlementRef.current = {
+          token,
+          // Fall back to the server-reported active run: a native
+          // `reconnectOnMount` never reaches the `joinStream` effect
+          // above, so `submittedRunIdRef` alone misses it.
+          createdRunId: submittedRunIdRef.current ?? activeRunId ?? null,
+        };
         await thread.submit(
           {
             messages: buildThreadSubmitMessages({
@@ -2957,12 +3060,14 @@ export function useThreadStream({
             },
           },
         );
-        void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-        void queryClient.invalidateQueries({
-          queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-        });
+        handedOff = true;
       } catch (error) {
-        turnSubmit.failTurn();
+        if (!handedOff) {
+          turnSubmit.failTurn();
+          if (pendingSendSettlementRef.current?.token === token) {
+            pendingSendSettlementRef.current = null;
+          }
+        }
         setOptimisticMessages([]);
         setOptimisticThreadId(null);
         setLiveMessagesThreadId(null);
@@ -2970,15 +3075,17 @@ export function useThreadStream({
         localTurnAnchorRef.current = null;
         throw error;
       } finally {
-        turnSubmit.endSend();
+        if (!handedOff) {
+          turnSubmit.endSend();
+        }
       }
     },
     [
+      activeRunId,
       thread,
       t.uploads.uploadingFiles,
       locale,
       context,
-      queryClient,
       humanMessageCount,
       persistedMessages,
       prepareSubmit,

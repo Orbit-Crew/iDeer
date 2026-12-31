@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -30,7 +31,14 @@ import type { UploadResponse } from "@/core/uploads/api";
 // Drives the real composer through the real sendMessage, as the chat pages
 // wire them, so a failed upload is observed where the user sees it.
 
-const mocks = rs.hoisted(() => ({ submit: rs.fn(async () => undefined) }));
+const mocks = rs.hoisted(() => ({
+  submit: rs.fn(async () => undefined),
+  streamOptions: undefined as
+    | {
+        onCreated?: (meta: { thread_id: string; run_id: string }) => void;
+      }
+    | undefined,
+}));
 
 rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: rs.fn(), replace: rs.fn(), refresh: rs.fn() }),
@@ -50,13 +58,20 @@ rs.mock("@/core/models/hooks", () => ({
 }));
 
 rs.mock("@langchain/langgraph-sdk/react", () => ({
-  useStream: () => ({
-    isLoading: false,
-    messages: [],
-    stop: rs.fn(async () => undefined),
-    submit: mocks.submit,
-    values: { artifacts: [], messages: [], title: "", todos: [] },
-  }),
+  useStream: (
+    options: {
+      onCreated?: (meta: { thread_id: string; run_id: string }) => void;
+    } = {},
+  ) => {
+    mocks.streamOptions = options;
+    return {
+      isLoading: false,
+      messages: [],
+      stop: rs.fn(async () => undefined),
+      submit: mocks.submit,
+      values: { artifacts: [], messages: [], title: "", todos: [] },
+    };
+  },
 }));
 
 const ATTACHMENT: AttachProjectDocumentResult = {
@@ -292,6 +307,14 @@ it("keeps the draft through a failed upload and a busy /goal, then runs the goal
 
   submit();
   await waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(1));
+  // `submit` only queues the run; the stored draft is cleared by `onSent`,
+  // which the SDK fires once run creation is confirmed.
+  await act(async () => {
+    mocks.streamOptions?.onCreated?.({
+      thread_id: "thread-1",
+      run_id: "run-1",
+    });
+  });
   expect(goalStatuses).toEqual([409, 200]);
   expect(uploadAttempts).toBe(1);
   const [input] = mocks.submit.mock.calls[0] as unknown as [

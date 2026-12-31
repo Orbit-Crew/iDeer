@@ -97,6 +97,7 @@ vi.mock("@langchain/langgraph-sdk/react", () => ({
 // ── Imports (after mocks so they resolve to mocked versions) ─────────
 
 import {
+  INFINITE_THREADS_QUERY_KEY_PREFIX,
   mergeMessages,
   getVisibleOptimisticMessages,
   getThreadHistoryNextPageParam,
@@ -1487,6 +1488,65 @@ describe("useThreadStream", () => {
     });
   });
 
+  type CapturedStreamOptions = {
+    onCreated?: (meta: { thread_id: string; run_id: string }) => void;
+    onError?: (
+      error: unknown,
+      run?: { thread_id: string; run_id: string },
+    ) => void;
+    onFinish?: (
+      state: { values: { messages: Message[] } },
+      run?: { thread_id: string; run_id: string },
+    ) => void;
+  };
+
+  function captureStreamOptions(
+    mockSubmit: ReturnType<typeof vi.fn>,
+    mockStop?: ReturnType<typeof vi.fn>,
+  ) {
+    const captured: { current: CapturedStreamOptions | undefined } = {
+      current: undefined,
+    };
+    mockUseStream.mockImplementation((options: CapturedStreamOptions = {}) => {
+      captured.current = options;
+      return {
+        messages: [] as Message[],
+        isLoading: false,
+        submit: mockSubmit,
+        stop: mockStop ?? vi.fn().mockResolvedValue(undefined),
+      } as ReturnType<typeof mockUseStream>;
+    });
+    return captured;
+  }
+
+  function renderStream() {
+    const { queryClient, wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => useThreadStream({ threadId: "t1", context: defaultContext }),
+      { wrapper },
+    );
+    return { queryClient, result };
+  }
+
+  const sendText = async (
+    result: { current: ReturnType<typeof useThreadStream> },
+    text: string,
+    options?: {
+      onSent?: () => void;
+      onSendFailed?: () => void;
+      onSendCompleted?: () => void;
+    },
+  ) => {
+    await act(async () => {
+      await result.current.sendMessage(
+        "t1",
+        { text, files: [] },
+        undefined,
+        options,
+      );
+    });
+  };
+
   it("returns expected shape from the hook", () => {
     const { wrapper } = createWrapper();
     const { result } = renderHook(
@@ -1547,10 +1607,210 @@ describe("useThreadStream", () => {
     const onSent = vi.fn();
     const onSendCompleted = vi.fn();
     const mockSubmit = vi.fn().mockResolvedValue(undefined);
-    mockUseStream.mockReturnValue({
-      messages: [] as Message[],
-      isLoading: false,
-      submit: mockSubmit,
+    const captured = captureStreamOptions(mockSubmit);
+    const { result } = renderStream();
+
+    await sendText(result, "draft before send", { onSent, onSendCompleted });
+    // `thread.submit` resolves before the run is created, so `onSent`
+    // must wait for `onCreated` rather than firing on submit return.
+    expect(onSent).not.toHaveBeenCalled();
+    expect(onSendCompleted).not.toHaveBeenCalled();
+
+    act(() =>
+      captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-1" }),
+    );
+    expect(onSent).toHaveBeenCalledOnce();
+    expect(onSendCompleted).not.toHaveBeenCalled();
+
+    act(() => captured.current?.onFinish?.({ values: { messages: [] } }));
+    expect(onSendCompleted).toHaveBeenCalledOnce();
+  });
+
+  it("blocks a second sendMessage until onCreated settles the first send", async () => {
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const onSent = vi.fn();
+    const secondOnSent = vi.fn();
+    const captured = captureStreamOptions(mockSubmit);
+    const { result } = renderStream();
+
+    await sendText(result, "first", { onSent });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(onSent).not.toHaveBeenCalled();
+
+    // The fence must still be held while run creation is unsettled.
+    await sendText(result, "second", { onSent: secondOnSent });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(secondOnSent).not.toHaveBeenCalled();
+
+    act(() =>
+      captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-1" }),
+    );
+    expect(onSent).toHaveBeenCalledOnce();
+
+    // `onCreated` released the fence: a later send goes through.
+    await sendText(result, "third");
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it("onCreated fires onSent, invalidates thread caches, and releases the send fence", async () => {
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const onSent = vi.fn();
+    const captured = captureStreamOptions(mockSubmit);
+    const { queryClient, result } = renderStream();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+
+    await sendText(result, "hello", { onSent });
+    expect(onSent).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: ["threads", "search"] }),
+    );
+    expect(spy).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
+      }),
+    );
+
+    act(() =>
+      captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-1" }),
+    );
+
+    expect(onSent).toHaveBeenCalledOnce();
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: ["threads", "search"] }),
+    );
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
+      }),
+    );
+
+    await sendText(result, "next");
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it("onError before onCreated skips onSent, fires onSendFailed, and releases the fence for retry", async () => {
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const onSent = vi.fn();
+    const onSendFailed = vi.fn();
+    const captured = captureStreamOptions(mockSubmit);
+    const { result } = renderStream();
+
+    await sendText(result, "hello", { onSent, onSendFailed });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(onSent).not.toHaveBeenCalled();
+
+    act(() => captured.current?.onError?.(new Error("run creation failed")));
+
+    expect(onSent).not.toHaveBeenCalled();
+    expect(onSendFailed).toHaveBeenCalledOnce();
+    expect(mockToastError).toHaveBeenCalledWith("run creation failed");
+
+    // The fence was released, so an immediate retry goes through.
+    await sendText(result, "retry");
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it("stopThread before onCreated releases the fence via onSendFailed", async () => {
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const mockStop = vi.fn().mockResolvedValue(undefined);
+    const onSent = vi.fn();
+    const onSendFailed = vi.fn();
+    captureStreamOptions(mockSubmit, mockStop);
+    const { result } = renderStream();
+
+    await sendText(result, "hello", { onSent, onSendFailed });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(onSent).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.thread.stop();
+    });
+
+    expect(mockStop).toHaveBeenCalledOnce();
+    expect(onSent).not.toHaveBeenCalled();
+    expect(onSendFailed).toHaveBeenCalledOnce();
+
+    // The fence was released, so a retry goes through.
+    await sendText(result, "retry");
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let a prior run's onFinish settle a queued send's pending settlement", async () => {
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const onSent1 = vi.fn();
+    const onSent2 = vi.fn();
+    const onSendCompleted2 = vi.fn();
+    const captured = captureStreamOptions(mockSubmit);
+    const { result } = renderStream();
+
+    await sendText(result, "first", { onSent: onSent1 });
+    act(() =>
+      captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-1" }),
+    );
+    expect(onSent1).toHaveBeenCalledOnce();
+
+    // Second send is queued behind the still-streaming first run.
+    await sendText(result, "second", {
+      onSent: onSent2,
+      onSendCompleted: onSendCompleted2,
+    });
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+    expect(onSent2).not.toHaveBeenCalled();
+
+    // The first run finishing must not clear the second send's pending
+    // settlement, complete its lifecycle, or release its fence early.
+    act(() =>
+      captured.current?.onFinish?.(
+        { values: { messages: [] } },
+        { thread_id: "t1", run_id: "run-1" },
+      ),
+    );
+    expect(onSent2).not.toHaveBeenCalled();
+    expect(onSendCompleted2).not.toHaveBeenCalled();
+    await sendText(result, "blocked while second is unsettled");
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+
+    act(() =>
+      captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-2" }),
+    );
+    expect(onSent2).toHaveBeenCalledOnce();
+
+    await sendText(result, "third");
+    expect(mockSubmit).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not let a rejoined run's onFinish settle a queued send's pending settlement", async () => {
+    window.sessionStorage.removeItem("lg:stream:t1");
+    mockGetAPIClient.mockReturnValue({
+      threads: {
+        search: vi.fn().mockResolvedValue([]),
+        update: vi.fn().mockResolvedValue(undefined),
+        updateState: vi.fn().mockResolvedValue(undefined),
+        delete: vi.fn().mockResolvedValue(undefined),
+      },
+      runs: {
+        list: vi
+          .fn()
+          .mockResolvedValue([
+            { run_id: "rejoined-1", status: "running", thread_id: "t1" },
+          ]),
+        get: vi.fn().mockResolvedValue({}),
+      },
+    });
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const mockJoinStream = vi.fn().mockResolvedValue(undefined);
+    const onSent = vi.fn();
+    const onSendCompleted = vi.fn();
+    let capturedOptions: CapturedStreamOptions | undefined;
+    mockUseStream.mockImplementation((options: CapturedStreamOptions = {}) => {
+      capturedOptions = options;
+      return {
+        messages: [] as Message[],
+        isLoading: false,
+        submit: mockSubmit,
+        stop: vi.fn().mockResolvedValue(undefined),
+        joinStream: mockJoinStream,
+      } as ReturnType<typeof mockUseStream>;
     });
     const { wrapper } = createWrapper();
     const { result } = renderHook(
@@ -1558,25 +1818,68 @@ describe("useThreadStream", () => {
       { wrapper },
     );
 
-    await act(async () => {
-      await result.current.sendMessage(
-        "t1",
-        { text: "draft before send", files: [] },
-        undefined,
-        { onSent, onSendCompleted },
-      );
-    });
-    expect(onSent).toHaveBeenCalledOnce();
-    expect(onSendCompleted).not.toHaveBeenCalled();
+    // The rejoin effect attaches to the server-reported active run; its
+    // id must be tracked even though no onCreated ever fired for it.
+    await waitFor(() =>
+      expect(mockJoinStream).toHaveBeenCalledWith("rejoined-1"),
+    );
 
-    const streamOptions = Reflect.get(
-      mockUseStream.mock.calls.at(-1) ?? [],
-      0,
-    ) as {
-      onFinish: (state: { values: { messages: Message[] } }) => void;
-    };
-    act(() => streamOptions.onFinish({ values: { messages: [] } }));
-    expect(onSendCompleted).toHaveBeenCalledOnce();
+    await sendText(result, "queued", { onSent, onSendCompleted });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(onSent).not.toHaveBeenCalled();
+
+    // The rejoined run finishing must not settle the queued send.
+    act(() =>
+      capturedOptions?.onFinish?.(
+        { values: { messages: [] } },
+        { thread_id: "t1", run_id: "rejoined-1" },
+      ),
+    );
+    expect(onSent).not.toHaveBeenCalled();
+    expect(onSendCompleted).not.toHaveBeenCalled();
+    await sendText(result, "blocked while queued send is unsettled");
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+
+    act(() =>
+      capturedOptions?.onCreated?.({ thread_id: "t1", run_id: "run-2" }),
+    );
+    expect(onSent).toHaveBeenCalledOnce();
+  });
+
+  it("releases the fence when the stream goes idle without onCreated", async () => {
+    const mockSubmit = vi.fn().mockResolvedValue(undefined);
+    const onSent = vi.fn();
+    const onSendFailed = vi.fn();
+    let loading = false;
+    mockUseStream.mockImplementation(() => ({
+      messages: [] as Message[],
+      isLoading: loading,
+      submit: mockSubmit,
+      stop: vi.fn().mockResolvedValue(undefined),
+    }));
+    const { wrapper } = createWrapper();
+    const { result, rerender } = renderHook(
+      () => useThreadStream({ threadId: "t1", context: defaultContext }),
+      { wrapper },
+    );
+
+    await sendText(result, "hello", { onSent, onSendFailed });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(onSent).not.toHaveBeenCalled();
+
+    // The SDK swallows abort/timeout errors, so neither onError nor
+    // onCreated fires; the isLoading true->false transition is the only
+    // signal that the queued run ended.
+    loading = true;
+    rerender();
+    loading = false;
+    rerender();
+
+    expect(onSent).not.toHaveBeenCalled();
+    expect(onSendFailed).toHaveBeenCalledOnce();
+
+    await sendText(result, "retry");
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
   });
 
   it("does not send when sendInFlight is true", async () => {
@@ -2241,27 +2544,19 @@ describe("useThreadStream", () => {
 
   it("invalidates queries after successful send", async () => {
     const mockSubmit = vi.fn().mockResolvedValue(undefined);
-    mockUseStream.mockReturnValue({
-      messages: [] as Message[],
-      isLoading: false,
-      submit: mockSubmit,
-    });
-
-    const { queryClient, wrapper } = createWrapper();
+    const captured = captureStreamOptions(mockSubmit);
+    const { queryClient, result } = renderStream();
     const spy = vi.spyOn(queryClient, "invalidateQueries");
 
-    const { result } = renderHook(
-      () =>
-        useThreadStream({
-          threadId: "t1",
-          context: defaultContext,
-        }),
-      { wrapper },
+    await sendText(result, "hi");
+    // Invalidation is deferred until run creation settles.
+    expect(spy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: ["threads", "search"] }),
     );
 
-    await act(async () => {
-      await result.current.sendMessage("t1", { text: "hi", files: [] });
-    });
+    act(() =>
+      captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-1" }),
+    );
 
     expect(spy).toHaveBeenCalledWith(
       expect.objectContaining({ queryKey: ["threads", "search"] }),
