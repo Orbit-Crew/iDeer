@@ -295,3 +295,47 @@ describe("MessageListItem edit lock while a goal is set", () => {
     expect(screen.queryByRole("button", { name: "Edit and rerun" })).toBeNull();
   });
 });
+
+describe("MessageListItem edit draft preservation on async replay failure", () => {
+  it("keeps the draft and editor open when onEditAndRegenerate resolves false after an async error", async () => {
+    let settleEdit: ((result: boolean) => void) | undefined;
+    const onEditAndRegenerate = rs.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          settleEdit = resolve;
+        }),
+    );
+    const view = render(
+      withI18n(
+        <MessageListItem
+          message={makeMessage("human")}
+          threadId="thread-1"
+          canEdit
+          onEditAndRegenerate={onEditAndRegenerate}
+        />,
+      ),
+    );
+    fireEvent.click(
+      view.getByRole("button", { name: enUS.common.editAndRerun }),
+    );
+    const editor = view.getByRole("textbox");
+    fireEvent.change(editor, { target: { value: "unfinished draft" } });
+
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+    });
+    expect(onEditAndRegenerate).toHaveBeenCalledExactlyOnceWith(
+      "unfinished draft",
+    );
+    // The replay is still in flight: the editor stays open while it settles.
+    expect(view.getByRole("textbox")).toBe(editor);
+
+    // The stream reports the run-creation failure asynchronously and the
+    // hook resolves `false`; the draft must survive for a retry.
+    await act(async () => {
+      settleEdit?.(false);
+    });
+    expect(view.getByRole("textbox")).toBe(editor);
+    expect(view.getByDisplayValue("unfinished draft")).toBe(editor);
+  });
+});
