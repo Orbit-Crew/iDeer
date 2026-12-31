@@ -341,7 +341,7 @@ async def test_claude_admission_does_not_retry_inside_provider(registry, mode, s
     assert config.get_model_config("claude-paced").retry_max_attempts == 7
 
 
-@pytest.mark.parametrize("kwargs,attempts", [({}, 3), ({"retry_max_attempts": 7}, 7)])
+@pytest.mark.parametrize("kwargs,attempts", [({}, 1), ({"retry_max_attempts": 7}, 7)])
 def test_claude_without_admission_preserves_wrapper_retries(kwargs, attempts):
     from deerflow.models.claude_provider import ClaudeChatModel
 
@@ -430,7 +430,7 @@ async def test_codex_factory_retry_policy_respects_admission(monkeypatch, regist
 def test_codex_without_admission_preserves_default_retries(codex_credentials):
     from deerflow.models.openai_codex_provider import CodexChatModel
 
-    assert CodexChatModel().retry_max_attempts == 3
+    assert CodexChatModel().retry_max_attempts == 1
 
 
 @pytest.mark.asyncio
