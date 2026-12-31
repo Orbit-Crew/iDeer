@@ -136,6 +136,7 @@ export default function AgentChatPage() {
     loadMoreHistory,
     isWelcomeMode,
     threadMetadata,
+    branchPending,
     turnSubmit,
     modelControl,
     modelChoiceSummary,
@@ -144,6 +145,7 @@ export default function AgentChatPage() {
     handleStop,
     handleRegenerate,
     handleEditAndRegenerate,
+    handleBranchTurn,
   } = useThreadPage({
     threadId,
     isNewThread,
@@ -262,6 +264,7 @@ export default function AgentChatPage() {
     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
     !isUploading &&
     !thread.isLoading &&
+    !branchPending &&
     !hasOpenHumanInputCard;
 
   return (
@@ -400,6 +403,15 @@ export default function AgentChatPage() {
                       ? undefined
                       : handleSubmitHumanInput
                   }
+                  canBranch={
+                    !isNewThread &&
+                    !isMock &&
+                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                    !isUploading &&
+                    !thread.isLoading &&
+                    !branchPending
+                  }
+                  onBranchTurn={handleBranchTurn}
                 />
               </div>
 

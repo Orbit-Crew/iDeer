@@ -850,6 +850,47 @@ describe("AgentChatPage", () => {
     );
   });
 
+  test("forwards the branch handler and enables branching on an existing thread", () => {
+    const fixture = threadPageFixture();
+    mockUseThreadPage.mockReturnValue(fixture);
+    renderPage();
+
+    expect(lastMessageListProps.onBranchTurn).toBe(fixture.handleBranchTurn);
+    expect(lastMessageListProps.canBranch).toBe(true);
+  });
+
+  test("gates editing and branching while a branch mutation is in flight", () => {
+    mockUseThreadPage.mockReturnValue(
+      threadPageFixture({ branchPending: true }),
+    );
+    renderPage();
+
+    expect(lastMessageListProps.canEdit).toBe(false);
+    expect(lastMessageListProps.canBranch).toBe(false);
+  });
+
+  test("branching keeps the agent_name route instead of the plain chat route", () => {
+    const fixture = threadPageFixture();
+    mockUseThreadPage.mockReturnValue(fixture);
+    renderPage();
+
+    lastMessageListProps.onBranchTurn("m-1", ["m-0", "m-1"]);
+    expect(fixture.handleBranchTurn).toHaveBeenCalledWith("m-1", [
+      "m-0",
+      "m-1",
+    ]);
+
+    // useThreadPage navigates with router.push(threadPath(branchedId)), so
+    // the seam's threadPath must resolve branched ids under the agent route.
+    const seamArgs = mockUseThreadPage.mock.calls.at(-1)![0];
+    expect(seamArgs.threadPath("branch-9")).toBe(
+      "/workspace/agents/test-agent/chats/branch-9",
+    );
+    expect(seamArgs.threadPath("branch-9")).not.toMatch(
+      /^\/workspace\/chats\//,
+    );
+  });
+
   test("input box is disabled when isUploading is true", () => {
     mockUseThreadPage.mockReturnValue(threadPageFixture({ isUploading: true }));
 
