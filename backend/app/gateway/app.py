@@ -1330,8 +1330,17 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             )
         except Exception:
             logger.exception("Failed to stop channel service")
-        await knowledge_worker.stop()
-        app.state.knowledge_worker_available = False
+        try:
+            await asyncio.wait_for(knowledge_worker.stop(), timeout=_SHUTDOWN_HOOK_TIMEOUT_SECONDS)
+        except TimeoutError:
+            logger.warning(
+                "Knowledge worker shutdown exceeded %.1fs; proceeding with worker exit.",
+                _SHUTDOWN_HOOK_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.exception("Failed to stop knowledge worker")
+        finally:
+            app.state.knowledge_worker_available = False
 
         # 01-M4: release the OIDC service's shared httpx.AsyncClient. The
         # close hook existed (routers/auth.py) but lifespan never called it,
@@ -1354,12 +1363,20 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await _shutdown_scheduled_task_service(app)
 
         if getattr(app.state, "mcp_task_service", None) is not None:
-            app.state.mcp_tasks_available = False
             try:
-                await app.state.mcp_task_service.stop()
+                await asyncio.wait_for(
+                    app.state.mcp_task_service.stop(),
+                    timeout=_SHUTDOWN_HOOK_TIMEOUT_SECONDS,
+                )
+            except TimeoutError:
+                logger.warning(
+                    "MCP task service shutdown exceeded %.1fs; proceeding with worker exit.",
+                    _SHUTDOWN_HOOK_TIMEOUT_SECONDS,
+                )
             except Exception:
                 logger.exception("Failed to stop MCP task service")
             finally:
+                app.state.mcp_tasks_available = False
                 from deerflow.mcp.tasks.runtime import set_mcp_task_submitter
 
                 set_mcp_task_submitter(None)
