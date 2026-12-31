@@ -162,6 +162,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1844,6 +1845,318 @@ describe("useThreadStream", () => {
       capturedOptions?.onCreated?.({ thread_id: "t1", run_id: "run-2" }),
     );
     expect(onSent).toHaveBeenCalledOnce();
+  });
+
+  describe("submitPreparedReplay settlement", () => {
+    type ReplayWaiter = {
+      promise: Promise<boolean>;
+      isSettled: () => boolean;
+      settledValue: () => boolean | undefined;
+    };
+
+    function stubPrepareFetch(
+      kind: "regenerate" | "edit",
+      targetRunId = "run-1",
+    ) {
+      // `hooks.ts` imports `fetch` from `@/core/api/fetcher`, mocked in this
+      // file as `mockFetchFn`; route prepare URLs there and keep the history
+      // page stub for every other call.
+      mockFetchFn.mockImplementation(async (input: unknown) => {
+        const url = String(input);
+        const isPrepare =
+          (kind === "regenerate" && url.includes("/runs/regenerate/prepare")) ||
+          (kind === "edit" && url.includes("/runs/edit-regenerate/prepare"));
+        if (!isPrepare) {
+          return { ok: true, json: async () => ({ data: [], hasMore: false }) };
+        }
+        return {
+          ok: true,
+          json: async () =>
+            kind === "regenerate"
+              ? {
+                  input: { messages: [] },
+                  checkpoint: {
+                    checkpoint_ns: "",
+                    checkpoint_id: "cp-1",
+                    checkpoint_map: null,
+                  },
+                  metadata: {},
+                  target_run_id: targetRunId,
+                }
+              : {
+                  input: { messages: [] },
+                  checkpoint: {
+                    checkpoint_ns: "",
+                    checkpoint_id: "cp-1",
+                    checkpoint_map: null,
+                  },
+                  metadata: {},
+                  target_run_id: targetRunId,
+                  replacement_human_message_id: "repl-1",
+                  source_message_ids: ["m1", "m2"],
+                },
+        };
+      });
+    }
+
+    async function startReplay(
+      mockSubmit: ReturnType<typeof vi.fn>,
+      invoke: () => Promise<boolean>,
+    ): Promise<ReplayWaiter> {
+      let promise: Promise<boolean> | undefined;
+      let settled = false;
+      let settledValue: boolean | undefined;
+      await act(async () => {
+        promise = invoke();
+        promise.then(
+          (value) => {
+            settled = true;
+            settledValue = value;
+          },
+          () => {
+            settled = true;
+          },
+        );
+      });
+      // `thread.submit` has returned (handed off) but the replay must stay
+      // pending until a stream callback settles it.
+      await waitFor(() => expect(mockSubmit).toHaveBeenCalled());
+      if (!promise) {
+        throw new Error("replay promise was not created");
+      }
+      return {
+        promise,
+        isSettled: () => settled,
+        settledValue: () => settledValue,
+      };
+    }
+
+    function captureWithMessages(
+      mockSubmit: ReturnType<typeof vi.fn>,
+      messages: Message[],
+    ) {
+      const captured: { current: CapturedStreamOptions | undefined } = {
+        current: undefined,
+      };
+      mockUseStream.mockImplementation(
+        (options: CapturedStreamOptions = {}) => {
+          captured.current = options;
+          return {
+            messages,
+            isLoading: false,
+            submit: mockSubmit,
+            stop: vi.fn().mockResolvedValue(undefined),
+          } as ReturnType<typeof mockUseStream>;
+        },
+      );
+      return captured;
+    }
+
+    function countInvalidations(
+      spy: ReturnType<typeof vi.spyOn>,
+      queryKey: readonly unknown[],
+    ) {
+      return spy.mock.calls.filter(
+        ([arg]) =>
+          JSON.stringify((arg as { queryKey?: unknown })?.queryKey) ===
+          JSON.stringify(queryKey),
+      ).length;
+    }
+
+    it("resolves true on onCreated and invalidates only then, exactly once per key", async () => {
+      const mockSubmit = vi.fn().mockResolvedValue(undefined);
+      const captured = captureStreamOptions(mockSubmit);
+      const { queryClient, result } = renderStream();
+      const spy = vi.spyOn(queryClient, "invalidateQueries");
+      stubPrepareFetch("edit");
+
+      const waiter = await startReplay(mockSubmit, () =>
+        result.current.editAndRegenerateMessage("t1", "m1", "Edited"),
+      );
+      expect(waiter.isSettled()).toBe(false);
+      // Submit return must not invalidate: settlement waits for onCreated.
+      expect(countInvalidations(spy, ["threads", "search"])).toBe(0);
+      expect(countInvalidations(spy, INFINITE_THREADS_QUERY_KEY_PREFIX)).toBe(
+        0,
+      );
+      expect(countInvalidations(spy, ["thread", "t1"])).toBe(0);
+      expect(countInvalidations(spy, ["thread-messages", "t1"])).toBe(0);
+      expect(countInvalidations(spy, ["thread-token-usage", "t1"])).toBe(0);
+
+      act(() =>
+        captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-2" }),
+      );
+      await waitFor(() => expect(waiter.isSettled()).toBe(true));
+      expect(await waiter.promise).toBe(true);
+      expect(countInvalidations(spy, ["threads", "search"])).toBe(1);
+      // Generic settle + the archived-filter upsert on onCreated; the replay
+      // onCreated must not add a third duplicate.
+      expect(countInvalidations(spy, INFINITE_THREADS_QUERY_KEY_PREFIX)).toBe(
+        2,
+      );
+      expect(countInvalidations(spy, ["thread", "t1"])).toBe(1);
+      expect(countInvalidations(spy, ["thread-messages", "t1"])).toBe(1);
+      expect(countInvalidations(spy, ["thread-token-usage", "t1"])).toBe(1);
+    });
+
+    it("resolves false on onError instead of hanging", async () => {
+      const mockSubmit = vi.fn().mockResolvedValue(undefined);
+      const captured = captureStreamOptions(mockSubmit);
+      const { result } = renderStream();
+      stubPrepareFetch("regenerate");
+
+      const waiter = await startReplay(mockSubmit, () =>
+        result.current.regenerateMessage("t1", "m1", ["m1", "m2"]),
+      );
+      expect(waiter.isSettled()).toBe(false);
+
+      act(() =>
+        captured.current?.onError?.(new Error("replay failed"), {
+          thread_id: "t1",
+          run_id: "run-99",
+        }),
+      );
+      await waitFor(() => expect(waiter.isSettled()).toBe(true));
+      expect(await waiter.promise).toBe(false);
+    });
+
+    it("resolves false on stopThread instead of hanging", async () => {
+      const mockSubmit = vi.fn().mockResolvedValue(undefined);
+      const mockStop = vi.fn().mockResolvedValue(undefined);
+      captureStreamOptions(mockSubmit, mockStop);
+      const { result } = renderStream();
+      stubPrepareFetch("regenerate");
+
+      const waiter = await startReplay(mockSubmit, () =>
+        result.current.regenerateMessage("t1", "m1", ["m1", "m2"]),
+      );
+      expect(waiter.isSettled()).toBe(false);
+
+      await act(async () => {
+        await result.current.thread.stop();
+      });
+      expect(mockStop).toHaveBeenCalledOnce();
+      await waitFor(() => expect(waiter.isSettled()).toBe(true));
+      expect(await waiter.promise).toBe(false);
+    });
+
+    it("resolves false on thread switch instead of hanging", async () => {
+      const mockSubmit = vi.fn().mockResolvedValue(undefined);
+      captureStreamOptions(mockSubmit);
+      const { wrapper } = createWrapper();
+      const { result, rerender } = renderHook(
+        ({ threadId }: { threadId: string }) =>
+          useThreadStream({ threadId, context: defaultContext }),
+        { wrapper, initialProps: { threadId: "t1" } },
+      );
+      stubPrepareFetch("regenerate");
+
+      const waiter = await startReplay(mockSubmit, () =>
+        result.current.regenerateMessage("t1", "m1", ["m1", "m2"]),
+      );
+      expect(waiter.isSettled()).toBe(false);
+
+      rerender({ threadId: "t2" });
+      await waitFor(() => expect(waiter.isSettled()).toBe(true));
+      expect(await waiter.promise).toBe(false);
+    });
+
+    it("resolves false on unmount instead of hanging", async () => {
+      const mockSubmit = vi.fn().mockResolvedValue(undefined);
+      captureStreamOptions(mockSubmit);
+      const { wrapper } = createWrapper();
+      const { result, unmount } = renderHook(
+        () => useThreadStream({ threadId: "t1", context: defaultContext }),
+        { wrapper },
+      );
+      stubPrepareFetch("regenerate");
+
+      const waiter = await startReplay(mockSubmit, () =>
+        result.current.regenerateMessage("t1", "m1", ["m1", "m2"]),
+      );
+      expect(waiter.isSettled()).toBe(false);
+
+      unmount();
+      await waitFor(() => expect(waiter.isSettled()).toBe(true));
+      expect(await waiter.promise).toBe(false);
+    });
+
+    it("does not let a prior run's onFinish settle or unmask a queued replay", async () => {
+      const mockSubmit = vi.fn().mockResolvedValue(undefined);
+      const captured = captureWithMessages(mockSubmit, [
+        humanMsg("m1", "original question"),
+        aiMsg("m2", "original answer"),
+      ]);
+      const { result } = renderStream();
+
+      // Seed a prior run so the replay arms with createdRunId "run-1".
+      await sendText(result, "first");
+      act(() =>
+        captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-1" }),
+      );
+      stubPrepareFetch("regenerate", "run-1");
+      const waiter = await startReplay(mockSubmit, () =>
+        result.current.regenerateMessage("t1", "m1", ["m1", "m2"]),
+      );
+      const visibleIds = () =>
+        result.current.thread.messages.map((message) => message.id);
+      expect(visibleIds()).not.toContain("m1");
+      expect(visibleIds()).not.toContain("m2");
+
+      act(() =>
+        captured.current?.onFinish?.(
+          { values: { messages: [] } },
+          { thread_id: "t1", run_id: "run-1" },
+        ),
+      );
+      expect(waiter.isSettled()).toBe(false);
+      expect(visibleIds()).not.toContain("m1");
+      expect(visibleIds()).not.toContain("m2");
+
+      act(() =>
+        captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-2" }),
+      );
+      await waitFor(() => expect(waiter.isSettled()).toBe(true));
+      expect(await waiter.promise).toBe(true);
+    });
+
+    it("does not let a prior run's onError settle or unmask a queued replay", async () => {
+      const mockSubmit = vi.fn().mockResolvedValue(undefined);
+      const captured = captureWithMessages(mockSubmit, [
+        humanMsg("m1", "original question"),
+        aiMsg("m2", "original answer"),
+      ]);
+      const { result } = renderStream();
+
+      await sendText(result, "first");
+      act(() =>
+        captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-1" }),
+      );
+      stubPrepareFetch("regenerate", "run-1");
+      const waiter = await startReplay(mockSubmit, () =>
+        result.current.regenerateMessage("t1", "m1", ["m1", "m2"]),
+      );
+      const visibleIds = () =>
+        result.current.thread.messages.map((message) => message.id);
+      expect(visibleIds()).not.toContain("m1");
+      expect(visibleIds()).not.toContain("m2");
+
+      act(() =>
+        captured.current?.onError?.(new Error("prior run failed"), {
+          thread_id: "t1",
+          run_id: "run-1",
+        }),
+      );
+      expect(waiter.isSettled()).toBe(false);
+      expect(visibleIds()).not.toContain("m1");
+      expect(visibleIds()).not.toContain("m2");
+
+      act(() =>
+        captured.current?.onCreated?.({ thread_id: "t1", run_id: "run-2" }),
+      );
+      await waitFor(() => expect(waiter.isSettled()).toBe(true));
+      expect(await waiter.promise).toBe(true);
+    });
   });
 
   it("releases the fence when the stream goes idle without onCreated", async () => {

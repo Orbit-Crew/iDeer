@@ -17,6 +17,9 @@ const streamMockState = rs.hoisted(() => ({
   onFinish: undefined as
     | ((state: { values: { messages: Message[] } }) => void)
     | undefined,
+  onCreated: undefined as
+    | ((meta: { thread_id: string; run_id: string }) => void)
+    | undefined,
   onError: undefined as ((error: unknown) => void) | undefined,
   onUpdateEvent: undefined as
     | ((data: unknown, options: { mutate: (updater: unknown) => void }) => void)
@@ -28,6 +31,7 @@ const streamMockState = rs.hoisted(() => ({
 
 rs.mock("@langchain/langgraph-sdk/react", () => ({
   useStream: (options: {
+    onCreated?: (meta: { thread_id: string; run_id: string }) => void;
     onFinish?: (state: { values: { messages: Message[] } }) => void;
     onError?: (error: unknown) => void;
     onUpdateEvent?: (
@@ -36,6 +40,7 @@ rs.mock("@langchain/langgraph-sdk/react", () => ({
     ) => void;
     onCustomEvent?: (event: unknown) => void;
   }) => {
+    streamMockState.onCreated = options.onCreated;
     streamMockState.onFinish = options.onFinish;
     streamMockState.onError = options.onError;
     streamMockState.onUpdateEvent = options.onUpdateEvent;
@@ -160,6 +165,7 @@ async function flushFrames() {
 beforeEach(() => {
   streamMockState.isLoading = false;
   streamMockState.messages = [];
+  streamMockState.onCreated = undefined;
   streamMockState.onFinish = undefined;
   streamMockState.onError = undefined;
   streamMockState.onUpdateEvent = undefined;
@@ -1002,6 +1008,11 @@ test("anchors an edit-regenerate replay on the replacement human identity", asyn
     "srv-a1",
   ]);
 
+  // `thread.submit` only queues the run: the replay settles on `onCreated`,
+  // so drive it from the submit mock like the real SDK would.
+  streamMockState.submit.mockImplementationOnce(async () => {
+    streamMockState.onCreated?.({ thread_id: "thread-1", run_id: "run-2" });
+  });
   await act(async () => {
     await result.current.editAndRegenerateMessage(
       "thread-1",

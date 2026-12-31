@@ -2204,9 +2204,14 @@ export function useThreadStream({
   // single pending send settles exactly once, on the first terminal one.
   // Each arm gets a monotonic token plus the run that was current when it
   // was armed, so a prior run's terminal event cannot settle a newer send.
+  // A replay arm additionally carries a waiter: `true` only on `onCreated`,
+  // `false` on any other terminal settlement, so `submitPreparedReplay`
+  // cannot report success before the run actually exists.
   const pendingSendSettlementRef = useRef<{
     token: number;
     createdRunId: string | null;
+    resolve?: (settled: boolean) => void;
+    onCreated?: () => void;
   } | null>(null);
   const sendSettlementTokenRef = useRef(0);
   const pendingSawLoadingRef = useRef(false);
@@ -2231,6 +2236,7 @@ export function useThreadStream({
       pendingSendSettlementRef.current = null;
       pendingSawLoadingRef.current = false;
       if (outcome === "created") {
+        pending?.onCreated?.();
         turnSubmit.markDispatched();
         void queryClient.invalidateQueries({
           queryKey: ["threads", "search"],
@@ -2248,6 +2254,9 @@ export function useThreadStream({
         // `onError`/`onFinish` already ran `failTurn`/`completeTurn`.
         turnSubmit.endSend();
       }
+      // Resolve after every settle side effect so an awaiting replay
+      // observes the final fence/cache/mask state.
+      pending?.resolve?.(outcome === "created");
     },
     [isPriorRunTerminal, queryClient, turnSubmit],
   );
@@ -2427,12 +2436,14 @@ export function useThreadStream({
         setOptimisticMessages([]);
         setOptimisticThreadId(null);
         setLiveMessagesThreadId(null);
+        // Likewise, a prior run's error must not clear a queued replay's
+        // superseded mask: the replay is still awaiting its own run.
+        pendingPreparedReplayRef.current = null;
+        setPendingSupersededRunIds(new Set());
+        setPendingSupersededMessageIds(new Set());
       }
       settlePendingSend("error", run?.run_id);
       scheduleActiveRunRejoinRetry(run);
-      pendingPreparedReplayRef.current = null;
-      setPendingSupersededRunIds(new Set());
-      setPendingSupersededMessageIds(new Set());
       toast.error(getStreamErrorMessage(error));
       pendingUsageBaselineMessageIdsRef.current = new Set(
         messagesRef.current
@@ -2451,6 +2462,8 @@ export function useThreadStream({
     onFinish(state, run) {
       if (!isPriorRunTerminal(run?.run_id)) {
         turnSubmit.completeTurn();
+        // A prior run finishing must not clear a queued replay's mask.
+        pendingPreparedReplayRef.current = null;
       }
       settlePendingSend("finish", run?.run_id);
       if (run) {
@@ -2458,7 +2471,6 @@ export function useThreadStream({
       }
       settleActiveRunRejoin();
       listeners.current.onFinish?.(state.values);
-      pendingPreparedReplayRef.current = null;
       pendingUsageBaselineMessageIdsRef.current = new Set(
         messagesRef.current
           .map(messageIdentity)
@@ -2671,6 +2683,7 @@ export function useThreadStream({
     // Open the send-phase fence for the new conversation even if the previous
     // conversation's send is still settling; its terminal events still reach
     // the gate's lifecycle (matching the old in-flight flag reset).
+    const pendingSettlement = pendingSendSettlementRef.current;
     pendingSendSettlementRef.current = null;
     pendingSawLoadingRef.current = false;
     turnSubmit.endSend();
@@ -2692,7 +2705,24 @@ export function useThreadStream({
     setPendingSupersededMessageIds(new Set());
     prevHumanMsgCountRef.current =
       latestMessageCountsRef.current.humanMessageCount;
+    // A switch is not a send failure (no `failTurn`), but a queued replay
+    // must never hang waiting for a run that will never be created here.
+    pendingSettlement?.resolve?.(false);
   }, [threadId, turnSubmit]);
+
+  // Unmount settles a queued replay the same way a switch does: resolve
+  // `false` without touching the gate, so its promise cannot leak.
+  useEffect(() => {
+    return () => {
+      const pending = pendingSendSettlementRef.current;
+      if (!pending) {
+        return;
+      }
+      pendingSendSettlementRef.current = null;
+      pendingSawLoadingRef.current = false;
+      pending.resolve?.(false);
+    };
+  }, []);
 
   // Confirming a new thread only assigns its SDK id; the displayed
   // conversation and its submitted human anchor have not changed.
@@ -3142,6 +3172,11 @@ export function useThreadStream({
       listeners.current.onSend?.(threadId);
       let preparedSupersededRunId: string | null = null;
       let preparedSupersededMessageIds: string[] = [];
+      let pendingReplay: PendingPreparedReplayMask | null = null;
+      // Set once `thread.submit` returns; a throw before that is a
+      // pre-handoff failure, while a returned submit settles via callbacks.
+      let handedOff = false;
+      let token: number | undefined;
 
       try {
         const prepared = await prepare();
@@ -3165,7 +3200,7 @@ export function useThreadStream({
             humanIdentity: `message:${replacementHumanMessageId}`,
           };
         }
-        const pendingReplay: PendingPreparedReplayMask = {
+        pendingReplay = {
           kind: replacementHumanMessageId ? "edit" : "regenerate",
           targetRunId: prepared.target_run_id,
           supersededMessageIds: preparedSupersededMessageIds,
@@ -3191,6 +3226,34 @@ export function useThreadStream({
           setOptimisticMessages(nextOptimisticMessages);
         }
 
+        // Arm settlement before submitting, like `sendMessage`: the replay
+        // reports success only once `onCreated` proves the run exists, and
+        // resolves `false` on `onError`/`stopThread`/switch/unmount instead
+        // of dropping the fence and losing the editor draft. The
+        // `createdRunId` guard keeps a prior run's terminal event from
+        // settling this waiter.
+        token = ++sendSettlementTokenRef.current;
+        pendingSawLoadingRef.current = false;
+        let resolveSettlement: (settled: boolean) => void = () => undefined;
+        const settlementPromise = new Promise<boolean>((resolve) => {
+          resolveSettlement = resolve;
+        });
+        pendingSendSettlementRef.current = {
+          token,
+          createdRunId: submittedRunIdRef.current ?? activeRunId ?? null,
+          resolve: resolveSettlement,
+          onCreated: () => {
+            void queryClient.invalidateQueries({
+              queryKey: ["thread", threadId],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: threadHistoryQueryKey(threadId),
+            });
+            void queryClient.invalidateQueries({
+              queryKey: threadTokenUsageQueryKey(threadId),
+            });
+          },
+        };
         await thread.submit(prepared.input, {
           threadId,
           checkpoint: prepared.checkpoint,
@@ -3205,19 +3268,22 @@ export function useThreadStream({
           // user attaches them again.
           context: buildRunContext({ settings: context, threadId, locale }),
         });
-        void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
-        void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-        void queryClient.invalidateQueries({
-          queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-        });
-        void queryClient.invalidateQueries({
-          queryKey: threadHistoryQueryKey(threadId),
-        });
-        void queryClient.invalidateQueries({
-          queryKey: threadTokenUsageQueryKey(threadId),
-        });
+        handedOff = true;
+        if (!(await settlementPromise)) {
+          // `onError` and `stopThread` already cleared the masks; clearing
+          // again is idempotent and covers switch/unmount settlements.
+          clearPreparedReplayMasks(pendingReplay);
+          return false;
+        }
         return true;
       } catch (error) {
+        if (
+          !handedOff &&
+          token !== undefined &&
+          pendingSendSettlementRef.current?.token === token
+        ) {
+          pendingSendSettlementRef.current = null;
+        }
         setOptimisticMessages([]);
         setOptimisticThreadId(null);
         setLiveMessagesThreadId(null);
@@ -3235,10 +3301,14 @@ export function useThreadStream({
         toast.error(getStreamErrorMessage(error));
         return false;
       } finally {
-        turnSubmit.endSend();
+        if (!handedOff) {
+          turnSubmit.endSend();
+        }
       }
     },
     [
+      activeRunId,
+      clearPreparedReplayMasks,
       context,
       locale,
       humanMessageCount,
