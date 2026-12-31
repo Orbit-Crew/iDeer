@@ -6,6 +6,18 @@ on:
     paths:
       - "backend/**"
       - "scripts/**"
+      - "resources/**"
+      - "bundled-resources.json"
+      - "docker/**"
+      - "deploy/**"
+      - "docs/governance/**"
+      - "docs/deployment/禁公网内网离线部署作业指导书.md"
+      - "workflows/**"
+      - "contracts/**"
+      - "UPSTREAM_PATCH_LEDGER.md"
+      - "config.example.yaml"
+      - "Makefile"
+      - ".github/workflows/**"
       - ".github/workflows/backend-unit-tests.yml"
   schedule:
     - cron: "0 3 * * *"

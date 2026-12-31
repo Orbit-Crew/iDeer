@@ -199,8 +199,6 @@ def test_wave_c_workflows_declare_concurrency_group(workflow_name: str) -> None:
         "backend-unit-tests.yml",
         "frontend-unit-tests.yml",
         "e2e-tests.yml",
-        "container.yaml",
-        "lark-cli-images.yaml",
         "lint-check.yml",
     ],
 )
@@ -213,6 +211,106 @@ def test_wave_c_workflows_declare_push_paths(workflow_name: str) -> None:
     paths = push.get("paths")
     assert isinstance(paths, list) and paths, f"{workflow_name} on.push must declare a non-empty paths filter"
     assert all(isinstance(entry, str) and entry.strip() for entry in paths), f"{workflow_name} on.push.paths entries must be non-empty strings"
+
+
+@pytest.mark.parametrize(
+    "workflow_name",
+    [
+        "container.yaml",
+        "lark-cli-images.yaml",
+    ],
+)
+def test_tag_only_publish_workflows_have_tags_only_push_trigger(workflow_name: str) -> None:
+    """Tag-only publish workflows must not declare ``paths:``/``branches:``.
+
+    GitHub Actions does not evaluate path filters for tag pushes, so a
+    ``paths:`` block on a tags-only ``on.push`` is dead and misleading: if a
+    mirror runner evaluated it (or ``branches:`` were added later), a release
+    tag cut on a commit touching only unlisted paths would silently skip
+    publishing. Their ``on.push`` must be ``tags``-only.
+    """
+    workflow = _load_workflow(workflow_name)
+    push = _triggers(workflow).get("push")
+    assert isinstance(push, dict), f"{workflow_name} on.push must be a mapping"
+    assert "paths" not in push, f"{workflow_name} on.push must not declare paths: on a tag-only trigger"
+    assert "branches" not in push, f"{workflow_name} on.push must not declare branches: on a tag-only trigger"
+    tags = push.get("tags")
+    assert isinstance(tags, list) and tags, f"{workflow_name} on.push must declare a non-empty tags filter"
+    assert all(isinstance(entry, str) and entry.strip() for entry in tags), f"{workflow_name} on.push.tags entries must be non-empty strings"
+
+
+@pytest.mark.parametrize(
+    ("workflow_name", "expected_cancel_in_progress"),
+    [
+        ("chart.yaml", "${{ github.event_name == 'pull_request' }}"),
+        ("sandbox-network-proxy-image.yaml", "${{ github.event_name == 'pull_request' }}"),
+        ("container.yaml", False),
+        ("lark-cli-images.yaml", False),
+    ],
+)
+def test_publish_workflows_do_not_cancel_in_flight_publishes(workflow_name: str, expected_cancel_in_progress: object) -> None:
+    """Publish workflows must never cancel a release/tag/main publish.
+
+    ``cancel-in-progress`` may only be truthy for ``pull_request`` runs
+    (chart/sandbox-proxy) or disabled outright (container/lark-cli, which
+    publish on tags/dispatch only); an unconditional ``true`` would abort a
+    publish mid-flight and corrupt tags/manifests.
+    """
+    workflow = _load_workflow(workflow_name)
+    concurrency = workflow.get("concurrency")
+    assert isinstance(concurrency, dict), f"{workflow_name} must declare a concurrency mapping"
+    assert "cancel-in-progress" in concurrency, f"{workflow_name} must declare concurrency.cancel-in-progress"
+    assert concurrency["cancel-in-progress"] is not True, f"{workflow_name} must not cancel publishes unconditionally"
+    assert concurrency["cancel-in-progress"] == expected_cancel_in_progress, f"{workflow_name} cancel-in-progress must be {expected_cancel_in_progress!r}, got {concurrency['cancel-in-progress']!r}"
+
+
+def test_triage_concurrency_group_is_scoped_by_event_name() -> None:
+    """triage.yml must scope its workflow-level concurrency by event name.
+
+    ``pull_request_target`` and ``pull_request_review`` for the same PR must
+    never share a queue: with at most one pending run per group, a third
+    event would cancel the pending review triage and drop its labels.
+    """
+    workflow = _load_workflow("triage.yml")
+    concurrency = workflow.get("concurrency")
+    assert isinstance(concurrency, dict), "triage.yml must declare a concurrency mapping"
+    group = concurrency.get("group")
+    assert isinstance(group, str) and "github.event_name" in group, "triage.yml concurrency.group must be scoped by github.event_name"
+    assert concurrency.get("cancel-in-progress") == "${{ github.event_name == 'pull_request_target' }}", "triage.yml must only cancel in-progress runs for pull_request_target"
+
+
+@pytest.mark.parametrize(
+    ("workflow_name", "required_paths"),
+    [
+        (
+            "backend-unit-tests.yml",
+            [
+                "resources/**",
+                "bundled-resources.json",
+                "docker/**",
+                "deploy/**",
+                "docs/governance/**",
+                "docs/deployment/禁公网内网离线部署作业指导书.md",
+                "workflows/**",
+                "contracts/**",
+                "UPSTREAM_PATCH_LEDGER.md",
+                "config.example.yaml",
+                "Makefile",
+                ".github/workflows/**",
+            ],
+        ),
+        ("lint-check.yml", ["**/*.md"]),
+        ("frontend-unit-tests.yml", ["contracts/**"]),
+    ],
+)
+def test_push_paths_cover_live_test_and_gate_inputs(workflow_name: str, required_paths: list[str]) -> None:
+    """Push ``paths:`` filters must cover every live input of the tests/gates
+    the workflow runs, or pushes to develop/product/offline-* touching those
+    inputs silently skip the workflow until the nightly run."""
+    workflow = _load_workflow(workflow_name)
+    paths = (_triggers(workflow).get("push") or {}).get("paths") or []
+    for required in required_paths:
+        assert required in paths, f"{workflow_name} on.push.paths must include {required!r}"
 
 
 def test_wave_c_srs_blocking_develop_trigger_preserved() -> None:
@@ -235,23 +333,26 @@ def test_frontend_declares_dependency_cruiser_for_ci_boundary_check() -> None:
 
 
 def test_pr_workflow_runs_changed_blocking_io_and_intranet_contract_tests() -> None:
-    """W0-2b-2: PRs must fail on changed blocking IO and on intranet-guide edits.
+    """W0-2b-2: PRs report changed blocking IO (advisory) and fail on intranet-guide edits.
 
-    The blocking-IO scan is pure stdlib and runs on every non-draft PR, so it
-    must use ``--fail-on-findings`` and never be masked with
-    ``continue-on-error``. ``test_intranet_deploy_scripts.py`` also runs when
-    only the intranet deploy guide changes, which ``select_test_lanes.py``
-    would otherwise classify as ``docs_only`` and skip.
+    The static blocking-IO scan is an intentionally over-reporting,
+    zero-waiver AST triage tool (see ``scripts/AGENTS.md`` and
+    ``backend/docs/BLOCKING_IO_DETECTION.md``): findings are review
+    candidates, not proof of a bug, so the PR step runs it
+    summary-only — without ``--fail-on-findings`` — and never blocks
+    ``test-contracts``. The hard PR gate is the Blockbuster runtime check
+    in ``backend-blocking-io-tests.yml``. ``test_intranet_deploy_scripts.py``
+    also runs when only the intranet deploy guide changes, which
+    ``select_test_lanes.py`` would otherwise classify as ``docs_only`` and
+    skip.
     """
     workflow = _load_workflow("test-lane-shadow.yml")
-    text = (WORKFLOWS_DIR / "test-lane-shadow.yml").read_text(encoding="utf-8")
     job = (workflow.get("jobs") or {})["test-contracts"]
     steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
 
     scan_steps = [step for step in steps if "scripts/scan_changed_blocking_io.py" in str(step.get("run", ""))]
     assert scan_steps, "test-contracts must scan changed Python lines for blocking IO"
-    assert any("--fail-on-findings" in str(step["run"]) for step in scan_steps), "blocking-IO scan must use --fail-on-findings"
-    assert "continue-on-error" not in text, "blocking-IO scan must fail the PR, not be masked"
+    assert all("--fail-on-findings" not in str(step["run"]) for step in scan_steps), "blocking-IO scan must be advisory: no --fail-on-findings"
 
     intranet_steps = [step for step in steps if "tests/unit/scripts/test_intranet_deploy_scripts.py" in str(step.get("run", ""))]
     assert intranet_steps, "test-contracts must run the intranet deploy scripts contract tests"

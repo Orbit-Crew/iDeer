@@ -6,6 +6,7 @@ on:
     paths:
       - "frontend/**"
       - "scripts/**"
+      - "contracts/**"
       - ".github/workflows/frontend-unit-tests.yml"
   schedule:
     - cron: "0 3 * * *"

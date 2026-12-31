@@ -47,10 +47,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Scan changed Python lines for blocking IO
+      # Advisory summary only: the static scanner over-reports review
+      # candidates by design and has no waiver mechanism, so findings must
+      # not block test-contracts. The hard PR gate is the Blockbuster
+      # runtime check in backend-blocking-io-tests.yml.
+      - name: Scan changed Python lines for blocking IO (advisory)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/scan_changed_blocking_io.py --base "$BASE_SHA" --fail-on-findings
+        run: |
+          echo "Blocking-IO static scan (advisory only — findings are review candidates, not failures; hard gate: backend-blocking-io-tests.yml):"
+          python3 scripts/scan_changed_blocking_io.py --base "$BASE_SHA"
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.11.1"
