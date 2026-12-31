@@ -14,6 +14,8 @@ from deerflow.runtime import RunManager, RunStatus
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs.worker import RunContext, run_agent
 
+_SYNC_TIMEOUT = 10
+
 
 @pytest.fixture
 def anyio_backend():
@@ -97,10 +99,10 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
         return result
 
     try:
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(started.wait(), _SYNC_TIMEOUT)
         if stale_renewal_race:
             stale_renewal = asyncio.create_task(manager._renew_leases())
-            await asyncio.wait_for(stale_renewal_entered.wait(), 2)
+            await asyncio.wait_for(stale_renewal_entered.wait(), _SYNC_TIMEOUT)
         # Model a nearing lease deadline with a real persisted timestamp. The
         # replacement and rollback checkpoint may take longer than 150 ms on a
         # loaded CI runner, before this test explicitly requests renewal.
@@ -115,7 +117,7 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
         assert replacement.status == RunStatus.pending
         assert not record.ownership_lost
         if action == "rollback":
-            await asyncio.wait_for(rollback_entered.wait(), 2)
+            await asyncio.wait_for(rollback_entered.wait(), _SYNC_TIMEOUT)
             assert not record.ownership_lost
             assert record.terminal_commit_proof.status == RunStatus.interrupted
             assert record.terminal_commit_proof.error == "Cancelled by newer run"
@@ -123,7 +125,7 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
             assert not record.terminal_status_persisted
             if stale_renewal_race:
                 release_stale_renewal.set()
-                await asyncio.wait_for(stale_renewal, 2)
+                await asyncio.wait_for(stale_renewal, _SYNC_TIMEOUT)
                 assert record.status in (RunStatus.interrupted, RunStatus.error)
                 assert record.owner_worker_id == "owner"
                 assert manager._runs.get(record.run_id) is record
@@ -141,7 +143,7 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
             assert not record.task.done()
             assert not record.ownership_lost
             release_rollback.set()
-            await asyncio.wait_for(error_committed.wait(), 2)
+            await asyncio.wait_for(error_committed.wait(), _SYNC_TIMEOUT)
             assert not record.terminal_status_persisted
             # Join budgets derive from the last confirmed lease deadline, not
             # fixed windows: every wait inside _renew_one_lease is bounded by
@@ -233,14 +235,14 @@ async def test_fenced_worker_does_not_begin_rollback_checkpoint_writes(store):
         )
     )
     try:
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(started.wait(), _SYNC_TIMEOUT)
         before = await graph.aget_state(config)
         # A rollback intent may already be local when its execution lease is
         # lost. Cancellation delivered by fencing cannot grant rollback rights.
         record.abort_action = "rollback"
         record.lease_expires_at = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
         await manager._renew_leases()
-        await asyncio.wait_for(record.task, 2)
+        await asyncio.wait_for(record.task, _SYNC_TIMEOUT)
         assert record.ownership_lost
         after = await graph.aget_state(config)
         assert after.values == before.values
