@@ -9,7 +9,8 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, override
 
@@ -20,7 +21,9 @@ from langchain.agents.middleware.types import (
     ModelRequest,
     ModelResponse,
 )
+from langchain_core.callbacks import BaseCallbackHandler, BaseCallbackManager
 from langchain_core.messages import AIMessage
+from langchain_core.runnables.config import var_child_runnable_config
 from langgraph.errors import GraphBubbleUp
 
 from deerflow.agents.middlewares.model_response import append_visible_text, finish_reason, has_tool_call_intent, has_visible_content, last_ai_message
@@ -177,6 +180,68 @@ def _consume_empty_response_retry(request: ModelRequest) -> bool:
         return False
     context[_EMPTY_RESPONSE_RETRY_CONTEXT_KEY] = _EMPTY_RESPONSE_RETRY_CONSUMED
     return True
+
+
+class _TokenEmissionProbe(BaseCallbackHandler):
+    """Record whether any non-empty token was dispatched during one attempt.
+
+    A sync handler suffices for both paths: ``AsyncCallbackManager`` dispatches
+    a non-coroutine ``on_llm_new_token`` via ``run_in_executor`` when it is
+    awaited, and the sync manager calls it directly. The flag is only read
+    after the handler call returns or raises, so the executor hop is ordered
+    before that read.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.emitted = False
+
+    def on_llm_new_token(self, token: Any, **kwargs: Any) -> None:
+        if token:
+            self.emitted = True
+
+
+@contextmanager
+def _attach_token_probe(probe: _TokenEmissionProbe) -> Iterator[None]:
+    """Attach ``probe`` to the ambient runnable config for one attempt.
+
+    The real model handler invokes ``model.invoke`` / ``model.ainvoke`` with
+    no explicit config, so streamed tokens are dispatched to the callbacks of
+    the ambient ``var_child_runnable_config``. Swapping that ContextVar for a
+    copy carrying the probe therefore observes real token emission without
+    changing the handler. The original config is restored in ``finally`` so
+    the probe cannot leak into later attempts. Outside a runnable context
+    (direct unit calls) there is nothing to attach to; the attempt simply
+    runs unprobed and keeps the existing retry behaviour.
+    """
+    try:
+        current = var_child_runnable_config.get()
+    except Exception:  # noqa: BLE001 - probing must never break a model call
+        current = None
+    if not isinstance(current, dict):
+        yield
+        return
+    try:
+        callbacks = current.get("callbacks")
+        if callbacks is None:
+            patched_callbacks: Any = [probe]
+        elif isinstance(callbacks, (list, tuple)):
+            patched_callbacks = [*callbacks, probe]
+        elif isinstance(callbacks, BaseCallbackManager):
+            patched_manager = callbacks.copy()
+            patched_manager.add_handler(probe)
+            patched_callbacks = patched_manager
+        else:
+            yield
+            return
+    except Exception:  # noqa: BLE001 - probing must never break a model call
+        yield
+        return
+    token = var_child_runnable_config.set({**current, "callbacks": patched_callbacks})
+    try:
+        yield
+    finally:
+        var_child_runnable_config.reset(token)
 
 
 _RETRIABLE_STATUS_CODES = {408, 409, 425, 429, 500, 502, 503, 504, 529}
@@ -752,8 +817,12 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         # inside the stream; the openai SDK raises it as a bare ``APIError`` with
         # no status code and no response. Only such status-less errors take a
         # status from their own fields and text (``_extract_in_band_status``).
-        # As with a mid-stream ``ReadError``, a retry re-runs the whole call:
-        # tokens the failed attempt already streamed are not taken back.
+        # Classification alone still marks such errors retriable. Whether a
+        # retry is allowed is decided by ``wrap_model_call`` /
+        # ``awrap_model_call``: once a token-emission probe observes a token
+        # from the current attempt, the call is not replayed — a retry would
+        # re-run the whole call and splice duplicate text, since tokens the
+        # failed attempt already streamed are not taken back.
         status_less = status_code is None
 
         if isinstance(exc, EmptyModelResponseError):
@@ -1000,6 +1069,23 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             response_message=exc.response_message if isinstance(exc, EmptyModelResponseError) else None,
         )
 
+    def _build_mid_stream_drop_fallback(self, exc: BaseException) -> AIMessage:
+        """Fallback for a stream that dropped after tokens were already shown.
+
+        The partial text stays visible and the call is not replayed, so the
+        user is told the response is interrupted and resumable instead of
+        being shown a second copy of the same answer.
+        """
+        return self._build_error_fallback_message(
+            "The model's streaming response was interrupted after part of it "
+            "had already been shown, so it was not retried to avoid duplicate "
+            "text. The partial response above is kept as-is; please continue "
+            "the conversation or ask the assistant to resume from where it stopped.",
+            error_type=type(exc).__name__,
+            reason="mid_stream_drop",
+            detail=_extract_error_detail(exc),
+        )
+
     def _build_retry_event(
         self,
         attempt: int,
@@ -1084,8 +1170,10 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         attempt = 1
         prev_delay_ms: int | None = None
         while True:
+            probe = _TokenEmissionProbe()
             try:
-                response = self._bounded_model_call_sync(request, handler)
+                with _attach_token_probe(probe):
+                    response = self._bounded_model_call_sync(request, handler)
                 _raise_for_empty_response(response)
                 self._record_success(admission=admission, request=request, state=circuit_state)
                 return response
@@ -1095,6 +1183,19 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                 raise
             except Exception as exc:
                 retriable, reason = self._classify_error(exc)
+                if probe.emitted:
+                    # Tokens already reached the user: replaying would splice
+                    # a duplicate answer. Fail once with a resumable fallback.
+                    logger.warning(
+                        "LLM stream dropped after token emission on attempt %d; not retrying: %s",
+                        attempt,
+                        _extract_error_detail(exc),
+                    )
+                    if retriable and reason not in _NON_CIRCUIT_FAILURE_REASONS:
+                        self._record_failure(admission=admission, request=request, state=circuit_state)
+                    else:
+                        self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
+                    return self._build_mid_stream_drop_fallback(exc)
                 max_attempts = self._max_attempts_for(exc, reason)
                 should_retry = retriable and attempt < max_attempts
                 if should_retry and reason == "empty_response":
@@ -1150,8 +1251,10 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         prev_delay_ms: int | None = None
         try:
             while True:
+                probe = _TokenEmissionProbe()
                 try:
-                    response = await self._bounded_model_call(request, handler)
+                    with _attach_token_probe(probe):
+                        response = await self._bounded_model_call(request, handler)
                     _raise_for_empty_response(response)
                     self._record_success(admission=admission, request=request, state=circuit_state)
                     return response
@@ -1161,6 +1264,19 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                     raise
                 except Exception as exc:
                     retriable, reason = self._classify_error(exc)
+                    if probe.emitted:
+                        # Tokens already reached the user: replaying would splice
+                        # a duplicate answer. Fail once with a resumable fallback.
+                        logger.warning(
+                            "LLM stream dropped after token emission on attempt %d; not retrying: %s",
+                            attempt,
+                            _extract_error_detail(exc),
+                        )
+                        if retriable and reason not in _NON_CIRCUIT_FAILURE_REASONS:
+                            self._record_failure(admission=admission, request=request, state=circuit_state)
+                        else:
+                            self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
+                        return self._build_mid_stream_drop_fallback(exc)
                     max_attempts = self._max_attempts_for(exc, reason)
                     should_retry = retriable and attempt < max_attempts
                     if should_retry and reason == "empty_response":
