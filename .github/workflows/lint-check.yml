@@ -3,6 +3,24 @@ name: Lint Check
 on:
   push:
     branches: [develop, "product/offline-*"]
+    paths:
+      # Union of every job's inputs: backend/frontend lint+build, document
+      # and agent-guidance gates (docs/scripts/AGENTS+CLAUDE mirrors), the
+      # intranet deploy-script contract test (docker/**), and label
+      # declarations (labels.yml + triage workflow).
+      - "backend/**"
+      - "frontend/**"
+      - "docs/**"
+      - "scripts/**"
+      - "docker/**"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "**/AGENTS.md"
+      - "**/CLAUDE.md"
+      - ".gitnexus/**"
+      - ".github/labels.yml"
+      - ".github/workflows/triage.yml"
+      - ".github/workflows/lint-check.yml"
 
 # Push-only lint workflow: cancel superseded runs for the same ref instead
 # of piling up duplicate checks.

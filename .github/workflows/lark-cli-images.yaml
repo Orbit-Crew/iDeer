@@ -14,6 +14,11 @@ on:
   push:
     tags:
       - "lark-cli-v*"
+    paths:
+      - "docker/lark-cli-init/**"
+      - "docker/lark-cli-broker/**"
+      - "backend/packages/harness/**"
+      - ".github/workflows/lark-cli-images.yaml"
 
 # Publish-only (dispatch/tag) workflow: never cancel a publish mid-flight;
 # concurrent runs for the same ref queue instead of corrupting tags/manifests.

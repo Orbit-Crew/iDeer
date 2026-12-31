@@ -4,6 +4,18 @@ on:
   push:
     tags:
       - "ideer-*"
+    paths:
+      # Tag-only publish: `paths` guards branch-style diffs and release
+      # version-bump commits; every image/verify input is listed so a
+      # release touching any of them still triggers.
+      - "backend/**"
+      - "frontend/**"
+      - "docker/provisioner/**"
+      - "deploy/helm/deer-flow/Chart.yaml"
+      - "scripts/check_product_release.sh"
+      - "scripts/verify_versions.sh"
+      - ".github/workflows/container.yaml"
+      - ".github/workflows/verify-versions.yml"
 
 # Push-only publish workflow: never cancel a publish mid-flight; concurrent
 # runs for the same tag queue instead of corrupting tags/manifests.
