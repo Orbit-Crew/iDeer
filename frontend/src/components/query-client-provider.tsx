@@ -6,7 +6,28 @@ import {
 } from "@tanstack/react-query";
 import { useContext, useEffect, useState } from "react";
 
+import { UnauthorizedError } from "@/core/api/errors";
 import { AuthQueryScopeContext } from "@/core/auth/query-scope";
+
+export function shouldRetryQuery(
+  failureCount: number,
+  error: unknown,
+): boolean {
+  if (error instanceof UnauthorizedError) return false;
+
+  let status: unknown;
+  if (typeof error === "object" && error !== null) {
+    const candidate = error as {
+      status?: unknown;
+      response?: { status?: unknown };
+    };
+    status = candidate.status ?? candidate.response?.status;
+  }
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    return false;
+  }
+  return failureCount < 2;
+}
 
 export function QueryClientProvider({
   children,
@@ -32,7 +53,14 @@ function ScopedQueryClientProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [queryClient] = useState(() => new QueryClient());
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: shouldRetryQuery },
+        },
+      }),
+  );
   useEffect(() => () => queryClient.clear(), [queryClient]);
 
   return (
