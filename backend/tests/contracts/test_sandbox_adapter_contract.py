@@ -9,11 +9,8 @@ The AIO/E2B doubles are filesystem-backed transports: they return the raw
 bytes stored on disk (AIO via ``file.read_file``, E2B via ``files.read``)
 and raise ``FileNotFoundError`` for absent paths. Decoding, the binary
 rejection, and the missing-file exception are therefore the adapter's own
-responsibility — exactly what M1-13/M1-14 must align. ``LocalSandbox`` and
-``AioSandbox`` pass now; E2B cases that still return ``"Error: ..."``
-strings or ``errors="replace"`` mojibake are marked ``xfail(strict=True)``
-so the train stays green until M1-14 lands (remote cases that already
-behave — plain UTF-8 and CRLF for E2B — carry no mark).
+responsibility — exactly what M1-13/M1-14 align. ``LocalSandbox``,
+``AioSandbox`` and ``E2BSandbox`` all pass.
 
 Contract pinned here:
 - UTF-8, UTF-8-BOM (stripped) and GB18030 decode; the GB18030 label rides
@@ -36,7 +33,6 @@ from deerflow.sandbox.encoding import encoding_label_of
 from deerflow.sandbox.local.local_sandbox import LocalSandbox, PathMapping
 
 VIRTUAL_ROOT = "/mnt/user-data"
-_XFAIL = pytest.mark.xfail(strict=True, reason="M1-13 / M1-14")
 
 
 class _FakeAioFileApi:
@@ -99,7 +95,7 @@ def test_read_file_decodes_utf8(adapter_name, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "adapter_name",
-    ["local", "aio", pytest.param("e2b", marks=_XFAIL)],
+    ["local", "aio", "e2b"],
 )
 def test_read_file_strips_utf8_bom(adapter_name, tmp_path, monkeypatch):
     text = "带 BOM 的 UTF-8 日志：启动超时"
@@ -114,7 +110,7 @@ def test_read_file_strips_utf8_bom(adapter_name, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "adapter_name",
-    ["local", "aio", pytest.param("e2b", marks=_XFAIL)],
+    ["local", "aio", "e2b"],
 )
 def test_read_file_decodes_gb18030_with_label_only_in_metadata(adapter_name, tmp_path, monkeypatch):
     text = "中文注释：设备自检失败，报警代码 E-402"
@@ -139,7 +135,7 @@ def test_read_file_preserves_crlf(adapter_name, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "adapter_name",
-    ["local", "aio", pytest.param("e2b", marks=_XFAIL)],
+    ["local", "aio", "e2b"],
 )
 def test_read_file_rejects_binary_with_nul(adapter_name, tmp_path, monkeypatch):
     _seed(tmp_path, "blob.bin", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
@@ -150,7 +146,7 @@ def test_read_file_rejects_binary_with_nul(adapter_name, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "adapter_name",
-    ["local", "aio", pytest.param("e2b", marks=_XFAIL)],
+    ["local", "aio", "e2b"],
 )
 def test_read_file_missing_file_raises(adapter_name, tmp_path, monkeypatch):
     with pytest.raises(OSError):
