@@ -111,3 +111,14 @@ fi
 PLAYWRIGHT_PID=$!
 wait "$PLAYWRIGHT_PID"
 PLAYWRIGHT_PID=""
+
+if [[ "${REAL_E2E_REAL_MODEL:-0}" == "1" ]]; then
+  # The real-model spec lives in real-external/, which playwright.real.config.ts
+  # does not cover. Run it explicitly so REAL_E2E_REAL_MODEL=1 cannot be a
+  # silent green no-op even though the workflow worker was started above.
+  setsid pnpm exec playwright test --config=playwright.real-external.config.ts tests/e2e/real-external/real-model-workflow-run.spec.ts \
+    > >(tee -a "$LOGS_DIR/playwright.log") 2>&1 &
+  PLAYWRIGHT_PID=$!
+  wait "$PLAYWRIGHT_PID"
+  PLAYWRIGHT_PID=""
+fi

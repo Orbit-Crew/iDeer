@@ -24,7 +24,7 @@ def main() -> int:
         "E2E_GATE7_RUN_ID": str(agent["run_id"]),
         "E2E_GATE7_EXPECTED_SNIPPET": next((line.strip() for line in str(items[0]["content"]).splitlines() if line.strip()), ""),
     })
-    command = ["pnpm", "exec", "playwright", "test", "--config", "playwright.real.config.ts", "tests/e2e/real/gate7-evidence-states.spec.ts"]
+    command = ["pnpm", "exec", "playwright", "test", "--config", "playwright.real-external.config.ts", "tests/e2e/real-external/gate7-evidence-states.spec.ts"]
     completed = subprocess.run(command, cwd=Path(__file__).resolve().parents[2] / "frontend", env=env, capture_output=True, text=True, timeout=600, check=False)
     if completed.returncode:
         raise SystemExit(f"real-browser evidence-state scenario failed ({completed.returncode}): {completed.stdout[-2500:]}{completed.stderr[-2500:]}")

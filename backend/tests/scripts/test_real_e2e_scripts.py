@@ -91,6 +91,17 @@ def test_real_playwright_uses_an_isolated_production_build() -> None:
     assert "timeout: 420_000" in config
 
 
+def test_runner_runs_real_model_spec_via_real_external_config_when_enabled() -> None:
+    script = _script("run-real-e2e.sh")
+
+    assert 'if [[ "${REAL_E2E_REAL_MODEL:-0}" == "1" ]]; then' in script
+    assert "playwright.real-external.config.ts" in script
+    assert "tests/e2e/real-external/real-model-workflow-run.spec.ts" in script
+    # The external run must be gated on the same opt-in, not unconditional.
+    external_index = script.index("tests/e2e/real-external/real-model-workflow-run.spec.ts")
+    assert script.rindex("REAL_E2E_REAL_MODEL", 0, external_index) < external_index
+
+
 def test_frontend_real_lane_uses_dedicated_real_playwright_configs() -> None:
     script = TEST_LANE_RUNNER.read_text()
     frontend_real = script.split("  frontend-real)", 1)[1].split("  frontend-stagehand)", 1)[0]
