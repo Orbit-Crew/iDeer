@@ -34,7 +34,7 @@ from deerflow.utils.retry_after import bounded_retry_after_ms, parse_retry_after
 
 logger = logging.getLogger(__name__)
 
-MAX_RETRIES = 3
+MAX_RETRIES = 1
 THINKING_BUDGET_RATIO = 0.8
 MIN_THINKING_BUDGET_TOKENS = 1024
 INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14"
