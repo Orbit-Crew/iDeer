@@ -33,9 +33,29 @@ from __future__ import annotations
 import pytest
 from support.nginx_conf import NGINX_CONFIGS
 from support.nginx_conf import extract_location_block as _extract_location_block
+from support.nginx_conf import iter_proxied_locations as _iter_proxied_locations
 from support.nginx_conf import parse_body_size_bytes as _parse_body_size_bytes
 from support.nginx_conf import parse_read_timeout_seconds as _parse_read_timeout_seconds
 from support.nginx_conf import read_config as _read
+
+
+def _extract_upstream_block(content: str, upstream_name: str) -> str:
+    """Return the single ``upstream <name> { ... }`` block via brace matching."""
+    import re
+
+    match = re.search(r"upstream\s+" + re.escape(upstream_name) + r"\s*\{", content)
+    assert match, f"could not find `upstream {upstream_name}` block"
+    start = match.end() - 1
+    depth = 0
+    for i, ch in enumerate(content[start:], start=start):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return content[start : i + 1]
+    raise AssertionError(f"unbalanced braces in `upstream {upstream_name}` block")
+
 
 # Text prompts never carry binary file attachments (those go through the
 # dedicated uploads route), so the ceiling here is intentionally well below
@@ -157,3 +177,142 @@ def test_skills_prefix_keeps_default_request_body_policy(path):
 
     assert "client_max_body_size" not in block
     assert "proxy_request_buffering" not in block
+
+
+# ---------------------------------------------------------------------------
+# P0-7.4 (S8a/S8b): worker concurrency, upstream keepalive, /api/ streaming.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", NGINX_CONFIGS)
+def test_worker_processes_auto_and_high_worker_connections(path):
+    """Every maintained nginx config must scale workers and connections.
+
+    A single worker with ``worker_connections 1024;`` caps the whole
+    public entry under concurrent streaming traffic.
+    """
+    content = _read(path)
+
+    assert "worker_processes auto;" in content, f"{path}: missing `worker_processes auto;`"
+    assert "worker_connections 8192;" in content, f"{path}: missing `worker_connections 8192;`"
+    assert "worker_connections 1024;" not in content, f"{path}: stale `worker_connections 1024;` still present"
+
+
+def _extract_map_block(content: str, source: str, target: str) -> str:
+    """Return the single ``map <source> <target> { ... }`` block via brace matching."""
+    import re
+
+    match = re.search(r"map\s+" + re.escape(source) + r"\s+" + re.escape(target) + r"\s*\{", content)
+    assert match, f"could not find `map {source} {target}` block"
+    start = match.end() - 1
+    depth = 0
+    for i, ch in enumerate(content[start:], start=start):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return content[start : i + 1]
+    raise AssertionError(f"unbalanced braces in `map {source} {target}` block")
+
+
+@pytest.mark.parametrize("path", NGINX_CONFIGS)
+def test_connection_upgrade_map_clears_connection_for_non_upgrades(path):
+    """Non-upgrade requests must send an empty ``Connection`` so keepalive works.
+
+    ``location /`` is the only location proxying to the frontend upstream and
+    sends ``proxy_set_header Connection $connection_upgrade;``. Mapping the
+    empty ``$http_upgrade`` case to ``close`` makes every normal request send
+    ``Connection: close``, defeating ``keepalive 64;`` on the frontend pool.
+    The empty case must map to an empty string; upgrades still hit
+    ``default upgrade;``.
+    """
+    content = _read(path)
+    block = _extract_map_block(content, "$http_upgrade", "$connection_upgrade")
+
+    assert "default upgrade;" in block, f"{path}: $connection_upgrade map must keep `default upgrade;` for WebSocket upgrades"
+    assert "'' '';" in block, f"{path}: $connection_upgrade map must map empty $http_upgrade to '' (empty Connection) so frontend keepalive is reused"
+    assert "'' close;" not in block, f"{path}: stale `'' close;` in $connection_upgrade map defeats keepalive 64 on the frontend upstream"
+
+
+@pytest.mark.parametrize("path", NGINX_CONFIGS)
+def test_gateway_and_frontend_upstreams_use_keepalive_64(path):
+    """Upstream connection pools must hold 64 idle connections."""
+    content = _read(path)
+
+    assert content.count("keepalive 64;") >= 2, f"{path}: expected `keepalive 64;` on at least the gateway and frontend upstreams, found {content.count('keepalive 64;')}"
+    assert "keepalive 32;" not in content, f"{path}: stale `keepalive 32;` still present"
+
+
+@pytest.mark.parametrize("path", NGINX_CONFIGS)
+def test_api_catchall_has_streaming_timeouts_and_no_buffering(path):
+    """``/api/`` covers ``/api/runs/stream`` and ``/api/runs/wait``.
+
+    Without the full streaming set, long waits are cut at nginx defaults
+    and upstream responses are buffered instead of streamed.
+    """
+    content = _read(path)
+    block = _extract_location_block(content, "/api/")
+
+    assert "proxy_http_version 1.1;" in block, f"{path}: /api/ missing `proxy_http_version 1.1;`"
+    assert 'proxy_set_header Connection "";' in block, f'{path}: /api/ missing `proxy_set_header Connection "";`'
+    assert "proxy_set_header X-Accel-Buffering no;" in block, f"{path}: /api/ missing `X-Accel-Buffering no;`"
+    assert "proxy_connect_timeout 600s;" in block, f"{path}: /api/ missing `proxy_connect_timeout 600s;`"
+    assert "proxy_send_timeout 600s;" in block, f"{path}: /api/ missing `proxy_send_timeout 600s;`"
+    assert "proxy_read_timeout 600s;" in block, f"{path}: /api/ missing `proxy_read_timeout 600s;`"
+
+
+@pytest.mark.parametrize("path", NGINX_CONFIGS)
+def test_non_upgrade_proxied_locations_enable_upstream_keepalive(path):
+    """Keepalive only takes effect on HTTP/1.1 with an empty Connection header.
+
+    Without ``proxy_set_header Connection \"\";`` nginx closes the upstream
+    connection after each request, defeating the upstream keepalive pool.
+    WebSocket upgrade locations are exempt: they must forward the upgrade.
+    """
+    content = _read(path)
+
+    for selector, block in _iter_proxied_locations(content):
+        if "Upgrade $http_upgrade" in block:
+            continue
+        assert "proxy_http_version 1.1;" in block, f"{path}: location {selector} missing `proxy_http_version 1.1;`"
+        assert 'proxy_set_header Connection "";' in block or "proxy_set_header Connection '';" in block, f"{path}: non-upgrade location {selector} missing empty `Connection` header for upstream keepalive"
+
+
+def test_docker_nginx_upstreams_resolve_dynamically_with_keepalive():
+    """Docker nginx: static upstreams with request-time DNS resolution.
+
+    ``zone`` + ``server ... resolve`` (nginx >= 1.27.3, image pins
+    1.31.2) keeps container IP changes from pinning stale upstream
+    addresses, while the static upstream name keeps ``keepalive`` active.
+    """
+    content = _read("docker/nginx/nginx.conf")
+
+    gateway = _extract_upstream_block(content, "gateway_upstream")
+    assert "zone gateway_zone 64k;" in gateway
+    assert "server gateway:8001 resolve;" in gateway
+    assert "keepalive 64;" in gateway
+
+    frontend = _extract_upstream_block(content, "frontend_upstream")
+    assert "zone frontend_zone 64k;" in frontend
+    assert "server frontend:3000 resolve;" in frontend
+    assert "keepalive 64;" in frontend
+
+    assert "resolver 127.0.0.11 valid=10s ipv6=off;" in content
+    # Static upstream names, not variables, so keepalive applies.
+    assert "proxy_pass http://gateway_upstream;" in content
+    assert "proxy_pass http://frontend_upstream;" in content
+    assert "proxy_pass http://$gateway_upstream;" not in content
+    assert "proxy_pass http://$frontend_upstream;" not in content
+
+
+def test_docker_nginx_provisioner_stays_variable_based():
+    """Provisioner may be absent at nginx startup, so it must not be a
+    statically resolved upstream that would fail config parsing."""
+    import re
+
+    content = _read("docker/nginx/nginx.conf")
+
+    assert not re.search(r"^\s*upstream\s+provisioner", content, re.MULTILINE), "provisioner must not be a static upstream block"
+    assert "set $provisioner_upstream provisioner:8002;" in content
+    assert "proxy_pass http://$provisioner_upstream;" in content

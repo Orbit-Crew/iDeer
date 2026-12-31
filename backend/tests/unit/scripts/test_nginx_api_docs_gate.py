@@ -5,7 +5,7 @@ straight to the gateway, so the public entry served the full OpenAPI structure
 to anyone who could reach port 2026. The template now gates all three
 locations on ``$api_docs_enabled`` — a map over ``$NGINX_EXPOSE_API_DOCS``,
 rendered at container start by the nginx service command (``envsubst`` with a
-restricted variable list so the runtime proxies' ``$gateway_upstream`` etc.
+restricted variable list so the runtime proxies' ``$provisioner_upstream`` etc.
 stay untouched). Prod and intranet default to ``false``; the dev stack
 defaults to ``true`` for local debugging.
 """
@@ -42,8 +42,8 @@ def test_nginx_template_gates_every_openapi_surface_location() -> None:
 def test_compose_files_render_the_gate_with_a_restricted_envsubst() -> None:
     """The nginx service command must render the gate without touching runtime variables.
 
-    ``envsubst`` without a variable list would blank every ``$gateway_upstream``/
-    ``$http_host``/``$remote_addr`` expression in the template, so the command
+    ``envsubst`` without a variable list would blank every ``$provisioner_upstream``/
+    ``$forwarded_proto``/``$http_host`` expression in the template, so the command
     must pass exactly ``$NGINX_EXPOSE_API_DOCS`` (compose-escaped as ``$$``).
     """
     for variant, (path, _) in COMPOSE_DEFAULTS.items():
@@ -98,8 +98,14 @@ def test_rendered_template_resolves_the_gate_for_both_settings() -> None:
         assert expected in rendered_config, f"after rendering NGINX_EXPOSE_API_DOCS={rendered}, the gate map must read {expected!r}"
     # every other runtime variable stays in place for nginx to resolve at runtime
     rendered = config.replace("$NGINX_EXPOSE_API_DOCS", "false")
-    assert "$gateway_upstream" in rendered
+    assert "$provisioner_upstream" in rendered
+    assert "$forwarded_proto" in rendered
     assert "$http_host" in rendered
+    # The gateway is now a static upstream (keepalive requires a static name);
+    # rendering must keep the static proxy_pass and not resurrect a variable.
+    assert "proxy_pass http://gateway_upstream;" in rendered
+    assert "proxy_pass http://$gateway_upstream;" not in rendered
+    assert "$gateway_upstream" not in rendered
 
 
 def _location_block(config: str, location: str) -> str:
