@@ -230,20 +230,48 @@ class ManagedModelStore:
                 cleanup_failed_atomic_write(temporary)
 
 
+def _get_stat_key(path: Path) -> tuple[int, int, int] | None:
+    """Return ``(st_mtime_ns, st_size, st_ino)`` from a single ``stat()``.
+
+    Returns ``None`` when the file cannot be stat-ed (e.g. it does not
+    exist), so callers treat "no file" as a miss rather than a hit. The
+    nanosecond mtime and inode distinguish edits and atomic ``os.replace``
+    swaps that a float mtime / size pair alone would miss.
+    """
+    try:
+        stat_result = path.stat()
+    except OSError:
+        return None
+    return (stat_result.st_mtime_ns, stat_result.st_size, stat_result.st_ino)
+
+
 def merge_managed_models(config: AppConfig) -> AppConfig:
     """Return a fresh effective snapshot on changes; never mutate an active run."""
     global _cache
     store = ManagedModelStore()
+    # Fast path: one stat per file, no SHA-256. Both files are probed so
+    # a key rotation invalidates the cache even when the catalog itself
+    # is untouched; a missing catalog is a miss (None), never a hit.
+    stat_key = (str(store.path), _get_stat_key(store.path), _get_stat_key(store.key_path))
+    if stat_key[1] is None:
+        return config
+    with _lock:
+        if _cache is not None and _cache[0] is config and _cache[1] == stat_key:
+            return _cache[2]
     signature = (str(store.path), get_config_signature(store.path), get_config_signature(store.key_path))
     if signature[1] is None:
         return config
     with _lock:
-        if _cache is not None and _cache[0] is config and _cache[1] == signature:
+        if _cache is not None and _cache[0] is config and _cache[1] == stat_key:
             return _cache[2]
         yaml_names = {item.name for item in config.models}
         managed = [item.runtime_config() for item in store.list() if item.enabled and item.name not in yaml_names]
         result = config.model_copy(update={"models": [*config.models, *managed]})
         result._models_by_name = {**config._models_by_name, **{item.name: item for item in managed}}
         result._managed_model_names = {item.name for item in managed}
-        _cache = (config, signature, result)
+        # Only publish the fast-path entry if neither file changed during
+        # the decrypt/list above; otherwise the next call re-probes rather
+        # than trusting a stat key taken before the read.
+        if (str(store.path), _get_stat_key(store.path), _get_stat_key(store.key_path)) == stat_key:
+            _cache = (config, stat_key, result)
         return result
