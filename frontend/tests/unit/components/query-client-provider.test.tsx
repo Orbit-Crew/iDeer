@@ -1,6 +1,7 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { render, screen, cleanup } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   QueryClientProvider,
@@ -8,8 +9,20 @@ import {
 } from "@/components/query-client-provider";
 import { UnauthorizedError } from "@/core/api/errors";
 
+vi.mock("sonner", () => ({
+  toast: {
+    error: vi.fn(),
+  },
+}));
+
+const toastError = vi.mocked(toast.error);
+
 afterEach(() => {
   cleanup();
+});
+
+beforeEach(() => {
+  toastError.mockClear();
 });
 
 describe("QueryClientProvider", () => {
@@ -42,6 +55,143 @@ describe("QueryClientProvider", () => {
       undefined,
     );
   });
+});
+
+function FailingQueryProbe({
+  name,
+  error,
+  meta,
+  onAttempt,
+}: {
+  name: string;
+  error: unknown;
+  meta?: Record<string, unknown>;
+  onAttempt?: () => void;
+}) {
+  const result = useQuery({
+    queryKey: ["global-error-toast", name],
+    queryFn: () => {
+      onAttempt?.();
+      throw error;
+    },
+    retryDelay: 0,
+    ...(meta ? { meta } : {}),
+  });
+  return <output data-testid="query-status">{result.status}</output>;
+}
+
+function FailingMutationProbe({
+  error,
+  meta,
+  onError,
+}: {
+  error: unknown;
+  meta?: Record<string, unknown>;
+  onError?: (...args: unknown[]) => unknown;
+}) {
+  const mutation = useMutation<unknown, unknown, void, unknown>({
+    mutationFn: async () => {
+      throw error;
+    },
+    ...(meta ? { meta } : {}),
+    ...(onError ? { onError } : {}),
+  });
+  return (
+    <button type="button" onClick={() => mutation.mutate(undefined)}>
+      run mutation
+    </button>
+  );
+}
+
+async function runMutation() {
+  await act(async () => {
+    screen.getByRole("button", { name: "run mutation" }).click();
+  });
+}
+
+const SKIPPED_ERROR_CASES: Array<
+  [string, unknown, Record<string, unknown> | undefined]
+> = [
+  ["UnauthorizedError", new UnauthorizedError(), undefined],
+  ["AbortError", new DOMException("aborted", "AbortError"), undefined],
+  ["silentError", new Error("silent"), { silentError: true }],
+];
+
+describe("global onError toast", () => {
+  test("toasts once for a query after retries are exhausted", async () => {
+    let attempts = 0;
+    render(
+      <QueryClientProvider>
+        <FailingQueryProbe
+          name="retry-exhausted"
+          error={Object.assign(new Error("boom"), { status: 500 })}
+          onAttempt={() => {
+            attempts += 1;
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+    expect(toastError).toHaveBeenCalledWith("boom");
+    expect(attempts).toBe(3);
+  });
+
+  test.each(SKIPPED_ERROR_CASES)(
+    "does not toast for a %s query",
+    async (name, error, meta) => {
+      render(
+        <QueryClientProvider>
+          <FailingQueryProbe name={name} error={error} meta={meta} />
+        </QueryClientProvider>,
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId("query-status").textContent).toBe("error"),
+      );
+      expect(toastError).not.toHaveBeenCalled();
+    },
+  );
+
+  test("toasts for a failing mutation", async () => {
+    render(
+      <QueryClientProvider>
+        <FailingMutationProbe error={new Error("mutation boom")} />
+      </QueryClientProvider>,
+    );
+    await runMutation();
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+    expect(toastError).toHaveBeenCalledWith("mutation boom");
+  });
+
+  test("does not toast when the mutation already handles onError", async () => {
+    const localOnError = vi.fn();
+    render(
+      <QueryClientProvider>
+        <FailingMutationProbe
+          error={new Error("handled")}
+          onError={localOnError}
+        />
+      </QueryClientProvider>,
+    );
+    await runMutation();
+    await waitFor(() => expect(localOnError).toHaveBeenCalledTimes(1));
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  test.each(SKIPPED_ERROR_CASES)(
+    "does not toast for a %s mutation",
+    async (_name, error, meta) => {
+      render(
+        <QueryClientProvider>
+          <FailingMutationProbe error={error} meta={meta} />
+        </QueryClientProvider>,
+      );
+      await runMutation();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(toastError).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("shouldRetryQuery", () => {

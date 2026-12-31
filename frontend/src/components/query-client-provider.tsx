@@ -1,13 +1,25 @@
 "use client";
 
 import {
+  MutationCache,
+  QueryCache,
   QueryClient,
   QueryClientProvider as TanStackQueryClientProvider,
 } from "@tanstack/react-query";
 import { useContext, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { UnauthorizedError } from "@/core/api/errors";
 import { AuthQueryScopeContext } from "@/core/auth/query-scope";
+
+function isSkippableError(error: unknown): boolean {
+  // UnauthorizedError already triggers the 401 login redirect in api-client.
+  if (error instanceof UnauthorizedError) return true;
+  if (typeof error !== "object" || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  // DOMException (fetch abort / timeout) and TanStack's CancelledError.
+  return name === "AbortError" || name === "CancelledError";
+}
 
 export function shouldRetryQuery(
   failureCount: number,
@@ -56,6 +68,22 @@ function ScopedQueryClientProvider({
   const [queryClient] = useState(
     () =>
       new QueryClient({
+        queryCache: new QueryCache({
+          onError: (error, query) => {
+            if (isSkippableError(error)) return;
+            if (query.options.meta?.silentError === true) return;
+            toast.error(error instanceof Error ? error.message : String(error));
+          },
+        }),
+        mutationCache: new MutationCache({
+          onError: (error, _variables, _context, mutation) => {
+            if (isSkippableError(error)) return;
+            if (mutation.options.meta?.silentError === true) return;
+            // A local onError already surfaces the failure; avoid a duplicate.
+            if (mutation.options.onError) return;
+            toast.error(error instanceof Error ? error.message : String(error));
+          },
+        }),
         defaultOptions: {
           queries: { retry: shouldRetryQuery },
         },
