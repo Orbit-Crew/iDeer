@@ -26,7 +26,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Coroutine, Mapping
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, nullcontext
 from contextvars import Context
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -1076,6 +1076,9 @@ async def run_agent(
     # completion snapshot into RunStore.
     persist_completion = False
     evidence_execution_started = False
+    # Set from llm_call config just before streaming; initialized here so the
+    # TimeoutError handler can report it even if a timeout fires in preflight.
+    run_timeout_seconds: float | None = None
     completion_data: dict[str, Any] | None = None
     # Buffers subagent step events for batched persistence (#3779); assigned once
     # streaming starts and flushed in the finally block. Pre-bound to None so the
@@ -1681,34 +1684,40 @@ async def run_agent(
                     final_goal_verdict.update(satisfied=False, blocker="missing_evidence", relied_on_assumption=False)
 
         evidence_execution_started = True
-        await _stream_once(graph_input, initial_runnable_config)
-        while not record.abort_event.is_set() and not llm_error_fallback_message and (journal is None or not journal.had_llm_error_fallback):
-            continuation_input = await _prepare_goal_continuation_input(
-                bridge=bridge,
-                accessor=accessor,
-                checkpointer=checkpointer,
-                thread_id=thread_id,
-                run_id=run_id,
-                model_name=record.model_name,
-                app_config=ctx.app_config,
-                evaluator_model_factory=_get_goal_evaluator_model,
-                abort_event=record.abort_event,
-                user_id=resolve_runtime_user_id(runtime),
-                deerflow_trace_id=deerflow_trace_id,
-                task_store=task_store,
-                extensions=extensions,
-                run_stop_reason=runtime.context.get("stop_reason") if isinstance(runtime.context, dict) else None,
-                interaction_policy=resolve_run_interaction_policy(config),
-                expected_goal=scheduled_goal,
-                verdict_callback=capture_goal_verdict,
-                usage_callback=journal.record_external_llm_usage_records if journal is not None else None,
-            )
-            if isinstance(continuation_input, _GoalCompletionCandidate):
-                goal_completion = continuation_input
-                break
-            if continuation_input is None or record.abort_event.is_set():
-                break
-            await _stream_once(continuation_input, _continuation_runnable_config())
+        # Wall-clock cap on the streaming + goal-continuation loop only: the
+        # surrounding try/finally (and finalize()) must still run to teardown
+        # cleanly after a timeout, so the timeout wraps neither of them.
+        _raw_run_timeout = getattr(getattr(ctx.app_config, "llm_call", None), "run_timeout_seconds", None) if ctx.app_config is not None else None
+        run_timeout_seconds = _raw_run_timeout if isinstance(_raw_run_timeout, (int, float)) and not isinstance(_raw_run_timeout, bool) and _raw_run_timeout > 0 else None
+        async with asyncio.timeout(run_timeout_seconds) if run_timeout_seconds is not None else nullcontext():
+            await _stream_once(graph_input, initial_runnable_config)
+            while not record.abort_event.is_set() and not llm_error_fallback_message and (journal is None or not journal.had_llm_error_fallback):
+                continuation_input = await _prepare_goal_continuation_input(
+                    bridge=bridge,
+                    accessor=accessor,
+                    checkpointer=checkpointer,
+                    thread_id=thread_id,
+                    run_id=run_id,
+                    model_name=record.model_name,
+                    app_config=ctx.app_config,
+                    evaluator_model_factory=_get_goal_evaluator_model,
+                    abort_event=record.abort_event,
+                    user_id=resolve_runtime_user_id(runtime),
+                    deerflow_trace_id=deerflow_trace_id,
+                    task_store=task_store,
+                    extensions=extensions,
+                    run_stop_reason=runtime.context.get("stop_reason") if isinstance(runtime.context, dict) else None,
+                    interaction_policy=resolve_run_interaction_policy(config),
+                    expected_goal=scheduled_goal,
+                    verdict_callback=capture_goal_verdict,
+                    usage_callback=journal.record_external_llm_usage_records if journal is not None else None,
+                )
+                if isinstance(continuation_input, _GoalCompletionCandidate):
+                    goal_completion = continuation_input
+                    break
+                if continuation_input is None or record.abort_event.is_set():
+                    break
+                await _stream_once(continuation_input, _continuation_runnable_config())
 
         record.goal_verdict = final_goal_verdict
 
@@ -1772,6 +1781,19 @@ async def run_agent(
 
     except asyncio.CancelledError:
         await _finish_cancellation(record.abort_action)
+
+    except TimeoutError:
+        logger.warning("Run %s exceeded wall-clock timeout (%ss)", run_id, run_timeout_seconds)
+        await _ensure_stream_producer_lease()
+        await _ensure_finalizing_before_edit_failure(run_manager, record)
+        cancel_action = await run_manager.set_status_if_not_cancelled(
+            run_id,
+            RunStatus.timeout,
+            error=f"Run exceeded wall-clock timeout ({run_timeout_seconds}s)",
+            **terminal_status_kwargs,
+        )
+        if cancel_action is not None:
+            await _finish_cancellation(cancel_action)
 
     except Exception as exc:
         checkpoint_resume_rejected = isinstance(exc, CheckpointResumeRejected)

@@ -154,6 +154,18 @@ class LlmCallConfig(BaseModel):
             "Ignored when the provider sends Retry-After (honored verbatim)."
         ),
     )
+    run_timeout_seconds: float | None = Field(
+        default=2100.0,
+        gt=0,
+        description=(
+            "Wall-clock timeout (seconds) for a single run's streaming and "
+            "goal-continuation loop. 35 minutes by default: strictly above the "
+            "default subagents.timeout_seconds (1800) so normal long subagent "
+            "runs are never clipped, while guaranteeing a stalled run still "
+            "terminates with RunStatus.timeout instead of hanging forever. "
+            "Set to null in config.yaml to disable the wall-clock timeout."
+        ),
+    )
 
     @field_validator(
         "max_concurrent_calls",
@@ -166,6 +178,11 @@ class LlmCallConfig(BaseModel):
     @classmethod
     def _reject_boolean_llm_call_settings(cls, value: object, info: ValidationInfo) -> object:
         return reject_boolean(value, info, kind="an integer")
+
+    @field_validator("run_timeout_seconds", mode="before")
+    @classmethod
+    def _reject_boolean_run_timeout(cls, value: object, info: ValidationInfo) -> object:
+        return reject_boolean(value, info, kind="a number of seconds or null")
 
 
 class LoggingEnhanceConfig(BaseModel):
