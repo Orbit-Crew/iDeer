@@ -2009,6 +2009,7 @@ def test_sandbox_dockerfile_pins_runtime_dependencies_and_keeps_upstream_entrypo
     assert "pandoc" in dockerfile
     assert "qpdf" in dockerfile
     assert f"ARG OCR_NPM_VERSION={SANDBOX_OCR_NPM_VERSION}" in dockerfile
+    assert "ENV OCR_NO_UPDATE=1" in dockerfile
     assert "npm install -g" in dockerfile
     assert "@alibaba-group/open-code-review@${OCR_NPM_VERSION}" in dockerfile
     for cli in SANDBOX_OFFLINE_CLIS:
