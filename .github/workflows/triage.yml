@@ -6,7 +6,7 @@ name: Triage
 # Design notes:
 #   * All jobs are pure-metadata: they read changed-file lists / PR fields / the
 #     review payload via the API and write labels. PR code is NEVER checked out
-#     or executed, so pull_request_target is safe here.
+#     or executed. Uses pull_request (fork PRs degrade gracefully on HTTP 403).
 #   * Each job only reconciles labels in namespaces IT owns
 #     (area:* / size/* / risk:* / needs-validation). It never touches labels
 #     applied by maintainers or other tools (bug, priority, etc.). first-time-
@@ -16,19 +16,19 @@ name: Triage
 #     of thrashing.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   pull_request_review:
     types: [submitted]
   issues:
     types: [opened]
 
-# Scope per event type + PR/issue/ref: pull_request_target and
+# Scope per event type + PR/issue/ref: pull_request and
 # pull_request_review must never share a queue, or a third event would
 # cancel the pending run and drop its labels.
 concurrency:
   group: triage-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -38,7 +38,7 @@ permissions:
 jobs:
   # ── PR: area / size / risk / needs-validation / first-time ─────────────────
   pr-labels:
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     concurrency:
       group: triage-pr-${{ github.event.pull_request.number }}
@@ -135,11 +135,23 @@ jobs:
               try {
                 await github.rest.issues.removeLabel({ owner, repo, issue_number: num, name });
               } catch (e) {
+                if (e.status === 403) {
+                  core.info('No permission to label (expected on some fork PRs).');
+                  return;
+                }
                 if (e.status !== 404) throw e;
               }
             }
             if (toAdd.length) {
-              await github.rest.issues.addLabels({ owner, repo, issue_number: num, labels: toAdd });
+              try {
+                await github.rest.issues.addLabels({ owner, repo, issue_number: num, labels: toAdd });
+              } catch (e) {
+                if (e.status === 403) {
+                  core.info('No permission to label (expected on some fork PRs).');
+                  return;
+                }
+                throw e;
+              }
             }
             core.info(`area=[${areaLabels.join(',')}] ${sizeLabel} ${riskLabel} churn=${churn} ` +
               `validation=${desired.has('needs-validation')} ` +
