@@ -296,3 +296,187 @@ def test_reset_forgets_an_explicitly_reloaded_path(config_path: Path, tmp_path: 
     reset_extensions_config()
 
     assert _allowed_paths_of(get_extensions_config()) == ["/data/alpha"]
+
+
+def test_hot_cache_hit_uses_stat_key_without_signature_hash(config_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = get_extensions_config()
+    recorded_stat_key = extensions_config_module._extensions_config_stat_key
+    assert recorded_stat_key == (config_path.stat().st_mtime_ns, config_path.stat().st_size, config_path.stat().st_ino)
+
+    def _forbidden(path: Path):
+        raise AssertionError(f"get_config_signature must not run on a hot cache hit: {path}")
+
+    monkeypatch.setattr(extensions_config_module, "get_config_signature", _forbidden)
+    assert get_extensions_config() is first
+    assert extensions_config_module._extensions_config_stat_key == recorded_stat_key
+
+
+def test_stat_key_mtime_ns_change_reloads_and_refreshes_key(config_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = get_extensions_config()
+    recorded_stat_key = extensions_config_module._extensions_config_stat_key
+    assert recorded_stat_key is not None
+
+    st = config_path.stat()
+    os.utime(config_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1))
+
+    signature_calls: list[Path] = []
+    original_signature = extensions_config_module.get_config_signature
+
+    def counting_signature(path: Path):
+        signature_calls.append(path)
+        return original_signature(path)
+
+    monkeypatch.setattr(extensions_config_module, "get_config_signature", counting_signature)
+    # A metadata-only touch (1ns mtime, content unchanged) must keep the
+    # cached instance via the signature probe and refresh the recorded
+    # stat key, rather than re-parsing and replacing the singleton (which
+    # would cascade a reload into AppConfig).
+    touched = get_extensions_config()
+    assert touched is first
+    assert len(signature_calls) == 1
+    assert extensions_config_module._extensions_config_stat_key == (recorded_stat_key[0] + 1, recorded_stat_key[1], recorded_stat_key[2])
+
+    assert get_extensions_config() is first
+    assert len(signature_calls) == 1
+
+    # A real content change must still reload and replace the instance.
+    _write_from_peer_process(config_path, _filesystem_server_payload("/data/beta"))
+    reloaded = get_extensions_config()
+    assert reloaded is not first
+    assert _allowed_paths_of(reloaded) == ["/data/beta"]
+    assert extensions_config_module._extensions_config_stat_key == (config_path.stat().st_mtime_ns, config_path.stat().st_size, config_path.stat().st_ino)
+
+
+def test_stat_key_records_reload_and_failed_reload_preserves_it(config_path: Path) -> None:
+    first = get_extensions_config()
+    recorded_stat_key = extensions_config_module._extensions_config_stat_key
+    assert recorded_stat_key is not None
+
+    _write_from_peer_process(config_path, _filesystem_server_payload("/data/beta"))
+    reloaded = get_extensions_config()
+    assert reloaded is not first
+    assert extensions_config_module._extensions_config_stat_key == (config_path.stat().st_mtime_ns, config_path.stat().st_size, config_path.stat().st_ino)
+    assert extensions_config_module._extensions_config_stat_key != recorded_stat_key
+
+    # A revision that cannot load must keep the last-known-good stat key.
+    recorded_after_reload = extensions_config_module._extensions_config_stat_key
+    config_path.write_text("{", encoding="utf-8")
+    assert get_extensions_config() is reloaded
+    assert extensions_config_module._extensions_config_stat_key == recorded_after_reload
+
+
+def test_reset_and_set_clear_stat_key(config_path: Path) -> None:
+    assert get_extensions_config() is not None
+    assert extensions_config_module._extensions_config_stat_key is not None
+
+    reset_extensions_config()
+    assert extensions_config_module._extensions_config_stat_key is None
+
+    assert get_extensions_config() is not None
+    assert extensions_config_module._extensions_config_stat_key is not None
+
+    set_extensions_config(ExtensionsConfig(mcp_servers={}, skills={}))
+    assert extensions_config_module._extensions_config_stat_key is None
+
+
+def test_managed_models_hot_hit_skips_signature_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import deerflow.config.managed_models as managed_models_module
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.managed_models import ManagedModel, ManagedModelStore, merge_managed_models
+
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
+    monkeypatch.setattr(managed_models_module, "_cache", None)
+    try:
+        store = ManagedModelStore()
+        store.save(ManagedModel(name="managed-test", model="test-model", base_url="https://example.com/v1", api_key="test-secret"), expected_revision=None)
+        base = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [{"name": "yaml", "model": "yaml", "use": "test"}]})
+        first = merge_managed_models(base)
+        assert [m.name for m in first.models] == ["yaml", "managed-test"]
+
+        def _forbidden(path):
+            raise AssertionError(f"get_config_signature must not run on a managed-models hot hit: {path}")
+
+        monkeypatch.setattr(managed_models_module, "get_config_signature", _forbidden)
+        assert merge_managed_models(base) is first
+    finally:
+        managed_models_module._cache = None
+
+
+def test_managed_models_missing_catalog_is_cache_miss_without_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import deerflow.config.managed_models as managed_models_module
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.managed_models import ManagedModel, ManagedModelStore, merge_managed_models
+
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
+    monkeypatch.setattr(managed_models_module, "_cache", None)
+    try:
+        store = ManagedModelStore()
+        store.save(ManagedModel(name="managed-test", model="test-model", base_url="https://example.com/v1", api_key="test-secret"), expected_revision=None)
+        base = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [{"name": "yaml", "model": "yaml", "use": "test"}]})
+        assert merge_managed_models(base).get_model_config("managed-test") is not None
+
+        store.path.unlink()
+
+        def _forbidden(path):
+            raise AssertionError(f"get_config_signature must not run when the catalog is missing: {path}")
+
+        monkeypatch.setattr(managed_models_module, "get_config_signature", _forbidden)
+        assert merge_managed_models(base) is base
+    finally:
+        managed_models_module._cache = None
+
+
+def test_managed_models_key_stat_change_falls_through_to_signature(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import deerflow.config.managed_models as managed_models_module
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.managed_models import ManagedModel, ManagedModelStore, merge_managed_models
+
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
+    monkeypatch.setattr(managed_models_module, "_cache", None)
+    try:
+        store = ManagedModelStore()
+        store.save(ManagedModel(name="managed-test", model="test-model", base_url="https://example.com/v1", api_key="test-secret"), expected_revision=None)
+        base = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [{"name": "yaml", "model": "yaml", "use": "test"}]})
+        first = merge_managed_models(base)
+
+        st = store.key_path.stat()
+        os.utime(store.key_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1))
+
+        signature_calls: list = []
+        original_signature = managed_models_module.get_config_signature
+
+        def counting_signature(path):
+            signature_calls.append(path)
+            return original_signature(path)
+
+        monkeypatch.setattr(managed_models_module, "get_config_signature", counting_signature)
+        merged = merge_managed_models(base)
+        assert merged.get_model_config("managed-test") is not None
+        # Key stat changed, so both files must be re-probed before trusting cache.
+        assert store.key_path in signature_calls
+        assert store.path in signature_calls
+        # A metadata-only key touch leaves the content signature unchanged,
+        # so the cached snapshot is returned and its stat key refreshed
+        # without decrypting or rebuilding.
+        assert merged is first
+        assert managed_models_module._cache is not None
+        assert managed_models_module._cache[1] == (
+            str(store.path),
+            managed_models_module._get_stat_key(store.path),
+            managed_models_module._get_stat_key(store.key_path),
+        )
+        assert managed_models_module._cache[1][2][0] == st.st_mtime_ns + 1
+        signature_calls.clear()
+        assert merge_managed_models(base) is first
+        assert signature_calls == []
+
+        # A real content change (new catalog entry) must still rebuild.
+        store.save(
+            ManagedModel(name="managed-second", model="second-model", base_url="https://example.com/v1", api_key="second-secret"),
+            expected_revision=None,
+        )
+        rebuilt = merge_managed_models(base)
+        assert rebuilt is not first
+        assert rebuilt.get_model_config("managed-second") is not None
+    finally:
+        managed_models_module._cache = None

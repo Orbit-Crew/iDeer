@@ -83,7 +83,7 @@ def test_dev_gateway_bounds_uvicorn_graceful_shutdown_and_covers_it():
 
 
 def test_intranet_gateway_uses_init_exec_and_covers_shutdown_budget():
-    """Intranet compose must match prod signal forwarding and 90s grace period."""
+    """Intranet compose must match prod signal forwarding and 100s grace period."""
     compose = yaml.safe_load(INTRANET_COMPOSE_PATH.read_text(encoding="utf-8"))
     gateway = compose["services"]["gateway"]
     command = _gateway_command(INTRANET_COMPOSE_PATH)

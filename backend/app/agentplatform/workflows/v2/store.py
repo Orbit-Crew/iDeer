@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.exc import OperationalError
 
@@ -297,6 +297,26 @@ def _validated_canonical_inputs(definition: dict, submitted: dict, run_id: str, 
     if missing_roots:
         raise WorkflowMissingInputRootsError(missing_roots)
     return inputs
+
+
+def _dialect_name(session) -> str:
+    """Return a session's dialect name when inspectable, else an empty string."""
+
+    bind = getattr(session, "bind", None)
+    if bind is None:
+        get_bind = getattr(session, "get_bind", None)
+        if callable(get_bind):
+            try:
+                candidate = get_bind()
+            except Exception:
+                candidate = None
+            # AsyncSession.get_bind() is synchronous in SQLAlchemy 2; if a
+            # session returns an awaitable, this sync helper cannot use it.
+            if candidate is not None and not hasattr(candidate, "__await__"):
+                bind = candidate
+    dialect = getattr(bind, "dialect", None)
+    name = getattr(dialect, "name", None)
+    return name if isinstance(name, str) else ""
 
 
 class WorkflowV2Store:
@@ -949,23 +969,41 @@ class WorkflowV2Store:
             WorkflowTaskRow.status == "queued",
             and_(WorkflowTaskRow.status == "running", WorkflowTaskRow.lease_expires_at < now),
         )
-        # The claim itself is a single UPDATE ... RETURNING statement, so two
-        # workers can never claim the same task: SQLite serializes writers, and
-        # the candidate subquery is re-evaluated when the loser retries. The
-        # SELECT below only labels the lease-audit row (taken_over vs claimed)
-        # and never influences the claim decision.
-        #
-        # WAL mode does not invoke the busy handler for snapshot conflicts
-        # (SQLITE_BUSY_SNAPSHOT), so a concurrent commit can abort the whole
-        # statement with "database is locked"; retrying re-runs the subquery
+        # Pick one candidate, then claim it with UPDATE ... RETURNING: the
+        # candidate SELECT only labels the lease-audit row (taken_over vs
+        # claimed); the UPDATE re-checks claim_scope by candidate_id. SQLite
+        # takes the write lock up front (BEGIN IMMEDIATE) and PostgreSQL
+        # locks the candidate row with SKIP LOCKED, so two workers can never
+        # claim the same task. WAL mode does not invoke the busy handler for
+        # snapshot conflicts (SQLITE_BUSY_SNAPSHOT), so a concurrent commit
+        # can abort with "database is locked"; retrying re-runs the claim
         # against fresh state.
         for attempt in range(3):
             try:
                 async with self.session_factory() as session:
-                    probe = (await session.execute(select(WorkflowTaskRow.task_id, WorkflowTaskRow.lease_owner).where(claim_scope).order_by(WorkflowTaskRow.task_id).limit(1))).first()
+                    if _dialect_name(session) == "sqlite":
+                        # BEGIN IMMEDIATE must be the very first statement in
+                        # the session: any earlier SELECT would open a deferred
+                        # read transaction and SQLite would reject BEGIN with
+                        # "cannot start a transaction within a transaction".
+                        # Holding the write lock from the outset eliminates
+                        # SQLITE_BUSY_SNAPSHOT upgrade races with the probe.
+                        await session.execute(text("BEGIN IMMEDIATE"))
+                        candidate = (await session.execute(select(WorkflowTaskRow.task_id, WorkflowTaskRow.lease_owner).where(claim_scope).order_by(WorkflowTaskRow.task_id).limit(1))).first()
+                    else:
+                        # PostgreSQL: lock the candidate row and skip rows a
+                        # concurrent worker already locked, so two workers
+                        # can never pick the same task.
+                        candidate = (await session.execute(select(WorkflowTaskRow.task_id, WorkflowTaskRow.lease_owner).where(claim_scope).order_by(WorkflowTaskRow.task_id).limit(1).with_for_update(skip_locked=True))).first()
+                    if candidate is None:
+                        return None
+                    candidate_id = candidate.task_id
                     claimed = await session.execute(
                         update(WorkflowTaskRow)
-                        .where(WorkflowTaskRow.task_id.in_(select(WorkflowTaskRow.task_id).where(claim_scope).order_by(WorkflowTaskRow.task_id).limit(1)))
+                        # Re-check claim_scope on the UPDATE itself: defense in
+                        # depth against a row whose claimability changed
+                        # between picking the candidate and updating it.
+                        .where(WorkflowTaskRow.task_id == candidate_id, claim_scope)
                         .values(
                             status="running",
                             lease_owner=worker_id,
@@ -1009,7 +1047,7 @@ class WorkflowV2Store:
                     run = (await session.execute(select(WorkflowV2RunRow).where(WorkflowV2RunRow.run_id == task.run_id))).scalar_one_or_none()
                     if run is not None:
                         run.status = "running"
-                    previous_owner = probe.lease_owner if probe is not None and probe.task_id == task.task_id else None
+                    previous_owner = candidate.lease_owner if candidate.task_id == task.task_id else None
                     session.add(
                         WorkflowLeaseAuditRow(
                             id=str(uuid4()),

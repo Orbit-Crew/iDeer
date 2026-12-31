@@ -77,7 +77,7 @@ services:
     # Mirror prod signal forwarding and shutdown budget so the 30s memory flush
     # and bounded lifespan hooks complete cleanly before SIGKILL.
     command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers ${GATEWAY_WORKERS:-1} --timeout-graceful-shutdown 10"
-    stop_grace_period: 90s
+    stop_grace_period: 100s
     # `exec` + `init`: signal forwarding and zombie reaping, aligned with
     # docker-compose.yaml (#6835).
     init: true

@@ -3808,11 +3808,11 @@ def test_signal_handler_forwards_original_signal_when_shutdown_fails(tmp_path, m
 
 @pytest.mark.parametrize(
     ("host_owned", "expected"),
-    [(False, {"SIGTERM", "SIGINT", "SIGHUP"}), (True, {"SIGHUP"})],
+    [(False, {"SIGTERM", "SIGINT", "SIGHUP"}), (True, set())],
     ids=["standalone", "host-owned"],
 )
 def test_signal_handlers_leave_stop_signals_to_a_host_that_owns_shutdown(tmp_path, monkeypatch, host_owned, expected):
-    """The Gateway drains runs before sandbox shutdown; only SIGHUP, which uvicorn ignores, keeps the fallback."""
+    """The Gateway drains runs before sandbox shutdown, so a host that owns shutdown gets no handlers at all, including SIGHUP."""
     from deerflow.sandbox import sandbox_provider as registry
 
     aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
@@ -3829,6 +3829,12 @@ def test_signal_handlers_leave_stop_signals_to_a_host_that_owns_shutdown(tmp_pat
         provider._register_signal_handlers()
 
     assert {aio_mod.signal.Signals(signum).name for signum in installed} == expected
+    if host_owned:
+        # No handler is installed, so nothing can call shutdown() from a
+        # signal frame or forward to a pre-existing handler via the provider.
+        provider.shutdown.assert_not_called()
+        forwarded.assert_not_called()
+        return
     installed[aio_mod.signal.SIGHUP](aio_mod.signal.SIGHUP, None)
     provider.shutdown.assert_called_once_with()
     forwarded.assert_called_once_with(aio_mod.signal.SIGHUP, None)

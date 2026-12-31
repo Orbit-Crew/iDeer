@@ -23,7 +23,9 @@ HOOKS_BOUNDED_BY_SHUTDOWN_HOOK_TIMEOUT: tuple[str, ...] = (
     "startup trash sweep",
     "notification delivery worker stop",
     "channel service stop",
+    "knowledge worker stop",
     "scheduled task service stop",
+    "mcp task service stop",
     "subagent batch service stop",
     "browser session close",
     "MCP session pool close",
@@ -65,8 +67,8 @@ def memory_flush_seconds() -> float:
 def lifespan_shutdown_seconds() -> float:
     """Worst-case lifespan shutdown: every bounded hook + retrieval-warm wait + run drain + memory flush.
 
-    Unbounded steps (OIDC close, MCP task-service stop, backend close) are
-    expected to be quick and are not modeled; deployments keep slack on top of
+    Unbounded steps (backend close) are expected to be quick and are not
+    modeled; deployments keep slack on top of
     this figure for them. Sandbox provider shutdown is unbounded too and is not
     quick: it runs one backend destroy per tracked sandbox after the run drain.
     """

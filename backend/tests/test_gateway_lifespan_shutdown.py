@@ -14,7 +14,7 @@ import logging
 import threading
 from contextlib import ExitStack, asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from fastapi import FastAPI
@@ -1087,3 +1087,117 @@ def test_lifespan_detaches_the_outbox_when_the_delivery_worker_cannot_start() ->
 
     # Startup survives, and nothing keeps enqueueing rows that no worker would send.
     scheduled_service.detach_notification_outbox.assert_called_once_with()
+
+
+async def _run_lifespan_with_hanging_worker_stop(*, hang: str) -> dict:
+    """Drive the lifespan with one worker ``stop()`` hanging forever.
+
+    ``hang`` selects ``"mcp_task_service"`` or ``"knowledge_worker"``. Returns
+    the elapsed wall-clock seconds plus the shutdown spies and ``app`` state so
+    callers can assert the timeout bounded exit and that later hooks still ran.
+    """
+    from app.gateway.app import _SHUTDOWN_HOOK_TIMEOUT_SECONDS, lifespan
+    from deerflow.config.extensions_config import ExtensionsConfig
+
+    async def hang_forever() -> None:
+        await asyncio.sleep(3600)
+
+    app = FastAPI()
+    startup_config = SimpleNamespace(
+        log_level="INFO",
+        memory=SimpleNamespace(
+            token_counting="char",
+            enabled=False,
+            shutdown_flush_timeout_seconds=5.0,
+        ),
+        mcp_tasks=SimpleNamespace(
+            enabled=False,
+            poll_interval_seconds=1,
+            lease_seconds=30,
+            max_concurrent_polls=1,
+            max_poll_backoff_seconds=1,
+            input_required_poll_interval_seconds=1,
+            tracking_degraded_after_errors=3,
+            max_result_bytes=65536,
+            result_preview_max_chars=200,
+        ),
+    )
+    fake_service = MagicMock()
+    fake_service.get_status.return_value = {}
+
+    async def fake_start(_startup_config, **_kwargs):
+        return fake_service
+
+    knowledge_worker = MagicMock()
+    knowledge_worker.start = MagicMock()
+    knowledge_worker.stop = AsyncMock(side_effect=hang_forever if hang == "knowledge_worker" else None)
+    mcp_task_service = MagicMock()
+    mcp_task_service.start = AsyncMock()
+    mcp_task_service.stop = AsyncMock(side_effect=hang_forever if hang == "mcp_task_service" else None)
+    set_mcp_task_submitter = MagicMock()
+    set_mcp_task_config_snapshot = MagicMock()
+    shutdown_subagent_batch_service = AsyncMock()
+    shutdown_memory_backend = AsyncMock()
+
+    @asynccontextmanager
+    async def runtime_with_mcp_task_repo(_app, _startup_config):
+        # A repository presence makes startup construct McpTaskService.
+        _app.state.mcp_task_repo = object()
+        yield
+
+    with (
+        patch("app.gateway.app.get_app_config", return_value=startup_config),
+        patch("app.gateway.app.get_gateway_config", return_value=MagicMock(host="x", port=0)),
+        patch("app.gateway.app.langgraph_runtime", runtime_with_mcp_task_repo),
+        patch("deerflow.skills.projection.ensure_public_skill_projection"),
+        patch("app.gateway.app.auth.close_oidc_service", AsyncMock(), create=True),
+        patch("app.channels.service.start_channel_service", side_effect=fake_start),
+        patch("app.channels.service.stop_channel_service", AsyncMock()),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=MagicMock()),
+        patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=ExtensionsConfig()),
+        patch("app.agentplatform.knowledge.worker.KnowledgeWorker", return_value=knowledge_worker),
+        patch("app.mcp_tasks.McpTaskService", return_value=mcp_task_service),
+        patch("deerflow.mcp.tasks.runtime.set_mcp_task_submitter", set_mcp_task_submitter),
+        patch("deerflow.mcp.tasks.runtime.set_mcp_task_config_snapshot", set_mcp_task_config_snapshot),
+        patch("app.gateway.app._shutdown_subagent_batch_service", shutdown_subagent_batch_service),
+        patch("app.gateway.app._shutdown_memory_backend", shutdown_memory_backend),
+    ):
+        loop = asyncio.get_event_loop()
+        start = loop.time()
+        async with lifespan(app):
+            pass
+        elapsed = loop.time() - start
+
+    assert _SHUTDOWN_HOOK_TIMEOUT_SECONDS < 30.0, "Timeout constant must stay modest"
+    return {
+        "elapsed": elapsed,
+        "app": app,
+        "set_mcp_task_submitter": set_mcp_task_submitter,
+        "set_mcp_task_config_snapshot": set_mcp_task_config_snapshot,
+        "shutdown_subagent_batch_service": shutdown_subagent_batch_service,
+        "shutdown_memory_backend": shutdown_memory_backend,
+    }
+
+
+def _assert_shutdown_bounded_and_complete(result: dict) -> None:
+    from app.gateway.app import _SHUTDOWN_HOOK_TIMEOUT_SECONDS
+
+    elapsed = result["elapsed"]
+    assert elapsed >= _SHUTDOWN_HOOK_TIMEOUT_SECONDS - 0.5, f"Lifespan exited too quickly ({elapsed:.2f}s); wait_for may not have been invoked."
+    assert elapsed < _SHUTDOWN_HOOK_TIMEOUT_SECONDS + 2.0, f"Lifespan shutdown took {elapsed:.2f}s; expected <= {_SHUTDOWN_HOOK_TIMEOUT_SECONDS + 2.0:.1f}s"
+    assert result["app"].state.knowledge_worker_available is False
+    assert result["app"].state.mcp_tasks_available is False
+    assert result["set_mcp_task_submitter"].call_args_list[-1] == call(None)
+    assert result["set_mcp_task_config_snapshot"].call_args_list[-1] == call(None)
+    result["shutdown_subagent_batch_service"].assert_awaited_once()
+    result["shutdown_memory_backend"].assert_awaited_once()
+
+
+def test_shutdown_is_bounded_when_mcp_task_service_stop_hangs():
+    """A hung ``mcp_task_service.stop()`` must not block Gateway exit."""
+    _assert_shutdown_bounded_and_complete(asyncio.run(_run_lifespan_with_hanging_worker_stop(hang="mcp_task_service")))
+
+
+def test_shutdown_is_bounded_when_knowledge_worker_stop_hangs():
+    """A hung ``knowledge_worker.stop()`` must not block Gateway exit."""
+    _assert_shutdown_bounded_and_complete(asyncio.run(_run_lifespan_with_hanging_worker_stop(hang="knowledge_worker")))

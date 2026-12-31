@@ -230,7 +230,11 @@ def _build_aio_provider(monkeypatch, backend, sandbox_ids):
     return provider
 
 
-@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT], ids=["SIGTERM", "SIGINT"])
+@pytest.mark.parametrize(
+    "signum",
+    [signal.SIGTERM, signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else []),
+    ids=["SIGTERM", "SIGINT"] + (["SIGHUP"] if hasattr(signal, "SIGHUP") else []),
+)
 def test_stop_signal_with_main_thread_provider_destroys_sandboxes_only_after_run_drain(monkeypatch, restore_signal_handlers, signum):
     """G6/S0: a provider built on the event-loop thread must not tear down from its signal handler."""
     from app.gateway.app import _runtime_with_mcp_pool_shutdown
@@ -249,9 +253,13 @@ def test_stop_signal_with_main_thread_provider_destroys_sandboxes_only_after_run
     def uvicorn_handle_exit(received, _frame):
         events.append(f"handle_exit:{signal.Signals(received).name}")
 
-    # uvicorn installs its handlers before lifespan startup builds anything.
+    # Pre-existing handlers are installed before lifespan startup builds
+    # anything; when the host owns shutdown the provider must not replace
+    # them (including SIGHUP) with a synchronous self.shutdown() handler.
     signal.signal(signal.SIGTERM, uvicorn_handle_exit)
     signal.signal(signal.SIGINT, uvicorn_handle_exit)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, uvicorn_handle_exit)
     monkeypatch.setattr(registry, "_default_sandbox_provider", None)
     pool = _runtime(monkeypatch, events)
 

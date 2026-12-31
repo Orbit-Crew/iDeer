@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.agentplatform.workflows.v2.store import WorkflowConcurrencyExceeded, WorkflowV2Store
 from deerflow.persistence.base import Base
-from deerflow.persistence.models.workflow_v2 import WorkflowCommandRow, WorkflowDefinitionVersionRow, WorkflowTaskRow, WorkflowV2RunRow
+from deerflow.persistence.models.workflow_v2 import WorkflowCommandRow, WorkflowDefinitionVersionRow, WorkflowLeaseAuditRow, WorkflowTaskRow, WorkflowV2RunRow
 
 
 @pytest_asyncio.fixture
@@ -553,3 +557,118 @@ async def test_clear_resume_command_consumes_the_intent() -> None:
     statement = session.execute.await_args.args[0]
     assert "UPDATE workflow_tasks" in str(statement)
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_claim_next_task_postgresql_uses_skip_locked_and_repeats_claim_scope() -> None:
+    session = AsyncMock()
+    session.add = MagicMock()
+    session.bind.dialect.name = "postgresql"
+    task = MagicMock(
+        spec=WorkflowTaskRow,
+        task_id="task-1",
+        run_id="run-1",
+        status="queued",
+        attempts=0,
+        lease_owner=None,
+        resume_command_id=None,
+        cancel_requested=False,
+    )
+    task_result = MagicMock()
+    task_result.scalar_one_or_none.return_value = task
+    run_result = MagicMock()
+    run_result.scalar_one_or_none.return_value = MagicMock(spec=WorkflowV2RunRow, run_id="run-1", status="queued")
+    probe_result = MagicMock()
+    probe_result.first.return_value = SimpleNamespace(task_id="task-1", lease_owner=None)
+    statements: list = []
+
+    def execute_stub(statement, *args, **kwargs):
+        statements.append(statement)
+        rendered = str(statement)
+        if rendered.startswith("SELECT") and "workflow_tasks" in rendered:
+            return probe_result
+        if "workflow_v2_runs" in rendered:
+            return run_result
+        return task_result
+
+    session.execute.side_effect = execute_stub
+    store = WorkflowV2Store(MagicMock(return_value=_Context(session)))
+
+    claimed = await store.claim_next_task("worker-1")
+
+    assert claimed is task
+    assert task.attempts == 1
+    candidate_sql = str(statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert candidate_sql.startswith("SELECT")
+    assert "FOR UPDATE SKIP LOCKED" in candidate_sql
+    update_statements = [statement for statement in statements if str(statement).startswith("UPDATE")]
+    assert len(update_statements) == 1
+    update_sql = str(update_statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    # Defense in depth: the outer UPDATE re-checks the claim scope (queued, or
+    # running with an expired lease) instead of trusting the candidate pick.
+    assert "workflow_tasks.status = 'queued'" in update_sql
+    assert "workflow_tasks.lease_expires_at <" in update_sql
+    assert not any(str(statement).strip().upper().startswith("BEGIN") for statement in statements)
+
+
+@pytest.mark.asyncio
+async def test_claim_next_task_sqlite_issues_begin_immediate_before_first_select() -> None:
+    session = AsyncMock()
+    session.add = MagicMock()
+    session.bind.dialect.name = "sqlite"
+    task = MagicMock(
+        spec=WorkflowTaskRow,
+        task_id="task-1",
+        run_id="run-1",
+        status="queued",
+        attempts=0,
+        lease_owner=None,
+        resume_command_id=None,
+        cancel_requested=False,
+    )
+    task_result = MagicMock()
+    task_result.scalar_one_or_none.return_value = task
+    run_result = MagicMock()
+    run_result.scalar_one_or_none.return_value = MagicMock(spec=WorkflowV2RunRow, run_id="run-1", status="queued")
+    probe_result = MagicMock()
+    probe_result.first.return_value = SimpleNamespace(task_id="task-1", lease_owner=None)
+    statements: list = []
+
+    def execute_stub(statement, *args, **kwargs):
+        statements.append(statement)
+        rendered = str(statement)
+        if rendered.strip().upper() == "BEGIN IMMEDIATE":
+            return MagicMock()
+        if rendered.startswith("SELECT") and "workflow_tasks" in rendered:
+            return probe_result
+        if "workflow_v2_runs" in rendered:
+            return run_result
+        return task_result
+
+    session.execute.side_effect = execute_stub
+    store = WorkflowV2Store(MagicMock(return_value=_Context(session)))
+
+    claimed = await store.claim_next_task("worker-1")
+
+    assert claimed is task
+    assert str(statements[0]).strip().upper() == "BEGIN IMMEDIATE"
+    assert len(statements) > 1
+    assert str(statements[1]).startswith("SELECT")
+
+
+@pytest.mark.asyncio
+async def test_claim_next_task_sqlite_concurrent_claims_have_exactly_one_winner(store_factory) -> None:
+    store = WorkflowV2Store(store_factory)
+    await store.create_run("run-single", "approval", 1, {}, "user-1")
+
+    claims = await asyncio.gather(store.claim_next_task("worker-a"), store.claim_next_task("worker-b"))
+
+    winners = [claim for claim in claims if claim is not None]
+    assert len(winners) == 1
+    assert winners[0].lease_owner in {"worker-a", "worker-b"}
+    assert winners[0].attempts == 1
+    async with store_factory() as session:
+        audits = list((await session.execute(select(WorkflowLeaseAuditRow))).scalars())
+    assert len(audits) == 1
+    assert audits[0].event_type == "claimed"
+    assert audits[0].worker_id == winners[0].lease_owner

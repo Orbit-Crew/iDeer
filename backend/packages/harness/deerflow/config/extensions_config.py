@@ -642,6 +642,13 @@ class ExtensionsConfig(BaseModel):
 _extensions_config: ExtensionsConfig | None = None
 _extensions_config_path: Path | None = None
 _extensions_config_signature: ConfigSignature | None = None
+# Fast-path freshness probe recorded alongside ``_extensions_config_signature``:
+# ``(st_mtime_ns, st_size, st_ino)`` of the file the cached revision was
+# parsed from. A matching key on ``get_extensions_config()`` means the file
+# has not been edited or atomically replaced since the load, so the SHA-256
+# signature probe can be skipped; any difference falls through to the
+# signature probe / reload, which still verifies content on reload.
+_extensions_config_stat_key: tuple[int, int, int] | None = None
 _extensions_config_is_custom = False
 # The explicit ``config_path`` the cached revision was loaded from, when
 # ``reload_extensions_config(config_path=...)`` chose a file that default
@@ -832,6 +839,52 @@ def _probe_extensions_config_state() -> tuple[Path | None, ConfigSignature | Non
     return path, get_config_signature(path)
 
 
+def _get_extensions_config_stat_key(config_path: Path) -> tuple[int, int, int] | None:
+    """Return ``(st_mtime_ns, st_size, st_ino)`` from a single ``stat()``.
+
+    Returns ``None`` when the file cannot be stat-ed (e.g. it does not
+    exist), so callers treat "no file" as a miss rather than a hit. The
+    nanosecond mtime and inode distinguish edits and atomic ``os.replace``
+    swaps that a float mtime / size pair alone would miss.
+    """
+    try:
+        stat_result = config_path.stat()
+    except OSError:
+        return None
+    return (stat_result.st_mtime_ns, stat_result.st_size, stat_result.st_ino)
+
+
+def _probe_extensions_config_stat_key() -> tuple[Path | None, tuple[int, int, int] | None]:
+    """Return the resolved config path and its stat key, without hashing.
+
+    Same resolution and "no usable file" reporting as
+    :func:`_probe_extensions_config_state`, but only a single ``stat()``
+    instead of a full-file SHA-256 read.
+    """
+    try:
+        path = ExtensionsConfig.resolve_config_path(_extensions_config_source)
+    except FileNotFoundError:
+        return None, None
+    if path is None:
+        return None, None
+    return path, _get_extensions_config_stat_key(path)
+
+
+def _stable_extensions_config_stat_key(config_path: Path, pre_read_stat_key: tuple[int, int, int] | None) -> tuple[int, int, int] | None:
+    """Return *pre_read_stat_key* only if the file is unchanged since it was taken.
+
+    A peer edit landing between the pre-read stat and the signed read
+    (including one that restores the original ``mtime_ns``/size later)
+    would otherwise leave a parse recorded under a stat key that a
+    restored file matches again. Recording ``None`` instead forces the
+    next call through the signature probe, whose digest describes the
+    parsed bytes exactly.
+    """
+    if pre_read_stat_key is None:
+        return None
+    return pre_read_stat_key if _get_extensions_config_stat_key(config_path) == pre_read_stat_key else None
+
+
 def _load_and_cache_extensions_config(config_path: str | None = None) -> ExtensionsConfig:
     """Load the config from disk and record the revision it came from.
 
@@ -839,17 +892,24 @@ def _load_and_cache_extensions_config(config_path: str | None = None) -> Extensi
     digest use one read, so a competing edit or backup restore cannot leave
     one revision cached under another revision's signature.
     """
-    global _extensions_config, _extensions_config_path, _extensions_config_signature
+    global _extensions_config, _extensions_config_path, _extensions_config_signature, _extensions_config_stat_key
     global _extensions_config_is_custom, _extensions_config_source, _extensions_config_rejected
 
     resolved_path = ExtensionsConfig.resolve_config_path(config_path)
     if resolved_path is None:
         loaded, signature = ExtensionsConfig(), None
+        current_stat_key = None
     else:
+        # Capture the stat key before reading, and publish it only if a
+        # post-read stat still matches and the parse succeeded; a failed
+        # load preserves the previous cache and stat key intact.
+        pre_read_stat_key = _get_extensions_config_stat_key(resolved_path)
         loaded, signature = ExtensionsConfig._from_path_with_signature(resolved_path)
+        current_stat_key = _stable_extensions_config_stat_key(resolved_path, pre_read_stat_key)
     _extensions_config = loaded
     _extensions_config_path = resolved_path
     _extensions_config_signature = signature
+    _extensions_config_stat_key = current_stat_key
     _extensions_config_is_custom = False
     _extensions_config_source = config_path or None
     _extensions_config_rejected = None
@@ -900,7 +960,7 @@ def get_extensions_config() -> ExtensionsConfig:
     Returns:
         The cached ExtensionsConfig instance.
     """
-    global _extensions_config, _extensions_config_path, _extensions_config_signature, _extensions_config_rejected
+    global _extensions_config, _extensions_config_path, _extensions_config_signature, _extensions_config_stat_key, _extensions_config_rejected
 
     with _extensions_config_lock:
         if _extensions_config is None:
@@ -908,18 +968,40 @@ def get_extensions_config() -> ExtensionsConfig:
         if _extensions_config_is_custom:
             return _extensions_config
 
-        current_path, current_signature = _probe_extensions_config_state()
-        if current_path == _extensions_config_path and current_signature == _extensions_config_signature:
+        current_path, current_stat_key = _probe_extensions_config_stat_key()
+        if current_path == _extensions_config_path and current_stat_key is not None and current_stat_key == _extensions_config_stat_key:
+            # Hot hit: the single stat above proves the file is unchanged
+            # since the load, so skip the SHA-256 signature probe entirely.
             return _extensions_config
 
+        current_path, current_signature = _probe_extensions_config_state()
         if current_path is None:
+            if _extensions_config_path is None:
+                # Unconfigured (empty) load: nothing on disk to warn about.
+                return _extensions_config
             _keep_last_known_good(current_path, current_signature, "Extensions config at %s is no longer available", _extensions_config_path)
+            return _extensions_config
+
+        if current_path == _extensions_config_path and current_signature == _extensions_config_signature:
+            # Signature hit: the stat miss was metadata-only (e.g. a touch)
+            # or a transient concurrent write. Keep the cached instance so
+            # its identity -- and AppConfig's extensions snapshot -- stays
+            # stable, refreshing the stat key only when a post-read stat
+            # still matches the one probed before the signature read; an
+            # unstable read keeps the old stat key so the next call
+            # re-verifies by signature.
+            if current_stat_key is not None and _get_extensions_config_stat_key(current_path) == current_stat_key:
+                _extensions_config_stat_key = current_stat_key
             return _extensions_config
 
         try:
             # Parse the probed file: a second search could publish an empty
-            # config if that file disappeared before parsing.
+            # config if that file disappeared before parsing. Capture the
+            # stat key before the signed read (see _load_and_cache) and
+            # publish it only if the file is unchanged after the parse.
+            pre_read_stat_key = _get_extensions_config_stat_key(current_path)
             loaded, loaded_signature = ExtensionsConfig._from_path_with_signature(current_path)
+            current_stat_key = _stable_extensions_config_stat_key(current_path, pre_read_stat_key)
         except Exception as exc:
             _keep_last_known_good(current_path, current_signature, "Extensions config at %s changed but could not be loaded (%s)", current_path, _describe_load_failure(exc))
             return _extensions_config
@@ -928,6 +1010,7 @@ def get_extensions_config() -> ExtensionsConfig:
         _extensions_config = loaded
         _extensions_config_path = current_path
         _extensions_config_signature = loaded_signature
+        _extensions_config_stat_key = current_stat_key
         _extensions_config_rejected = None
         return loaded
 
@@ -1022,13 +1105,14 @@ def reset_extensions_config() -> None:
     `get_extensions_config()` to reload from file. Useful for testing
     or when switching between different configurations.
     """
-    global _extensions_config, _extensions_config_path, _extensions_config_signature
+    global _extensions_config, _extensions_config_path, _extensions_config_signature, _extensions_config_stat_key
     global _extensions_config_is_custom, _extensions_config_source, _extensions_config_rejected
 
     with _extensions_config_lock:
         _extensions_config = None
         _extensions_config_path = None
         _extensions_config_signature = None
+        _extensions_config_stat_key = None
         _extensions_config_is_custom = False
         _extensions_config_source = None
         _extensions_config_rejected = None
@@ -1044,13 +1128,14 @@ def set_extensions_config(config: ExtensionsConfig) -> None:
     Args:
         config: The ExtensionsConfig instance to use.
     """
-    global _extensions_config, _extensions_config_path, _extensions_config_signature
+    global _extensions_config, _extensions_config_path, _extensions_config_signature, _extensions_config_stat_key
     global _extensions_config_is_custom, _extensions_config_source, _extensions_config_rejected
 
     with _extensions_config_lock:
         _extensions_config = config
         _extensions_config_path = None
         _extensions_config_signature = None
+        _extensions_config_stat_key = None
         _extensions_config_is_custom = True
         _extensions_config_source = None
         _extensions_config_rejected = None
