@@ -4,6 +4,12 @@ on:
   push:
     branches: [develop, "product/offline-*"]
 
+# Push-only lint workflow: cancel superseded runs for the same ref instead
+# of piling up duplicate checks.
+concurrency:
+  group: lint-check-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

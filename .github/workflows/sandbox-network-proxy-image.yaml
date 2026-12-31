@@ -13,6 +13,12 @@ on:
       - "docker/sandbox-network-proxy/**"
       - "backend/packages/harness/deerflow/community/aio_sandbox/network_proxy.py"
       - ".github/workflows/sandbox-network-proxy-image.yaml"
+# Cancel superseded PR validation, but never cancel a main publish mid-flight:
+# publishes queue per ref instead of corrupting/overwriting OCI artifacts.
+concurrency:
+  group: sandbox-network-proxy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: bytedance/deer-flow-sandbox-network-proxy
