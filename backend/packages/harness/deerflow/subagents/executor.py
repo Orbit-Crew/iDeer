@@ -35,6 +35,11 @@ from deerflow.agents.thread_state import SandboxState, ThreadDataState, ThreadSt
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
+
+# MAX_CONCURRENT_SUBAGENTS is re-exported below for backward compatibility
+# (plugins / legacy tests import it here); canonical definition lives in
+# deerflow.config.subagents_config.
+from deerflow.config.subagents_config import MAX_CONCURRENT_SUBAGENTS as MAX_CONCURRENT_SUBAGENTS
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_RUNTIME_KEY, execution_scope
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
 from deerflow.models import create_chat_model
@@ -2368,9 +2373,6 @@ class SubagentExecutor:
 
         execution_future.add_done_callback(forget_future)
         return execution_id
-
-
-MAX_CONCURRENT_SUBAGENTS = 3
 
 
 def request_cancel_background_task(execution_id: str) -> None:
