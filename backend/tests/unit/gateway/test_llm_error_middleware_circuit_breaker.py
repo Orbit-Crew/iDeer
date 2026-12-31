@@ -16,9 +16,17 @@ from deerflow.agents.middlewares.llm_error_handling_middleware import (
     _extract_retry_after_ms,
     _extract_status_code,
     _matches_any,
+    reset_circuit_breakers,
 )
 from deerflow.config.app_config import AppConfig
 from deerflow.config.sandbox_config import SandboxConfig
+
+
+@pytest.fixture(autouse=True)
+def _reset_circuit_breakers():
+    reset_circuit_breakers()
+    yield
+    reset_circuit_breakers()
 
 
 def _make_app_config() -> AppConfig:
@@ -30,6 +38,44 @@ def _build_middleware(**attrs: int) -> LLMErrorHandlingMiddleware:
     for key, value in attrs.items():
         setattr(middleware, key, value)
     return middleware
+
+
+# ---------------------------------------------------------------------------
+# Process-wide (provider, model) registry sharing
+# ---------------------------------------------------------------------------
+
+
+class TestCircuitBreakerRegistrySharing:
+    def test_two_instances_share_same_provider_model_but_not_other(self):
+        def _request(model_name: str) -> SimpleNamespace:
+            return SimpleNamespace(model=SimpleNamespace(model_name=model_name))
+
+        first = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+        second = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+
+        def failing(req):
+            raise RuntimeError("server busy")
+
+        # Trip the shared circuit for ("SimpleNamespace", "gpt-test").
+        first.wrap_model_call(_request("gpt-test"), failing)
+        first.wrap_model_call(_request("gpt-test"), failing)
+
+        # A separate instance for the same (provider, model) fast-fails.
+        calls = 0
+
+        def succeeding(req):
+            nonlocal calls
+            calls += 1
+            return AIMessage(content="ok")
+
+        result = second.wrap_model_call(_request("gpt-test"), succeeding)
+        assert calls == 0
+        assert "circuit breaker" in result.content.lower()
+
+        # A different (provider, model) stays closed on the same instance.
+        result = second.wrap_model_call(_request("other-model"), succeeding)
+        assert calls == 1
+        assert result.content == "ok"
 
 
 # ---------------------------------------------------------------------------
