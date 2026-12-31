@@ -153,17 +153,18 @@ services:
     # worker-local, so keep one worker while they are enabled.
     # --timeout-graceful-shutdown bounds how long open SSE connections may
     # delay lifespan shutdown after SIGTERM; stop_grace_period below must cover
-    # that bound plus the lifespan's worst case: nine hooks bounded at 5s each
-    # (trash sweep, notification worker, channel service, scheduled task
-    # service, subagent batch service, browser sessions, MCP session pool,
-    # run skill view GC loop, OIDC service), the 5s run drain and the 30s
-    # memory flush (memory.shutdown_flush_timeout_seconds) -- about 80s --
+    # that bound plus the lifespan's worst case: eleven hooks bounded at 5s each
+    # (trash sweep, notification worker, channel service, knowledge worker,
+    # scheduled task service, MCP task service, subagent batch service, browser
+    # sessions, MCP session pool, run skill view GC loop, OIDC service), the 5s
+    # run drain and the 30s memory flush
+    # (memory.shutdown_flush_timeout_seconds) -- about 90s --
     # plus slack.
     # backend/tests/_gateway_shutdown_budget.py pins the arithmetic.
     command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers ${GATEWAY_WORKERS:-1} --timeout-graceful-shutdown 10"
     # Docker's 10s default SIGKILLed the 30s memory queue flush
     # (memory.shutdown_flush_timeout_seconds) on every restart.
-    stop_grace_period: 90s
+    stop_grace_period: 100s
     # `exec` in the command above lets the stop signal reach uvicorn: a `sh -c`
     # that forks the server stays PID 1 with no SIGTERM handler, the kernel
     # drops the signal, and the lifespan shutdown never runs; every stop then
