@@ -1414,7 +1414,7 @@ async def task_tool(
                 f"[trace={trace_id}] Failed to request cancellation for background task {execution_id} during unwind",
                 exc_info=True,
             )
-        await _finalize_interrupted_subagent(runtime, execution_id, trace_id, max_poll_count)
+        await _finalize_interrupted_subagent(runtime, execution_id, trace_id, max_poll_count, grace_seconds=_UNEXPECTED_EXIT_GRACE_SECONDS)
         raise
     except Exception:
         # Unexpected poller failure (emit error, status-lookup bug, writer

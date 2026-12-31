@@ -18,6 +18,7 @@ Each test maps to specific uncovered lines identified by coverage analysis:
 
 import asyncio
 import importlib
+import time
 from enum import Enum
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -427,3 +428,94 @@ class TestTaskToolTaskDisappeared:
         assert "disappeared" in error_events[0]["error"].lower()
         # Verify cleanup was called
         assert cleanup_calls == ["tc-disappear"]
+
+
+# ===========================================================================
+# task_tool: cancellation unwind bounded by grace (P0-5a / S6)
+# ===========================================================================
+
+
+class TestTaskToolCancellationUnwindGrace:
+    """Cancelling ``task_tool`` while the subagent stays running must not
+    stall the parent run for ``max_poll_count * 5s`` (~31 minutes by default).
+    The ``CancelledError`` unwind waits only the short grace period, then
+    hands the remaining lifecycle to the deferred cleaner and re-raises."""
+
+    def test_cancellation_unwind_bounded_by_short_grace(self, monkeypatch):
+        config = _make_subagent_config()
+        cancel_calls: list[str] = []
+        scheduled_cleanups: list = []
+        emit_calls = 0
+        started = time.monotonic()
+
+        class DummyCleanupTask:
+            def add_done_callback(self, _callback):
+                return None
+
+        def fake_run_on_isolated_subagent_loop(coro):
+            scheduled_cleanups.append(coro)
+            coro.close()
+            return DummyCleanupTask()
+
+        async def cancel_on_second_emit(event, *, writer=None):
+            nonlocal emit_calls
+            emit_calls += 1
+            if emit_calls >= 2:
+                # Cancellation delivered at the task_running await point,
+                # while the subagent is still RUNNING.
+                raise asyncio.CancelledError
+            return None
+
+        monkeypatch.setattr(task_tool_module, "SubagentStatus", FakeSubagentStatus)
+        monkeypatch.setattr(
+            task_tool_module,
+            "SubagentExecutor",
+            type(
+                "DummyExecutor",
+                (),
+                {
+                    "__init__": lambda self, **kwargs: None,
+                    "execute_async": lambda self, prompt, task_id=None: "exec-cancel-grace",
+                },
+            ),
+        )
+        monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda _: config)
+        monkeypatch.setattr(
+            task_tool_module,
+            "get_background_task_result",
+            lambda _: _make_result(FakeSubagentStatus.RUNNING, ai_messages=["partial"]),
+        )
+        monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: lambda _event: None)
+        monkeypatch.setattr(task_tool_module, "aemit_custom_event", cancel_on_second_emit)
+        monkeypatch.setattr(
+            task_tool_module,
+            "request_cancel_background_task",
+            lambda execution_id: cancel_calls.append(execution_id),
+        )
+        monkeypatch.setattr(task_tool_module, "run_on_isolated_subagent_loop", fake_run_on_isolated_subagent_loop)
+        # Real asyncio.sleep + a tiny grace window: the unwind must return
+        # within the grace bound, not after max_poll_count polls. The poll
+        # interval is shortened only so the unfixed path exhausts its polls
+        # in ~13s (and fails the <6s bound) instead of ~65s.
+        monkeypatch.setattr(task_tool_module, "_UNEXPECTED_EXIT_GRACE_SECONDS", 0.2)
+        monkeypatch.setattr(task_tool_module, "_SUBAGENT_POLL_INTERVAL_SECONDS", 1.0)
+        monkeypatch.setattr(
+            task_tool_module,
+            "get_app_config",
+            lambda: SimpleNamespace(models=[SimpleNamespace(name="test-model")]),
+        )
+        monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: [])
+
+        with pytest.raises(asyncio.CancelledError):
+            _run_task_tool(
+                runtime=_make_runtime(),
+                description="test",
+                prompt="p",
+                subagent_type="general-purpose",
+                tool_call_id="tc-cancel-grace",
+            )
+
+        elapsed = time.monotonic() - started
+        assert elapsed < 6.0, f"cancellation unwind must re-raise promptly, took {elapsed:.1f}s"
+        assert cancel_calls == ["exec-cancel-grace"], "grace-bounded unwind must still request cooperative cancellation"
+        assert len(scheduled_cleanups) == 1, "remaining lifecycle must be handed to the deferred cleaner"
