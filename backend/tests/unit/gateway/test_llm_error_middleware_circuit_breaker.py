@@ -11,14 +11,23 @@ from langgraph.errors import GraphBubbleUp
 
 from deerflow.agents.middlewares.llm_error_handling_middleware import (
     LLMErrorHandlingMiddleware,
+    _circuit_key_for_request,
     _extract_error_code,
     _extract_error_detail,
     _extract_retry_after_ms,
     _extract_status_code,
     _matches_any,
+    reset_circuit_breakers,
 )
 from deerflow.config.app_config import AppConfig
 from deerflow.config.sandbox_config import SandboxConfig
+
+
+@pytest.fixture(autouse=True)
+def _reset_circuit_breakers():
+    reset_circuit_breakers()
+    yield
+    reset_circuit_breakers()
 
 
 def _make_app_config() -> AppConfig:
@@ -30,6 +39,176 @@ def _build_middleware(**attrs: int) -> LLMErrorHandlingMiddleware:
     for key, value in attrs.items():
         setattr(middleware, key, value)
     return middleware
+
+
+# ---------------------------------------------------------------------------
+# Process-wide (provider, model) registry sharing
+# ---------------------------------------------------------------------------
+
+
+class TestCircuitBreakerRegistrySharing:
+    def test_two_instances_share_same_provider_model_but_not_other(self):
+        def _request(model_name: str) -> SimpleNamespace:
+            return SimpleNamespace(model=SimpleNamespace(model_name=model_name))
+
+        first = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+        second = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+
+        def failing(req):
+            raise RuntimeError("server busy")
+
+        # Trip the shared circuit for ("SimpleNamespace", "gpt-test").
+        first.wrap_model_call(_request("gpt-test"), failing)
+        first.wrap_model_call(_request("gpt-test"), failing)
+
+        # A separate instance for the same (provider, model) fast-fails.
+        calls = 0
+
+        def succeeding(req):
+            nonlocal calls
+            calls += 1
+            return AIMessage(content="ok")
+
+        result = second.wrap_model_call(_request("gpt-test"), succeeding)
+        assert calls == 0
+        assert "circuit breaker" in result.content.lower()
+
+        # A different (provider, model) stays closed on the same instance.
+        result = second.wrap_model_call(_request("other-model"), succeeding)
+        assert calls == 1
+        assert result.content == "ok"
+
+    def test_cross_instance_failures_accumulate_one_plus_one(self):
+        """One failure on each of two instances trips the shared breaker."""
+        request = SimpleNamespace(model=SimpleNamespace(model_name="gpt-test"))
+        first = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+        second = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+        third = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+        handler_calls = 0
+
+        def failing(req):
+            nonlocal handler_calls
+            handler_calls += 1
+            raise RuntimeError("server busy")
+
+        first.wrap_model_call(request, failing)
+        assert handler_calls == 1
+        # Below threshold: the second instance must still reach the handler.
+        second.wrap_model_call(request, failing)
+        assert handler_calls == 2
+        # 1 + 1 accumulated failures trip the shared breaker.
+        result = third.wrap_model_call(request, failing)
+        assert handler_calls == 2
+        assert "circuit breaker" in result.content.lower()
+
+    def test_distinct_endpoints_same_model_stay_isolated(self):
+        """Two endpoints serving the same model string do not share a circuit."""
+        endpoint_a = SimpleNamespace(model=SimpleNamespace(model_name="gpt-4o", base_url="https://example-a.test/v1"))
+        endpoint_b = SimpleNamespace(model=SimpleNamespace(model_name="gpt-4o", base_url="https://example-b.test/v1"))
+        first = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+        second = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+
+        def failing(req):
+            raise RuntimeError("server busy")
+
+        first.wrap_model_call(endpoint_a, failing)
+        first.wrap_model_call(endpoint_a, failing)
+
+        calls = 0
+
+        def succeeding(req):
+            nonlocal calls
+            calls += 1
+            return AIMessage(content="ok")
+
+        # The healthy endpoint B is unaffected by endpoint A's open circuit.
+        result = second.wrap_model_call(endpoint_b, succeeding)
+        assert calls == 1
+        assert result.content == "ok"
+
+        # Endpoint A still fast-fails on the other instance.
+        result = second.wrap_model_call(endpoint_a, succeeding)
+        assert calls == 1
+        assert "circuit breaker" in result.content.lower()
+
+    def test_trailing_slash_endpoint_shares_circuit(self):
+        """Endpoint normalization treats a trailing slash as the same endpoint."""
+        with_slash = SimpleNamespace(model=SimpleNamespace(model_name="gpt-4o", base_url="https://example-a.test/v1/"))
+        without_slash = SimpleNamespace(model=SimpleNamespace(model_name="gpt-4o", base_url="https://example-a.test/v1"))
+        first = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+        second = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+
+        def failing(req):
+            raise RuntimeError("server busy")
+
+        first.wrap_model_call(with_slash, failing)
+        first.wrap_model_call(with_slash, failing)
+
+        calls = 0
+
+        def succeeding(req):
+            nonlocal calls
+            calls += 1
+            return AIMessage(content="ok")
+
+        result = second.wrap_model_call(without_slash, succeeding)
+        assert calls == 0
+        assert "circuit breaker" in result.content.lower()
+
+
+class TestCircuitKeyEndpointAndEmptyName:
+    @pytest.mark.parametrize(
+        "attr",
+        ["base_url", "openai_api_base", "anthropic_api_url", "api_base"],
+    )
+    def test_endpoint_attribute_distinguishes_keys(self, attr):
+        model_a = SimpleNamespace(model_name="gpt-4o", **{attr: "https://example-a.test/v1"})
+        model_b = SimpleNamespace(model_name="gpt-4o", **{attr: "https://example-b.test/v1"})
+        assert _circuit_key_for_request(SimpleNamespace(model=model_a)) != _circuit_key_for_request(SimpleNamespace(model=model_b))
+        assert _circuit_key_for_request(SimpleNamespace(model=model_a))[1] == "gpt-4o"
+        # Trailing slash / surrounding whitespace normalize to the same key.
+        model_a_slash = SimpleNamespace(model_name="gpt-4o", **{attr: " https://example-a.test/v1/ "})
+        assert _circuit_key_for_request(SimpleNamespace(model=model_a)) == _circuit_key_for_request(SimpleNamespace(model=model_a_slash))
+
+    def test_no_endpoint_falls_back_to_type_name(self):
+        model = SimpleNamespace(model_name="gpt-4o")
+        assert _circuit_key_for_request(SimpleNamespace(model=model)) == ("SimpleNamespace", "gpt-4o")
+
+    @pytest.mark.parametrize(
+        ("attrs", "expected"),
+        [
+            ({"model_name": "", "model": "gpt-4o"}, "gpt-4o"),
+            ({"model_name": "   ", "model": "gpt-4o"}, "gpt-4o"),
+            ({"model_name": "", "model": "", "model_id": "gpt-4o-mini"}, "gpt-4o-mini"),
+            ({"model_name": None, "model": "gpt-4o"}, "gpt-4o"),
+        ],
+    )
+    def test_blank_model_name_falls_through(self, attrs, expected):
+        assert _circuit_key_for_request(SimpleNamespace(model=SimpleNamespace(**attrs)))[1] == expected
+
+    def test_blank_model_name_shares_with_non_blank_same_model(self):
+        """A blank model_name falls through so both spellings share a circuit."""
+        blank = SimpleNamespace(model=SimpleNamespace(model_name="", model="gpt-4o"))
+        normal = SimpleNamespace(model=SimpleNamespace(model_name="gpt-4o"))
+        first = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+        second = _build_middleware(circuit_failure_threshold=2, retry_max_attempts=1)
+
+        def failing(req):
+            raise RuntimeError("server busy")
+
+        first.wrap_model_call(blank, failing)
+        first.wrap_model_call(blank, failing)
+
+        calls = 0
+
+        def succeeding(req):
+            nonlocal calls
+            calls += 1
+            return AIMessage(content="ok")
+
+        result = second.wrap_model_call(normal, succeeding)
+        assert calls == 0
+        assert "circuit breaker" in result.content.lower()
 
 
 # ---------------------------------------------------------------------------

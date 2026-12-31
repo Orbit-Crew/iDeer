@@ -10,7 +10,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, override
 
 from langchain.agents import AgentState
@@ -39,6 +39,104 @@ _NON_CIRCUIT_FAILURE_REASONS = {"burst_rate", "empty_response"}
 @dataclass(slots=True)
 class _CircuitAdmission:
     generation: int = -1
+
+
+@dataclass
+class _CircuitBreakerState:
+    """Per-``(provider, model)`` circuit state, shared process-wide."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    failure_count: int = 0
+    open_until: float = 0.0
+    state: str = "closed"
+    generation: int = 0
+    probe_in_flight: bool = False
+    probe_token: object | None = None
+    # Monotonic clock (not wall time) so NTP/VM clock steps cannot extend or
+    # shorten the open window. Instance-held in the original design so tests
+    # could inject a deterministic clock; kept per-state for the same reason.
+    clock: Callable[[], float] = time.monotonic
+
+
+_CIRCUIT_BREAKERS: dict[tuple[str, str], _CircuitBreakerState] = {}
+_CIRCUIT_REGISTRY_LOCK = threading.Lock()
+
+
+def _circuit_key_for_request(request: Any) -> tuple[str, str]:
+    model = getattr(request, "model", None) if request is not None else None
+    if model is None:
+        return ("default", "default")
+    if isinstance(model, str):
+        return ("str", model)
+    provider = _provider_for_model(model)
+    for attr in ("model_name", "model", "model_id"):
+        value = getattr(model, attr, None)
+        if isinstance(value, str):
+            if value.strip():
+                return (provider, value)
+            continue
+        if value is not None:
+            return (provider, str(value))
+    return (provider, "default")
+
+
+def _normalized_endpoint(model: Any) -> str | None:
+    """Return the model's normalized endpoint, or ``None`` when unset."""
+    for attr in ("base_url", "openai_api_base", "anthropic_api_url", "api_base"):
+        value = getattr(model, attr, None)
+        if isinstance(value, str):
+            normalized = value.strip().rstrip("/")
+            if normalized:
+                return normalized
+            continue
+        if value is not None:
+            normalized = str(value).strip().rstrip("/")
+            if normalized:
+                return normalized
+    return None
+
+
+def _provider_for_model(model: Any) -> str:
+    """Provider identity: class name, qualified by endpoint when present.
+
+    Two OpenAI-compatible endpoints serving the same model string (e.g.
+    ``"gpt-4o"``) are distinct providers for circuit purposes, so the
+    normalized endpoint is folded into the provider part of the key.
+    """
+    endpoint = _normalized_endpoint(model)
+    if endpoint:
+        return f"{type(model).__name__}@{endpoint}"
+    return type(model).__name__
+
+
+def _get_circuit_breaker_state(request: Any = None) -> _CircuitBreakerState:
+    """Return (creating on first use) the shared state for ``request``'s key."""
+    key = _circuit_key_for_request(request)
+    with _CIRCUIT_REGISTRY_LOCK:
+        state = _CIRCUIT_BREAKERS.get(key)
+        if state is None:
+            state = _CircuitBreakerState()
+            _CIRCUIT_BREAKERS[key] = state
+        return state
+
+
+def reset_circuit_breakers() -> None:
+    """Clear all registry state; test isolation only."""
+    with _CIRCUIT_REGISTRY_LOCK:
+        _CIRCUIT_BREAKERS.clear()
+
+
+# Legacy instance attribute name -> _CircuitBreakerState field.
+_CIRCUIT_ATTR_FIELDS: dict[str, str] = {
+    "_circuit_lock": "lock",
+    "_circuit_failure_count": "failure_count",
+    "_circuit_clock": "clock",
+    "_circuit_open_until": "open_until",
+    "_circuit_state": "state",
+    "_circuit_generation": "generation",
+    "_circuit_probe_in_flight": "probe_in_flight",
+    "_circuit_probe_token": "probe_token",
+}
 
 
 class EmptyModelResponseError(RuntimeError):
@@ -480,25 +578,40 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         # config-freshness race to admit waiters above the live cap.
         _apply_configured_cap(self.max_concurrent_llm_calls)
 
-        # Circuit Breaker state
-        self._circuit_lock = threading.Lock()
-        self._circuit_failure_count = 0
-        # Recovery timing uses a monotonic clock, not wall time: ``_circuit_open_until``
-        # is a *duration* deadline (now + recovery_timeout_sec), and a wall-clock
-        # backward step (NTP correction, VM resume, manual change) while the circuit
-        # is open would hold the fast-fail window open far past the configured
-        # timeout — shedding every LLM call until the clock caught up — while a
-        # forward jump would end it early. ``time.monotonic`` never moves backward
-        # and matches the rest of the harness's timeout/deadline convention. The
-        # reference is instance-held so tests can inject a deterministic clock.
-        # ``0.0`` is below any monotonic reading, so the initial closed state never
-        # reads as a pending open window.
-        self._circuit_clock = time.monotonic
-        self._circuit_open_until = 0.0
-        self._circuit_state = "closed"
-        self._circuit_generation = 0
-        self._circuit_probe_in_flight = False
-        self._circuit_probe_token: object | None = None
+        # Circuit-breaker state lives in the process-wide _CIRCUIT_BREAKERS
+        # registry, keyed by (provider, model) and resolved per request. The
+        # _circuit_* attribute shim below delegates to this instance's
+        # fallback state for callers/tests without a model, preserving the
+        # previous direct-attribute interface (and per-instance isolation).
+        self._default_circuit_state = _CircuitBreakerState()
+
+    def _resolve_circuit_state(self, request: Any = None) -> _CircuitBreakerState:
+        # Model-less requests (direct calls, SimpleNamespace() test doubles)
+        # have no (provider, model) identity to share; keep them on the
+        # instance's own state as before. Real requests carry request.model
+        # and share the process-wide registry entry.
+        if _circuit_key_for_request(request) == ("default", "default"):
+            state = self.__dict__.get("_default_circuit_state")
+            if state is None:
+                state = _CircuitBreakerState()
+                self.__dict__["_default_circuit_state"] = state
+            return state
+        return _get_circuit_breaker_state(request)
+
+    # Backward-compatible _circuit_* attribute access on the instance
+    # fallback state. Internal code resolves a per-request state explicitly.
+    def __getattr__(self, name: str) -> Any:
+        field = _CIRCUIT_ATTR_FIELDS.get(name)
+        if field is not None:
+            return getattr(self._resolve_circuit_state(), field)
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        field = _CIRCUIT_ATTR_FIELDS.get(name)
+        if field is not None:
+            setattr(self._resolve_circuit_state(), field, value)
+            return
+        super().__setattr__(name, value)
 
     def release_policy_parameters(self) -> dict[str, object]:
         return {
@@ -525,86 +638,92 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             candidates.append(reason_override)
         return min(candidates)
 
-    def _check_circuit(self, *, probe_token: object | None = None) -> bool:
+    def _check_circuit(self, *, probe_token: object | None = None, request: Any = None, state: _CircuitBreakerState | None = None) -> bool:
         """Returns True if circuit is OPEN (fast fail), False otherwise."""
-        with self._circuit_lock:
-            now = self._circuit_clock()
+        if state is None:
+            state = self._resolve_circuit_state(request)
+        with state.lock:
+            now = state.clock()
 
-            if self._circuit_state == "open":
-                if now < self._circuit_open_until:
+            if state.state == "open":
+                if now < state.open_until:
                     return True
-                self._circuit_generation += 1
-                self._circuit_state = "half_open"
-                self._circuit_probe_in_flight = False
-                self._circuit_probe_token = None
+                state.generation += 1
+                state.state = "half_open"
+                state.probe_in_flight = False
+                state.probe_token = None
 
-            if self._circuit_state == "half_open":
-                if self._circuit_probe_in_flight:
+            if state.state == "half_open":
+                if state.probe_in_flight:
                     return True
-                self._circuit_probe_in_flight = True
-                self._circuit_probe_token = probe_token
+                state.probe_in_flight = True
+                state.probe_token = probe_token
                 if isinstance(probe_token, _CircuitAdmission):
-                    probe_token.generation = self._circuit_generation
+                    probe_token.generation = state.generation
                 return False
 
             if isinstance(probe_token, _CircuitAdmission):
-                probe_token.generation = self._circuit_generation
+                probe_token.generation = state.generation
             return False
 
-    def _owns_current_circuit_generation(self, admission: _CircuitAdmission | None) -> bool:
+    def _owns_current_circuit_generation(self, state: _CircuitBreakerState, admission: _CircuitAdmission | None) -> bool:
         if admission is None:
             return True
-        if admission.generation != self._circuit_generation:
+        if admission.generation != state.generation:
             return False
-        if self._circuit_state == "half_open":
-            return self._circuit_probe_token is admission
-        return self._circuit_state == "closed"
+        if state.state == "half_open":
+            return state.probe_token is admission
+        return state.state == "closed"
 
-    def _record_success(self, *, admission: _CircuitAdmission | None = None) -> None:
-        with self._circuit_lock:
-            if not self._owns_current_circuit_generation(admission):
+    def _record_success(self, *, admission: _CircuitAdmission | None = None, request: Any = None, state: _CircuitBreakerState | None = None) -> None:
+        if state is None:
+            state = self._resolve_circuit_state(request)
+        with state.lock:
+            if not self._owns_current_circuit_generation(state, admission):
                 return
-            if self._circuit_state != "closed" or self._circuit_failure_count > 0:
+            if state.state != "closed" or state.failure_count > 0:
                 logger.info("Circuit breaker reset (Closed). LLM service recovered.")
-            if self._circuit_state == "half_open":
-                self._circuit_generation += 1
-            self._circuit_failure_count = 0
-            self._circuit_open_until = 0.0
-            self._circuit_state = "closed"
-            self._circuit_probe_in_flight = False
-            self._circuit_probe_token = None
+            if state.state == "half_open":
+                state.generation += 1
+            state.failure_count = 0
+            state.open_until = 0.0
+            state.state = "closed"
+            state.probe_in_flight = False
+            state.probe_token = None
 
-    def _record_failure(self, *, admission: _CircuitAdmission | None = None) -> None:
-        with self._circuit_lock:
-            if not self._owns_current_circuit_generation(admission):
+    def _record_failure(self, *, admission: _CircuitAdmission | None = None, request: Any = None, state: _CircuitBreakerState | None = None) -> None:
+        if state is None:
+            state = self._resolve_circuit_state(request)
+        with state.lock:
+            if not self._owns_current_circuit_generation(state, admission):
                 return
-            if self._circuit_state == "half_open":
-                self._circuit_open_until = self._circuit_clock() + self.circuit_recovery_timeout_sec
-                self._circuit_generation += 1
-                self._circuit_state = "open"
-                self._circuit_probe_in_flight = False
-                self._circuit_probe_token = None
+            if state.state == "half_open":
+                state.open_until = state.clock() + self.circuit_recovery_timeout_sec
+                state.generation += 1
+                state.state = "open"
+                state.probe_in_flight = False
+                state.probe_token = None
                 logger.error(
                     "Circuit breaker probe failed (Open). Will probe again after %ds.",
                     self.circuit_recovery_timeout_sec,
                 )
                 return
 
-            self._circuit_failure_count += 1
-            if self._circuit_failure_count >= self.circuit_failure_threshold:
-                self._circuit_open_until = self._circuit_clock() + self.circuit_recovery_timeout_sec
-                if self._circuit_state != "open":
-                    self._circuit_generation += 1
-                    self._circuit_state = "open"
-                    self._circuit_probe_in_flight = False
-                    self._circuit_probe_token = None
+            state.failure_count += 1
+            if state.failure_count >= self.circuit_failure_threshold:
+                state.open_until = state.clock() + self.circuit_recovery_timeout_sec
+                if state.state != "open":
+                    state.generation += 1
+                    state.state = "open"
+                    state.probe_in_flight = False
+                    state.probe_token = None
                     logger.error(
                         "Circuit breaker tripped (Open). Threshold reached (%d). Will probe after %ds.",
                         self.circuit_failure_threshold,
                         self.circuit_recovery_timeout_sec,
                     )
 
-    def _release_half_open_probe(self, *, admission: _CircuitAdmission | None = None) -> None:
+    def _release_half_open_probe(self, *, admission: _CircuitAdmission | None = None, request: Any = None, state: _CircuitBreakerState | None = None) -> None:
         """Release the in-flight half-open probe without recording a failure.
 
         Used when something other than a classified success/failure consumes the probe (a
@@ -612,13 +731,15 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         the next probe instead of fast-failing forever. The admission identity prevents an
         older call from releasing a different call's probe.
         """
-        with self._circuit_lock:
-            if not self._owns_current_circuit_generation(admission):
+        if state is None:
+            state = self._resolve_circuit_state(request)
+        with state.lock:
+            if not self._owns_current_circuit_generation(state, admission):
                 return
-            if self._circuit_state == "half_open":
-                self._circuit_generation += 1
-                self._circuit_probe_in_flight = False
-                self._circuit_probe_token = None
+            if state.state == "half_open":
+                state.generation += 1
+                state.probe_in_flight = False
+                state.probe_token = None
 
     def _classify_error(self, exc: BaseException) -> tuple[bool, str]:
         if isinstance(exc, AdmissionError):
@@ -948,7 +1069,11 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         handler: Callable[[ModelRequest], ModelResponse],
     ) -> ModelCallResult:
         admission = _CircuitAdmission()
-        if self._check_circuit(probe_token=admission):
+        # Pin the state entry once for this call: every transition below must
+        # settle/release the same entry _check_circuit admitted, even if the
+        # handler mutates request.model in the meantime.
+        circuit_state = self._resolve_circuit_state(request)
+        if self._check_circuit(probe_token=admission, request=request, state=circuit_state):
             return self._build_error_fallback_message(
                 self._build_circuit_breaker_message(),
                 error_type="CircuitBreakerOpen",
@@ -962,11 +1087,11 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             try:
                 response = self._bounded_model_call_sync(request, handler)
                 _raise_for_empty_response(response)
-                self._record_success(admission=admission)
+                self._record_success(admission=admission, request=request, state=circuit_state)
                 return response
             except GraphBubbleUp:
                 # Preserve LangGraph control-flow signals (interrupt/pause/resume).
-                self._release_half_open_probe(admission=admission)
+                self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
                 raise
             except Exception as exc:
                 retriable, reason = self._classify_error(exc)
@@ -987,7 +1112,7 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                     try:
                         self._emit_retry_event(attempt, wait_ms, reason, max_attempts=max_attempts)
                     except GraphBubbleUp:
-                        self._release_half_open_probe(admission=admission)
+                        self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
                         raise
                     time.sleep(wait_ms / 1000)
                     attempt += 1
@@ -999,10 +1124,10 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                     exc_info=exc,
                 )
                 if retriable and reason not in _NON_CIRCUIT_FAILURE_REASONS:
-                    self._record_failure(admission=admission)
+                    self._record_failure(admission=admission, request=request, state=circuit_state)
                 else:
                     # These outcomes do not show that the provider is broadly unavailable.
-                    self._release_half_open_probe(admission=admission)
+                    self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
                 return self._build_user_fallback_message(exc, reason)
 
     @override
@@ -1012,7 +1137,8 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelCallResult:
         admission = _CircuitAdmission()
-        if self._check_circuit(probe_token=admission):
+        circuit_state = self._resolve_circuit_state(request)
+        if self._check_circuit(probe_token=admission, request=request, state=circuit_state):
             return self._build_error_fallback_message(
                 self._build_circuit_breaker_message(),
                 error_type="CircuitBreakerOpen",
@@ -1027,11 +1153,11 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                 try:
                     response = await self._bounded_model_call(request, handler)
                     _raise_for_empty_response(response)
-                    self._record_success(admission=admission)
+                    self._record_success(admission=admission, request=request, state=circuit_state)
                     return response
                 except GraphBubbleUp:
                     # Preserve LangGraph control-flow signals (interrupt/pause/resume).
-                    self._release_half_open_probe(admission=admission)
+                    self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
                     raise
                 except Exception as exc:
                     retriable, reason = self._classify_error(exc)
@@ -1052,7 +1178,7 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                         try:
                             await self._aemit_retry_event(attempt, wait_ms, reason, max_attempts=max_attempts)
                         except GraphBubbleUp:
-                            self._release_half_open_probe(admission=admission)
+                            self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
                             raise
                         await asyncio.sleep(wait_ms / 1000)
                         attempt += 1
@@ -1064,15 +1190,15 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                         exc_info=exc,
                     )
                     if retriable and reason not in _NON_CIRCUIT_FAILURE_REASONS:
-                        self._record_failure(admission=admission)
+                        self._record_failure(admission=admission, request=request, state=circuit_state)
                     else:
                         # These outcomes do not show that the provider is broadly unavailable.
-                        self._release_half_open_probe(admission=admission)
+                        self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
                     return self._build_user_fallback_message(exc, reason)
         except asyncio.CancelledError:
             # Cancellation can arrive during admission, the provider call, retry
             # event delivery, or backoff. It is not a provider failure.
-            self._release_half_open_probe(admission=admission)
+            self._release_half_open_probe(admission=admission, request=request, state=circuit_state)
             raise
 
 
