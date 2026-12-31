@@ -1,6 +1,9 @@
 import { describe, test, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { fetch as apiFetch } from "@/core/api/fetcher";
+import {
+  DEFAULT_FETCH_TIMEOUT_MS,
+  fetch as apiFetch,
+} from "@/core/api/fetcher";
 
 vi.mock("@/core/auth/types", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/core/auth/types")>();
@@ -317,11 +320,18 @@ describe("api fetcher Request inputs", () => {
 
     await apiFetch("http://localhost/api/threads", { method: "TRACE" });
 
-    expect(nativeFetch).toHaveBeenCalledWith("http://localhost/api/threads", {
-      method: "TRACE",
-      headers: undefined,
-      credentials: "include",
-    });
+    expect(nativeFetch).toHaveBeenCalledWith(
+      "http://localhost/api/threads",
+      expect.objectContaining({
+        method: "TRACE",
+        headers: undefined,
+        credentials: "include",
+      }),
+    );
+    // No caller signal, so the default timeout installs one.
+    const calledInit = (nativeFetch as ReturnType<typeof vi.fn>).mock
+      .calls[0]![1] as RequestInit;
+    expect(calledInit.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("preserves an explicit CSRF header inherited from the Request", async () => {
@@ -408,5 +418,184 @@ describe("api fetcher Request inputs", () => {
     await apiFetch("http://localhost/api/threads", { method: "POST" });
 
     expect(sent[0]?.headers.get("X-CSRF-Token")).toBe("cookie-token");
+  });
+});
+
+describe("fetcher fetch timeout", () => {
+  let originalFetch: typeof globalThis.fetch;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  // A fetch that never settles on its own; it rejects only when the
+  // signal it was given aborts, like a real stalled request would.
+  function mockStalledFetch() {
+    const mockFetch = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<never>((_resolve, reject) => {
+          const signal =
+            init?.signal ??
+            (input instanceof Request ? input.signal : undefined);
+          const rejectWithAbort = () =>
+            reject(
+              signal?.reason instanceof Error
+                ? signal.reason
+                : Object.assign(new Error("The operation was aborted"), {
+                    name: "AbortError",
+                  }),
+            );
+          if (signal?.aborted) {
+            rejectWithAbort();
+            return;
+          }
+          signal?.addEventListener("abort", rejectWithAbort, { once: true });
+        }),
+    );
+    globalThis.fetch = mockFetch as unknown as typeof globalThis.fetch;
+    return mockFetch;
+  }
+
+  function passedSignal(mockFetch: ReturnType<typeof vi.fn>): AbortSignal {
+    const [input, init] = mockFetch.mock.calls[0]!;
+    return (init?.signal ??
+      (input instanceof Request ? input.signal : undefined)) as AbortSignal;
+  }
+
+  test("exports a 30s default timeout", () => {
+    expect(DEFAULT_FETCH_TIMEOUT_MS).toBe(30_000);
+  });
+
+  test("aborts a stalled fetch after the default timeout", async () => {
+    vi.useFakeTimers();
+    const mockFetch = mockStalledFetch();
+
+    const promise = apiFetch("/api/test");
+    const assertion = expect(promise).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(DEFAULT_FETCH_TIMEOUT_MS);
+
+    await assertion;
+    expect(passedSignal(mockFetch).aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("aborts after an explicit timeoutMs, not before", async () => {
+    vi.useFakeTimers();
+    const mockFetch = mockStalledFetch();
+
+    const promise = apiFetch("/api/test", { timeoutMs: 100 });
+    const assertion = expect(promise).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(passedSignal(mockFetch).aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await assertion;
+    expect(passedSignal(mockFetch).aborted).toBe(true);
+  });
+
+  test("clears the timer on fast success", async () => {
+    vi.useFakeTimers();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(new Response("ok", { status: 200 }));
+
+    const result = await apiFetch("/api/test");
+
+    expect(result.status).toBe(200);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("keeps a caller-supplied signal untouched when timeoutMs is omitted", async () => {
+    vi.useFakeTimers();
+    const mockFetch = mockStalledFetch();
+    const controller = new AbortController();
+
+    const promise = apiFetch("/api/test", { signal: controller.signal });
+    const assertion = expect(promise).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(DEFAULT_FETCH_TIMEOUT_MS * 2);
+
+    expect(controller.signal.aborted).toBe(false);
+    expect(passedSignal(mockFetch)).toBe(controller.signal);
+
+    controller.abort();
+    await assertion;
+  });
+
+  test("does not cut off a Request's own signal when timeoutMs is omitted", async () => {
+    vi.useFakeTimers();
+    const mockFetch = mockStalledFetch();
+    const controller = new AbortController();
+
+    const promise = apiFetch(
+      new Request("http://localhost/api/test", {
+        signal: controller.signal,
+      }),
+    );
+    const assertion = expect(promise).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(DEFAULT_FETCH_TIMEOUT_MS * 2);
+
+    expect(controller.signal.aborted).toBe(false);
+
+    controller.abort();
+    await assertion;
+    expect(passedSignal(mockFetch).aborted).toBe(true);
+  });
+
+  it.each([0, false] as (number | false)[])(
+    "disables the timeout when timeoutMs is %s",
+    async (timeoutMs) => {
+      vi.useFakeTimers();
+      let resolveFetch!: (response: Response) => void;
+      globalThis.fetch = vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      );
+
+      const promise = apiFetch("/api/test", { timeoutMs });
+      await vi.advanceTimersByTimeAsync(DEFAULT_FETCH_TIMEOUT_MS * 2);
+
+      resolveFetch(new Response("ok", { status: 200 }));
+      await expect(promise).resolves.toMatchObject({ status: 200 });
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  test("combines caller signal and explicit timeout: timeout fires first", async () => {
+    vi.useFakeTimers();
+    mockStalledFetch();
+    const controller = new AbortController();
+
+    const promise = apiFetch("/api/test", {
+      signal: controller.signal,
+      timeoutMs: 100,
+    });
+    const assertion = expect(promise).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(100);
+
+    await assertion;
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  test("combines caller signal and explicit timeout: caller abort wins early", async () => {
+    vi.useFakeTimers();
+    mockStalledFetch();
+    const controller = new AbortController();
+
+    const promise = apiFetch("/api/test", {
+      signal: controller.signal,
+      timeoutMs: 10_000,
+    });
+    const assertion = expect(promise).rejects.toThrow();
+    controller.abort();
+
+    await assertion;
   });
 });

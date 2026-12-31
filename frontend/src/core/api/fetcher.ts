@@ -56,7 +56,19 @@ export function readCsrfCookie(): string | null {
 export interface FetchOptions extends RequestInit {
   /** When false, skip the automatic 401 → login redirect. Default: true. */
   redirectOn401?: boolean;
+  /**
+   * Abort the request after this many milliseconds. Defaults to
+   * {@link DEFAULT_FETCH_TIMEOUT_MS} when no caller signal is supplied;
+   * `0` or `false` disables the timeout entirely (long-lived SSE /
+   * upload callers). A caller-supplied `signal` with `timeoutMs`
+   * omitted is kept untouched, so streaming/upload cancellation is
+   * never cut off by the default.
+   */
+  timeoutMs?: number | false;
 }
+
+/** Default abortable timeout for requests without a caller signal. */
+export const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 /**
  * Fetch with credentials and automatic CSRF protection.
  *
@@ -109,11 +121,44 @@ export async function fetch(
     }
   }
 
-  const res = await globalThis.fetch(input, {
-    ...init,
+  const { timeoutMs, ...restInit } = init ?? {};
+  const callerSignal = init?.signal ?? request?.signal;
+  // A caller signal with no explicit timeout keeps streaming/upload
+  // cancellation untouched; an explicit timeout combines with it.
+  // `0`/`false` (or a non-positive number) disables the timer.
+  const timeoutEnabled =
+    timeoutMs === undefined
+      ? callerSignal === undefined
+      : typeof timeoutMs === "number" && timeoutMs > 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let effectiveSignal: AbortSignal | undefined;
+  if (timeoutEnabled) {
+    const timeoutController = new AbortController();
+    timer = setTimeout(
+      () => timeoutController.abort(),
+      typeof timeoutMs === "number" ? timeoutMs : DEFAULT_FETCH_TIMEOUT_MS,
+    );
+    effectiveSignal = callerSignal
+      ? AbortSignal.any([callerSignal, timeoutController.signal])
+      : timeoutController.signal;
+  }
+  const fetchInit: RequestInit = {
+    ...restInit,
     headers,
     credentials: "include",
-  });
+  };
+  if (effectiveSignal !== undefined) {
+    fetchInit.signal = effectiveSignal;
+  }
+
+  let res: Response;
+  try {
+    res = await globalThis.fetch(input, fetchInit);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 
   if (res.status === 401 && init?.redirectOn401 !== false) {
     if (typeof window === "undefined") {
