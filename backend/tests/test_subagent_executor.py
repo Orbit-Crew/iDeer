@@ -11,6 +11,7 @@ Covers:
 """
 
 import asyncio
+import atexit
 import dataclasses
 import importlib
 import inspect
@@ -20,6 +21,7 @@ import threading
 import time
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FuturesTimeoutError
+from contextlib import contextmanager
 from contextvars import Context
 from datetime import UTC, datetime
 from importlib.metadata import version as package_version
@@ -137,6 +139,38 @@ def _patch_default_get_app_config(executor_module):
     return executor_module
 
 
+@contextmanager
+def _reload_executor_isolated(*, patch_default_app_config: bool = True):
+    """Reload ``deerflow.subagents.executor`` for one test and restore its dict.
+
+    In-place ``importlib.reload`` replaces ``SubagentStatus`` (breaking enum
+    identity checks cached by other modules such as ``executor_bridge``) and
+    rebinds ``ThreadState`` to the ``MagicMock`` installed by
+    ``_setup_executor_classes``. Restoring the pre-reload ``__dict__`` snapshot
+    preserves reload semantics inside the test while preventing identity and
+    mocked-import leaks into later tests sharing the same pytest worker.
+    """
+    executor = importlib.import_module("deerflow.subagents.executor")
+    snapshot = dict(executor.__dict__)
+    previous_shutdown = snapshot.get("_shutdown_isolated_subagent_loop")
+    reloaded_shutdown = None
+    try:
+        reloaded = importlib.reload(executor)
+        reloaded_shutdown = reloaded.__dict__.get("_shutdown_isolated_subagent_loop")
+        if patch_default_app_config:
+            _patch_default_get_app_config(reloaded)
+        yield reloaded
+    finally:
+        if callable(reloaded_shutdown) and reloaded_shutdown is not previous_shutdown:
+            atexit.unregister(reloaded_shutdown)
+            reloaded_shutdown()
+        executor.__dict__.clear()
+        executor.__dict__.update(snapshot)
+        if callable(previous_shutdown):
+            atexit.unregister(previous_shutdown)
+            atexit.register(previous_shutdown)
+
+
 @pytest.fixture(autouse=True)
 def _setup_executor_classes():
     """Set up mocked modules and import real executor classes.
@@ -188,6 +222,8 @@ def _setup_executor_classes():
     )
 
     executor_module = sys.modules["deerflow.subagents.executor"]
+    has_original_get_app_config = "get_app_config" in executor_module.__dict__
+    original_get_app_config = executor_module.__dict__.get("get_app_config")
 
     # Most tests in this module patch _create_agent and exercise executor
     # control flow only. Keep those tests hermetic: CI checkouts do not include
@@ -208,7 +244,12 @@ def _setup_executor_classes():
 
     yield classes
 
-    # Cleanup: Restore original modules
+    # Cleanup: Restore original modules and patched executor config hook
+    if has_original_get_app_config:
+        executor_module.get_app_config = original_get_app_config
+    else:
+        executor_module.__dict__.pop("get_app_config", None)
+
     for name in _MOCKED_MODULE_NAMES:
         if original_modules[name] is not None:
             sys.modules[name] = original_modules[name]
@@ -3209,9 +3250,8 @@ class TestThreadSafety:
     @pytest.fixture
     def executor_module(self, _setup_executor_classes):
         """Import the executor module with real classes."""
-        executor = importlib.import_module("deerflow.subagents.executor")
-
-        return _patch_default_get_app_config(importlib.reload(executor))
+        with _reload_executor_isolated() as executor:
+            yield executor
 
     def test_run_on_isolated_subagent_loop_survives_caller_loop_teardown(self, executor_module):
         """Pinning work to the process-owned persistent subagent loop must keep
@@ -3658,9 +3698,8 @@ class TestCleanupBackgroundTask:
     def executor_module(self, _setup_executor_classes):
         """Import the executor module with real classes."""
         # Re-import to get the real module with cleanup_background_task
-        executor = importlib.import_module("deerflow.subagents.executor")
-
-        return _patch_default_get_app_config(importlib.reload(executor))
+        with _reload_executor_isolated() as executor:
+            yield executor
 
     def test_execute_async_removes_entry_when_submit_fails(self, executor_module, classes, base_config):
         """A failed submit must not leave a PENDING entry nothing will ever poll.
@@ -3917,9 +3956,8 @@ class TestCooperativeCancellation:
     @pytest.fixture
     def executor_module(self, _setup_executor_classes):
         """Import the executor module with real classes."""
-        executor = importlib.import_module("deerflow.subagents.executor")
-
-        return _patch_default_get_app_config(importlib.reload(executor))
+        with _reload_executor_isolated() as executor:
+            yield executor
 
     @pytest.mark.anyio
     async def test_aexecute_cancelled_before_streaming(self, classes, base_config, mock_agent, msg):
@@ -5039,8 +5077,8 @@ class TestSubagentTracingWiring:
 
     @pytest.fixture
     def executor_module(self, _setup_executor_classes):
-        executor = importlib.import_module("deerflow.subagents.executor")
-        return _patch_default_get_app_config(importlib.reload(executor))
+        with _reload_executor_isolated() as executor:
+            yield executor
 
     @pytest.fixture(autouse=True)
     def _clear_langfuse_env(self, monkeypatch):
@@ -5336,8 +5374,8 @@ class TestSubagentGuardrailAttribution:
 
     @pytest.fixture
     def executor_module(self, _setup_executor_classes):
-        executor = importlib.import_module("deerflow.subagents.executor")
-        return _patch_default_get_app_config(importlib.reload(executor))
+        with _reload_executor_isolated() as executor:
+            yield executor
 
     def _make_executor(
         self,
@@ -6902,11 +6940,8 @@ _PRELOADED_LEAF_MODULES = [
 
 @pytest.fixture
 def executor_module(_setup_executor_classes):
-    import importlib
-
-    from deerflow.subagents import executor
-
-    return importlib.reload(executor)
+    with _reload_executor_isolated(patch_default_app_config=False) as executor:
+        yield executor
 
 
 class TestSubagentStatus:
