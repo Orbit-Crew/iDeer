@@ -19,6 +19,16 @@ from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 pytestmark = pytest.mark.no_auto_user
 
 
+@pytest.fixture(autouse=True)
+def _reset_mcp_cache_and_pool():
+    """Isolate process-global MCP cache and session-pool bindings per test."""
+    from deerflow.mcp.cache import reset_mcp_tools_cache
+
+    reset_mcp_tools_cache()
+    yield
+    reset_mcp_tools_cache()
+
+
 def _make_app(role: str = "admin"):
 
     from app.gateway.auth.models import User
