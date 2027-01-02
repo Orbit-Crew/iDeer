@@ -146,6 +146,29 @@ def _reset_skill_storage_singleton():
 
 
 @pytest.fixture(autouse=True)
+def _reset_skills_cache_reset_tracker():
+    """Start every test with a never-polled shared skills-cache reset tracker.
+
+    ``deerflow.agents.lead_agent.prompt`` keeps one process-wide
+    ``SharedResetMarkerTracker`` that remembers the marker signature it last saw
+    beside the (session-shared) test extensions config. Any earlier test that
+    publishes a marker the tracker did not publish itself leaves a stale
+    observation behind; the next cache lookup that is more than one poll
+    interval later then retires the enabled-skills cache mid-test, which makes
+    tests that pre-seed the cache (for example
+    ``test_prompt_edge_cases``) fail depending on worker order and timing.
+    Production behaviour is correct (a foreign publication must invalidate), so
+    the isolation belongs here. The module is looked up lazily so tests that
+    never import it do not pay for the import; an unimported module has no
+    tracker state to leak.
+    """
+    prompt_module = sys.modules.get("deerflow.agents.lead_agent.prompt")
+    if prompt_module is not None:
+        prompt_module._skills_cache_reset_tracker.reset()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_frozen_checkpoint_channel_mode(monkeypatch):
     """Reset the process-global frozen checkpoint channel mode between tests.
 
