@@ -1,4 +1,4 @@
-"""In-memory RunEventStore. Used when run_events.backend=memory (default) and in tests.
+"""In-memory RunEventStore. Used when run_events.backend=memory (or as fallback when database.backend=memory) and in tests.
 
 Thread-safe for single-process async usage (no threading locks needed
 since all mutations happen within the same event loop).
@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import weakref
+from collections import OrderedDict
 from copy import deepcopy
 from datetime import UTC, datetime
 
@@ -16,10 +17,25 @@ from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore
 from deerflow.runtime.user_context import AUTO, _AutoSentinel
 
+DEFAULT_MAX_THREADS = 500
+DEFAULT_MAX_EVENTS_PER_THREAD = 10_000
+
 
 class MemoryRunEventStore(RunEventStore):
-    def __init__(self) -> None:
-        self._events: dict[str, list[dict]] = {}  # thread_id -> seq-sorted event list
+    def __init__(
+        self,
+        max_threads: int = DEFAULT_MAX_THREADS,
+        max_events: int = DEFAULT_MAX_EVENTS_PER_THREAD,
+    ) -> None:
+        if max_threads < 1:
+            raise ValueError(f"max_threads must be >= 1, got {max_threads}")
+        if max_events < 1:
+            raise ValueError(f"max_events must be >= 1, got {max_events}")
+        self._max_threads = max_threads
+        self._max_events = max_events
+        # OrderedDict tracks thread recency (LRU at front, MRU at back) so
+        # excess threads can be evicted in O(1).
+        self._events: OrderedDict[str, list[dict]] = OrderedDict()  # thread_id -> seq-sorted event list
         # Messages-only projection of ``_events`` (same dict objects, no copies),
         # kept in seq order so message pagination is O(log m + page) via bisect
         # instead of re-scanning every event on each request.
@@ -36,6 +52,63 @@ class MemoryRunEventStore(RunEventStore):
         # Guarded singleton writes may await a lifecycle callback, so deletion
         # needs an explicit fence rather than relying on no-await atomicity.
         self._mutation_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    def _touch_thread(self, thread_id: str) -> None:
+        if thread_id in self._events:
+            self._events.move_to_end(thread_id)
+
+    def _evict_excess_threads(self) -> None:
+        while len(self._events) > self._max_threads:
+            evicted_tid, _ = self._events.popitem(last=False)
+            self._messages.pop(evicted_tid, None)
+            self._events_by_run.pop(evicted_tid, None)
+            self._messages_by_run.pop(evicted_tid, None)
+            self._seq_counters.pop(evicted_tid, None)
+
+    def _trim_thread_events(self, thread_id: str) -> None:
+        thread_events = self._events.get(thread_id)
+        if not thread_events:
+            return
+        overflow = len(thread_events) - self._max_events
+        if overflow <= 0:
+            return
+        dropped = thread_events[:overflow]
+        del thread_events[:overflow]
+
+        dropped_messages = 0
+        dropped_by_run: dict[str, int] = {}
+        dropped_msgs_by_run: dict[str, int] = {}
+        for ev in dropped:
+            run_id = ev["run_id"]
+            dropped_by_run[run_id] = dropped_by_run.get(run_id, 0) + 1
+            if ev["category"] == "message":
+                dropped_messages += 1
+                dropped_msgs_by_run[run_id] = dropped_msgs_by_run.get(run_id, 0) + 1
+
+        if dropped_messages:
+            messages = self._messages.get(thread_id)
+            if messages is not None:
+                del messages[:dropped_messages]
+                if not messages:
+                    self._messages.pop(thread_id, None)
+
+        events_by_run = self._events_by_run.get(thread_id)
+        if events_by_run is not None:
+            for run_id, count in dropped_by_run.items():
+                run_events = events_by_run.get(run_id)
+                if run_events is not None:
+                    del run_events[:count]
+                    if not run_events:
+                        events_by_run.pop(run_id, None)
+
+        messages_by_run = self._messages_by_run.get(thread_id)
+        if messages_by_run is not None:
+            for run_id, count in dropped_msgs_by_run.items():
+                run_msgs = messages_by_run.get(run_id)
+                if run_msgs is not None:
+                    del run_msgs[:count]
+                    if not run_msgs:
+                        messages_by_run.pop(run_id, None)
 
     def _get_mutation_lock(self, thread_id: str) -> asyncio.Lock:
         lock = self._mutation_locks.get(thread_id)
@@ -60,7 +133,14 @@ class MemoryRunEventStore(RunEventStore):
         content: str | dict = "",
         metadata: dict | None = None,
         created_at: str | None = None,
+        trim: bool = True,
     ) -> dict:
+        if thread_id in self._events:
+            self._events.move_to_end(thread_id)
+        else:
+            self._events[thread_id] = []
+            self._evict_excess_threads()
+
         seq = self._next_seq(thread_id)
         record = {
             "thread_id": thread_id,
@@ -72,11 +152,13 @@ class MemoryRunEventStore(RunEventStore):
             "seq": seq,
             "created_at": created_at or datetime.now(UTC).isoformat(),
         }
-        self._events.setdefault(thread_id, []).append(record)
+        self._events[thread_id].append(record)
         self._events_by_run.setdefault(thread_id, {}).setdefault(run_id, []).append(record)
         if category == "message":
             self._messages.setdefault(thread_id, []).append(record)
             self._messages_by_run.setdefault(thread_id, {}).setdefault(run_id, []).append(record)
+        if trim:
+            self._trim_thread_events(thread_id)
         return record
 
     async def put(
@@ -104,9 +186,13 @@ class MemoryRunEventStore(RunEventStore):
 
     async def put_batch(self, events):
         results = []
+        touched_threads: set[str] = set()
         for ev in events:
-            record = self._put_one(**ev)
+            record = self._put_one(**ev, trim=False)
+            touched_threads.add(record["thread_id"])
             results.append(deepcopy(record))
+        for thread_id in touched_threads:
+            self._trim_thread_events(thread_id)
         return results
 
     async def put_if_absent(
@@ -146,6 +232,7 @@ class MemoryRunEventStore(RunEventStore):
     async def list_messages(self, thread_id, *, limit=50, before_seq=None, after_seq=None, user_id: str | None | _AutoSentinel = AUTO):
         # ``messages`` is messages-only and seq-sorted, so the seq window is a
         # contiguous slice located with bisect (O(log m)) rather than a full scan.
+        self._touch_thread(thread_id)
         messages = self._messages.get(thread_id, [])
 
         if after_seq is not None:
@@ -175,6 +262,7 @@ class MemoryRunEventStore(RunEventStore):
     ):
         # ``_events_by_run`` is already scoped to this run and seq-ordered, so we
         # touch only this run's events instead of scanning the whole thread.
+        self._touch_thread(thread_id)
         run_events = self._events_by_run.get(thread_id, {}).get(run_id, [])
         if event_types is not None:
             run_events = [e for e in run_events if e["event_type"] in event_types]
@@ -188,6 +276,7 @@ class MemoryRunEventStore(RunEventStore):
         # Per-run, messages-only, seq-sorted: the seq window is a contiguous
         # slice located with bisect (O(log m_run)) over only this run's
         # messages, instead of re-scanning the whole thread's event log.
+        self._touch_thread(thread_id)
         messages = self._messages_by_run.get(thread_id, {}).get(run_id, [])
         lo = 0 if after_seq is None else bisect.bisect_right(messages, after_seq, key=lambda e: e["seq"])
         hi = len(messages) if before_seq is None else bisect.bisect_left(messages, before_seq, key=lambda e: e["seq"])
@@ -200,6 +289,7 @@ class MemoryRunEventStore(RunEventStore):
         return deepcopy(window[-limit:])
 
     async def get_last_visible_ai_seq_by_run(self, thread_id, run_ids, *, user_id: str | None | _AutoSentinel = AUTO):
+        self._touch_thread(thread_id)
         result: dict[str, int] = {}
         messages_by_run = self._messages_by_run.get(thread_id, {})
         for run_id in run_ids:
@@ -211,9 +301,11 @@ class MemoryRunEventStore(RunEventStore):
         return result
 
     async def count_messages(self, thread_id):
+        self._touch_thread(thread_id)
         return len(self._messages.get(thread_id, []))
 
     async def get_message_seqs(self, thread_id, identities, *, user_id: str | None | _AutoSentinel = AUTO):
+        self._touch_thread(thread_id)
         wanted = set(identities)
         if not wanted:
             return {}

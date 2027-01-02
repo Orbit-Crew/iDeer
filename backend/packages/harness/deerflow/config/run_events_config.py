@@ -22,8 +22,10 @@ from deerflow.config._boolean_guards import reject_boolean
 
 class RunEventsConfig(BaseModel):
     backend: Literal["memory", "db", "jsonl"] = Field(
-        default="memory",
-        description="Storage backend for run events. 'memory' for development (no persistence), 'db' for production (SQL queries), 'jsonl' for lightweight single-node persistence.",
+        default="db",
+        description=(
+            "Storage backend for run events. 'db' (default) for production SQL persistence (falls back to 'memory' when database.backend='memory'), 'memory' for in-memory development, 'jsonl' for lightweight single-node persistence."
+        ),
     )
     max_trace_content: int = Field(
         default=10240,
@@ -40,3 +42,20 @@ class RunEventsConfig(BaseModel):
         default=True,
         description="Whether RunJournal should accumulate token counts to RunRow.",
     )
+
+    def resolve_backend(self, database_backend: str | None = None) -> Literal["memory", "db", "jsonl"]:
+        """Return the effective backend, falling back from 'db' to 'memory' when database.backend == 'memory'."""
+        if self.backend == "db" and database_backend == "memory":
+            return "memory"
+        return self.backend
+
+
+def resolve_run_events_backend(
+    config: RunEventsConfig | None,
+    *,
+    database_backend: str | None = None,
+) -> Literal["memory", "db", "jsonl"]:
+    """Resolve effective run_events backend given an optional config and database backend."""
+    if config is None:
+        return "memory"
+    return config.resolve_backend(database_backend)
