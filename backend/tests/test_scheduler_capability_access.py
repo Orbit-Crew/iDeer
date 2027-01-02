@@ -372,7 +372,7 @@ async def test_reused_thread_goal_is_rejected(monkeypatch):
 async def test_create_rejects_unusable_goal_and_end_bounds(monkeypatch, bounds):
     prepare, repo, *_ = _setup(monkeypatch)
     capability = await prepare()
-    definition = {"title": "Report", "prompt": "Write report", "schedule_type": "once", "schedule_spec": {"run_at": "2027-01-01T00:00:00+00:00"}, "timezone": "UTC", **bounds}
+    definition = {"title": "Report", "prompt": "Write report", "schedule_type": "once", "schedule_spec": {"run_at": _FUTURE}, "timezone": "UTC", **bounds}
     result = await capability.manage(action="create", request=definition)
     assert result["status_code"] == 422
     repo.create.assert_not_awaited()
