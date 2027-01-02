@@ -50,7 +50,7 @@ def _prepare_database_sqlite_checkpointer_path(db_config) -> str:
     return conn_str
 
 
-def _build_postgres_pool(conn_string: str, schema: str = ""):
+def _build_postgres_pool(conn_string: str, schema: str = "", *, min_size: int = 4, max_size: int = 24):
     """Build an AsyncConnectionPool with TCP keepalive and connection checking."""
     from psycopg.rows import dict_row
     from psycopg_pool import AsyncConnectionPool
@@ -75,6 +75,8 @@ def _build_postgres_pool(conn_string: str, schema: str = ""):
         dsn,
         kwargs=kwargs,
         check=AsyncConnectionPool.check_connection,
+        min_size=min_size,
+        max_size=max_size,
     )
 
 
@@ -137,7 +139,12 @@ async def _async_checkpointer(config) -> AsyncIterator[Checkpointer]:
             raise ValueError(POSTGRES_CONN_REQUIRED)
 
         AsyncPostgresSaver, _ = _ensure_postgres_imports()
-        pool = _build_postgres_pool(config.connection_string, config.postgres_schema)
+        pool = _build_postgres_pool(
+            config.connection_string,
+            config.postgres_schema,
+            min_size=getattr(config, "checkpointer_pool_min_size", 4),
+            max_size=getattr(config, "checkpointer_pool_max_size", 24),
+        )
         async with drained_async_context(pool):
             await _ensure_postgres_schema_with_pool(pool, config.postgres_schema)
             saver = AsyncPostgresSaver(conn=pool)
@@ -180,7 +187,12 @@ async def _async_checkpointer_from_database(db_config) -> AsyncIterator[Checkpoi
             raise ValueError("database.postgres_url is required for the postgres backend")
 
         AsyncPostgresSaver, _ = _ensure_postgres_imports()
-        pool = _build_postgres_pool(db_config.postgres_url, db_config.postgres_schema)
+        pool = _build_postgres_pool(
+            db_config.postgres_url,
+            db_config.postgres_schema,
+            min_size=getattr(db_config, "checkpointer_pool_min_size", 4),
+            max_size=getattr(db_config, "checkpointer_pool_max_size", 24),
+        )
         async with drained_async_context(pool):
             await _ensure_postgres_schema_with_pool(pool, db_config.postgres_schema)
             saver = AsyncPostgresSaver(conn=pool)
