@@ -48,9 +48,9 @@ async def test_0047_remains_in_the_single_migration_chain():
     # Wave 1-b (upstream v2.2.0 merge): the unified chain head is the forward
     # merge revision re-joining the upstream runtime chain (0048) with the
     # control-plane chain; upstream's chain assertions below stay unchanged.
-    assert bootstrap._get_head_revision() == "20261227_fix_vis_pending_idx"
+    assert bootstrap._get_head_revision() == "20270102_run_change_clock_seq"
     script = ScriptDirectory(str(bootstrap._MIGRATIONS_DIR), version_locations=version_locations(bootstrap._MIGRATIONS_DIR).split())
-    assert script.get_heads() == ["20261227_fix_vis_pending_idx"]
+    assert script.get_heads() == ["20270102_run_change_clock_seq"]
     assert script.get_revision("0048_extension_execution_leases").down_revision == REVISION
     assert script.get_revision(REVISION).down_revision == PREVIOUS
     assert script.get_revision(PREVIOUS).down_revision == "0045_completed_run_evidence"

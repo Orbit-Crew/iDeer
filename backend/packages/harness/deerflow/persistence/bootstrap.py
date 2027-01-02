@@ -584,6 +584,12 @@ def _run_create_all_sync(sync_conn: Any) -> None:
     )
     migration_metadata.create_all(sync_conn)
 
+    if sync_conn.dialect.name == "postgresql":
+        # Fresh PostgreSQL installs take ``create_all`` + ``alembic stamp head``
+        # and skip running ``20270102_run_change_clock_seq.upgrade()``, so create
+        # the native sequence here as well (unqualified to honor ``search_path``).
+        sync_conn.execute(text("CREATE SEQUENCE IF NOT EXISTS run_change_clock_seq"))
+
 
 def _run_baseline_create_all_sync(sync_conn: Any) -> None:
     """Create only the baseline tables on *sync_conn* (idempotent via checkfirst).
