@@ -4273,6 +4273,30 @@ def test_read_file_unexpected_error_raises_oserror(caplog):
     assert any(record.levelno >= logging.ERROR for record in caplog.records)
 
 
+def test_read_file_runtime_error_file_not_found_raises_oserror(caplog):
+    sb = _make_sandbox(FakeClient(files=_RaisingFilesAPI(RuntimeError("file not found"))), sandbox_id="sb-read-runtime-404-text")
+
+    with caplog.at_level(logging.DEBUG, logger="deerflow.community.e2b_sandbox.e2b_sandbox"):
+        with pytest.raises(OSError, match="file not found") as exc_info:
+            sb.read_file("/mnt/user-data/workspace/a.txt")
+
+    assert not isinstance(exc_info.value, FileNotFoundError)
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_read_file_permission_error_with_missing_hint_raises_permission_error(caplog):
+    sb = _make_sandbox(
+        FakeClient(files=_RaisingFilesAPI(PermissionError("no such file or directory: /secret"))),
+        sandbox_id="sb-read-perm-missing-hint",
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="deerflow.community.e2b_sandbox.e2b_sandbox"):
+        with pytest.raises(PermissionError):
+            sb.read_file("/mnt/user-data/workspace/secret.txt")
+
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
 def _outputs_dir(tmp_path):
     return Paths(base_dir=tmp_path).thread_dir("t1", user_id="u1") / "user-data" / "outputs"
 

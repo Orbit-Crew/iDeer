@@ -249,16 +249,23 @@ class E2BSandbox(Sandbox):
     def _is_missing_file_error(error: BaseException) -> bool:
         """Missing-file read failure (debug-level: ReadBeforeWrite probes).
 
-        Narrow to errno/SDK-confirmed misses and file-specific messages so
-        a "sandbox not found" failure is not silenced as a missing file.
+        Deliberately narrow: type/errno-confirmed misses, or a structured
+        404 whose message names the file. Broad substring matching on
+        arbitrary exceptions would downgrade real breakage (HTTP 500,
+        PermissionError, RuntimeError) into FileNotFoundError at debug level.
         """
         if isinstance(error, (FileNotFoundError, FileNotFoundException)):
             return True
         if isinstance(error, OSError) and error.errno == errno.ENOENT:
             return True
-        body = getattr(error, "body", None) if getattr(error, "status_code", None) == 404 else None
-        message = body.get("message") if isinstance(body, dict) and isinstance(body.get("message"), str) else str(error)
-        return any(hint in message.casefold() for hint in _MISSING_FILE_HINTS)
+        if getattr(error, "status_code", None) == 404:
+            body = getattr(error, "body", None)
+            if isinstance(body, dict):
+                message = body.get("message")
+                if isinstance(message, str):
+                    folded = message.casefold()
+                    return any(hint in folded for hint in _MISSING_FILE_HINTS)
+        return False
 
     @staticmethod
     def _is_permission_error(error: BaseException) -> bool:
@@ -270,9 +277,12 @@ class E2BSandbox(Sandbox):
         if getattr(error, "status_code", None) in (401, 403):
             return True
         body = getattr(error, "body", None)
-        message = body.get("message") if isinstance(body, dict) else None
-        text = message if isinstance(message, str) else str(error)
-        return any(hint in text.casefold() for hint in _PERMISSION_HINTS)
+        if isinstance(body, dict):
+            message = body.get("message")
+            if isinstance(message, str):
+                folded = message.casefold()
+                return any(hint in folded for hint in _PERMISSION_HINTS)
+        return False
 
     def read_file(
         self,
@@ -319,16 +329,16 @@ class E2BSandbox(Sandbox):
             # render the dedicated binary-file guidance.
             raise
         except Exception as e:
-            if self._is_missing_file_error(e):
-                logger.debug("Failed to read file %s in e2b sandbox: %s", resolved, e)
-                if isinstance(e, FileNotFoundError):
-                    raise
-                raise FileNotFoundError(errno.ENOENT, "No such file or directory", path) from e
             if self._is_permission_error(e):
                 logger.error("Permission denied reading file in e2b sandbox: %s (%s)", path, e)
                 if isinstance(e, OSError):
                     raise PermissionError(e.errno or errno.EACCES, e.strerror or "Permission denied", path) from e
                 raise PermissionError(errno.EACCES, "Permission denied", path) from e
+            if self._is_missing_file_error(e):
+                logger.debug("Failed to read file %s in e2b sandbox: %s", resolved, e)
+                if isinstance(e, FileNotFoundError):
+                    raise
+                raise FileNotFoundError(errno.ENOENT, "No such file or directory", path) from e
             logger.error("Failed to read file %s in e2b sandbox: %s", resolved, e)
             if isinstance(e, OSError):
                 raise

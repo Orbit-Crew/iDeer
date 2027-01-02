@@ -1087,10 +1087,10 @@ class AioSandbox(Sandbox):
                 kwargs["end_line"] = max(end_line, 0)
             result = self._client.file.read_file(file=path, **kwargs)
             if not result.data:
-                return ""
+                return DecodedText("", None)
             raw = result.data.content
             if raw is None:
-                return ""
+                return DecodedText("", None)
             if isinstance(raw, (bytes, bytearray)):
                 # Byte transports carry raw file bytes: sniff strictly
                 # (UTF-8 -> UTF-8 BOM -> GB18030) like LocalSandbox. The
@@ -1100,9 +1100,10 @@ class AioSandbox(Sandbox):
                 return DecodedText(content, encoding_label)
             # The SDK's FileReadResult.content is already-decoded ``str``;
             # keep it verbatim (server-side line slicing is forwarded via
-            # kwargs above) apart from a leading BOM character.
+            # kwargs above) apart from a leading BOM character at line 1.
             if isinstance(raw, str):
-                return DecodedText(raw[1:] if raw.startswith("\ufeff") else raw, None)
+                strip_bom = start_line is None or start_line <= 1
+                return DecodedText(raw[1:] if strip_bom and raw.startswith("\ufeff") else raw, None)
             return DecodedText(str(raw), None)
         except ValidationError as e:
             # The server reports read failures (e.g. ENOENT) as an error
