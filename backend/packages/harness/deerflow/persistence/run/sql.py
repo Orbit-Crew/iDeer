@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import and_, case, delete, func, literal, or_, select, text, update
+from sqlalchemy import DDL, and_, case, delete, event, func, literal, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -28,6 +28,15 @@ from deerflow.runtime.runs.store.base import (
 )
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, resolve_user_id
 from deerflow.utils.time import coerce_iso
+
+# Ensure direct PostgreSQL ``create_all`` paths (fresh empty-DB bootstrap and
+# Postgres repository contract tests) provision the native sequence alongside
+# ``run_change_clock`` without affecting SQLite.
+event.listen(
+    RunChangeClockRow.__table__,
+    "after_create",
+    DDL("CREATE SEQUENCE IF NOT EXISTS run_change_clock_seq").execute_if(dialect="postgresql"),
+)
 
 
 def _lease_expired_or_null(lease_col, cutoff: datetime):
@@ -52,8 +61,15 @@ class RunRepository(RunStore):
     async def _next_change_seq(session: AsyncSession) -> int:
         dialect = session.bind.dialect.name
         if dialect == "postgresql":
-            from sqlalchemy.dialects.postgresql import insert
-        elif dialect == "sqlite":
+            # Native PostgreSQL sequence avoids the global single-row exclusive
+            # lock on ``run_change_clock(id=1)`` across concurrent workers; the
+            # unqualified name resolves via the connection's ``search_path``
+            # (supporting custom ``postgres_schema``).
+            value = await session.scalar(text("SELECT nextval('run_change_clock_seq')"))
+            if value is None:
+                raise RuntimeError("run-change clock did not return a position")
+            return int(value)
+        if dialect == "sqlite":
             from sqlalchemy.dialects.sqlite import insert
         else:  # pragma: no cover - configured databases are SQLite/Postgres
             raise RuntimeError(f"unsupported run-change clock dialect: {dialect}")

@@ -38,7 +38,7 @@ from deerflow.persistence.migrations._chain_meta import (
 )
 from tests._migration_test_support import MIGRATIONS_DIR, unified_alembic_config
 
-CURRENT_HEAD = "20261227_fix_vis_pending_idx"
+CURRENT_HEAD = "20270102_run_change_clock_seq"
 
 # The alembic URL uses the async driver.  For post-migration verification
 # we open the same SQLite file with a synchronous engine (no greenlet needed).
@@ -128,7 +128,8 @@ class TestUnifiedMigrationChain:
         merge = script.get_revision(MERGE_REVISION)
         assert set(merge._normalized_down_revisions) == {CONTROL_PLANE_HEAD, RUNTIME_HEAD}
         head = script.get_revision(CURRENT_HEAD)
-        assert head._normalized_down_revisions == ("20261223_rejoin_upstream_v220",)
+        assert head._normalized_down_revisions == ("20261227_fix_vis_pending_idx",)
+        assert script.get_revision("20261227_fix_vis_pending_idx")._normalized_down_revisions == ("20261223_rejoin_upstream_v220",)
         # Wave 1-b (upstream v2.2.0 merge): the forward merge revision re-joins
         # the control-plane chain (20261027_connectors) with the upstream
         # runtime chain (0048_extension_execution_leases).

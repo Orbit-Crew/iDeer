@@ -58,8 +58,9 @@ def test_merge_revision_joins_both_heads() -> None:
     # Desktop knowledge, skills and connectors extend the rejoin without splitting the chain.
     # Wave 1-b (upstream v2.2.0 merge) adds the forward merge revision
     # 20261223_rejoin_upstream_v220, re-joining the upstream runtime chain;
-    # 20261227_fix_vis_pending_idx aligns uq_visibility_app_pending per applicant.
-    assert script.get_heads() == ["20261227_fix_vis_pending_idx"]
+    # 20261227_fix_vis_pending_idx aligns uq_visibility_app_pending per applicant;
+    # 20270102_run_change_clock_seq moves PG run_change_clock to a native sequence.
+    assert script.get_heads() == ["20270102_run_change_clock_seq"]
     task_history = script.get_revision("20261024_task_history")
     assert task_history._normalized_down_revisions == ("20261021_receipt_outbox",)
     receipt_outbox = script.get_revision("20261021_receipt_outbox")
