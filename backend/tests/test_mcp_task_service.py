@@ -4973,3 +4973,318 @@ async def test_dispatched_notification_retry_budget_dead_letters_before_hydratin
     deferred = repo.defer_dispatched_notification.await_args.kwargs
     assert deferred["dispatch_version"] == 2
     assert deferred["next_notification_at"] >= now + timedelta(seconds=5)
+
+
+@pytest.mark.asyncio
+async def test_poller_task_is_supervised_with_strong_ref_and_error_retrieval(monkeypatch, caplog):
+    poller_started = asyncio.Event()
+    fail_now = asyncio.Event()
+
+    async def failing_poller():
+        poller_started.set()
+        await fail_now.wait()
+        raise RuntimeError("supervised poller boom")
+
+    service = McpTaskService(
+        repository=FakeRepository(),
+        drivers=McpTaskDriverRegistry(),
+        poll_interval_seconds=60,
+        lease_seconds=120,
+        max_concurrent_polls=3,
+    )
+    monkeypatch.setattr(service, "_run_loop", failing_poller)
+
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict] = []
+    loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+    try:
+        with caplog.at_level(logging.ERROR, logger="deerflow.runtime.task_supervisor"):
+            await service.start()
+            await poller_started.wait()
+
+            assert service._supervisor.active_count == 1
+            assert "deerflow-mcp-task-poller" in service._supervisor.active_names
+            poller_ref = weakref.ref(service._task)
+            gc.collect()
+            assert poller_ref() is not None
+
+            poller = service._task
+            assert poller is not None
+            fail_now.set()
+            await asyncio.wait({poller})
+            del poller
+            gc.collect()
+            await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(None)
+
+    assert service._task is None
+    assert service._supervisor.active_count == 0
+    assert service._supervisor.error_count == 1
+    assert any(r.levelno == logging.ERROR and "deerflow-mcp-task-poller" in r.getMessage() and "supervised poller boom" in r.getMessage() for r in caplog.records)
+    assert not any("exception was never retrieved" in str(ctx) for ctx in loop_errors)
+
+
+@pytest.mark.asyncio
+async def test_background_submit_compensation_is_supervised_and_retrieves_errors(monkeypatch, caplog):
+    monkeypatch.setattr(service_module, "_CANCELLATION_DRAIN_TIMEOUT_SECONDS", 0.01)
+    cancel_started = asyncio.Event()
+    fail_cancel = asyncio.Event()
+
+    class FailingDelayedCancelDriver(FakeDriver):
+        async def cancel(self, task):
+            self.cancel_calls.append(task)
+            cancel_started.set()
+            await fail_cancel.wait()
+            raise RuntimeError("background cancel boom")
+
+    repo = FailingCreateRepository()
+    driver = FailingDelayedCancelDriver(
+        submission=TaskSubmission(
+            remote_task_id="remote-1",
+            snapshot=TaskSnapshot(status=TaskStatus.SUBMITTED),
+            driver_data={"cancel_tool": "cancel"},
+        )
+    )
+    registry = McpTaskDriverRegistry()
+    registry.register("fake", driver)
+    service = McpTaskService(
+        repository=repo,
+        drivers=registry,
+        poll_interval_seconds=5,
+        lease_seconds=120,
+        max_concurrent_polls=3,
+    )
+    request = TaskSubmitRequest(
+        user_id="user-1",
+        thread_id="thread-1",
+        thread_incarnation="incarnation-1",
+        run_id="run-1",
+        tool_call_id="call-1",
+        server_name="reports",
+        task_name="Generate report",
+        arguments={},
+        local_task_id="task-1",
+    )
+
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict] = []
+    loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+    try:
+        with caplog.at_level(logging.ERROR, logger="deerflow.runtime.task_supervisor"):
+            with pytest.raises(RuntimeError, match="database unavailable"):
+                await service.submit(driver_name="fake", request=request)
+
+            await asyncio.wait_for(cancel_started.wait(), timeout=1)
+            assert service._supervisor.active_count == 1
+            assert service._supervisor.active_names == ["mcp-submit-compensation-task-1"]
+
+            comp_ref = weakref.ref(next(iter(service._compensation_tasks)))
+            gc.collect()
+            assert comp_ref() is not None
+
+            fail_cancel.set()
+            await _wait_for_compensation_tasks_to_clear(service)
+            await asyncio.sleep(0)
+            gc.collect()
+    finally:
+        loop.set_exception_handler(None)
+
+    assert service._supervisor.active_count == 0
+    assert service._supervisor.error_count == 1
+    assert any(r.levelno == logging.ERROR and "mcp-submit-compensation-task-1" in r.getMessage() and "background cancel boom" in r.getMessage() for r in caplog.records)
+    assert not any("exception was never retrieved" in str(ctx) for ctx in loop_errors)
+
+
+@pytest.mark.asyncio
+async def test_batch_poll_and_control_lease_tasks_are_supervised(caplog):
+    driver_started = asyncio.Event()
+    release_driver = asyncio.Event()
+
+    class GatedDriver(FakeDriver):
+        async def get_status(self, task):
+            self.status_calls.append(task)
+            driver_started.set()
+            await release_driver.wait()
+            return TaskSnapshot(status=TaskStatus.COMPLETED, result={"ok": True})
+
+    repo = FailingApplyRepository([_claimed_row()])
+    driver = GatedDriver()
+    registry = McpTaskDriverRegistry()
+    registry.register("fake", driver)
+    service = McpTaskService(
+        repository=repo,
+        drivers=registry,
+        poll_interval_seconds=5,
+        lease_seconds=120,
+        max_concurrent_polls=3,
+    )
+
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict] = []
+    loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+    try:
+        with caplog.at_level(logging.ERROR, logger="deerflow.runtime.task_supervisor"):
+            run_task = asyncio.create_task(service.run_once(now=datetime.now(UTC)))
+            await asyncio.wait_for(driver_started.wait(), timeout=1)
+
+            active_names = set(service._supervisor.active_names)
+            assert {
+                "mcp-poll-0-task-1",
+                "mcp-poll-supervisor",
+                "mcp-poll-owned-task-1",
+                "mcp-poll-heartbeat-task-1",
+            }.issubset(active_names)
+
+            release_driver.set()
+            await asyncio.wait_for(run_task, timeout=2)
+            await asyncio.sleep(0)
+            gc.collect()
+    finally:
+        loop.set_exception_handler(None)
+
+    assert service._supervisor.active_count == 0
+    assert service._supervisor.error_count >= 1
+    assert any(r.levelno == logging.ERROR and "database unavailable" in r.getMessage() for r in caplog.records)
+    assert not any("exception was never retrieved" in str(ctx) for ctx in loop_errors)
+
+
+@pytest.mark.asyncio
+async def test_stop_is_bounded_when_supervised_compensation_ignores_cancellation(monkeypatch, caplog):
+    monkeypatch.setattr(service_module, "_CANCELLATION_DRAIN_TIMEOUT_SECONDS", 0.05)
+    cancel_started = asyncio.Event()
+    first_cancel_seen = asyncio.Event()
+    release_stubborn = asyncio.Event()
+    cancel_count = 0
+
+    class StubbornCancelDriver(FakeDriver):
+        async def cancel(self, task):
+            nonlocal cancel_count
+            self.cancel_calls.append(task)
+            cancel_started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancel_count += 1
+                first_cancel_seen.set()
+                while not release_stubborn.is_set():
+                    try:
+                        await release_stubborn.wait()
+                    except asyncio.CancelledError:
+                        cancel_count += 1
+                return TaskSnapshot(status=TaskStatus.CANCELLED)
+
+    repo = FailingCreateRepository()
+    driver = StubbornCancelDriver(
+        submission=TaskSubmission(
+            remote_task_id="remote-1",
+            snapshot=TaskSnapshot(status=TaskStatus.SUBMITTED),
+            driver_data={"cancel_tool": "cancel"},
+        )
+    )
+    registry = McpTaskDriverRegistry()
+    registry.register("fake", driver)
+    service = McpTaskService(
+        repository=repo,
+        drivers=registry,
+        poll_interval_seconds=5,
+        lease_seconds=120,
+        max_concurrent_polls=3,
+    )
+    request = TaskSubmitRequest(
+        user_id="user-1",
+        thread_id="thread-1",
+        thread_incarnation="incarnation-1",
+        run_id="run-1",
+        tool_call_id="call-1",
+        server_name="reports",
+        task_name="Generate report",
+        arguments={},
+        local_task_id="task-1",
+    )
+
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict] = []
+    loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+    try:
+        with pytest.raises(RuntimeError, match="database unavailable"):
+            await service.submit(driver_name="fake", request=request)
+        await asyncio.wait_for(cancel_started.wait(), timeout=1)
+        assert service._supervisor.active_count == 1
+
+        with caplog.at_level(logging.WARNING, logger="deerflow.runtime.task_supervisor"):
+            started_at = loop.time()
+            stop_task = asyncio.create_task(service.stop())
+            done, _ = await asyncio.wait({stop_task}, timeout=0.25)
+            elapsed = loop.time() - started_at
+            if stop_task not in done:
+                release_stubborn.set()
+                await asyncio.wait_for(stop_task, timeout=1.0)
+                pytest.fail(f"service.stop() did not return within bounded timeout ({elapsed:.2f}s)")
+            await stop_task
+
+        assert elapsed < 0.25
+        assert first_cancel_seen.is_set()
+        assert cancel_count == 1
+        assert service._supervisor.active_count == 1
+        assert any(r.levelno == logging.WARNING and "mcp-submit-compensation-task-1" in r.getMessage() for r in caplog.records)
+
+        release_stubborn.set()
+        async with asyncio.timeout(1):
+            while service._supervisor.active_count > 0:
+                await asyncio.sleep(0)
+        await asyncio.sleep(0)
+    finally:
+        release_stubborn.set()
+        loop.set_exception_handler(None)
+
+    assert service._supervisor.active_count == 0
+    assert service._supervisor.error_count == 0
+    assert not service._compensation_tasks
+    assert not any("exception was never retrieved" in str(ctx) for ctx in loop_errors)
+
+
+@pytest.mark.asyncio
+async def test_stop_drains_supervised_background_tasks_and_clears_references(monkeypatch):
+    monkeypatch.setattr(service_module, "_CANCELLATION_DRAIN_TIMEOUT_SECONDS", 0.01)
+    repo = FailingCreateRepository()
+    driver = BlockingCancelDriver(
+        submission=TaskSubmission(
+            remote_task_id="remote-1",
+            snapshot=TaskSnapshot(status=TaskStatus.SUBMITTED),
+            driver_data={"cancel_tool": "cancel"},
+        )
+    )
+    registry = McpTaskDriverRegistry()
+    registry.register("fake", driver)
+    service = McpTaskService(
+        repository=repo,
+        drivers=registry,
+        poll_interval_seconds=5,
+        lease_seconds=120,
+        max_concurrent_polls=3,
+    )
+    request = TaskSubmitRequest(
+        user_id="user-1",
+        thread_id="thread-1",
+        thread_incarnation="incarnation-1",
+        run_id="run-1",
+        tool_call_id="call-1",
+        server_name="reports",
+        task_name="Generate report",
+        arguments={},
+        local_task_id="task-1",
+    )
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await service.submit(driver_name="fake", request=request)
+    await asyncio.wait_for(driver.cancel_started.wait(), timeout=1)
+    assert service._supervisor.active_count == 1
+
+    await asyncio.wait_for(service.stop(), timeout=1)
+    await asyncio.sleep(0)
+
+    assert driver.cancel_interrupted is True
+    assert service._supervisor.active_count == 0
+    assert service._supervisor.error_count == 0
+    assert service._compensation_tasks == set()
