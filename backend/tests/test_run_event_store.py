@@ -1209,27 +1209,65 @@ class TestDbRunEventStoreWriteLock:
     colliding. A per-thread ``asyncio.Lock`` serializes seq assignment.
     """
 
-    def test_get_write_lock_same_thread_returns_same_lock(self):
+    @pytest.mark.anyio
+    async def test_get_write_lock_same_thread_returns_same_lock(self):
         import asyncio
         from unittest.mock import MagicMock
 
         from deerflow.runtime.events.store.db import DbRunEventStore
 
-        # The lock accessor does not touch the session factory, so a stub is fine.
+        # Holding the same thread key serializes concurrent callers on the same entry.
         store = DbRunEventStore(MagicMock())
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        second_entered = asyncio.Event()
 
-        lock = store._get_write_lock("thread-1")
-        assert isinstance(lock, asyncio.Lock)
-        assert store._get_write_lock("thread-1") is lock
+        async def first():
+            async with store._write_locks.hold("thread-1"):
+                entered.set()
+                await release.wait()
 
-    def test_get_write_lock_distinct_threads_get_distinct_locks(self):
+        async def second():
+            async with store._write_locks.hold("thread-1"):
+                second_entered.set()
+
+        t1 = asyncio.create_task(first())
+        await entered.wait()
+        t2 = asyncio.create_task(second())
+        await asyncio.sleep(0)
+        assert not second_entered.is_set()
+
+        release.set()
+        await asyncio.gather(t1, t2)
+        assert second_entered.is_set()
+
+    @pytest.mark.anyio
+    async def test_get_write_lock_distinct_threads_get_distinct_locks(self):
+        import asyncio
         from unittest.mock import MagicMock
 
         from deerflow.runtime.events.store.db import DbRunEventStore
 
         store = DbRunEventStore(MagicMock())
+        entered_1 = asyncio.Event()
+        entered_2 = asyncio.Event()
+        release = asyncio.Event()
 
-        assert store._get_write_lock("thread-1") is not store._get_write_lock("thread-2")
+        async def hold_t1():
+            async with store._write_locks.hold("thread-1"):
+                entered_1.set()
+                await release.wait()
+
+        async def hold_t2():
+            async with store._write_locks.hold("thread-2"):
+                entered_2.set()
+
+        t1 = asyncio.create_task(hold_t1())
+        await entered_1.wait()
+        t2 = asyncio.create_task(hold_t2())
+        await asyncio.wait_for(entered_2.wait(), timeout=2)
+        release.set()
+        await asyncio.gather(t1, t2)
 
     @pytest.mark.anyio
     async def test_concurrent_put_batch_same_thread_has_no_seq_collision(self, tmp_path):
@@ -1258,25 +1296,27 @@ class TestDbRunEventStoreWriteLock:
 
     @pytest.mark.anyio
     async def test_delete_by_thread_evicts_orphaned_write_lock(self, tmp_path):
+        import asyncio
+
         from deerflow.persistence.engine import close_engine, get_session_factory, init_engine
         from deerflow.runtime.events.store.db import DbRunEventStore
 
         url = f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
         await init_engine("sqlite", url=url, sqlite_dir=str(tmp_path))
         s = DbRunEventStore(get_session_factory())
+        loop = asyncio.get_running_loop()
 
-        # A write materializes the per-thread lock in the registry.
+        # Once a write finishes, the idle lock entry is reclaimed immediately so
+        # the table does not grow unbounded across the singleton store's lifetime.
         await s.put_batch([{"thread_id": "t1", "run_id": "r1", "event_type": "trace", "category": "trace"}])
-        assert "t1" in s._write_locks
+        assert "t1" not in s._write_locks._entries_by_loop.get(loop, {})
 
-        # Deleting the thread must evict the now-orphaned lock so the registry
-        # does not grow unbounded across the singleton store's lifetime.
+        # Deleting the thread leaves no lock entry and resets seq to 1.
         await s.delete_by_thread("t1", user_id=None)
-        assert "t1" not in s._write_locks
+        assert "t1" not in s._write_locks._entries_by_loop.get(loop, {})
 
-        # A subsequent write recreates a fresh lock and seq restarts from 1.
         result = await s.put_batch([{"thread_id": "t1", "run_id": "r2", "event_type": "trace", "category": "trace"}])
-        assert "t1" in s._write_locks
+        assert "t1" not in s._write_locks._entries_by_loop.get(loop, {})
         assert result[0]["seq"] == 1
 
         await close_engine()
@@ -1292,27 +1332,34 @@ class TestDbRunEventStoreWriteLock:
         await init_engine("sqlite", url=url, sqlite_dir=str(tmp_path))
         s = DbRunEventStore(get_session_factory())
 
-        # Simulate a writer mid-flight by holding the lock. Deletion now shares
+        # Simulate a writer mid-flight by holding the lock. Deletion shares
         # the fence, so it must queue behind the in-flight writer instead of
-        # running concurrently with it. The strict ordering guarantee is pinned
-        # without wall-clock timing by the Event-driven tests in
-        # tests/test_db_event_store_lock_lifecycle.py; this test covers the real
-        # SQLite deletion path and the registry state it leaves behind.
-        lock = s._get_write_lock("t1")
-        await lock.acquire()
+        # running concurrently with it.
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def inflight_writer():
+            async with s._write_locks.hold("t1"):
+                entered.set()
+                await release.wait()
+
+        writer_task = asyncio.create_task(inflight_writer())
+        await entered.wait()
 
         delete_task = asyncio.create_task(s.delete_by_thread("t1"))
         await asyncio.sleep(0)
         assert not delete_task.done()
 
-        lock.release()
+        # Entry stays live while the holder and queued delete are active.
+        loop = asyncio.get_running_loop()
+        assert "t1" in s._write_locks._entries_by_loop.get(loop, {})
 
+        release.set()
+        await writer_task
         await delete_task
 
-        # The eviction must not drop a lock another coroutine still holds: the
-        # generation this test references stays resolvable for later writers.
-        assert "t1" in s._write_locks
-        assert s._write_locks["t1"] is lock
+        # Once all participants drain, the idle entry is reclaimed.
+        assert "t1" not in s._write_locks._entries_by_loop.get(loop, {})
 
         await close_engine()
 
