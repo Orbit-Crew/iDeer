@@ -91,6 +91,28 @@ def test_env_module_wires_busy_timeout_for_sqlite() -> None:
     assert 'listens_for(connectable.sync_engine, "connect")' in src, "busy_timeout must be wired via an event listener so EVERY connection alembic opens gets the PRAGMA, not just one initial probe"
 
 
+def test_env_module_forwards_postgres_schema_from_app_config() -> None:
+    """CLI ``alembic upgrade`` must forward ``app_config.database.postgres_schema``
+    as ``deerflow_pg_schema`` only for the postgres backend, only when the
+    schema is non-empty, and only when the caller did not set it explicitly.
+    """
+    from pathlib import Path  # noqa: PLC0415
+
+    env_path = Path(__file__).resolve().parents[3] / "packages/harness/deerflow/persistence/migrations/env.py"
+    src = env_path.read_text(encoding="utf-8")
+    assert 'set_main_option("deerflow_pg_schema"' in src, "env.py must forward postgres_schema to deerflow_pg_schema"
+    assert 'not config.get_main_option("deerflow_pg_schema")' in src, "explicit caller deerflow_pg_schema must win"
+    assert 'backend == "postgres"' in src, "forwarding must be postgres-backend only"
+
+
+def test_env_module_ensures_postgres_schema_before_migrations() -> None:
+    from pathlib import Path  # noqa: PLC0415
+
+    env_path = Path(__file__).resolve().parents[3] / "packages/harness/deerflow/persistence/migrations/env.py"
+    src = env_path.read_text(encoding="utf-8")
+    assert "create_schema_sql(pg_schema)" in src, "_run_async_migrations_online must ensure the schema exists before migrations"
+
+
 class TestExtensionOwnedTables:
     """Extension tables share the database but not alembic's view of it.
 

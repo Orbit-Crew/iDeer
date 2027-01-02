@@ -16,7 +16,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -252,6 +252,8 @@ BOUND_IDENTITY_UNAVAILABLE_MESSAGE = "Channel connection verification is tempora
 # busy run's StreamBridge stream reaches END_SENTINEL. See _buffer_followup,
 # _drain_followups_for_thread, and _watch_run_and_drain_followups below.
 FOLLOWUP_BUFFER_MAX_PER_THREAD = 20
+FOLLOWUP_BUFFER_MAX_THREADS = 1024
+FOLLOWUP_BUFFER_TTL_SECONDS = 3600.0
 FOLLOWUP_DRAIN_BATCH_SIZE = 10
 FOLLOWUP_BLOCK_TAG = "followups-while-busy"
 # Only server-stable provider message ids: client-generated ids (client_msg_id,
@@ -556,6 +558,7 @@ class _FollowupEntry:
 
     dedupe_key: str
     text: str
+    created_at: float = field(default_factory=time.monotonic)
 
 
 def _is_thread_busy_error(exc: BaseException | None) -> bool:
@@ -1730,7 +1733,7 @@ class ChannelManager:
         # oldest-first, mirroring the dedupe store's shape but scoped
         # per-thread with a hard cap instead of a global TTL (see
         # _buffer_followup / _enforce_followup_cap).
-        self._followup_buffers: dict[str, OrderedDict[str, _FollowupEntry]] = {}
+        self._followup_buffers: OrderedDict[str, OrderedDict[str, _FollowupEntry]] = OrderedDict()
         # Background watcher tasks spawned by _maybe_spawn_followup_watcher,
         # tracked so stop() can cancel+await them instead of leaving them as
         # orphaned fire-and-forget tasks that could still fire a follow-up
@@ -1865,6 +1868,18 @@ class ChannelManager:
                 dropped_key,
             )
 
+    def _prune_followup_buffers(self) -> None:
+        """Drop TTL-expired entries, empty buckets, then LRU threads past cap."""
+        now = time.monotonic()
+        for thread_id in list(self._followup_buffers):
+            buffer = self._followup_buffers[thread_id]
+            for key in [k for k, entry in buffer.items() if now - entry.created_at > FOLLOWUP_BUFFER_TTL_SECONDS]:
+                buffer.pop(key, None)
+            if not buffer:
+                self._followup_buffers.pop(thread_id, None)
+        while len(self._followup_buffers) > FOLLOWUP_BUFFER_MAX_THREADS:
+            self._followup_buffers.popitem(last=False)
+
     def _buffer_followup(self, thread_id: str, msg: InboundMessage) -> None:
         """Append *msg* to thread_id's follow-up buffer (ConflictError path).
 
@@ -1875,6 +1890,7 @@ class ChannelManager:
         """
         key = _followup_dedupe_key(msg)
         buffer = self._followup_buffers.setdefault(thread_id, OrderedDict())
+        self._followup_buffers.move_to_end(thread_id)
         if key in buffer:
             logger.info(
                 "[Manager] duplicate follow-up ignored for thread_id=%s (dedupe_key=%s)",
@@ -1885,6 +1901,7 @@ class ChannelManager:
 
         buffer[key] = _FollowupEntry(dedupe_key=key, text=msg.text)
         self._enforce_followup_cap(thread_id, buffer)
+        self._prune_followup_buffers()
         logger.info(
             "[Manager] buffered follow-up for busy thread_id=%s (dedupe_key=%s, buffered=%d)",
             thread_id,
@@ -1894,6 +1911,7 @@ class ChannelManager:
 
     def _pop_followup_batch(self, thread_id: str, *, limit: int) -> list[_FollowupEntry]:
         """Pop up to *limit* buffered entries FIFO (oldest first)."""
+        self._prune_followup_buffers()
         buffer = self._followup_buffers.get(thread_id)
         if not buffer:
             return []
@@ -1929,6 +1947,8 @@ class ChannelManager:
 
         self._enforce_followup_cap(thread_id, merged)
         self._followup_buffers[thread_id] = merged
+        self._followup_buffers.move_to_end(thread_id)
+        self._prune_followup_buffers()
 
     def _maybe_spawn_followup_watcher(
         self,

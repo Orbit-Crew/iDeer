@@ -147,7 +147,7 @@ async def init_engine(
     *,
     url: str = "",
     echo: bool = False,
-    pool_size: int = 5,
+    pool_size: int = 20,
     pool_recycle: int = POSTGRES_POOL_RECYCLE_SECONDS,
     command_timeout: float | None = POSTGRES_COMMAND_TIMEOUT_SECONDS,
     sqlite_dir: str = "",

@@ -44,6 +44,21 @@ async def _ensure_postgres_schema(conn_string: str, schema: str) -> None:
     await ensure_postgres_schema_async(conn_string, schema, install_hint=POSTGRES_STORE_INSTALL)
 
 
+async def configure_aiosqlite_pragmas(conn, conn_str: str = "") -> None:
+    """Apply production SQLite PRAGMAs to a bare ``aiosqlite`` connection.
+
+    LangGraph ``from_conn_string`` factories open raw ``aiosqlite`` with
+    ``synchronous=FULL`` and no busy timeout, unlike the ORM engine on the
+    same ``deerflow.db``. Pin WAL/NORMAL/foreign_keys and 30s busy timeout
+    before ``setup()``. ``:memory:`` cannot use WAL, so only WAL is skipped.
+    """
+    if conn_str != ":memory:":
+        await conn.execute("PRAGMA journal_mode=WAL;")
+    await conn.execute("PRAGMA synchronous=NORMAL;")
+    await conn.execute("PRAGMA foreign_keys=ON;")
+    await conn.execute("PRAGMA busy_timeout=30000;")
+
+
 # ---------------------------------------------------------------------------
 # Internal backend factory
 # ---------------------------------------------------------------------------
@@ -73,6 +88,7 @@ async def _async_store(config) -> AsyncIterator[BaseStore]:
         await asyncio.to_thread(ensure_sqlite_parent_dir, conn_str)
 
         async with drained_async_context(AsyncSqliteStore.from_conn_string(conn_str)) as store:
+            await configure_aiosqlite_pragmas(store.conn, conn_str)
             await store.setup()
             logger.info("Store: using AsyncSqliteStore (%s)", conn_str)
             yield store

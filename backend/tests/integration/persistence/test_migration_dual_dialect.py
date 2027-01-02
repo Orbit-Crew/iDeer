@@ -52,7 +52,7 @@ from deerflow.persistence.migrations._helpers import _normalize_default, _normal
 from deerflow.persistence.postgres_schema import build_asyncpg_connect_args
 from tests._migration_test_support import MIGRATIONS_DIR, unified_alembic_config
 
-CURRENT_HEAD = "20261227_fix_vis_pending_idx"
+CURRENT_HEAD = "0049_run_events_message_id"
 CONTROL_PLANE_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "app" / "agentplatform" / "persistence" / "migrations" / "versions"
 HARNESS_VERSIONS_DIR = MIGRATIONS_DIR / "versions"
 ALEMBIC_INI = MIGRATIONS_DIR / "alembic.ini"

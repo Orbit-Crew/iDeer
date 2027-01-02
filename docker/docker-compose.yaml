@@ -150,7 +150,11 @@ services:
     # operator who enables the redis bridge must provide Redis and set
     # DEER_FLOW_STREAM_BRIDGE_REDIS_URL. The Gateway refuses to start multi-
     # worker otherwise. IM channels, the WeChat QR login and browser tools stay
-    # worker-local, so keep one worker while they are enabled.
+    # worker-local, so keep one worker while they are enabled. Local device
+    # control is worker-local too: DeviceBroker connections/tasks live in one
+    # process, so GATEWAY_WORKERS > 1 (or deployment.multi_instance) also
+    # requires DEER_FLOW_DEVICE_CONTROL_ENABLED=0; the Gateway refuses to
+    # start otherwise. This compose keeps GATEWAY_WORKERS=1 by default.
     # --timeout-graceful-shutdown bounds how long open SSE connections may
     # delay lifespan shutdown after SIGTERM; stop_grace_period below must cover
     # that bound plus the lifespan's worst case: eleven hooks bounded at 5s each
@@ -273,6 +277,11 @@ services:
     container_name: ideer-workflow-worker
     # Same non-root runtime identity as the gateway (see the note above).
     user: "${IDEER_UID:-10001}:${IDEER_GID:-10001}"
+    # Container start gate: database.backend='sqlite' shares one SQLite file
+    # with the gateway via DEER_FLOW_HOME and fails fast here unless
+    # DEER_FLOW_ALLOW_SHARED_SQLITE=1 is set. Use Postgres in production.
+    # No healthcheck: `python -m app.workflow_worker` exposes no HTTP
+    # endpoint; readiness is the depends_on gateway service_healthy gate.
     command: sh -c "cd backend && PYTHONPATH=. exec uv run --no-sync python -m app.workflow_worker"
     stop_grace_period: 30s
     # Same signal forwarding and zombie reaping as gateway (#6835).

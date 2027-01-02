@@ -184,9 +184,19 @@ class DatabaseConfig(BaseModel):
         description="Echo all SQL statements to log (debug only).",
     )
     pool_size: int = Field(
-        default=5,
+        default=20,
         gt=0,
         description="Connection pool size for the app ORM engine (postgres only).",
+    )
+    checkpointer_pool_min_size: int = Field(
+        default=4,
+        gt=0,
+        description="Minimum connections in the LangGraph checkpointer AsyncConnectionPool (postgres only).",
+    )
+    checkpointer_pool_max_size: int = Field(
+        default=24,
+        gt=0,
+        description="Maximum connections in the LangGraph checkpointer AsyncConnectionPool (postgres only).",
     )
     pool_recycle: int = Field(
         default=300,
@@ -216,10 +226,16 @@ class DatabaseConfig(BaseModel):
     def _validate_postgres_schema(cls, value: str) -> str:
         return validate_postgres_schema(value)
 
-    @field_validator("pool_size", "pool_recycle", mode="before")
+    @field_validator("pool_size", "checkpointer_pool_min_size", "checkpointer_pool_max_size", "pool_recycle", mode="before")
     @classmethod
     def _reject_boolean_pool_settings(cls, value: object, info: ValidationInfo) -> object:
         return reject_boolean(value, info, kind="an integer")
+
+    @model_validator(mode="after")
+    def _validate_checkpointer_pool_bounds(self):
+        if self.checkpointer_pool_min_size > self.checkpointer_pool_max_size:
+            raise ValueError("checkpointer_pool_min_size must not exceed checkpointer_pool_max_size")
+        return self
 
     @field_validator("command_timeout", mode="before")
     @classmethod
