@@ -11,6 +11,7 @@ import shutil
 import stat
 import tempfile
 import threading
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -34,7 +35,10 @@ except ImportError:  # pragma: no cover - Windows
     import msvcrt
 
 _locks_guard = threading.Lock()
-_process_locks: dict[Path, threading.RLock] = {}
+# Weak values: a lock survives only while a caller holds a local reference
+# (e.g. _projection_lock's process_lock), so entries for destroyed thread
+# directories are reclaimed instead of pinning every Path seen ever.
+_process_locks: weakref.WeakValueDictionary[Path, threading.RLock] = weakref.WeakValueDictionary()
 _held_projection_locks = threading.local()
 _MANIFEST_VERSION = 1
 # Concurrent skill writes can legitimately change the source signature between
@@ -103,7 +107,11 @@ def thread_skill_projection_exists(storage: SkillStorage, thread_id: str) -> boo
 def _lock_for(path: Path) -> threading.RLock:
     resolved = path.resolve()
     with _locks_guard:
-        return _process_locks.setdefault(resolved, threading.RLock())
+        lock = _process_locks.get(resolved)
+        if lock is None:
+            lock = threading.RLock()
+            _process_locks[resolved] = lock
+        return lock
 
 
 @contextmanager

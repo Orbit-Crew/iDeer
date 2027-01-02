@@ -23,6 +23,7 @@ import threading
 import time
 import uuid
 import weakref
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -638,7 +639,15 @@ class FileMemoryStorage(MemoryStorage):
     def __init__(self, config: DeerMemConfig, retrieval: RetrievalPort | None = None):
         self._config = config
         self._retrieval = retrieval
-        self._memory_cache: dict[tuple[str | None, str | None], tuple[dict[str, Any], tuple[Any, ...]]] = {}
+        # LRU bound (default 256, configurable via memory_cache_max_entries;
+        # 0 means unbounded, negative falls back to 256). Eviction only drops the cached copy: the
+        # document on disk stays authoritative and is re-read on next load.
+        try:
+            _max_entries = int(getattr(self._config, "memory_cache_max_entries", 256))
+        except (TypeError, ValueError):
+            _max_entries = 256
+        self._memory_cache_max_entries: int = _max_entries if _max_entries >= 0 else 256
+        self._memory_cache: OrderedDict[tuple[str | None, str | None], tuple[dict[str, Any], tuple[Any, ...]]] = OrderedDict()
         self._cache_lock = threading.Lock()
         self._scope_locks: weakref.WeakValueDictionary[tuple[str | None, str | None], threading.RLock] = weakref.WeakValueDictionary()
         self._retrieval_dirty_scopes: set[tuple[str | None, str | None]] = set()
@@ -658,6 +667,26 @@ class FileMemoryStorage(MemoryStorage):
         # two overlapping refreshes of one scope could otherwise install in one
         # order and publish in the other.
         self._retrieval_publish_lock = threading.Lock()
+
+    def _cache_get(self, key: tuple[str | None, str | None]) -> tuple[dict[str, Any], tuple[Any, ...]] | None:
+        """Return a cached entry and mark it most-recently used. Caller holds _cache_lock."""
+        cached = self._memory_cache.get(key)
+        if cached is not None:
+            self._memory_cache.move_to_end(key)
+        return cached
+
+    def _cache_put(self, key: tuple[str | None, str | None], value: tuple[dict[str, Any], tuple[Any, ...]]) -> None:
+        """Store an entry as most-recently used, then evict LRU entries over the cap.
+
+        Caller holds _cache_lock. The just-written entry is MRU, so eviction
+        drops older entries first and never evicts the entry being written
+        (when max_entries >= 1).
+        """
+        self._memory_cache[key] = value
+        self._memory_cache.move_to_end(key)
+        if self._memory_cache_max_entries > 0:
+            while len(self._memory_cache) > self._memory_cache_max_entries:
+                self._memory_cache.popitem(last=False)
 
     def close(self) -> None:
         """Release the retrieval adapter owned by this storage instance."""
@@ -1622,12 +1651,12 @@ class FileMemoryStorage(MemoryStorage):
             self._dispatch_retrieval_notifications(notifications, user_id=user_id, agent_name=notification_agent)
         signature = self._scope_signature(path, agent_name)
         with self._cache_lock:
-            cached = self._memory_cache.get(key)
+            cached = self._cache_get(key)
             if cached is not None and cached[1] == signature:
                 return copy.deepcopy(cached[0])
         document = self._read_document(path, agent_name, user_id=user_id)
         with self._cache_lock:
-            self._memory_cache[key] = (copy.deepcopy(document), signature)
+            self._cache_put(key, (copy.deepcopy(document), signature))
         return copy.deepcopy(document)
 
     def reload(self, agent_name: str | None = None, *, user_id: str | None = None, _rebuild_retrieval: bool = True) -> dict[str, Any]:
@@ -1653,7 +1682,7 @@ class FileMemoryStorage(MemoryStorage):
         signature = self._scope_signature(path, agent_name)
         document = self._read_document(path, agent_name, user_id=user_id)
         with self._cache_lock:
-            self._memory_cache[key] = (copy.deepcopy(document), signature)
+            self._cache_put(key, (copy.deepcopy(document), signature))
         if _rebuild_retrieval and agent_name is not None and self._retrieval is not None:
             self.rebuild_index([{"userId": user_id, "agentName": agent_name}])
         return copy.deepcopy(document)
@@ -1741,7 +1770,7 @@ class FileMemoryStorage(MemoryStorage):
                 if int(memory_file.get("revision") or 0) != pre_revision:
                     committed = (pre_revision, signature)
                 with self._cache_lock:
-                    self._memory_cache[key] = (copy.deepcopy(document), signature)
+                    self._cache_put(key, (copy.deepcopy(document), signature))
         except MemoryRevisionConflict:
             raise
         except (OSError, ValueError, MemoryStorageCorruption) as exc:
