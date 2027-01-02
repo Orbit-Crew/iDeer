@@ -169,6 +169,7 @@ def test_stream_shared_thread_passes_owner_check():
     create_or_reject.assert_awaited()
 
 
+@pytest.mark.allow_error_log("Failed to resolve trusted internal owner")
 def test_stream_internal_role_scoped_by_owner_header():
     """IM channels run with the internal system role on behalf of the
     connection owner named in X-DeerFlow-Owner-User-Id — the owner check is
@@ -199,6 +200,7 @@ def test_stream_internal_role_with_foreign_owner_header_returns_404():
     create_or_reject.assert_not_awaited()
 
 
+@pytest.mark.allow_error_log("Failed to resolve trusted internal owner")
 def test_stream_internal_role_without_owner_header_is_scoped_to_internal_user():
     """Without an owner header internal callers keep access to their own and
     shared/untracked threads, but not to user-owned threads."""

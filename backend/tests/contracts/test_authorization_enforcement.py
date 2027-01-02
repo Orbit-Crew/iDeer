@@ -87,6 +87,7 @@ class TestAuthorizationToolFilter:
         assert [tool.name for tool in filtered] == ["web_search", "read_file"]
         assert provider.calls == [(Principal(role="user"), "tool", ["bash", "web_search", "read_file"])]
 
+    @pytest.mark.allow_error_log("Authorization provider failed while filtering tools")
     def test_provider_error_fails_closed_to_an_empty_tool_set(self):
         tools = [_tool("bash"), _tool("web_search")]
 
@@ -99,6 +100,7 @@ class TestAuthorizationToolFilter:
 
         assert filtered == []
 
+    @pytest.mark.allow_error_log("Authorization provider failed while filtering tools")
     def test_provider_error_fails_open_only_when_configured(self):
         tools = [_tool("bash"), _tool("web_search")]
 
@@ -112,6 +114,7 @@ class TestAuthorizationToolFilter:
         assert filtered == tools
 
     @pytest.mark.parametrize("invalid_result", ["bash", ("bash",), ["bash", 1]])
+    @pytest.mark.allow_error_log("Authorization provider failed while filtering tools")
     def test_invalid_provider_result_fails_closed(self, invalid_result):
         class _InvalidResultProvider(_FilterProvider):
             def filter_resources(self, principal, resource_type, candidates):
