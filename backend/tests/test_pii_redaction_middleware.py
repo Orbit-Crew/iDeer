@@ -783,13 +783,20 @@ async def test_async_graph_redacts_configured_title_model_input(monkeypatch, ena
     primary = _RecordingPiiModel(responses=[AIMessage(content="Reply to charlie@example.net")])
     title = Mock(ainvoke=AsyncMock(return_value=AIMessage(content="Contact records")))
     monkeypatch.setattr("deerflow.agents.middlewares.title_middleware.create_chat_model", lambda **kwargs: title)
-    graph = create_agent(primary, tools=[], state_schema=ThreadState, middleware=[PiiRedactionMiddleware(pii), TitleMiddleware(app_config=config)])
+    generated_titles: list[str] = []
+    title_middleware = TitleMiddleware(
+        app_config=config,
+        on_title_generated=lambda _thread_id, generated: generated_titles.append(generated),
+    )
+    graph = create_agent(primary, tools=[], state_schema=ThreadState, middleware=[PiiRedactionMiddleware(pii), title_middleware])
     user = HumanMessage(content="Contact alice@example.com", additional_kwargs={ORIGINAL_USER_CONTENT_KEY: "Contact alice@example.com"})
 
     result = await graph.ainvoke({"messages": [user]})
+    await title_middleware.wait_for_pending_titles()
 
     prompt = title.ainvoke.await_args.args[0]
-    assert result["title"] == "Contact records"
+    assert result["title"] == "Contact alice@example.com"
+    assert generated_titles == ["Contact records"]
     assert result["messages"][0].content == user.content
     if enabled:
         assert "alice@example.com" not in primary.seen[0]

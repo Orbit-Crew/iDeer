@@ -985,3 +985,86 @@ class TestGetMcpTools:
         assert len(result) == 2
         assert result[0] is wrapped_stdio
         assert result[1] is http_tool
+
+
+# ---------------------------------------------------------------------------
+# _snapshot_workspace_files / _changed_workspace_files pruning & caps (P1-10)
+# ---------------------------------------------------------------------------
+
+
+class TestWorkspaceSnapshotPruningAndCaps:
+    """Tests for os.walk pruning, entry caps, and slow-scan warnings in MCP snapshots."""
+
+    def test_snapshot_skips_ignored_directories_and_nested_occurrences(self, tmp_path):
+        from deerflow.mcp.tools import _changed_workspace_files, _snapshot_workspace_files
+
+        ignored_dirs = [
+            "node_modules",
+            ".venv",
+            "venv",
+            ".git",
+            "__pycache__",
+            ".next",
+            ".mypy_cache",
+            ".pytest_cache",
+        ]
+        for dirname in ignored_dirs:
+            d = tmp_path / dirname / "nested"
+            d.mkdir(parents=True)
+            (d / "ignored.txt").write_text("skip me")
+
+        nested_node_modules = tmp_path / "app" / "node_modules" / "pkg"
+        nested_node_modules.mkdir(parents=True)
+        (nested_node_modules / "index.js").write_text("module.exports = {};")
+
+        kept_root = tmp_path / "report.txt"
+        kept_root.write_text("keep")
+        kept_sub = tmp_path / "app" / "chart.png"
+        kept_sub.write_bytes(b"png")
+        kept_mcp_tmp = tmp_path / ".mcp" / "tmp" / "shot.png"
+        kept_mcp_tmp.parent.mkdir(parents=True)
+        kept_mcp_tmp.write_bytes(b"shot")
+
+        before = _snapshot_workspace_files(tmp_path)
+
+        assert set(before.keys()) == {kept_root, kept_sub, kept_mcp_tmp}
+
+        # Files created later inside ignored directories must not appear in diff either.
+        (tmp_path / "node_modules" / "new_pkg.js").write_text("ignored")
+        (tmp_path / ".venv" / "new_mod.py").write_text("ignored")
+        (tmp_path / ".git" / "new_ref").write_text("ignored")
+        new_kept = tmp_path / "app" / "output.csv"
+        new_kept.write_text("a,b\n1,2\n")
+
+        changed = _changed_workspace_files(tmp_path, before)
+
+        assert changed == [new_kept]
+
+    def test_snapshot_enforces_10000_entry_limit_and_logs_warning(self, tmp_path, caplog):
+        import logging
+
+        from deerflow.mcp.tools import _snapshot_workspace_files
+
+        for idx in range(10_020):
+            (tmp_path / f"f{idx:05d}.txt").touch()
+
+        with caplog.at_level(logging.WARNING, logger="deerflow.mcp.tools"):
+            snapshot = _snapshot_workspace_files(tmp_path)
+
+        assert len(snapshot) == 10_000
+        assert any("10000" in rec.message or "10,000" in rec.message or "limit" in rec.message.lower() for rec in caplog.records)
+
+    def test_snapshot_logs_warning_when_scan_is_slow(self, tmp_path, monkeypatch, caplog):
+        import logging
+
+        import deerflow.mcp.tools as mcp_tools
+
+        (tmp_path / "file.txt").write_text("hello")
+        ticks = iter([100.0, 101.25])
+        monkeypatch.setattr(mcp_tools.time, "monotonic", lambda: next(ticks))
+
+        with caplog.at_level(logging.WARNING, logger="deerflow.mcp.tools"):
+            snapshot = mcp_tools._snapshot_workspace_files(tmp_path)
+
+        assert len(snapshot) == 1
+        assert any("took" in rec.message.lower() or "1.25" in rec.message for rec in caplog.records)

@@ -483,15 +483,34 @@ class TestTitleMiddlewareCoreLogic:
         assert title.startswith("这是一个非常长的问题描述")
 
     def test_aafter_model_delegates_to_async_helper(self, monkeypatch):
+        from deerflow.runtime.task_supervisor import BackgroundTaskSupervisor
+
         _set_test_title_config(model_name="title-model")
-        middleware = TitleMiddleware()
+        supervisor = BackgroundTaskSupervisor()
+        generated: list[str] = []
+        middleware = TitleMiddleware(
+            task_supervisor=supervisor,
+            on_title_generated=lambda _thread_id, title: generated.append(title),
+        )
 
-        monkeypatch.setattr(middleware, "_agenerate_title_result", AsyncMock(return_value={"title": "异步标题"}))
-        result = asyncio.run(middleware.aafter_model({"messages": []}, runtime=MagicMock()))
-        assert result == {"title": "异步标题"}
+        monkeypatch.setattr(middleware, "_agenerate_llm_title", AsyncMock(return_value="异步标题"))
 
-        monkeypatch.setattr(middleware, "_agenerate_title_result", AsyncMock(return_value=None))
-        assert asyncio.run(middleware.aafter_model({"messages": []}, runtime=MagicMock())) is None
+        async def _run():
+            assert await middleware.aafter_model({"messages": []}, runtime=MagicMock()) is None
+            state = {
+                "messages": [
+                    HumanMessage(content="本地标题回退"),
+                    AIMessage(content="好的"),
+                ]
+            }
+            result = await middleware.aafter_model(state, runtime=MagicMock())
+            assert result == {"title": "本地标题回退"}
+            await middleware.wait_for_pending_titles()
+
+        asyncio.run(_run())
+        assert generated == ["异步标题"]
+        assert supervisor.active_count == 0
+        assert supervisor.error_count == 0
 
     def test_aafter_model_uses_local_fallback_when_no_title_model_is_configured(self, monkeypatch):
         """Default async path must not block stream completion on a second LLM call."""
@@ -838,3 +857,160 @@ class TestTitleMiddlewareCoreLogic:
 
         assert result["title"] == "请帮我写一个很长很..."
         title_middleware_module.create_chat_model.assert_not_called()
+
+
+class TestTitleMiddlewareBackgroundAsync:
+    """Tests for non-blocking background LLM title generation supervised by BackgroundTaskSupervisor."""
+
+    def setup_method(self):
+        self._original = _clone_title_config(get_title_config())
+
+    def teardown_method(self):
+        set_title_config(self._original)
+
+    @pytest.mark.asyncio
+    async def test_aafter_model_returns_fallback_immediately_and_updates_title_in_background(self, monkeypatch):
+        import time
+
+        from langgraph.runtime import Runtime
+
+        from deerflow.runtime.task_supervisor import BackgroundTaskSupervisor
+
+        _set_test_title_config(enabled=True, model_name="title-model", max_chars=60)
+
+        async def slow_ainvoke(prompt, config=None):
+            await asyncio.sleep(0.5)
+            return AIMessage(content="季度财务报告分析")
+
+        model = MagicMock()
+        model.ainvoke = AsyncMock(side_effect=slow_ainvoke)
+        monkeypatch.setattr(title_middleware_module, "create_chat_model", MagicMock(return_value=model))
+
+        supervisor = BackgroundTaskSupervisor()
+        thread_store = SimpleNamespace(update_display_name=AsyncMock())
+        middleware = TitleMiddleware(task_supervisor=supervisor, thread_store=thread_store)
+        state = {
+            "messages": [
+                HumanMessage(content="请帮我分析这份季度财务报告"),
+                AIMessage(content="好的，我先查看关键财务指标"),
+            ]
+        }
+
+        started = time.perf_counter()
+        result = await middleware.aafter_model(
+            state,
+            runtime=Runtime(context={"thread_id": "thread-async-1", "user_id": "user-1"}),
+        )
+        elapsed = time.perf_counter() - started
+
+        assert result == {"title": "请帮我分析这份季度财务报告"}
+        assert elapsed < 0.05, f"aafter_model blocked main path for {elapsed:.3f}s"
+        assert supervisor.active_count == 1
+
+        await middleware.wait_for_pending_titles()
+
+        assert supervisor.active_count == 0
+        assert supervisor.error_count == 0
+        thread_store.update_display_name.assert_awaited_once_with(
+            "thread-async-1",
+            "季度财务报告分析",
+            user_id="user-1",
+        )
+
+    @pytest.mark.asyncio
+    async def test_aafter_model_background_failure_logs_debug_preserves_fallback_and_has_no_unretrieved_exception(self, monkeypatch, caplog):
+        import logging
+
+        from langgraph.runtime import Runtime
+
+        from deerflow.runtime.task_supervisor import BackgroundTaskSupervisor
+
+        _set_test_title_config(enabled=True, model_name="title-model", max_chars=60)
+        model = MagicMock()
+        model.ainvoke = AsyncMock(side_effect=RuntimeError("title provider down"))
+        monkeypatch.setattr(title_middleware_module, "create_chat_model", MagicMock(return_value=model))
+
+        loop = asyncio.get_running_loop()
+        loop_exceptions: list[dict] = []
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: loop_exceptions.append(ctx))
+        try:
+            supervisor = BackgroundTaskSupervisor()
+            thread_store = SimpleNamespace(update_display_name=AsyncMock())
+            middleware = TitleMiddleware(task_supervisor=supervisor, thread_store=thread_store)
+            state = {
+                "messages": [
+                    HumanMessage(content="梳理系统架构"),
+                    AIMessage(content="好的"),
+                ]
+            }
+
+            with caplog.at_level(logging.DEBUG, logger="deerflow.agents.middlewares.title_middleware"):
+                result = await middleware.aafter_model(
+                    state,
+                    runtime=Runtime(context={"thread_id": "thread-err-1", "user_id": "user-1"}),
+                )
+                await middleware.wait_for_pending_titles()
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert result == {"title": "梳理系统架构"}
+        assert supervisor.active_count == 0
+        assert supervisor.error_count == 0
+        assert loop_exceptions == []
+        thread_store.update_display_name.assert_not_awaited()
+        assert any(rec.levelno == logging.DEBUG for rec in caplog.records)
+        assert not any(rec.levelno >= logging.WARNING for rec in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_aafter_model_background_timeout_bounds_llm_and_preserves_local_title(self, monkeypatch, caplog):
+        import logging
+        import time
+
+        from langgraph.runtime import Runtime
+
+        from deerflow.runtime.task_supervisor import BackgroundTaskSupervisor
+
+        _set_test_title_config(enabled=True, model_name="title-model", max_chars=60)
+
+        async def hanging_ainvoke(prompt, config=None):
+            await asyncio.sleep(0.5)
+            return AIMessage(content="Too Late Title")
+
+        model = MagicMock()
+        model.ainvoke = AsyncMock(side_effect=hanging_ainvoke)
+        monkeypatch.setattr(title_middleware_module, "create_chat_model", MagicMock(return_value=model))
+
+        supervisor = BackgroundTaskSupervisor()
+        thread_store = SimpleNamespace(update_display_name=AsyncMock())
+        default_mw = TitleMiddleware()
+        assert default_mw._title_timeout_seconds == 10.0
+
+        middleware = TitleMiddleware(
+            task_supervisor=supervisor,
+            thread_store=thread_store,
+            title_timeout_seconds=0.05,
+        )
+        state = {
+            "messages": [
+                HumanMessage(content="超时保护验证"),
+                AIMessage(content="好的"),
+            ]
+        }
+
+        with caplog.at_level(logging.DEBUG, logger="deerflow.agents.middlewares.title_middleware"):
+            started = time.perf_counter()
+            result = await middleware.aafter_model(
+                state,
+                runtime=Runtime(context={"thread_id": "thread-timeout-1", "user_id": "user-1"}),
+            )
+            await middleware.wait_for_pending_titles()
+            total_elapsed = time.perf_counter() - started
+
+        assert result == {"title": "超时保护验证"}
+        assert total_elapsed < 0.3, f"Background title did not time out promptly: {total_elapsed:.3f}s"
+        assert supervisor.active_count == 0
+        assert supervisor.error_count == 0
+        thread_store.update_display_name.assert_not_awaited()
+        assert any(rec.levelno == logging.DEBUG for rec in caplog.records)
+        assert not any(rec.levelno >= logging.WARNING for rec in caplog.records)
