@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  CancelledError,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -84,10 +89,12 @@ function FailingMutationProbe({
   error,
   meta,
   onError,
+  callOnError,
 }: {
   error: unknown;
   meta?: Record<string, unknown>;
   onError?: (...args: unknown[]) => unknown;
+  callOnError?: (...args: unknown[]) => unknown;
 }) {
   const mutation = useMutation<unknown, unknown, void, unknown>({
     mutationFn: async () => {
@@ -97,7 +104,15 @@ function FailingMutationProbe({
     ...(onError ? { onError } : {}),
   });
   return (
-    <button type="button" onClick={() => mutation.mutate(undefined)}>
+    <button
+      type="button"
+      onClick={() =>
+        mutation.mutate(
+          undefined,
+          callOnError ? { onError: callOnError } : undefined,
+        )
+      }
+    >
       run mutation
     </button>
   );
@@ -113,7 +128,18 @@ const SKIPPED_ERROR_CASES: Array<
   [string, unknown, Record<string, unknown> | undefined]
 > = [
   ["UnauthorizedError", new UnauthorizedError(), undefined],
+  [
+    "401 status error",
+    Object.assign(new Error("Unauthorized"), { status: 401 }),
+    undefined,
+  ],
+  [
+    "401 response status error",
+    Object.assign(new Error("Unauthorized"), { response: { status: 401 } }),
+    undefined,
+  ],
   ["AbortError", new DOMException("aborted", "AbortError"), undefined],
+  ["CancelledError", new CancelledError(), undefined],
   ["silentError", new Error("silent"), { silentError: true }],
 ];
 
@@ -136,6 +162,19 @@ describe("global onError toast", () => {
     expect(attempts).toBe(3);
   });
 
+  test("falls back to a generic message when an error message is empty", async () => {
+    render(
+      <QueryClientProvider>
+        <FailingQueryProbe
+          name="empty-message"
+          error={Object.assign(new Error(""), { status: 500 })}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+    expect(toastError).toHaveBeenCalledWith("Request failed");
+  });
+
   test.each(SKIPPED_ERROR_CASES)(
     "does not toast for a %s query",
     async (name, error, meta) => {
@@ -151,10 +190,41 @@ describe("global onError toast", () => {
     },
   );
 
-  test("toasts for a failing mutation", async () => {
+  test("does not toast by default for a failing mutation without notifyError opt-in", async () => {
     render(
       <QueryClientProvider>
         <FailingMutationProbe error={new Error("mutation boom")} />
+      </QueryClientProvider>,
+    );
+    await runMutation();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  test("does not double toast when mutate(vars, { onError }) handles the error", async () => {
+    const localOnError = vi.fn();
+    render(
+      <QueryClientProvider>
+        <FailingMutationProbe
+          error={new Error("handled per call")}
+          callOnError={localOnError}
+        />
+      </QueryClientProvider>,
+    );
+    await runMutation();
+    await waitFor(() => expect(localOnError).toHaveBeenCalledTimes(1));
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  test("toasts for a failing mutation when meta.notifyError is true", async () => {
+    render(
+      <QueryClientProvider>
+        <FailingMutationProbe
+          error={new Error("mutation boom")}
+          meta={{ notifyError: true }}
+        />
       </QueryClientProvider>,
     );
     await runMutation();
@@ -162,12 +232,13 @@ describe("global onError toast", () => {
     expect(toastError).toHaveBeenCalledWith("mutation boom");
   });
 
-  test("does not toast when the mutation already handles onError", async () => {
+  test("does not toast when a notifyError mutation already handles hook-level onError", async () => {
     const localOnError = vi.fn();
     render(
       <QueryClientProvider>
         <FailingMutationProbe
           error={new Error("handled")}
+          meta={{ notifyError: true }}
           onError={localOnError}
         />
       </QueryClientProvider>,
@@ -178,11 +249,14 @@ describe("global onError toast", () => {
   });
 
   test.each(SKIPPED_ERROR_CASES)(
-    "does not toast for a %s mutation",
+    "does not toast for a %s mutation even with notifyError",
     async (_name, error, meta) => {
       render(
         <QueryClientProvider>
-          <FailingMutationProbe error={error} meta={meta} />
+          <FailingMutationProbe
+            error={error}
+            meta={{ notifyError: true, ...meta }}
+          />
         </QueryClientProvider>,
       );
       await runMutation();

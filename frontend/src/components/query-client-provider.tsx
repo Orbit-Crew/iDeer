@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CancelledError,
   MutationCache,
   QueryCache,
   QueryClient,
@@ -12,13 +13,41 @@ import { toast } from "sonner";
 import { UnauthorizedError } from "@/core/api/errors";
 import { AuthQueryScopeContext } from "@/core/auth/query-scope";
 
+function getHttpStatus(error: unknown): unknown {
+  if (typeof error !== "object" || error === null) return undefined;
+  const candidate = error as {
+    status?: unknown;
+    response?: { status?: unknown };
+  };
+  return candidate.status ?? candidate.response?.status;
+}
+
 function isSkippableError(error: unknown): boolean {
   // UnauthorizedError already triggers the 401 login redirect in api-client.
-  if (error instanceof UnauthorizedError) return true;
+  // In the browser, api-client.ts translates that redirect into a synthetic 401
+  // response so the LangGraph SDK raises HTTPError(401) instead of retrying;
+  // redirectOn401: false is only used by AuthProvider outside TanStack Query.
+  if (error instanceof UnauthorizedError || getHttpStatus(error) === 401) {
+    return true;
+  }
+  // TanStack's CancelledError does not override Error.name (it stays "Error"),
+  // so check instanceof rather than error.name.
+  if (error instanceof CancelledError) return true;
   if (typeof error !== "object" || error === null) return false;
-  const name = (error as { name?: unknown }).name;
-  // DOMException (fetch abort / timeout) and TanStack's CancelledError.
-  return name === "AbortError" || name === "CancelledError";
+  // DOMException (fetch abort / timeout).
+  return (error as { name?: unknown }).name === "AbortError";
+}
+
+function notifyQueryError(
+  error: unknown,
+  meta: Record<string, unknown> | undefined,
+): void {
+  if (isSkippableError(error)) return;
+  if (meta?.silentError === true) return;
+  const message =
+    (error instanceof Error ? error.message : String(error)).trim() ||
+    "Request failed";
+  toast.error(message);
 }
 
 export function shouldRetryQuery(
@@ -27,14 +56,7 @@ export function shouldRetryQuery(
 ): boolean {
   if (error instanceof UnauthorizedError) return false;
 
-  let status: unknown;
-  if (typeof error === "object" && error !== null) {
-    const candidate = error as {
-      status?: unknown;
-      response?: { status?: unknown };
-    };
-    status = candidate.status ?? candidate.response?.status;
-  }
+  const status = getHttpStatus(error);
   if (typeof status === "number" && status >= 400 && status < 500) {
     return false;
   }
@@ -70,18 +92,18 @@ function ScopedQueryClientProvider({
       new QueryClient({
         queryCache: new QueryCache({
           onError: (error, query) => {
-            if (isSkippableError(error)) return;
-            if (query.options.meta?.silentError === true) return;
-            toast.error(error instanceof Error ? error.message : String(error));
+            notifyQueryError(error, query.options.meta);
           },
         }),
         mutationCache: new MutationCache({
           onError: (error, _variables, _context, mutation) => {
-            if (isSkippableError(error)) return;
-            if (mutation.options.meta?.silentError === true) return;
-            // A local onError already surfaces the failure; avoid a duplicate.
+            // Opt-in only: mutation.options.onError cannot see per-call
+            // mutate(vars, { onError }) handlers (20 call sites) or local
+            // mutateAsync catch+toast blocks (27 call sites) in query-core v5.
+            if (mutation.options.meta?.notifyError !== true) return;
+            // A hook-level onError already surfaces the failure; avoid a duplicate.
             if (mutation.options.onError) return;
-            toast.error(error instanceof Error ? error.message : String(error));
+            notifyQueryError(error, mutation.options.meta);
           },
         }),
         defaultOptions: {

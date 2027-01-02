@@ -15,6 +15,16 @@ function secretError() {
   return error;
 }
 
+function renderGlobalError(reset: () => void) {
+  // GlobalError replaces the root layout and renders <html>/<body>; mount into
+  // document directly so React 19 treats them as document singletons without
+  // warning about <html> inside a <div>.
+  render(<GlobalError error={secretError()} reset={reset} />, {
+    container: document as unknown as HTMLElement,
+    baseElement: document.body,
+  });
+}
+
 afterEach(() => {
   cleanup();
   rs.clearAllMocks();
@@ -22,7 +32,7 @@ afterEach(() => {
 
 describe("global-error boundary", () => {
   it("renders a safe fallback with its own html/body and hides error details", () => {
-    render(<GlobalError error={secretError()} reset={rs.fn()} />);
+    renderGlobalError(rs.fn());
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       /something went wrong/i,
@@ -34,7 +44,7 @@ describe("global-error boundary", () => {
 
   it("calls reset when the retry button is clicked", () => {
     const reset = rs.fn();
-    render(<GlobalError error={secretError()} reset={reset} />);
+    renderGlobalError(reset);
 
     fireEvent.click(screen.getByRole("button", { name: /try again/i }));
 
