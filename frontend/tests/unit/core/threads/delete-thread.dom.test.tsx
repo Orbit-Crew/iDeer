@@ -36,18 +36,28 @@ function setup() {
   return renderHook(() => useDeleteThread(), { wrapper });
 }
 
-test("cleanup failure does not invoke completion and a remote 404 retry finishes cleanup", async () => {
+test("deletes a thread with a single DELETE request without redundant local cleanup", async () => {
   const onDeleted = rs.fn();
   const { result } = setup();
-  mocks.fetch.mockResolvedValueOnce(
-    new Response(JSON.stringify({ detail: "Cleanup unavailable" }), {
-      status: 500,
-    }),
+  await act(async () => {
+    await result.current.mutateAsync({ threadId: "parent", onDeleted });
+  });
+  expect(mocks.remove).toHaveBeenCalledTimes(1);
+  expect(mocks.remove).toHaveBeenCalledWith("parent");
+  expect(mocks.fetch).not.toHaveBeenCalled();
+  expect(onDeleted).toHaveBeenCalledTimes(1);
+});
+
+test("failed delete does not invoke completion and a 404 retry finishes idempotently", async () => {
+  const onDeleted = rs.fn();
+  const { result } = setup();
+  mocks.remove.mockRejectedValueOnce(
+    Object.assign(new Error("Delete unavailable"), { status: 500 }),
   );
   await act(async () => {
     await expect(
       result.current.mutateAsync({ threadId: "parent", onDeleted }),
-    ).rejects.toThrow("Cleanup unavailable");
+    ).rejects.toThrow("Delete unavailable");
   });
   expect(onDeleted).not.toHaveBeenCalled();
   mocks.remove.mockRejectedValueOnce(
@@ -56,12 +66,13 @@ test("cleanup failure does not invoke completion and a remote 404 retry finishes
   await act(async () => {
     await result.current.mutateAsync({ threadId: "parent", onDeleted });
   });
-  expect(mocks.fetch).toHaveBeenCalledTimes(2);
+  expect(mocks.remove).toHaveBeenCalledTimes(2);
+  expect(mocks.fetch).not.toHaveBeenCalled();
   expect(onDeleted).toHaveBeenCalledTimes(1);
 });
 
 for (const status of [403, 500]) {
-  test(`remote ${status} stays an error and never starts local cleanup`, async () => {
+  test(`remote ${status} stays an error and never invokes completion`, async () => {
     const onDeleted = rs.fn();
     mocks.remove.mockRejectedValueOnce({ status });
     const { result } = setup();
@@ -75,7 +86,7 @@ for (const status of [403, 500]) {
   });
 }
 
-test("already-deleted sidecars still receive local cleanup", async () => {
+test("already-deleted sidecars resolve idempotently with a single DELETE per thread", async () => {
   mocks.search.mockResolvedValueOnce([
     {
       thread_id: "sidecar",
@@ -91,12 +102,8 @@ test("already-deleted sidecars still receive local cleanup", async () => {
       result.current.mutateAsync({ threadId: "parent" }),
     ).resolves.toEqual(["sidecar"]);
   });
-  expect(mocks.fetch).toHaveBeenCalledWith(
-    expect.stringContaining("/api/threads/sidecar"),
-    { method: "DELETE" },
-  );
-  expect(mocks.fetch).toHaveBeenCalledWith(
-    expect.stringContaining("/api/threads/parent"),
-    { method: "DELETE" },
-  );
+  expect(mocks.remove).toHaveBeenCalledTimes(2);
+  expect(mocks.remove).toHaveBeenNthCalledWith(1, "sidecar");
+  expect(mocks.remove).toHaveBeenNthCalledWith(2, "parent");
+  expect(mocks.fetch).not.toHaveBeenCalled();
 });

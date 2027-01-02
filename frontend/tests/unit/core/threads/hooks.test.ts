@@ -669,7 +669,7 @@ describe("useRunDetail", () => {
 // ═══════════════════════════════════════════════════════════════════
 
 describe("useDeleteThread", () => {
-  it("deletes thread via SDK and backend, then updates cache", async () => {
+  it("deletes thread with a single SDK DELETE request and updates cache", async () => {
     const mockDelete = vi.fn().mockResolvedValue(undefined);
     mockGetAPIClient.mockReturnValue({ threads: { delete: mockDelete } });
     mockFetchFn.mockResolvedValue({ ok: true });
@@ -696,14 +696,10 @@ describe("useDeleteThread", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    // SDK delete was called
+    // Only one DELETE request is issued (no redundant second /api/threads/:id DELETE)
+    expect(mockDelete).toHaveBeenCalledTimes(1);
     expect(mockDelete).toHaveBeenCalledWith("t1");
-
-    // Backend delete was called
-    expect(mockFetchFn).toHaveBeenCalledWith(
-      "http://localhost:3000/api/threads/t1",
-      { method: "DELETE" },
-    );
+    expect(mockFetchFn).not.toHaveBeenCalled();
 
     // onSuccess called setQueriesData with a filter function
     expect(setQueriesDataSpy).toHaveBeenCalled();
@@ -747,13 +743,33 @@ describe("useDeleteThread", () => {
     expect(infiniteResult.pages[0]?.threads[0]?.thread_id).toBe("t2");
   });
 
-  it("throws when backend delete returns non-ok response", async () => {
-    const mockDelete = vi.fn().mockResolvedValue(undefined);
+  it("treats 404 from SDK delete as idempotent success without issuing a second DELETE", async () => {
+    const mockDelete = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error("Not found"), { status: 404 }),
+      );
     mockGetAPIClient.mockReturnValue({ threads: { delete: mockDelete } });
-    mockFetchFn.mockResolvedValue({
-      ok: false,
-      json: async () => ({ detail: "Delete failed" }),
+
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useDeleteThread(), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ threadId: "t1" });
     });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockDelete).toHaveBeenCalledTimes(1);
+    expect(mockFetchFn).not.toHaveBeenCalled();
+  });
+
+  it("throws when SDK delete returns a non-404 error", async () => {
+    const mockDelete = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error("Delete failed"), { status: 500 }),
+      );
+    mockGetAPIClient.mockReturnValue({ threads: { delete: mockDelete } });
 
     const { wrapper } = createWrapper();
     const { result } = renderHook(() => useDeleteThread(), { wrapper });
@@ -765,36 +781,12 @@ describe("useDeleteThread", () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(result.current.error?.message).toBe("Delete failed");
-  });
-
-  it("uses default error message when json parse fails on non-ok response", async () => {
-    const mockDelete = vi.fn().mockResolvedValue(undefined);
-    mockGetAPIClient.mockReturnValue({ threads: { delete: mockDelete } });
-    mockFetchFn.mockResolvedValue({
-      ok: false,
-      json: async () => {
-        throw new Error("invalid json");
-      },
-    });
-
-    const { wrapper } = createWrapper();
-    const { result } = renderHook(() => useDeleteThread(), { wrapper });
-
-    await act(async () => {
-      result.current.mutate({ threadId: "t1" });
-    });
-
-    await waitFor(() => expect(result.current.isError).toBe(true));
-
-    expect(result.current.error?.message).toBe(
-      "Failed to delete local thread data.",
-    );
+    expect(mockFetchFn).not.toHaveBeenCalled();
   });
 
   it("invalidates queries on settle", async () => {
     const mockDelete = vi.fn().mockResolvedValue(undefined);
     mockGetAPIClient.mockReturnValue({ threads: { delete: mockDelete } });
-    mockFetchFn.mockResolvedValue({ ok: true });
 
     const { queryClient, wrapper } = createWrapper();
     const spy = vi.spyOn(queryClient, "invalidateQueries");
@@ -807,6 +799,7 @@ describe("useDeleteThread", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
+    expect(mockFetchFn).not.toHaveBeenCalled();
     expect(spy).toHaveBeenCalledWith(
       expect.objectContaining({ queryKey: ["threads", "search"] }),
     );
@@ -815,7 +808,6 @@ describe("useDeleteThread", () => {
   it("handles null oldData in cache update gracefully", async () => {
     const mockDelete = vi.fn().mockResolvedValue(undefined);
     mockGetAPIClient.mockReturnValue({ threads: { delete: mockDelete } });
-    mockFetchFn.mockResolvedValue({ ok: true });
 
     const { queryClient, wrapper } = createWrapper();
     // No cache data seeded — setQueriesData will iterate matching queries
@@ -831,6 +823,7 @@ describe("useDeleteThread", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     // Should not throw when no cache data exists
+    expect(mockFetchFn).not.toHaveBeenCalled();
     const cached = queryClient.getQueryData(["threads", "search"]);
     expect(cached).toBeUndefined();
   });

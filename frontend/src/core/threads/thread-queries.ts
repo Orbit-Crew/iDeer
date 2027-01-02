@@ -754,27 +754,20 @@ export function useRunDetail(threadId: string, runId: string) {
   });
 }
 
-async function deleteLocalThreadData(threadId: string) {
-  const response = await fetch(
-    `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}`,
-    {
-      method: "DELETE",
-    },
-  );
-
-  // A 404 means the thread is already gone — the desired end state. The prior
-  // `apiClient.threads.delete` call hits the same gateway handler (nginx
-  // rewrites /api/langgraph/threads/* to /api/threads/*) and removes the
-  // thread_meta row, so this second delete's ownership guard 404s. Treat it as
-  // success to keep the delete idempotent.
-  if (!response.ok && response.status !== 404) {
-    const error = await response
-      .json()
-      .catch(() => ({ detail: "Failed to delete local thread data." }));
-    throw new Error(error.detail ?? "Failed to delete local thread data.");
-  }
-}
-
+/**
+ * Delete a thread through the unified LangGraph/Gateway endpoint.
+ *
+ * In the standard same-origin deployment, nginx rewrites
+ * `/api/langgraph/threads/*` to the same Gateway `DELETE /api/threads/{id}`
+ * handler that removes checkpoints, thread directories, run events, and
+ * `threads_meta`. Issuing a second `DELETE /api/threads/{id}` afterwards
+ * always hits the ownership guard with 404, so we send a single delete request
+ * and treat 404 as idempotent success.
+ *
+ * Compatibility note: non-same-origin or custom mock environments without the
+ * `/api/langgraph/*` -> `/api/*` rewrite should route `apiClient.threads.delete`
+ * to the handler responsible for full thread cleanup.
+ */
 async function deleteThreadEverywhere(
   apiClient: ThreadDeleteClient,
   threadId: string,
@@ -782,11 +775,11 @@ async function deleteThreadEverywhere(
   try {
     await apiClient.threads.delete(threadId);
   } catch (error) {
-    // A previous attempt may have deleted the remote thread before local
-    // cleanup failed. Only 404 is success here; authorization failures are not.
+    // A 404 means the thread is already gone — the desired end state.
+    // Only 404 is treated as idempotent success; authorization and server
+    // failures must propagate.
     if (getHttpStatus(error) !== 404) throw error;
   }
-  await deleteLocalThreadData(threadId);
 }
 
 export async function findSidecarThreadIdsForParent(
