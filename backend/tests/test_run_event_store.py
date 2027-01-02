@@ -648,6 +648,7 @@ class TestDbRunEventStore:
                 self.dialect = postgresql.dialect()
                 self.bind = self
                 self.execute_calls = []
+                self.calls = []
 
             def get_bind(self):
                 return self
@@ -663,8 +664,10 @@ class TestDbRunEventStore:
 
             async def execute(self, stmt, params=None):
                 self.execute_calls.append((stmt, params))
+                self.calls.append(("execute", stmt, params))
 
-            async def scalar(self, _stmt):
+            async def scalar(self, stmt):
+                self.calls.append(("scalar", stmt, None))
                 return 3
 
             async def commit(self) -> None:
@@ -676,13 +679,14 @@ class TestDbRunEventStore:
 
         assert count == 3
         assert session.execute_calls
-        # The shared changed-run clock precedes every run-row mutation.
-        assert "run_change_clock" in str(session.execute_calls[0][0])
-        assert "pg_advisory_xact_lock" in str(session.execute_calls[1][0])
-        assert session.execute_calls[1][1] == {"thread_id": "thread-1"}
-        assert "UPDATE runs" in str(session.execute_calls[2][0])
-        assert "DELETE FROM completed_run_snapshots" in str(session.execute_calls[3][0])
-        assert "DELETE FROM run_events" in str(session.execute_calls[4][0])
+        # The shared changed-run clock precedes every run-row mutation (PG uses native sequence).
+        assert "nextval('run_change_clock_seq')" in str(session.calls[0][1]).lower()
+        assert "pg_advisory_xact_lock" in str(session.calls[1][1])
+        assert "pg_advisory_xact_lock" in str(session.execute_calls[0][0])
+        assert session.execute_calls[0][1] == {"thread_id": "thread-1"}
+        assert "UPDATE runs" in str(session.execute_calls[1][0])
+        assert "DELETE FROM completed_run_snapshots" in str(session.execute_calls[2][0])
+        assert "DELETE FROM run_events" in str(session.execute_calls[3][0])
 
     @pytest.mark.anyio
     async def test_delete_by_run_takes_postgres_advisory_lock(self):
@@ -696,6 +700,7 @@ class TestDbRunEventStore:
                 self.dialect = postgresql.dialect()
                 self.bind = self
                 self.execute_calls = []
+                self.calls = []
 
             def get_bind(self):
                 return self
@@ -711,8 +716,10 @@ class TestDbRunEventStore:
 
             async def execute(self, stmt, params=None):
                 self.execute_calls.append((stmt, params))
+                self.calls.append(("execute", stmt, params))
 
-            async def scalar(self, _stmt):
+            async def scalar(self, stmt):
+                self.calls.append(("scalar", stmt, None))
                 return 2
 
             async def get(self, _model, _thread_id):
@@ -730,12 +737,13 @@ class TestDbRunEventStore:
 
         assert count == 2
         assert session.execute_calls
-        assert "run_change_clock" in str(session.execute_calls[0][0])
-        assert "pg_advisory_xact_lock" in str(session.execute_calls[1][0])
-        assert session.execute_calls[1][1] == {"thread_id": "thread-1"}
-        assert "UPDATE runs" in str(session.execute_calls[2][0])
-        assert "DELETE FROM completed_run_snapshots" in str(session.execute_calls[3][0])
-        assert "DELETE FROM run_events" in str(session.execute_calls[4][0])
+        assert "nextval('run_change_clock_seq')" in str(session.calls[0][1]).lower()
+        assert "pg_advisory_xact_lock" in str(session.calls[1][1])
+        assert "pg_advisory_xact_lock" in str(session.execute_calls[0][0])
+        assert session.execute_calls[0][1] == {"thread_id": "thread-1"}
+        assert "UPDATE runs" in str(session.execute_calls[1][0])
+        assert "DELETE FROM completed_run_snapshots" in str(session.execute_calls[2][0])
+        assert "DELETE FROM run_events" in str(session.execute_calls[3][0])
         assert sum("pg_advisory_xact_lock" in str(call[0]) for call in session.execute_calls) == 1
 
     @pytest.mark.anyio
