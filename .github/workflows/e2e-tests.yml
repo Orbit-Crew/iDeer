@@ -1,5 +1,11 @@
 name: E2E Tests
 
+# Nightly-only by design (P1 CI reduction): no pull_request trigger. The
+# full mock E2E lane runs on the UTC 02:00 schedule and via
+# workflow_dispatch (plus post-merge pushes to develop/product branches).
+# The PR-facing required check named `e2e-tests` is the frontend-smoke job
+# in test-lane-shadow.yml, which stays on PRs; do not move that one here
+# without a ruleset decision (see PR body).
 on:
   schedule:
     - cron: "0 2 * * *"

@@ -10,6 +10,7 @@ import {
 
 import { ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -119,9 +120,11 @@ function ChatBox(props: ChatBoxProps) {
   }, [deselect, props.threadId]);
 
   return (
-    <MessageDetailsProvider key={props.threadId} onSelect={closeOtherPanels}>
-      <ChatBoxContent {...props} />
-    </MessageDetailsProvider>
+    <ErrorBoundary resetKeys={[props.threadId]}>
+      <MessageDetailsProvider key={props.threadId} onSelect={closeOtherPanels}>
+        <ChatBoxContent {...props} />
+      </MessageDetailsProvider>
+    </ErrorBoundary>
   );
 }
 
@@ -386,11 +389,13 @@ const ChatBoxContent: React.FC<ChatBoxProps> = ({
     }
     if (renderedRightPanel === "artifacts" && selectedArtifact) {
       return (
-        <ArtifactFileDetail
-          className="size-full"
-          filepath={selectedArtifact}
-          threadId={threadId}
-        />
+        <ErrorBoundary resetKeys={[selectedArtifact, threadId]}>
+          <ArtifactFileDetail
+            className="size-full"
+            filepath={selectedArtifact}
+            threadId={threadId}
+          />
+        </ErrorBoundary>
       );
     }
     if (renderedRightPanel === "artifacts") {
