@@ -1525,6 +1525,144 @@ describe("InputBox", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(mockFetch).not.toHaveBeenCalled();
     });
+
+    test("clears followupsLoading when an in-flight request is aborted by a non-threadId dependency change", async () => {
+      const mockFetch = vi.mocked(fetch);
+      let firstSignal: AbortSignal | undefined;
+
+      mockFetch.mockImplementationOnce(
+        (_url, init) =>
+          new Promise<Response>(() => {
+            firstSignal = init?.signal ?? undefined;
+          }),
+      );
+
+      const thread = makeThread({
+        messages: [
+          { id: "msg-1", type: "human", content: "Hello" },
+          { id: "msg-2", type: "ai", content: "Reply" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread,
+      );
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+      expect(
+        screen.getByText("Generating follow-up questions..."),
+      ).toBeInTheDocument();
+
+      // Changing model_name aborts the in-flight request without starting a
+      // replacement request on the same thread.
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4.1", mode: "flash" })}
+        />,
+      );
+
+      expect(firstSignal?.aborted).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(
+          screen.queryByText("Generating follow-up questions..."),
+        ).not.toBeInTheDocument();
+      });
+    });
+
+    test("clears followupsLoading when a subsequent turn aborts an in-flight request and returns to ready without a new AI message", async () => {
+      const mockFetch = vi.mocked(fetch);
+      let firstSignal: AbortSignal | undefined;
+
+      mockFetch.mockImplementationOnce(
+        (_url, init) =>
+          new Promise<Response>(() => {
+            firstSignal = init?.signal ?? undefined;
+          }),
+      );
+
+      const thread = makeThread({
+        messages: [
+          { id: "msg-1", type: "human", content: "Hello" },
+          { id: "msg-2", type: "ai", content: "Reply" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread,
+      );
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+      expect(
+        screen.getByText("Generating follow-up questions..."),
+      ).toBeInTheDocument();
+
+      // Next turn begins (aborts round 1's request), then ends without a new AI message.
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      expect(firstSignal?.aborted).toBe(true);
+
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(
+          screen.queryByText("Generating follow-up questions..."),
+        ).not.toBeInTheDocument();
+      });
+    });
   });
 
   // ----- Followup click behavior -----

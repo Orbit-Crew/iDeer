@@ -669,6 +669,7 @@ export function InputBox({
   const [dismissedCommandSuggestionValue, setDismissedCommandSuggestionValue] =
     useState<string | null>(null);
   const lastGeneratedForAiIdRef = useRef<string | null>(null);
+  const activeFollowupsControllerRef = useRef<AbortController | null>(null);
   const wasStreamingRef = useRef(false);
   // Set when the user stops a streaming turn. Such a turn ends on a
   // half-finished response, so we must NOT generate follow-up suggestions for it.
@@ -3325,6 +3326,7 @@ export function InputBox({
     }
 
     const controller = new AbortController();
+    activeFollowupsControllerRef.current = controller;
     setFollowupsHidden(false);
     setFollowupsLoading(true);
     setFollowups([]);
@@ -3361,10 +3363,19 @@ export function InputBox({
       })
       .finally(() => {
         if (controller.signal.aborted) return;
+        if (activeFollowupsControllerRef.current === controller) {
+          activeFollowupsControllerRef.current = null;
+        }
         setFollowupsLoading(false);
       });
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (activeFollowupsControllerRef.current === controller) {
+        activeFollowupsControllerRef.current = null;
+        setFollowupsLoading(false);
+      }
+    };
   }, [
     context.model_name,
     disabled,
