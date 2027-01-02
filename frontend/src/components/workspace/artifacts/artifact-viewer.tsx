@@ -3,6 +3,7 @@
 import { DownloadIcon, ExternalLinkIcon, LoaderIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { useStandaloneArtifactContent } from "@/core/artifacts/hooks";
 import { getTabularDelimiter } from "@/core/artifacts/preview";
 import { urlOfArtifact } from "@/core/artifacts/utils";
@@ -16,7 +17,7 @@ import {
 } from "./artifact-file-preview";
 
 /** Shared standalone reader for Markdown and bounded CSV/TSV previews. */
-export function ArtifactViewer({
+function ArtifactViewerContent({
   filepath,
   threadId,
   isMock = false,
@@ -126,5 +127,25 @@ export function ArtifactViewer({
         )}
       </main>
     </div>
+  );
+}
+
+export function ArtifactViewer({
+  filepath,
+  threadId,
+  isMock = false,
+}: {
+  filepath: string;
+  threadId: string;
+  isMock?: boolean;
+}) {
+  return (
+    <ErrorBoundary resetKeys={[filepath, threadId]}>
+      <ArtifactViewerContent
+        filepath={filepath}
+        threadId={threadId}
+        isMock={isMock}
+      />
+    </ErrorBoundary>
   );
 }
