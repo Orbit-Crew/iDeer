@@ -25,6 +25,7 @@ import {
   ArtifactTitle,
 } from "@/components/ai-elements/artifact";
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { Select, SelectItem } from "@/components/ui/select";
 import {
   SelectContent,
@@ -84,7 +85,7 @@ import { FaultTreeViewer } from "./fault-tree-viewer";
 
 const WRITE_FILE_PREVIEW_REFRESH_INTERVAL_MS = 3000;
 
-export function ArtifactFileDetail({
+function ArtifactFileDetailContent({
   className,
   filepath: filepathFromProps,
   threadId,
@@ -789,6 +790,26 @@ export function ArtifactFileDetail({
         </div>
       </ArtifactContent>
     </Artifact>
+  );
+}
+
+export function ArtifactFileDetail({
+  className,
+  filepath,
+  threadId,
+}: {
+  className?: string;
+  filepath: string;
+  threadId: string;
+}) {
+  return (
+    <ErrorBoundary resetKeys={[filepath, threadId]}>
+      <ArtifactFileDetailContent
+        className={className}
+        filepath={filepath}
+        threadId={threadId}
+      />
+    </ErrorBoundary>
   );
 }
 
