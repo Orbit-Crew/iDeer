@@ -63,16 +63,32 @@ export async function proxyMemoryRequest(
 ): Promise<Response> {
   const headers = buildForwardedRequestHeaders(request.headers);
   const hasBody = !["GET", "HEAD"].includes(request.method);
-  const response = await fetch(backendUrl, {
-    method: request.method,
-    headers,
-    body: hasBody ? await request.arrayBuffer() : undefined,
-    signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
-  });
+  const timeoutSignal = AbortSignal.timeout(PROXY_TIMEOUT_MS);
+  const requestSignal = (request as { signal?: AbortSignal }).signal;
+  const signal =
+    requestSignal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([requestSignal, timeoutSignal])
+      : timeoutSignal;
+  try {
+    const response = await fetch(backendUrl, {
+      method: request.method,
+      headers,
+      body: hasBody ? await request.arrayBuffer() : undefined,
+      signal,
+    });
 
-  const body = await response.arrayBuffer();
-  return new Response(body, {
-    status: response.status,
-    headers: buildSafeResponseHeaders(response.headers),
-  });
+    const body = await response.arrayBuffer();
+    return new Response(body, {
+      status: response.status,
+      headers: buildSafeResponseHeaders(response.headers),
+    });
+  } catch (error) {
+    if (timeoutSignal.aborted) {
+      return Response.json(
+        { detail: "Memory backend request timed out." },
+        { status: 504 },
+      );
+    }
+    throw error;
+  }
 }

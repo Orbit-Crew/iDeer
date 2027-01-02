@@ -42,6 +42,8 @@ const terminalEventTypes = new Set<WorkflowEvent["type"]>([
   "run_cancelled",
 ]);
 
+const terminalStatuses = new Set(["completed", "failed", "cancelled"]);
+
 // Bounded retention for the streamed event log (report 06-L3): the backend
 // already fails a run past max_events_per_run; this keeps the viewer's memory
 // and render cost flat by retaining only the newest events past the window.
@@ -212,13 +214,26 @@ export function useRunStatus(
   });
   const [streamedStatus, setStreamedStatus] = useState<RunStatus | null>(null);
   const [fallbackPolling, setFallbackPolling] = useState(false);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
   const lastEventSeq = useRef(0);
   const dataRef = useRef(data);
+  const streamClosedRef = useRef(false);
   const hasSnapshot = Boolean(data);
 
   useEffect(() => {
     dataRef.current = data;
     if (!data) return;
+    if (streamClosedRef.current && !terminalStatuses.has(data.status)) {
+      // The stream closed on a terminal event, but a refetch now reports a
+      // non-terminal status (e.g. a failed run resumed out of band). Rebuild
+      // from the fresh snapshot and re-open the stream instead of staying
+      // frozen on the terminal state.
+      streamClosedRef.current = false;
+      lastEventSeq.current = data.last_event_seq ?? 0;
+      setStreamedStatus({ ...data, events: [] });
+      setReconnectNonce((nonce) => nonce + 1);
+      return;
+    }
     setStreamedStatus((current) => {
       if (current?.run_id === data.run_id) return current;
       // A snapshot does not contain all events or node state. Replay from zero
@@ -277,6 +292,7 @@ export function useRunStatus(
           event.seq >= (dataRef.current?.last_event_seq ?? 0)
         ) {
           closed = true;
+          streamClosedRef.current = true;
           source?.close();
           if (retryTimer) clearTimeout(retryTimer);
           if (pollTimer) clearInterval(pollTimer);
@@ -316,7 +332,7 @@ export function useRunStatus(
       if (retryTimer) clearTimeout(retryTimer);
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [hasSnapshot, name, refetch, runId]);
+  }, [hasSnapshot, name, reconnectNonce, refetch, runId]);
 
   return {
     runStatus: streamedStatus ?? data ?? null,

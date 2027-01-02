@@ -203,6 +203,24 @@ describe("memory API route", () => {
     await expect(result.json()).resolves.toEqual({ ok: true });
   });
 
+  test("returns 504 when the upstream proxy request times out", async () => {
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(AbortSignal.abort());
+    mockFetch.mockRejectedValueOnce(
+      new DOMException("The operation was aborted", "TimeoutError"),
+    );
+    try {
+      const result = await GET(createRequest("GET"));
+      expect(result.status).toBe(504);
+      await expect(result.json()).resolves.toEqual({
+        detail: "Memory backend request timed out.",
+      });
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
   test("attaches an AbortSignal timeout to upstream proxy requests", async () => {
     const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
     const mockResponse = new Response("{}", { status: 200 });
