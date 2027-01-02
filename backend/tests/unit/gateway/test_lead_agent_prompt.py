@@ -1,4 +1,5 @@
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -9,6 +10,7 @@ import pytest
 from deerflow.agents.interaction_policy import RunInteractionMode, RunInteractionPolicy
 from deerflow.agents.lead_agent import prompt as prompt_module
 from deerflow.config.app_config import AppConfig
+from deerflow.config.shared_reset_marker import SharedResetMarkerTracker
 from deerflow.config.subagents_config import CustomSubagentConfig, SubagentsAppConfig
 from deerflow.skills.types import Skill, SkillCategory
 
@@ -22,6 +24,16 @@ def _set_skills_cache_state(*, skills=None, active=False, version=0):
         prompt_module._enabled_skills_refresh_version = version
         prompt_module._enabled_skills_refresh_event.clear()
         prompt_module._enabled_skills_refresh_waiters.clear()
+    prompt_module._skills_cache_reset_tracker.reset()
+
+
+def _wait_for_enabled_skills_refresh_threads(timeout_seconds: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    current = threading.current_thread()
+    for thread in list(threading.enumerate()):
+        if thread is not current and thread.name == "deerflow-enabled-skills-loader" and thread.is_alive():
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
+            assert not thread.is_alive(), "deerflow-enabled-skills-loader thread did not exit in time"
 
 
 def test_build_self_update_section_empty_for_default_agent():
@@ -643,8 +655,9 @@ def test_explicit_config_enabled_skills_are_cached_by_config_identity(monkeypatc
 
 
 def test_clear_cache_does_not_spawn_parallel_refresh_workers(monkeypatch, tmp_path):
-    started = threading.Event()
-    release = threading.Event()
+    first_started = threading.Event()
+    second_started = threading.Event()
+    release_first = threading.Event()
     active_loads = 0
     max_active_loads = 0
     call_count = 0
@@ -671,30 +684,44 @@ def test_clear_cache_does_not_spawn_parallel_refresh_workers(monkeypatch, tmp_pa
             call_count += 1
             current_call = call_count
 
-        started.set()
         if current_call == 1:
-            release.wait(timeout=5)
+            first_started.set()
+            release_first.wait(timeout=5)
+        elif current_call == 2:
+            second_started.set()
 
         with lock:
             active_loads -= 1
 
         return [make_skill(f"skill-{current_call}")]
 
+    # Drain any loader thread leaked by an earlier test in the same xdist worker
+    # and isolate shared reset-marker polling so an ambient config change cannot
+    # trigger an extra refresh (skill-3) mid-test.
+    _wait_for_enabled_skills_refresh_threads()
+    monkeypatch.setattr(
+        prompt_module,
+        "_skills_cache_reset_tracker",
+        SharedResetMarkerTracker(prompt_module.SKILLS_CACHE_RESET_MARKER, resolve_config_path=lambda: None),
+    )
     monkeypatch.setattr(prompt_module, "get_or_new_skill_storage", lambda **kwargs: __import__("types").SimpleNamespace(load_skills=lambda *, enabled_only: fake_load_skills(enabled_only=enabled_only)))
     _set_skills_cache_state()
 
     try:
         prompt_module.clear_skills_system_prompt_cache()
-        assert started.wait(timeout=5)
+        assert first_started.wait(timeout=5)
 
         prompt_module.clear_skills_system_prompt_cache()
-        release.set()
-        prompt_module.warm_enabled_skills_cache()
+        release_first.set()
+        assert second_started.wait(timeout=5)
+        assert prompt_module.warm_enabled_skills_cache() is True
 
         assert max_active_loads == 1
+        assert call_count == 2
         assert [skill.name for skill in prompt_module._get_enabled_skills()] == ["skill-2"]
     finally:
-        release.set()
+        release_first.set()
+        _wait_for_enabled_skills_refresh_threads()
         _set_skills_cache_state()
 
 

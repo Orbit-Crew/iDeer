@@ -1,5 +1,4 @@
-import { test, expect } from "@playwright/test";
-
+import { expect, test } from "../fixtures/zero-silence";
 import { mockLangGraphAPI } from "../utils/mock-api";
 
 /**
@@ -33,17 +32,8 @@ test.describe("Sandbox Management", () => {
 
     // The workspace should render without crashing (goto already settles
     // the load event; the visibility assert is the observable gate).
+    // Uncaught pageerror and console.error events fail via zero-silence fixture.
     await expect(page.locator("body")).toBeVisible();
-
-    // Check that no uncaught sandbox-related errors appear
-    const errors: string[] = [];
-    page.on("pageerror", (err) => {
-      if (err.message.toLowerCase().includes("sandbox")) {
-        errors.push(err.message);
-      }
-    });
-
-    await expect.poll(() => errors, { timeout: 1000 }).toHaveLength(0);
   });
 
   test("agent chat page renders without sandbox errors", async ({ page }) => {
