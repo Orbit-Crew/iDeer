@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import logging
 import os
 import sys
 import tempfile
@@ -35,6 +36,89 @@ _TEST_RUNTIME_PATH = Path(_TEST_RUNTIME.name)
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+
+_CONTRACTS_ROOT = Path(__file__).resolve().parent / "contracts"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "allow_error_log(*prefixes, patterns=..., prefixes=...): allow listed ERROR/CRITICAL logs for a tests/contracts/ test under the zero-silence guard")
+    config.addinivalue_line("markers", "allow_unretrieved_task_exception(*names, types=..., messages=..., patterns=...): allow listed unretrieved task exceptions for a tests/contracts/ test; bare marker allows all")
+
+
+def _install_unretrieved_recorder(request: pytest.FixtureRequest):
+    """Install ``UnretrievedExceptionRecorder`` on a loop that already exists.
+
+    For ``@pytest.mark.asyncio`` tests pytest-asyncio creates its
+    ``_{loop_scope}_scoped_runner`` fixture in ``setup()`` before the test
+    body runs; requesting it here (during the autouse guard's setup) yields
+    the live ``uvloop`` loop instead of the ``RuntimeError`` that
+    ``get_running_loop()`` / ``get_event_loop()`` raise in a sync fixture
+    under uvloop. Requesting it through ``request.getfixturevalue`` also
+    keeps the runner alive until after this guard's teardown stops the
+    recorder. Plain sync tests have no loop yet (``asyncio.run`` inside the
+    body is out of scope), so they get no recorder.
+    """
+    from support.zero_silence import UnretrievedExceptionRecorder
+
+    marker = request.node.get_closest_marker("asyncio")
+    if marker is not None:
+        loop_scope = marker.kwargs.get("loop_scope") or marker.kwargs.get("scope") or request.config.getini("asyncio_default_test_loop_scope")
+        runner = request.getfixturevalue(f"_{loop_scope}_scoped_runner")
+        loop = runner.get_loop()
+        return UnretrievedExceptionRecorder(loop) if not loop.is_closed() else None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    return UnretrievedExceptionRecorder(loop) if not loop.is_closed() else None
+
+
+@pytest.fixture(autouse=True)
+def _zero_silence_guard(request: pytest.FixtureRequest):
+    """Hard zero-silence intercept for ``tests/contracts/`` only (M1-04b).
+
+    Other suites are no-ops so existing unit behaviour is unchanged. Contracts
+    tests get ``ErrorLogCapture`` on the root logger plus an
+    ``UnretrievedExceptionRecorder`` installed on the pytest-asyncio runner
+    loop for ``@pytest.mark.asyncio`` tests;
+    explicit ``allow_error_log`` / ``allow_unretrieved_task_exception``
+    markers are the only opt-outs.
+    """
+    try:
+        item_path = Path(request.path).resolve()
+    except AttributeError:
+        item_path = Path(request.node.path).resolve()  # type: ignore[attr-defined]
+    if not item_path.is_relative_to(_CONTRACTS_ROOT):
+        yield
+        return
+    # Strong in-repo dependency: fail fast if it cannot be imported, rather
+    # than silently disabling the guard.
+    from support.zero_silence import ErrorLogCapture, _error_log_allowlist, _unretrieved_exception_allowed
+
+    prefixes, patterns = _error_log_allowlist(request)
+    capture = ErrorLogCapture(allow_prefixes=prefixes, allow_patterns=patterns)
+    root_logger = logging.getLogger()
+    root_logger.addHandler(capture)
+    recorder = _install_unretrieved_recorder(request)
+    unretrieved_markers = list(request.node.iter_markers("allow_unretrieved_task_exception"))
+    failures: list[str] = []
+    try:
+        yield
+    finally:
+        root_logger.removeHandler(capture)
+        if recorder is not None:
+            recorder.stop()
+        try:
+            capture.assert_no_errors()
+        except AssertionError as exc:
+            failures.append(str(exc))
+        if recorder is not None:
+            unallowed = [record for record in recorder.records if not _unretrieved_exception_allowed(record, unretrieved_markers)]
+            if unallowed:
+                failures.append("Unallowed unretrieved task exceptions:\n" + "\n".join(f"  {record.message}" for record in unallowed))
+        if failures:
+            raise AssertionError("\n".join(failures))
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

@@ -470,6 +470,7 @@ class TestGetCurrentRbacUserEdgeCases:
         assert exc_info.value.status_code == 401
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("RBAC lookup failed for user")
     async def test_no_session_factory_raises_503(self):
         """No session factory raises 503 fail-closed."""
         req = MagicMock()
@@ -480,6 +481,7 @@ class TestGetCurrentRbacUserEdgeCases:
         assert exc_info.value.status_code == 503
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("RBAC lookup failed for user")
     async def test_operational_error_raises_503(self):
         """OperationalError during _authenticate raises 503."""
         auth_user = MagicMock()
@@ -496,6 +498,7 @@ class TestGetCurrentRbacUserEdgeCases:
         assert exc_info.value.status_code == 503
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log("RBAC lookup failed for user")
     async def test_programming_error_raises_503(self):
         """ProgrammingError during _authenticate raises 503."""
         auth_user = MagicMock()
@@ -512,6 +515,7 @@ class TestGetCurrentRbacUserEdgeCases:
         assert exc_info.value.status_code == 503
 
     @pytest.mark.asyncio
+    @pytest.mark.allow_error_log(patterns=[r"^Invalid role 'None' for user \S+$"])
     async def test_none_role_in_db_is_rejected(self):
         """A NULL role denies platform access (fail-closed, no viewer fallback)."""
         auth_user = MagicMock()
