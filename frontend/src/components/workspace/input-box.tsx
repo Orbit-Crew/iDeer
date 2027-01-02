@@ -669,6 +669,7 @@ export function InputBox({
   const [dismissedCommandSuggestionValue, setDismissedCommandSuggestionValue] =
     useState<string | null>(null);
   const lastGeneratedForAiIdRef = useRef<string | null>(null);
+  const activeFollowupsControllerRef = useRef<AbortController | null>(null);
   const wasStreamingRef = useRef(false);
   // Set when the user stops a streaming turn. Such a turn ends on a
   // half-finished response, so we must NOT generate follow-up suggestions for it.
@@ -3265,6 +3266,15 @@ export function InputBox({
   }, [thread.messages]);
 
   useEffect(() => {
+    setFollowups([]);
+    setFollowupsHidden(false);
+    setFollowupsLoading(false);
+    lastGeneratedForAiIdRef.current = null;
+    wasStreamingRef.current = false;
+    stoppedByUserRef.current = false;
+  }, [threadId]);
+
+  useEffect(() => {
     const streaming = status === "streaming";
     const wasStreaming = wasStreamingRef.current;
     wasStreamingRef.current = streaming;
@@ -3316,12 +3326,14 @@ export function InputBox({
     }
 
     const controller = new AbortController();
+    activeFollowupsControllerRef.current = controller;
     setFollowupsHidden(false);
     setFollowupsLoading(true);
     setFollowups([]);
 
     fetch(`${getBackendBaseURL()}/api/threads/${threadId}/suggestions`, {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         messages: recent,
@@ -3331,12 +3343,14 @@ export function InputBox({
       signal: controller.signal,
     })
       .then(async (res) => {
+        if (controller.signal.aborted) return null;
         if (!res.ok) {
           return { suggestions: [] as string[] };
         }
         return (await res.json()) as { suggestions?: string[] };
       })
       .then((data) => {
+        if (controller.signal.aborted || !data) return;
         const suggestions = (data.suggestions ?? [])
           .map((s) => (typeof s === "string" ? s.trim() : ""))
           .filter((s) => s.length > 0)
@@ -3344,13 +3358,24 @@ export function InputBox({
         setFollowups(suggestions);
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setFollowups([]);
       })
       .finally(() => {
+        if (controller.signal.aborted) return;
+        if (activeFollowupsControllerRef.current === controller) {
+          activeFollowupsControllerRef.current = null;
+        }
         setFollowupsLoading(false);
       });
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (activeFollowupsControllerRef.current === controller) {
+        activeFollowupsControllerRef.current = null;
+        setFollowupsLoading(false);
+      }
+    };
   }, [
     context.model_name,
     disabled,

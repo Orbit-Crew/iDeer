@@ -211,6 +211,22 @@ class DeerMem(MemoryManager):
         """
         self._config.judge = judge
 
+    def refresh_llm(self, llm: Any) -> None:
+        """Replace the host-injected LLM after a host model hot-reload.
+
+        Mirrors :meth:`refresh_judge`: the manager singleton is built once, so
+        a cold start with ``models: []`` would otherwise keep ``self._llm``
+        (and the copy injected into the updater) at ``None`` forever. Keep
+        both in sync -- extraction reads ``self._updater._llm``, not
+        ``self._llm`` -- without rebuilding storage or the queue.
+        ``llm=None`` (the catalog went empty again) disables extraction
+        safely on the next batch.
+        """
+        self._llm = llm
+        updater = getattr(self, "_updater", None)
+        if updater is not None:
+            updater._llm = llm
+
     # ── Write ────────────────────────────────────────────────────────────
     def add(
         self,

@@ -2460,18 +2460,18 @@ def _sdk_file_read_validation_error() -> Exception:
     raise AssertionError("model_validate should fail on data: {}")
 
 
-def test_read_file_missing_file_returns_actionable_error(sandbox, caplog):
-    """A server failure envelope must not leak the SDK's pydantic
-    validation-error text to the model. The result must state the file is
-    missing/unreadable so the agent can act on it (create it, pick another
-    path) instead of retrying the same read or "fixing" a nonexistent file."""
+def test_read_file_missing_file_raises_file_not_found(sandbox, caplog):
+    """M1-13: a server failure envelope must raise FileNotFoundError (the
+    tool layer renders it as "Error: File not found"), not return an
+    "Error: ..." string or leak the SDK's pydantic validation-error text."""
     sandbox._client.file.read_file.side_effect = _sdk_file_read_validation_error()
 
     with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-        result = sandbox.read_file("/workspace/new_file.py")
+        with pytest.raises(FileNotFoundError) as excinfo:
+            sandbox.read_file("/workspace/new_file.py")
 
-    assert result == "Error: file not found or unreadable: /workspace/new_file.py"
-    assert "validation errors" not in result
+    assert "/workspace/new_file.py" in str(excinfo.value)
+    assert "validation errors" not in str(excinfo.value)
 
 
 def test_read_file_missing_file_does_not_log_error_noise(sandbox, caplog):
@@ -2481,7 +2481,8 @@ def test_read_file_missing_file_does_not_log_error_noise(sandbox, caplog):
     sandbox._client.file.read_file.side_effect = _sdk_file_read_validation_error()
 
     with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-        sandbox.read_file("/workspace/new_file.py")
+        with pytest.raises(FileNotFoundError):
+            sandbox.read_file("/workspace/new_file.py")
 
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
@@ -2493,15 +2494,52 @@ def test_read_file_success_returns_content(sandbox):
 
 
 def test_read_file_unexpected_error_still_logged(sandbox, caplog):
-    """Non-validation failures keep the error log and the generic error
-    string; only the server failure envelope is downgraded to debug."""
+    """M1-13: non-missing failures keep the error log and raise a typed
+    OSError instead of returning a generic "Error: ..." string."""
     sandbox._client.file.read_file.side_effect = RuntimeError("connection reset")
 
     with caplog.at_level(logging.ERROR, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-        result = sandbox.read_file("/workspace/a.txt")
+        with pytest.raises(OSError, match="connection reset"):
+            sandbox.read_file("/workspace/a.txt")
 
-    assert result == "Error: connection reset"
     assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_read_file_permission_error_raises_and_logs_error(sandbox, caplog):
+    """M1-13: permission refusals log at ERROR and raise PermissionError."""
+    import errno
+
+    sandbox._client.file.read_file.side_effect = PermissionError(errno.EACCES, "Permission denied")
+
+    with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
+        with pytest.raises(PermissionError):
+            sandbox.read_file("/workspace/a.txt")
+
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_read_file_decodes_gb18030_bytes_with_label_only_in_metadata(sandbox):
+    """M1-13: raw byte transports go through sniff_decode; the GB18030
+    label rides on DecodedText.encoding_label, never in the text."""
+    from deerflow.sandbox.encoding import encoding_label_of
+
+    text = "中文注释：设备自检失败，报警代码 E-402"
+    sandbox._client.file.read_file.return_value = SimpleNamespace(data=SimpleNamespace(content=text.encode("gbk"), file="/workspace/gbk.txt"))
+
+    result = sandbox.read_file("/workspace/gbk.txt")
+
+    assert result == text
+    assert encoding_label_of(result) == "GB18030"
+    assert "[encoding:" not in result
+
+
+def test_read_file_rejects_binary_bytes(sandbox):
+    """M1-13: NUL-bearing bytes surface as UnicodeDecodeError (binary-file
+    guidance in the tool layer), never as mojibake text."""
+    sandbox._client.file.read_file.return_value = SimpleNamespace(data=SimpleNamespace(content=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", file="/workspace/blob.bin"))
+
+    with pytest.raises(UnicodeDecodeError):
+        sandbox.read_file("/workspace/blob.bin")
 
 
 class TestShellSessionCreationOwnership:

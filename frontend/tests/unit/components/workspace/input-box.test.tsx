@@ -1270,6 +1270,399 @@ describe("InputBox", () => {
 
       expect(screen.queryByText("Follow-up question")).not.toBeInTheDocument();
     });
+
+    test("sends credentials: include and clears followups immediately when threadId changes", async () => {
+      const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({ suggestions: ["Thread 1 follow-up"] }),
+      });
+
+      const thread = makeThread({
+        messages: [
+          { id: "msg-1", type: "human", content: "Hello" },
+          { id: "msg-2", type: "ai", content: "Hi!" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread,
+      );
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Thread 1 follow-up")).toBeInTheDocument();
+      });
+      expect(mockFetch).toHaveBeenCalledWith(
+        "http://localhost:8000/api/threads/thread-1/suggestions",
+        expect.objectContaining({
+          method: "POST",
+          credentials: "include",
+        }),
+      );
+
+      // Switching threads must immediately clear the previous thread's chips.
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-2"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      expect(screen.queryByText("Thread 1 follow-up")).not.toBeInTheDocument();
+    });
+
+    test("ignores aborted previous-thread followup rejection", async () => {
+      const mockFetch = vi.mocked(fetch);
+      let rejectFirst!: (reason?: unknown) => void;
+      let firstSignal: AbortSignal | undefined;
+
+      mockFetch.mockImplementationOnce(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            firstSignal = init?.signal ?? undefined;
+            rejectFirst = reject;
+          }),
+      );
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ suggestions: ["Thread 2 follow-up"] }),
+      } as Response);
+
+      const thread1 = makeThread({
+        messages: [
+          { id: "msg-1", type: "human", content: "Hello 1" },
+          { id: "msg-2", type: "ai", content: "Reply 1" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread1,
+      );
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+      expect(
+        screen.getByText("Generating follow-up questions..."),
+      ).toBeInTheDocument();
+
+      // Switch to thread-2 which streams and finishes with its own followups.
+      const thread2 = makeThread({
+        messages: [
+          { id: "msg-3", type: "human", content: "Hello 2" },
+          { id: "msg-4", type: "ai", content: "Reply 2" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread2,
+      );
+
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-2"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      expect(firstSignal?.aborted).toBe(true);
+
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-2"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Thread 2 follow-up")).toBeInTheDocument();
+      });
+
+      // Aborted thread-1 request rejecting late must not wipe thread-2's chips.
+      rejectFirst(new DOMException("Aborted", "AbortError"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(screen.getByText("Thread 2 follow-up")).toBeInTheDocument();
+    });
+
+    test("ignores late resolution of an aborted followup request", async () => {
+      const mockFetch = vi.mocked(fetch);
+      let resolveFirst!: (value: Response) => void;
+      let firstSignal: AbortSignal | undefined;
+
+      mockFetch.mockImplementationOnce(
+        (_url, init) =>
+          new Promise<Response>((resolve) => {
+            firstSignal = init?.signal ?? undefined;
+            resolveFirst = resolve;
+          }),
+      );
+
+      const thread1 = makeThread({
+        messages: [
+          { id: "msg-1", type: "human", content: "Hello 1" },
+          { id: "msg-2", type: "ai", content: "Reply 1" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread1,
+      );
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-2"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      expect(firstSignal?.aborted).toBe(true);
+
+      resolveFirst({
+        ok: true,
+        json: async () => ({ suggestions: ["Stale thread-1 chip"] }),
+      } as Response);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(screen.queryByText("Stale thread-1 chip")).not.toBeInTheDocument();
+    });
+
+    test("does not falsely fetch followups when switching from a streaming thread to a ready thread", async () => {
+      const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+      const thread1 = makeThread({
+        messages: [{ id: "msg-1", type: "human", content: "Streaming..." }],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread1,
+      );
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      const thread2 = makeThread({
+        messages: [
+          { id: "msg-2", type: "human", content: "Old question" },
+          { id: "msg-3", type: "ai", content: "Old answer" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread2,
+      );
+
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-2"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    test("clears followupsLoading when an in-flight request is aborted by a non-threadId dependency change", async () => {
+      const mockFetch = vi.mocked(fetch);
+      let firstSignal: AbortSignal | undefined;
+
+      mockFetch.mockImplementationOnce(
+        (_url, init) =>
+          new Promise<Response>(() => {
+            firstSignal = init?.signal ?? undefined;
+          }),
+      );
+
+      const thread = makeThread({
+        messages: [
+          { id: "msg-1", type: "human", content: "Hello" },
+          { id: "msg-2", type: "ai", content: "Reply" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread,
+      );
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+      expect(
+        screen.getByText("Generating follow-up questions..."),
+      ).toBeInTheDocument();
+
+      // Changing model_name aborts the in-flight request without starting a
+      // replacement request on the same thread.
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4.1", mode: "flash" })}
+        />,
+      );
+
+      expect(firstSignal?.aborted).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(
+          screen.queryByText("Generating follow-up questions..."),
+        ).not.toBeInTheDocument();
+      });
+    });
+
+    test("clears followupsLoading when a subsequent turn aborts an in-flight request and returns to ready without a new AI message", async () => {
+      const mockFetch = vi.mocked(fetch);
+      let firstSignal: AbortSignal | undefined;
+
+      mockFetch.mockImplementationOnce(
+        (_url, init) =>
+          new Promise<Response>(() => {
+            firstSignal = init?.signal ?? undefined;
+          }),
+      );
+
+      const thread = makeThread({
+        messages: [
+          { id: "msg-1", type: "human", content: "Hello" },
+          { id: "msg-2", type: "ai", content: "Reply" },
+        ],
+      });
+      (useThread as unknown as ReturnType<typeof vi.fn>).mockReturnValue(
+        thread,
+      );
+
+      const { rerender } = render(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+      expect(
+        screen.getByText("Generating follow-up questions..."),
+      ).toBeInTheDocument();
+
+      // Next turn begins (aborts round 1's request), then ends without a new AI message.
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="streaming"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+      expect(firstSignal?.aborted).toBe(true);
+
+      rerender(
+        <InputBox
+          {...defaultProps()}
+          threadId="thread-1"
+          status="ready"
+          context={makeContext({ model_name: "gpt-4o", mode: "flash" })}
+        />,
+      );
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(
+          screen.queryByText("Generating follow-up questions..."),
+        ).not.toBeInTheDocument();
+      });
+    });
   });
 
   // ----- Followup click behavior -----

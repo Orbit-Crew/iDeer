@@ -243,6 +243,56 @@ describe("useRunStatus", () => {
     expect(vi.mocked(api.getRunStatus).mock.calls.length).toBe(polled);
   });
 
+  test("re-opens the stream when a closed run is resumed and refetched as running", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const api = await import("@/core/workflows/api");
+    vi.mocked(api.getRunStatus)
+      .mockResolvedValueOnce({
+        run_id: "run-1",
+        workflow: "approval",
+        status: "running",
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        run_id: "run-1",
+        workflow: "approval",
+        status: "running",
+        error: null,
+        last_event_seq: 4,
+      });
+
+    const { useRunStatus } = await import("@/core/workflows/hooks");
+    const { result } = renderHook(() => useRunStatus("approval", "run-1"), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const first = MockEventSource.instances[0]!;
+    act(() => {
+      first.emit("node_started", 1, { node_id: "draft" });
+      first.emit("node_completed", 2, { node_id: "draft" });
+      first.emit("run_failed", 3, { summary: "boom" });
+    });
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(result.current.runStatus?.status).toBe("failed");
+    expect(result.current.runStatus?.steps?.draft?.status).toBe("completed");
+
+    await act(async () => {
+      await result.current.refetch();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Reconnects from the last applied event (seq 3), not from the snapshot
+    // watermark, so pre-failure state and post-resume events are preserved.
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    expect(MockEventSource.instances[1]?.url).toContain("after_seq=3");
+    expect(result.current.runStatus?.steps?.draft?.status).toBe("completed");
+
+    act(() => MockEventSource.instances[1]?.emit("resumed", 4, {}));
+    expect(result.current.runStatus?.status).toBe("running");
+    expect(result.current.runStatus?.steps?.draft?.status).toBe("completed");
+  });
+
   test("marks a node skipped from a node_skipped stream event", async () => {
     vi.stubGlobal("EventSource", MockEventSource);
     const api = await import("@/core/workflows/api");
@@ -277,6 +327,54 @@ describe("useRunStatus", () => {
     );
     expect(result.current.runStatus?.status).toBe("completed");
     expect(result.current.runStatus?.current_step).toBeNull();
+  });
+
+  test("keeps the existing EventSource open when refetch returns a new snapshot reference", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const api = await import("@/core/workflows/api");
+    vi.mocked(api.getRunStatus)
+      .mockResolvedValueOnce({
+        run_id: "run-1",
+        workflow: "approval",
+        status: "running",
+        error: null,
+        current_step: "draft",
+        last_event_seq: 1,
+      })
+      .mockResolvedValueOnce({
+        run_id: "run-1",
+        workflow: "approval",
+        status: "running",
+        error: null,
+        current_step: "review",
+        last_event_seq: 4,
+      });
+
+    const { useRunStatus } = await import("@/core/workflows/hooks");
+    const { result } = renderHook(() => useRunStatus("approval", "run-1"), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const source = MockEventSource.instances[0]!;
+
+    await act(async () => {
+      await result.current.refetch();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(api.getRunStatus).toHaveBeenCalledTimes(2);
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(source.close).not.toHaveBeenCalled();
+
+    // Verify the updated snapshot watermark (last_event_seq=4) is respected
+    // without tearing down and recreating the EventSource.
+    act(() => source.emit("run_failed", 2, { summary: "stale failure" }));
+    expect(source.close).not.toHaveBeenCalled();
+
+    act(() => source.emit("run_completed", 4, {}));
+    expect(source.close).toHaveBeenCalledOnce();
+    expect(MockEventSource.instances).toHaveLength(1);
   });
 });
 
