@@ -994,8 +994,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # SIGINT handlers that destroy every sandbox before uvicorn starts the run
     # drain. `_runtime_with_mcp_pool_shutdown` closes the provider afterwards.
     with hold_sandbox_shutdown_ownership():
-        async with _gateway_lifespan(app):
-            yield
+        try:
+            async with _gateway_lifespan(app):
+                yield
+        finally:
+            # Close process-shared model HTTP clients after `_gateway_lifespan`
+            # finishes draining in-flight runs and memory flushes. Closing local
+            # httpx pools is fast and unbounded, preserving the 90s shutdown
+            # budget in `backend/tests/_gateway_shutdown_budget.py`.
+            try:
+                from deerflow.models.http_pool import close_shared_model_http_clients
+
+                await close_shared_model_http_clients()
+            except Exception:
+                logger.exception("Failed to close shared model HTTP clients")
 
 
 @asynccontextmanager

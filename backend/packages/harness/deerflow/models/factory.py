@@ -3,11 +3,13 @@ import logging
 import os
 from collections.abc import Mapping
 
+import httpx
 from langchain.chat_models import BaseChatModel
 from langchain_openai.chat_models.base import BaseChatOpenAI
 
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
+from deerflow.models.http_pool import get_shared_model_http_client
 from deerflow.models.reasoning import ReasoningContract, ReasoningPolicyError, resolve_reasoning_contract, resolve_reasoning_request
 from deerflow.reflection import resolve_class
 from deerflow.tracing import build_tracing_callbacks
@@ -382,6 +384,7 @@ def _warn_unknown_model_settings(model_class, model_name: str, model_settings_fr
         "stream_usage",
         "stream_chunk_timeout",
         "reasoning_effort",
+        "verify_ssl",
     }
     unknown = sorted(k for k in model_settings_from_config if k not in valid_names)
     if unknown:
@@ -522,6 +525,7 @@ def _apply_default_max_tokens(
     model_class: type,
     model_settings_from_config: dict,
     kwargs: dict,
+    effective_model_settings: dict | None = None,
     is_codex_model: bool,
     model_name: str,
     translate_context_window: bool,
@@ -543,10 +547,58 @@ def _apply_default_max_tokens(
     try:
         return model_instance.model_copy(update={"max_tokens": cap})
     except (AttributeError, TypeError):
-        rebuilt = model_class(**kwargs, **{**model_settings_from_config, "max_tokens": cap})
+        if effective_model_settings is not None:
+            rebuilt = model_class(**{**effective_model_settings, "max_tokens": cap})
+        else:
+            rebuilt = model_class(**kwargs, **{**model_settings_from_config, "max_tokens": cap})
         if translate_context_window and context_window:
             _apply_context_window_profile(rebuilt, context_window)
         return rebuilt
+
+
+def _apply_shared_http_async_client(model_class: type, effective_model_settings: dict) -> None:
+    """Inject a process-shared ``httpx.AsyncClient`` when the model class declares ``http_async_client``.
+
+    Explicit caller/config ``http_async_client`` values always take precedence.
+    For ``BaseChatOpenAI`` subclasses, ``openai_proxy`` cannot be passed alongside
+    ``http_async_client``, so when an ``openai_proxy`` is configured we bind that
+    proxy onto the pooled async client (and a matching sync ``http_client`` when
+    unset) and drop ``openai_proxy`` before construction.
+    """
+    model_fields = getattr(model_class, "model_fields", None) or {}
+    if "http_async_client" not in model_fields:
+        return
+
+    verify_ssl = effective_model_settings.get("verify_ssl", True) if "verify_ssl" in model_fields else effective_model_settings.pop("verify_ssl", True)
+    if effective_model_settings.get("http_async_client") is not None or effective_model_settings.get("async_client") is not None:
+        return
+
+    openai_proxy = effective_model_settings.get("openai_proxy")
+    if openai_proxy is not None:
+        proxy = openai_proxy
+    elif "proxy" in model_fields:
+        proxy = effective_model_settings.get("proxy")
+    else:
+        proxy = effective_model_settings.pop("proxy", None)
+
+    timeout = effective_model_settings.get("request_timeout")
+    if timeout is None:
+        timeout = effective_model_settings.get("timeout")
+
+    effective_model_settings["http_async_client"] = get_shared_model_http_client(
+        verify_ssl=verify_ssl,
+        proxy=proxy,
+        timeout=timeout,
+    )
+
+    if openai_proxy and issubclass(model_class, BaseChatOpenAI):
+        effective_model_settings.pop("openai_proxy", None)
+        if effective_model_settings.get("http_client") is None and "http_client" in model_fields:
+            effective_model_settings["http_client"] = httpx.Client(
+                proxy=openai_proxy,
+                verify=True if verify_ssl is None else verify_ssl,
+                follow_redirects=True,
+            )
 
 
 def _apply_stream_chunk_timeout_default(model_class: type, model_settings_from_config: dict) -> None:
@@ -853,6 +905,7 @@ def create_chat_model(name: str | None = None, thinking_enabled: bool = False, *
     # 先合并再展开，避免同名字段通过两个 **dict 传入时触发 TypeError。
     effective_model_settings = dict(model_settings_from_config)
     effective_model_settings.update({key: value for key, value in kwargs.items() if value is not None})
+    _apply_shared_http_async_client(model_class, effective_model_settings)
     model_instance = model_class(**effective_model_settings)
 
     if translate_context_window:
@@ -869,6 +922,7 @@ def create_chat_model(name: str | None = None, thinking_enabled: bool = False, *
         model_class=model_class,
         model_settings_from_config=model_settings_from_config,
         kwargs=kwargs,
+        effective_model_settings=effective_model_settings,
         is_codex_model=is_codex_model,
         model_name=name,
         translate_context_window=translate_context_window,
