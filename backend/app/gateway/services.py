@@ -8,6 +8,7 @@ frames, and consuming stream bridge events.  Router modules
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import inspect
 import json
@@ -310,10 +311,20 @@ async def _ensure_thread_metadata(
     owner_user_id: str | None,
     require_existing_thread: bool = False,
     metadata: dict[str, Any] | None = None,
+    thread_record: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Ensure an admitted run's thread exists without delaying task attachment."""
+    """Ensure an admitted run's thread exists without delaying task attachment.
+
+    ``thread_record`` is the single admission-time ``threads_meta`` read
+    (``start_run``); when present it replaces the first ``get`` so the row is
+    not re-read per step. A missing record, or ``require_existing_thread``
+    (which must observe a concurrent delete), always falls back to the store.
+    """
     thread_store = run_ctx.thread_store
-    existing = await thread_store.get(record.thread_id)
+    # A strict caller re-reads: the deleted-during-admission check needs a live row.
+    existing = copy.deepcopy(dict(thread_record)) if thread_record is not None and not require_existing_thread else None
+    if existing is None:
+        existing = await thread_store.get(record.thread_id)
     if existing is None and owner_user_id:
         unscoped = await thread_store.get(record.thread_id, user_id=None)
         if unscoped is not None:
@@ -2339,13 +2350,41 @@ async def _load_scope_agent_config(
         ) from exc
 
 
+_UNFETCHED: Any = object()
+
+
+class _PrefetchedThreadStore:
+    """Request-scoped thread store serving the admission ``get`` without re-querying.
+
+    Only the unscoped ``get(thread_id)`` for the prefetched thread is answered
+    from the snapshot (as a copy); scoped reads, other threads, a missing
+    snapshot and every other store method go to the real store.
+    """
+
+    def __init__(self, store: Any, thread_id: str, record: Mapping[str, Any] | None) -> None:
+        self._store = store
+        self._thread_id = thread_id
+        self._record = record
+
+    async def get(self, thread_id: str, *args: Any, **kwargs: Any) -> Any:
+        if self._record is not None and thread_id == self._thread_id and not args and not kwargs:
+            return copy.deepcopy(dict(self._record))
+        return await self._store.get(thread_id, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._store, name)
+
+
 async def _validate_scope_thread_binding(
     run_ctx: RunContext,
     *,
     thread_id: str,
     assistant_id: str | None,
+    thread_record: Any = _UNFETCHED,
 ) -> None:
-    existing = await run_ctx.thread_store.get(thread_id)
+    # ``thread_record`` is the admission-time read; ``None`` there means the
+    # thread does not exist yet, so no second query is needed.
+    existing = await run_ctx.thread_store.get(thread_id) if thread_record is _UNFETCHED else thread_record
     if not isinstance(existing, Mapping):
         return
     bound = existing.get("assistant_id")
@@ -2495,11 +2534,38 @@ async def start_run(
     if not await thread_access_allowed():
         raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
 
+    # One admission-time threads_meta read, shared by the scope binding check,
+    # the code-package lookup, project-context resolution and thread-metadata
+    # setup. Bounded: a hung store must never block start_run — on timeout or
+    # failure the read degrades to the per-step reads these paths always had,
+    # and the background metadata setup handles the thread as before.
+    thread_record: dict[str, Any] | None = None
+    try:
+        fetched = await asyncio.wait_for(
+            run_ctx.thread_store.get(thread_id),
+            timeout=_THREAD_METADATA_SETUP_TIMEOUT_SECONDS,
+        )
+        thread_record = fetched if isinstance(fetched, dict) else None
+    except TimeoutError:
+        logger.warning(
+            "Timed out ensuring thread_meta for %s after %.1fs",
+            sanitize_log_param(thread_id),
+            _THREAD_METADATA_SETUP_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        logger.debug("Admission thread read failed for %s; falling back to per-step reads", sanitize_log_param(thread_id), exc_info=True)
+
     active_code_package_id = None
     if require_existing_thread:
         if not await run_ctx.thread_store.check_access(thread_id, owner_user_id, require_existing=True):
             raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
-        thread = await run_ctx.thread_store.get(thread_id, user_id=owner_user_id)
+        # The admission read is scoped to the ambient user; reuse it only when
+        # that is the owner this lookup is scoped to (internal launchers may
+        # act for a different owner and keep their own read).
+        if thread_record is not None and user is not None and str(getattr(user, "id", None)) == owner_user_id:
+            thread = thread_record
+        else:
+            thread = await run_ctx.thread_store.get(thread_id, user_id=owner_user_id)
         metadata = thread.get("metadata") if isinstance(thread, dict) else getattr(thread, "metadata", None)
         if isinstance(metadata, dict):
             candidate = metadata.get(_ACTIVE_CODE_PACKAGE_METADATA_KEY)
@@ -2697,6 +2763,7 @@ async def start_run(
             run_ctx,
             thread_id=thread_id,
             assistant_id=body.assistant_id,
+            thread_record=thread_record,
         )
     run_record_input = _canonical_run_record_input(body.input, graph_input)
 
@@ -2743,7 +2810,7 @@ async def start_run(
     # run — middlewares and tools read only this server-owned snapshot;
     # resolution failure degrades to unassigned inside the resolver.
     project_context = await resolve_project_context(
-        run_ctx.thread_store,
+        _PrefetchedThreadStore(run_ctx.thread_store, thread_id, thread_record),
         getattr(request.app.state, "project_repo", None),
         thread_id,
         getattr(request.app.state, "project_document_repo", None),
@@ -2876,6 +2943,7 @@ async def start_run(
                     owner_user_id=owner_user_id,
                     require_existing_thread=require_existing_thread,
                     metadata=thread_seed_metadata,
+                    thread_record=thread_record,
                 )
             )
             abort_task = asyncio.create_task(record.abort_event.wait())

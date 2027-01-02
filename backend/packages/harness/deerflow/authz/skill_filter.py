@@ -23,6 +23,43 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class RequestScopedAuthzCache:
+    """De-duplicate ``aauthorize`` decisions for the lifetime of one request.
+
+    Wraps an ``AuthorizationProvider`` and memoizes async decisions by
+    ``(principal identity, resource, action, target)``. Instances are created
+    per request / agent assembly and dropped with it: the cache is never
+    module-level and never shared between requests or principals, so a
+    changed policy or identity is always re-evaluated on the next request.
+    Requests carrying ``context`` (thread/run/tool input) and provider errors
+    are never cached. Every other provider attribute delegates unchanged.
+    """
+
+    def __init__(self, provider: AuthorizationProvider) -> None:
+        self._provider = provider
+        self._decisions: dict[tuple[Any, ...], AuthzDecision] = {}
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._provider, name)
+
+    @staticmethod
+    def _key(request: AuthzRequest) -> tuple[Any, ...] | None:
+        if request.context:
+            return None
+        p = request.principal
+        identity = (p.user_id, p.role, p.oauth_provider, p.oauth_id, p.channel_user_id, p.is_internal, repr(sorted(p.attributes.items(), key=lambda kv: str(kv[0]))))
+        return (identity, request.resource, request.action, request.target)
+
+    async def aauthorize(self, request: AuthzRequest) -> AuthzDecision:
+        key = self._key(request)
+        if key is not None and key in self._decisions:
+            return self._decisions[key]
+        decision = await self._provider.aauthorize(request)
+        if key is not None and isinstance(decision, AuthzDecision):
+            self._decisions[key] = decision
+        return decision
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedSkillAuthorization:
     """Provider + principal resolved once per agent assembly.
@@ -94,8 +131,14 @@ async def skill_activation_allowed_async(
 def resolve_skill_authorization(
     context: Mapping[str, Any],
     app_config: AppConfig,
+    *,
+    cache_decisions: bool = False,
 ) -> ResolvedSkillAuthorization | None:
     """Resolve the skill authorization context, or ``None`` when disabled.
+
+    ``cache_decisions=True`` wraps the provider in a fresh
+    :class:`RequestScopedAuthzCache`; the result must then only live as long
+    as the request/assembly that resolved it.
 
     ``None`` means "authorization is disabled or no provider is configured" —
     callers treat that as "no extra enforcement" (the pre-authorization
@@ -112,7 +155,7 @@ def resolve_skill_authorization(
 
     principal = build_principal_from_context(context, default_role=authz_config.default_role)
     return ResolvedSkillAuthorization(
-        provider=provider,
+        provider=RequestScopedAuthzCache(provider) if cache_decisions else provider,
         principal=principal,
         fail_closed=bool(getattr(authz_config, "fail_closed", False)),
     )
