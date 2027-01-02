@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { ArtifactTrigger } from "@/components/workspace/artifacts";
 import { BrowserTrigger } from "@/components/workspace/browser-view";
 import { ContextUsageBadge } from "@/components/workspace/context-usage-badge";
@@ -79,7 +80,7 @@ import { ChatBox } from "./chat-box";
 import { useSpecificChatMode } from "./use-chat-mode";
 import { useThreadChat } from "./use-thread-chat";
 
-export default function ChatPage() {
+function ChatPageContent() {
   const { t } = useI18n();
   const { user } = useAuth();
   const canStopStreaming = hasPermission(user, PERMISSIONS.RUNS_CANCEL);
@@ -551,6 +552,17 @@ export default function ChatPage() {
         </ChatBox>
       </SidecarProvider>
     </ThreadContext.Provider>
+  );
+}
+
+// The thread id lives in ChatPageContent via useThreadChat, so the boundary
+// cannot key resets on it without minting a second new-thread identity.
+// A render error therefore stays caught until the user retries or navigates.
+export default function ChatPage() {
+  return (
+    <ErrorBoundary>
+      <ChatPageContent />
+    </ErrorBoundary>
   );
 }
 
