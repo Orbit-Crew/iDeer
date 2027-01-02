@@ -89,6 +89,8 @@ export function useProjectsConfig({
     // to the 422 guard of last resort.
     staleTime: 5 * 60_000,
     enabled: enabled && !isStaticWebsiteOnly(),
+    // Older gateways return 404 and callers fall back to defaults silently.
+    meta: { silentError: true },
   });
 }
 
@@ -102,6 +104,7 @@ export function useProject(id: string) {
     // useThreadTokenUsage.
     retry: false,
     enabled: !isStaticWebsiteOnly(),
+    meta: { silentError: true },
   });
 }
 
