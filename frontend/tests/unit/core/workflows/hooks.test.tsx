@@ -278,6 +278,54 @@ describe("useRunStatus", () => {
     expect(result.current.runStatus?.status).toBe("completed");
     expect(result.current.runStatus?.current_step).toBeNull();
   });
+
+  test("keeps the existing EventSource open when refetch returns a new snapshot reference", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const api = await import("@/core/workflows/api");
+    vi.mocked(api.getRunStatus)
+      .mockResolvedValueOnce({
+        run_id: "run-1",
+        workflow: "approval",
+        status: "running",
+        error: null,
+        current_step: "draft",
+        last_event_seq: 1,
+      })
+      .mockResolvedValueOnce({
+        run_id: "run-1",
+        workflow: "approval",
+        status: "running",
+        error: null,
+        current_step: "review",
+        last_event_seq: 4,
+      });
+
+    const { useRunStatus } = await import("@/core/workflows/hooks");
+    const { result } = renderHook(() => useRunStatus("approval", "run-1"), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const source = MockEventSource.instances[0]!;
+
+    await act(async () => {
+      await result.current.refetch();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(api.getRunStatus).toHaveBeenCalledTimes(2);
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(source.close).not.toHaveBeenCalled();
+
+    // Verify the updated snapshot watermark (last_event_seq=4) is respected
+    // without tearing down and recreating the EventSource.
+    act(() => source.emit("run_failed", 2, { summary: "stale failure" }));
+    expect(source.close).not.toHaveBeenCalled();
+
+    act(() => source.emit("run_completed", 4, {}));
+    expect(source.close).toHaveBeenCalledOnce();
+    expect(MockEventSource.instances).toHaveLength(1);
+  });
 });
 
 describe("useRunArtifacts", () => {

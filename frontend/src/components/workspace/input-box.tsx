@@ -3265,6 +3265,15 @@ export function InputBox({
   }, [thread.messages]);
 
   useEffect(() => {
+    setFollowups([]);
+    setFollowupsHidden(false);
+    setFollowupsLoading(false);
+    lastGeneratedForAiIdRef.current = null;
+    wasStreamingRef.current = false;
+    stoppedByUserRef.current = false;
+  }, [threadId]);
+
+  useEffect(() => {
     const streaming = status === "streaming";
     const wasStreaming = wasStreamingRef.current;
     wasStreamingRef.current = streaming;
@@ -3322,6 +3331,7 @@ export function InputBox({
 
     fetch(`${getBackendBaseURL()}/api/threads/${threadId}/suggestions`, {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         messages: recent,
@@ -3331,12 +3341,14 @@ export function InputBox({
       signal: controller.signal,
     })
       .then(async (res) => {
+        if (controller.signal.aborted) return null;
         if (!res.ok) {
           return { suggestions: [] as string[] };
         }
         return (await res.json()) as { suggestions?: string[] };
       })
       .then((data) => {
+        if (controller.signal.aborted || !data) return;
         const suggestions = (data.suggestions ?? [])
           .map((s) => (typeof s === "string" ? s.trim() : ""))
           .filter((s) => s.length > 0)
@@ -3344,9 +3356,11 @@ export function InputBox({
         setFollowups(suggestions);
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setFollowups([]);
       })
       .finally(() => {
+        if (controller.signal.aborted) return;
         setFollowupsLoading(false);
       });
 
