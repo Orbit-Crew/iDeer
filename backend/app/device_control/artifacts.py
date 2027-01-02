@@ -35,21 +35,38 @@ class ArtifactUploadGrant:
         self.token = self.token or secrets.token_urlsafe(32)
 
 
+MAX_ARTIFACT_GRANTS = 4096
+
+
 class DeviceArtifactStore:
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, *, max_grants: int = MAX_ARTIFACT_GRANTS) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self._grants: dict[str, ArtifactUploadGrant] = {}
+        self._max_grants = max(1, max_grants)
+
+    def _prune_expired(self, *, except_token: str | None = None) -> None:
+        now = datetime.now(UTC)
+        for token, grant in list(self._grants.items()):
+            if token != except_token and grant.expires_at.replace(tzinfo=UTC) <= now:
+                del self._grants[token]
+
+    def _enforce_cap(self) -> None:
+        while len(self._grants) > self._max_grants:
+            self._grants.pop(next(iter(self._grants)))
 
     def issue_grant(self, **kwargs) -> ArtifactUploadGrant:
         filename = Path(str(kwargs.get("filename", ""))).name
         if not filename or filename != kwargs.get("filename"):
             raise ArtifactStoreError("INVALID_FILENAME", "artifact filename is invalid")
+        self._prune_expired()
         grant = ArtifactUploadGrant(filename=filename, **{k: v for k, v in kwargs.items() if k != "filename"})
         self._grants[grant.token] = grant
+        self._enforce_cap()
         return grant
 
     def get_grant(self, token: str, *, allow_consumed: bool = False) -> ArtifactUploadGrant:
+        self._prune_expired(except_token=token)
         grant = self._grants.get(token)
         if grant is None or (grant.consumed and not allow_consumed):
             raise ArtifactStoreError("GRANT_INVALID", "artifact upload grant is invalid")

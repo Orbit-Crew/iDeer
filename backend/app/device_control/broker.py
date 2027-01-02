@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -78,6 +79,23 @@ _TERMINAL_TASK_STATUSES = frozenset(
 # never the one dropped; the receipt bookkeeping below is bounded the same way.
 MAX_TRACKED_TASK_RECORDS = 512
 MAX_RECORDED_RECEIPTS = 4096
+MAX_SEEN_IDS = 4096
+
+
+class BoundedSeenIds(OrderedDict[str, None]):
+    """Bounded FIFO id set: membership like ``set``, oldest evicted past cap."""
+
+    def __init__(self, max_seen: int = MAX_SEEN_IDS) -> None:
+        super().__init__()
+        self.max_seen = max(1, max_seen)
+
+    def add(self, item: str) -> None:
+        if item in self:
+            self.move_to_end(item)
+            return
+        self[item] = None
+        while len(self) > self.max_seen:
+            self.popitem(last=False)
 
 
 @dataclass
@@ -97,8 +115,8 @@ class DeviceConnection:
     desktop_version: str = ""
     runtime_python: str = ""
     protocol_version: str = "1"
-    seen_task_ids: set[str] = field(default_factory=set)
-    seen_message_ids: set[str] = field(default_factory=set)
+    seen_task_ids: BoundedSeenIds = field(default_factory=BoundedSeenIds)
+    seen_message_ids: BoundedSeenIds = field(default_factory=BoundedSeenIds)
 
 
 @dataclass
