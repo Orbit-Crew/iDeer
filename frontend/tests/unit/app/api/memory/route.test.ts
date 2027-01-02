@@ -26,16 +26,23 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-function createRequest(method = "GET", search = "") {
+function createRequest(
+  method = "GET",
+  search = "",
+  extraHeaders: Record<string, string> = {},
+  signal: AbortSignal = new AbortController().signal,
+) {
   const headers = new Headers({
     host: "localhost:3000",
     connection: "keep-alive",
     "content-length": "0",
+    ...extraHeaders,
   });
   return {
     method,
     headers,
     nextUrl: { search },
+    signal,
     arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
   } as unknown as import("next/server").NextRequest;
 }
@@ -129,5 +136,119 @@ describe("memory API route", () => {
 
     const [, options] = mockFetch.mock.calls[0]!;
     expect(options.body).toBeUndefined();
+  });
+
+  test("forwards only allowlisted request headers and strips hop-by-hop and forged headers", async () => {
+    const mockResponse = new Response("{}", { status: 200 });
+    mockFetch.mockResolvedValueOnce(mockResponse);
+
+    const request = createRequest("GET", "", {
+      cookie: "session=abc",
+      authorization: "Bearer token-123",
+      "content-type": "application/json",
+      "x-csrf-token": "csrf-xyz",
+      "x-trace-id": "trace-42",
+      accept: "application/json",
+      "keep-alive": "timeout=5",
+      "transfer-encoding": "chunked",
+      "x-forwarded-for": "203.0.113.9",
+      "x-forwarded-host": "evil.example",
+      "x-untrusted-header": "drop-me",
+    });
+
+    await GET(request);
+
+    const [, options] = mockFetch.mock.calls[0]!;
+    expect(options.headers.get("cookie")).toBe("session=abc");
+    expect(options.headers.get("authorization")).toBe("Bearer token-123");
+    expect(options.headers.get("content-type")).toBe("application/json");
+    expect(options.headers.get("x-csrf-token")).toBe("csrf-xyz");
+    expect(options.headers.get("x-trace-id")).toBe("trace-42");
+    expect(options.headers.get("accept")).toBe("application/json");
+
+    expect(options.headers.get("host")).toBeNull();
+    expect(options.headers.get("connection")).toBeNull();
+    expect(options.headers.get("content-length")).toBeNull();
+    expect(options.headers.get("keep-alive")).toBeNull();
+    expect(options.headers.get("transfer-encoding")).toBeNull();
+    expect(options.headers.get("x-forwarded-for")).toBeNull();
+    expect(options.headers.get("x-forwarded-host")).toBeNull();
+    expect(options.headers.get("x-untrusted-header")).toBeNull();
+  });
+
+  test("strips hop-by-hop, content-encoding, and content-length headers from backend response", async () => {
+    const mockResponse = new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "transfer-encoding": "chunked",
+        "content-encoding": "gzip",
+        "content-length": "999",
+        connection: "keep-alive, x-hop-custom",
+        "keep-alive": "timeout=5",
+        "x-hop-custom": "drop-me",
+      },
+    });
+    mockFetch.mockResolvedValueOnce(mockResponse);
+
+    const result = await GET(createRequest("GET"));
+
+    expect(result.headers.get("transfer-encoding")).toBeNull();
+    expect(result.headers.get("content-encoding")).toBeNull();
+    expect(result.headers.get("content-length")).toBeNull();
+    expect(result.headers.get("connection")).toBeNull();
+    expect(result.headers.get("keep-alive")).toBeNull();
+    expect(result.headers.get("x-hop-custom")).toBeNull();
+    expect(result.headers.get("content-type")).toBe("application/json");
+    expect(result.headers.get("cache-control")).toBe("no-store");
+    await expect(result.json()).resolves.toEqual({ ok: true });
+  });
+
+  test("returns 504 when the upstream proxy request times out", async () => {
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(AbortSignal.abort());
+    mockFetch.mockRejectedValueOnce(
+      new DOMException("The operation was aborted", "TimeoutError"),
+    );
+    try {
+      const result = await GET(createRequest("GET"));
+      expect(result.status).toBe(504);
+      await expect(result.json()).resolves.toEqual({
+        detail: "Memory backend request timed out.",
+      });
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  test("rethrows a client disconnect instead of returning 504", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    mockFetch.mockRejectedValueOnce(
+      new DOMException("The operation was aborted", "AbortError"),
+    );
+    await expect(
+      GET(createRequest("GET", "", {}, controller.signal)),
+    ).rejects.toThrow();
+    const [, options] = mockFetch.mock.calls[0]!;
+    expect(options.signal.aborted).toBe(true);
+  });
+
+  test("attaches an AbortSignal timeout to upstream proxy requests", async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    const mockResponse = new Response("{}", { status: 200 });
+    mockFetch.mockResolvedValueOnce(mockResponse);
+
+    try {
+      await DELETE(createRequest("DELETE"));
+
+      expect(timeoutSpy).toHaveBeenCalledWith(15_000);
+      const [, options] = mockFetch.mock.calls[0]!;
+      expect(options.signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 });

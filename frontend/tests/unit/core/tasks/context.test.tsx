@@ -256,8 +256,8 @@ describe("useUpdateSubtask", () => {
     expect(result.current.ctx.tasks.rerender!.description).toBe("updated");
   });
 
-  it("mutates the task in-place but does NOT trigger re-render when latestMessage is absent", () => {
-    const existing = makeTask({ id: "no-rerender" });
+  it("immutably updates a task without mutating previous state even when latestMessage is absent", () => {
+    const existing = Object.freeze(makeTask({ id: "immutable-update" }));
     const { result } = renderHook(
       () => ({
         ctx: useSubtaskContext(),
@@ -266,26 +266,157 @@ describe("useUpdateSubtask", () => {
       { wrapper },
     );
 
+    const initialMap = Object.freeze({ "immutable-update": existing });
     act(() => {
-      result.current.ctx.setTasks({ "no-rerender": existing });
+      result.current.ctx.setTasks(initialMap);
     });
 
     const tasksBefore = result.current.ctx.tasks;
 
     act(() => {
       result.current.update({
-        id: "no-rerender",
-        description: "mutated but no rerender",
-        // no latestMessage
+        id: "immutable-update",
+        description: "updated immutably",
       });
     });
 
-    // The tasks reference should be the same object (no setTasks call).
-    expect(result.current.ctx.tasks).toBe(tasksBefore);
-    // But the task itself was mutated in place.
-    expect(result.current.ctx.tasks["no-rerender"]!.description).toBe(
-      "mutated but no rerender",
+    expect(result.current.ctx.tasks).not.toBe(tasksBefore);
+    expect(tasksBefore["immutable-update"]!.description).toBe("Do something");
+    expect(result.current.ctx.tasks["immutable-update"]!.description).toBe(
+      "updated immutably",
     );
+  });
+
+  it("returns the exact same tasks reference and skips re-render on no-op updates", () => {
+    const existing = Object.freeze(
+      makeTask({
+        id: "noop-task",
+        status: "completed",
+        result: "done",
+        modelName: "opus",
+        usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+      }),
+    );
+
+    let renderCount = 0;
+    const { result } = renderHook(
+      () => {
+        renderCount += 1;
+        return {
+          ctx: useSubtaskContext(),
+          update: useUpdateSubtask(),
+        };
+      },
+      { wrapper },
+    );
+
+    act(() => {
+      result.current.ctx.setTasks(Object.freeze({ "noop-task": existing }));
+    });
+
+    const tasksBefore = result.current.ctx.tasks;
+    const rendersBefore = renderCount;
+
+    act(() => {
+      result.current.update({
+        id: "noop-task",
+        status: "completed",
+        result: "done",
+        modelName: "opus",
+        usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+      });
+    });
+
+    expect(result.current.ctx.tasks).toBe(tasksBefore);
+    expect(renderCount).toBe(rendersBefore);
+  });
+
+  it("merges concurrent/consecutive batched updates without mutating previous state", () => {
+    const existing = Object.freeze(makeTask({ id: "t1", description: "init" }));
+    const { result } = renderHook(
+      () => ({
+        ctx: useSubtaskContext(),
+        update: useUpdateSubtask(),
+      }),
+      { wrapper },
+    );
+
+    const initialMap = Object.freeze({ t1: existing });
+    act(() => {
+      result.current.ctx.setTasks(initialMap);
+    });
+
+    const tasksBefore = result.current.ctx.tasks;
+
+    act(() => {
+      result.current.update({
+        id: "t1",
+        steps: [
+          {
+            kind: "tool",
+            message_index: 1,
+            text: "step 1",
+            truncated: false,
+          },
+        ],
+      });
+      result.current.update({
+        id: "t1",
+        steps: [
+          {
+            kind: "tool",
+            message_index: 2,
+            text: "step 2",
+            truncated: false,
+          },
+        ],
+        usage: { inputTokens: 50, outputTokens: 10, totalTokens: 60 },
+      });
+      result.current.update({
+        id: "t2",
+        status: "in_progress",
+        subagent_type: "general-purpose",
+        description: "sibling task",
+        prompt: "run sibling",
+      });
+    });
+
+    expect(tasksBefore).toEqual({ t1: existing });
+    expect("t2" in tasksBefore).toBe(false);
+    expect(
+      result.current.ctx.tasks.t1!.steps?.map((s) => s.message_index),
+    ).toEqual([1, 2]);
+    expect(result.current.ctx.tasks.t1!.usage).toEqual({
+      inputTokens: 50,
+      outputTokens: 10,
+      totalTokens: 60,
+    });
+    expect(result.current.ctx.tasks.t2!.description).toBe("sibling task");
+  });
+
+  it("keeps SubtasksProvider context value reference stable across parent re-renders", () => {
+    const seenValues: Array<ReturnType<typeof useSubtaskContext>> = [];
+
+    function Consumer() {
+      const ctx = useSubtaskContext();
+      seenValues.push(ctx);
+      return null;
+    }
+
+    const { rerender } = render(
+      <SubtasksProvider>
+        <Consumer />
+      </SubtasksProvider>,
+    );
+
+    rerender(
+      <SubtasksProvider>
+        <Consumer />
+      </SubtasksProvider>,
+    );
+
+    expect(seenValues.length).toBeGreaterThanOrEqual(2);
+    expect(seenValues[1]).toBe(seenValues[0]);
   });
 
   it("preserves existing latestMessage when updating other fields", () => {
