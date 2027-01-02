@@ -26,6 +26,13 @@ class _RunStream:
     retired: bool = False
 
 
+@dataclass(eq=False)
+class _PendingWaiter:
+    event: asyncio.Event = field(default_factory=asyncio.Event)
+    stream: _RunStream | None = None
+    retired: bool = False
+
+
 class MemoryStreamBridge(StreamBridge):
     """Per-run in-memory event log implementation.
 
@@ -33,19 +40,33 @@ class MemoryStreamBridge(StreamBridge):
     and reconnecting clients can replay buffered events from ``Last-Event-ID``.
     """
 
-    def __init__(self, *, queue_maxsize: int = 256, heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL_SECONDS) -> None:
+    def __init__(self, *, queue_maxsize: int = 2048, heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL_SECONDS) -> None:
         super().__init__(heartbeat_interval=heartbeat_interval)
         self._maxsize = max(1, queue_maxsize)
         self._streams: dict[str, _RunStream] = {}
         self._counters: dict[str, int] = {}
+        self._stream_waiters: dict[str, set[_PendingWaiter]] = {}
 
     # -- helpers ---------------------------------------------------------------
 
     def _get_or_create_stream(self, run_id: str) -> _RunStream:
         if run_id not in self._streams:
-            self._streams[run_id] = _RunStream()
+            stream = _RunStream()
+            self._streams[run_id] = stream
             self._counters[run_id] = 0
+            waiters = self._stream_waiters.pop(run_id, None)
+            if waiters:
+                for waiter in waiters:
+                    waiter.stream = stream
+                    waiter.event.set()
         return self._streams[run_id]
+
+    def _retire_pending_waiters(self, run_id: str) -> None:
+        waiters = self._stream_waiters.pop(run_id, None)
+        if waiters:
+            for waiter in waiters:
+                waiter.retired = True
+                waiter.event.set()
 
     def _next_id(self, run_id: str) -> str:
         self._counters[run_id] = self._counters.get(run_id, 0) + 1
@@ -141,15 +162,51 @@ class MemoryStreamBridge(StreamBridge):
         heartbeat_interval: float | None = None,
     ) -> AsyncIterator[StreamItem]:
         heartbeat_interval = self._resolve_heartbeat_interval(heartbeat_interval)
-        stream = self._get_or_create_stream(run_id)
+        stream = self._streams.get(run_id)
+        waited_for_stream = False
+        if stream is None:
+            waited_for_stream = True
+            waiter = _PendingWaiter()
+            self._stream_waiters.setdefault(run_id, set()).add(waiter)
+            try:
+                while True:
+                    if waiter.stream is not None:
+                        stream = waiter.stream
+                        break
+                    stream = self._streams.get(run_id)
+                    if stream is not None:
+                        break
+                    if waiter.retired:
+                        yield StreamGap(last_event_id, None, None)
+                        return
+                    try:
+                        await asyncio.wait_for(waiter.event.wait(), timeout=heartbeat_interval)
+                    except TimeoutError:
+                        yield HEARTBEAT_SENTINEL
+                    else:
+                        waiter.event.clear()
+            finally:
+                existing_waiters = self._stream_waiters.get(run_id)
+                if existing_waiters is not None:
+                    existing_waiters.discard(waiter)
+                    if not existing_waiters:
+                        self._stream_waiters.pop(run_id, None)
+
         async with stream.condition:
-            start = self._resolve_start_offset(stream, last_event_id)
-            if isinstance(start, StreamGap):
-                gap = start
-                next_offset = stream.start_offset
+            if waited_for_stream and last_event_id is None:
+                if stream.retired and not (stream.ended and stream.start_offset == 0):
+                    gap: StreamGap | None = StreamGap(None, None, None)
+                else:
+                    gap = None
+                next_offset = 0
             else:
-                gap = None
-                next_offset = start
+                start = self._resolve_start_offset(stream, last_event_id)
+                if isinstance(start, StreamGap):
+                    gap = start
+                    next_offset = stream.start_offset
+                else:
+                    gap = None
+                    next_offset = start
 
         if gap is not None:
             yield gap
@@ -200,6 +257,7 @@ class MemoryStreamBridge(StreamBridge):
             await asyncio.sleep(delay)
         stream = self._streams.get(run_id)
         if stream is None:
+            self._retire_pending_waiters(run_id)
             return
         async with stream.condition:
             # Established generators retain this object after registry removal.
@@ -216,3 +274,5 @@ class MemoryStreamBridge(StreamBridge):
     async def close(self) -> None:
         for run_id in tuple(self._streams):
             await self.cleanup(run_id)
+        for run_id in tuple(self._stream_waiters):
+            self._retire_pending_waiters(run_id)

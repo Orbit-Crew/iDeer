@@ -772,18 +772,19 @@ async def test_redis_publish_end_is_idempotent(redis_bridge: RedisStreamBridge):
 
 
 @pytest.mark.anyio
-async def test_redis_publish_end_recognizes_legacy_end_before_late_events(redis_bridge: RedisStreamBridge):
-    """An END written by the old buggy writer still prevents a duplicate END."""
-    fake = redis_bridge._redis
+async def test_redis_publish_end_recognizes_legacy_end_before_late_events():
+    """An END written by the old buggy writer still prevents a duplicate END when legacy_end_scan_enabled=True."""
+    fake = _FakeRedis()
+    bridge = RedisStreamBridge(redis_url="redis://fake", queue_maxsize=2, legacy_end_scan_enabled=True, client=fake)
     run_id = "redis-run-legacy-end-not-tail"
-    key = redis_bridge._stream_key(run_id)
+    key = bridge._stream_key(run_id)
     fake.streams[key] = [
         ("1-0", {"kind": "event", "event": "metadata", "data": "{}"}),
         ("2-0", {"kind": "end"}),
         ("3-0", {"kind": "event", "event": "late", "data": "{}"}),
     ]
 
-    await redis_bridge.publish_end(run_id)
+    await bridge.publish_end(run_id)
 
     assert [fields["kind"] for _event_id, fields in fake.streams[key]].count("end") == 1
 
@@ -791,9 +792,9 @@ async def test_redis_publish_end_recognizes_legacy_end_before_late_events(redis_
 @pytest.mark.anyio
 @pytest.mark.parametrize("owned", [False, True], ids=["recovery", "owner"])
 async def test_redis_legacy_midstream_end_allows_data_but_deduplicates_end(owned: bool):
-    """Data checks only the tail; END retries still inspect the retained window."""
+    """Data checks only the tail; END retries still inspect the retained window when legacy_end_scan_enabled=True."""
     fake = _FakeRedis()
-    bridge = RedisStreamBridge(redis_url="redis://fake", queue_maxsize=8, client=fake)
+    bridge = RedisStreamBridge(redis_url="redis://fake", queue_maxsize=8, legacy_end_scan_enabled=True, client=fake)
     run_id = "redis-run-legacy-data-after-end"
     key = bridge._stream_key(run_id)
     if owned:
@@ -2539,7 +2540,7 @@ async def test_redis_integration_cleanup_prevents_late_end_from_recreating_strea
 async def test_redis_integration_legacy_midstream_end_allows_data_but_deduplicates_end(real_redis_bridge, owned: bool):
     """Pin the fake's legacy-stream decisions against the real Lua scripts."""
     client = real_redis_bridge._redis
-    bridge = RedisStreamBridge(redis_url=REDIS_TEST_URL, queue_maxsize=8, key_prefix=real_redis_bridge._key_prefix, client=client)
+    bridge = RedisStreamBridge(redis_url=REDIS_TEST_URL, queue_maxsize=8, key_prefix=real_redis_bridge._key_prefix, legacy_end_scan_enabled=True, client=client)
     run_id = "integ-legacy-data-after-end"
     key = bridge._stream_key(run_id)
     if owned:

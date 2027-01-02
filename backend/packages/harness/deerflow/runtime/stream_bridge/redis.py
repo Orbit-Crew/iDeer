@@ -114,7 +114,7 @@ elseif tail_is_end(KEYS[3]) then
   return 1
 end
 local event_id = redis.call(
-  "xadd", KEYS[3], "MAXLEN", "=", ARGV[2], "*",
+  "xadd", KEYS[3], "MAXLEN", "~", ARGV[2], "LIMIT", 100, "*",
   "kind", ARGV[4], "event", ARGV[5], "data", ARGV[6]
 )
 if tonumber(ARGV[3]) > 0 then redis.call("expire", KEYS[3], ARGV[3]) end
@@ -132,7 +132,7 @@ elseif tail_is_end(KEYS[2]) then
   return 1
 end
 local event_id = redis.call(
-  "xadd", KEYS[2], "MAXLEN", "=", ARGV[1], "*",
+  "xadd", KEYS[2], "MAXLEN", "~", ARGV[1], "LIMIT", 100, "*",
   "kind", ARGV[3], "event", ARGV[4], "data", ARGV[5]
 )
 if tonumber(ARGV[2]) > 0 then redis.call("expire", KEYS[2], ARGV[2]) end
@@ -185,15 +185,16 @@ class RedisStreamBridge(StreamBridge):
         queue_maxsize: int = 256,
         key_prefix: str = "deerflow:stream_bridge",
         heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-        max_connections: int | None = None,
+        max_connections: int | None = 256,
         stream_ttl_seconds: int | None = 86400,
         producer_lease_recovery_enabled: bool = False,
-        legacy_end_scan_enabled: bool = True,
+        legacy_end_scan_enabled: bool = False,
         client: Redis | None = None,
     ) -> None:
         super().__init__(heartbeat_interval=heartbeat_interval)
         self._redis_url = redis_url
         self._maxsize = max(1, queue_maxsize)
+        self._max_connections = max_connections
         self._legacy_end_scan_enabled = legacy_end_scan_enabled
         self._key_prefix = key_prefix.rstrip(":")
         if stream_ttl_seconds is not None and stream_ttl_seconds > 0:
@@ -202,12 +203,13 @@ class RedisStreamBridge(StreamBridge):
             self._stream_ttl_seconds = None
         # Each live SSE subscriber holds one pooled connection blocked in
         # ``XREAD ... BLOCK`` for up to ``heartbeat_interval``. ``max_connections``
-        # caps that pool; ``None`` keeps redis-py's effectively-unbounded default.
+        # caps that pool (default 256); ``None`` falls back to redis-py's default.
         self._redis = client if client is not None else Redis.from_url(redis_url, decode_responses=True, max_connections=max_connections)
         self._owns_client = client is None
         self.producer_lease_recovery_enabled = producer_lease_recovery_enabled
         self._producer_leases: dict[str, _ProducerLease] = {}
         self._producer_lease_locks = AsyncKeyedLockTable[str]()
+        self._cleanup_tasks: set[asyncio.Task[None]] = set()
         self._closing = False
         self._producer_setups = 0
         self._producer_setups_drained = asyncio.Event()
@@ -312,6 +314,8 @@ class RedisStreamBridge(StreamBridge):
                 name=f"redis-stream-producer-owner-cleanup:{run_id}",
                 context=Context(),
             )
+            self._cleanup_tasks.add(cleanup)
+            cleanup.add_done_callback(self._cleanup_tasks.discard)
             cleanup.add_done_callback(
                 lambda task: self._log_owner_cleanup_result(
                     run_id,
@@ -660,7 +664,7 @@ class RedisStreamBridge(StreamBridge):
                 key,
                 fields,
                 maxlen=maxlen,
-                approximate=False,
+                approximate=True,
             )
             return
 
@@ -669,7 +673,7 @@ class RedisStreamBridge(StreamBridge):
                 key,
                 fields,
                 maxlen=maxlen,
-                approximate=False,
+                approximate=True,
             )
             pipe.expire(key, self._stream_ttl_seconds)
             await pipe.execute()
@@ -818,11 +822,10 @@ class RedisStreamBridge(StreamBridge):
     ) -> tuple[list[Any], list[Any], list[Any]]:
         """Atomically read retained bounds and entries after ``stream_id``.
 
-        A blocking ``XREAD`` cannot participate in a Redis transaction. Live
-        subscribers therefore use this non-blocking atomic snapshot for
-        correctness, and a separate blocking read only as a wake-up signal.
-        This deliberately adds a three-command pipeline per poll (and a second
-        round trip while idle) so retained-bound checks cannot race with reads.
+        Used on initial reconnect (``last_event_id is not None``), heartbeat
+        timeouts, and post-error boundary checks so retained-bound checks cannot
+        race with reads. Steady-state live tailing consumes blocking ``XREAD``
+        responses directly without running this transaction per token.
         """
         async with self._redis.pipeline(transaction=True) as pipe:
             pipe.xrange(key, count=1)
@@ -842,128 +845,21 @@ class RedisStreamBridge(StreamBridge):
         key = self._stream_key(run_id)
         stream_id = await self._resolve_start_stream_id(key, last_event_id)
         gap_detection_enabled = last_event_id is not None and self._parse_stream_id(last_event_id) is not None
-        pending_initial_response: list[Any] | None = None
         block_ms = max(1, int(heartbeat_interval * 1000)) if heartbeat_interval > 0 else 1
         consecutive_errors = 0
         stream_observed = False
+        needs_snapshot = last_event_id is not None
+        emit_heartbeat_if_snapshot_empty = False
+        trim_check_threshold = min(_XREAD_COUNT, self._maxsize)
 
         while True:
-            snapshot_stream_id = stream_id
-            pending_initial_tail_id = None
-            if pending_initial_response is not None:
-                pending_initial_tail_id = self._response_tail_id(pending_initial_response)
-                if pending_initial_tail_id is None:
-                    pending_initial_response = None
-                else:
-                    # The first blocking XREAD began against a proven-empty
-                    # stream. Its response is a provisional live baseline, not
-                    # yet client-visible data. Validate that baseline against
-                    # the retained watermark before yielding any of it.
-                    snapshot_stream_id = pending_initial_tail_id
-
-            try:
-                earliest_entries, latest_entries, response = await self._read_retained_snapshot(key, snapshot_stream_id)
-            except ResponseError:
-                # Last-Event-ID is client-controlled and validated before XREAD.
-                # If Redis still rejects the id, fail instead of resetting to
-                # 0-0, which would replay the whole retained buffer on reconnect.
-                logger.warning(
-                    "Redis rejected stream id %r for stream bridge subscription",
-                    snapshot_stream_id,
-                    exc_info=True,
-                )
-                raise
-            except RedisError:
-                consecutive_errors += 1
-                if consecutive_errors > _MAX_SUBSCRIBE_RETRIES:
-                    raise
-                delay = min(2**consecutive_errors, heartbeat_interval)
-                logger.warning(
-                    "Transient Redis error in stream bridge subscriber (retry %d/%d); backing off %.1fs",
-                    consecutive_errors,
-                    _MAX_SUBSCRIBE_RETRIES,
-                    delay,
-                    exc_info=True,
-                )
-                await asyncio.sleep(delay)
-                continue
-            else:
-                # A non-empty snapshot is forward progress. For an empty
-                # snapshot, keep any preceding wake-up failure count until the
-                # blocking XREAD itself succeeds; otherwise a permanently
-                # failing blocking read could retry forever because the
-                # non-blocking transaction succeeds between attempts.
-                if response:
-                    consecutive_errors = 0
-
-            if earliest_entries:
-                stream_observed = True
-            elif stream_observed or pending_initial_response is not None:
-                # Cleanup/expiry can remove unread events and END while a slow
-                # subscriber drains its fetched batch. An absent observed stream
-                # is lost history, not an idle stream waiting for its producer.
-                yield StreamGap(
-                    requested_event_id=stream_id if pending_initial_response is None else None,
-                    earliest_available_event_id=None,
-                    latest_available_event_id=None,
-                )
-                return
-
-            if earliest_entries and (gap_detection_enabled or pending_initial_tail_id is not None):
-                earliest_id = self._decode(earliest_entries[0][0])
-                if self._stream_id_lt(snapshot_stream_id, earliest_id):
-                    latest_id = self._decode(latest_entries[0][0])
-                    logger.warning(
-                        "subscriber for Redis stream %s fell behind retained history at %s",
-                        key,
-                        snapshot_stream_id,
-                    )
-                    yield StreamGap(
-                        requested_event_id=None if pending_initial_tail_id is not None else stream_id,
-                        earliest_available_event_id=earliest_id,
-                        latest_available_event_id=latest_id,
-                    )
-                    return
-
-            # A syntactically valid but future Last-Event-ID cannot replay from
-            # this retained stream. In particular, an already-ended run would
-            # otherwise heartbeat forever because XREAD never sees its end marker.
-            if latest_entries and gap_detection_enabled:
-                latest_id = self._decode(latest_entries[0][0])
-                if self._stream_id_lt(latest_id, stream_id):
-                    earliest_id = self._decode(earliest_entries[0][0])
-                    logger.warning(
-                        "subscriber for Redis stream %s requested future cursor %s (latest %s)",
-                        key,
-                        stream_id,
-                        latest_id,
-                    )
-                    yield StreamGap(
-                        requested_event_id=stream_id,
-                        earliest_available_event_id=earliest_id,
-                        latest_available_event_id=latest_id,
-                    )
-                    return
-
-            responses_to_process = []
-            if pending_initial_response is not None:
-                responses_to_process.append(pending_initial_response)
-                pending_initial_response = None
-            if response:
-                responses_to_process.append(response)
-
-            if not responses_to_process:
-                if latest_entries and self._decode(latest_entries[0][0]) == stream_id and self._is_end_entry(latest_entries[0][1]):
-                    yield END_SENTINEL
-                    return
-
+            if needs_snapshot:
                 try:
-                    wake_response = await self._redis.xread(
-                        {key: stream_id},
-                        count=_XREAD_COUNT,
-                        block=block_ms,
-                    )
+                    earliest_entries, latest_entries, response = await self._read_retained_snapshot(key, stream_id)
                 except ResponseError:
+                    # Last-Event-ID is client-controlled and validated before XREAD.
+                    # If Redis still rejects the id, fail instead of resetting to
+                    # 0-0, which would replay the whole retained buffer on reconnect.
                     logger.warning(
                         "Redis rejected stream id %r for stream bridge subscription",
                         stream_id,
@@ -985,29 +881,186 @@ class RedisStreamBridge(StreamBridge):
                     await asyncio.sleep(delay)
                     continue
                 else:
-                    consecutive_errors = 0
+                    # A non-empty snapshot is forward progress. For an empty
+                    # snapshot, keep any preceding wake-up failure count until the
+                    # blocking XREAD itself succeeds; otherwise a permanently
+                    # failing blocking read could retry forever because the
+                    # non-blocking transaction succeeds between attempts.
+                    if response:
+                        consecutive_errors = 0
 
-                if not wake_response:
+                if earliest_entries:
+                    stream_observed = True
+                elif stream_observed:
+                    # Cleanup/expiry can remove unread events and END while a slow
+                    # subscriber drains its fetched batch. An absent observed stream
+                    # is lost history, not an idle stream waiting for its producer.
+                    yield StreamGap(
+                        requested_event_id=stream_id,
+                        earliest_available_event_id=None,
+                        latest_available_event_id=None,
+                    )
+                    return
+
+                if earliest_entries and gap_detection_enabled:
+                    earliest_id = self._decode(earliest_entries[0][0])
+                    if self._stream_id_lt(stream_id, earliest_id):
+                        latest_id = self._decode(latest_entries[0][0])
+                        logger.warning(
+                            "subscriber for Redis stream %s fell behind retained history at %s",
+                            key,
+                            stream_id,
+                        )
+                        yield StreamGap(
+                            requested_event_id=stream_id,
+                            earliest_available_event_id=earliest_id,
+                            latest_available_event_id=latest_id,
+                        )
+                        return
+
+                # A syntactically valid but future Last-Event-ID cannot replay from
+                # this retained stream. In particular, an already-ended run would
+                # otherwise heartbeat forever because XREAD never sees its end marker.
+                if latest_entries and gap_detection_enabled:
+                    latest_id = self._decode(latest_entries[0][0])
+                    if self._stream_id_lt(latest_id, stream_id):
+                        earliest_id = self._decode(earliest_entries[0][0])
+                        logger.warning(
+                            "subscriber for Redis stream %s requested future cursor %s (latest %s)",
+                            key,
+                            stream_id,
+                            latest_id,
+                        )
+                        yield StreamGap(
+                            requested_event_id=stream_id,
+                            earliest_available_event_id=earliest_id,
+                            latest_available_event_id=latest_id,
+                        )
+                        return
+
+                needs_snapshot = False
+                should_emit_heartbeat = emit_heartbeat_if_snapshot_empty
+                emit_heartbeat_if_snapshot_empty = False
+
+                if response:
+                    for _stream_name, entries in response:
+                        for event_id, fields in entries:
+                            event_id = self._decode(event_id)
+                            stream_id = event_id
+                            gap_detection_enabled = True
+                            entry = self._entry_from_redis(event_id, fields)
+                            if entry is END_SENTINEL:
+                                yield END_SENTINEL
+                                return
+                            yield entry
+                    continue
+
+                if latest_entries and self._decode(latest_entries[0][0]) == stream_id and self._is_end_entry(latest_entries[0][1]):
+                    yield END_SENTINEL
+                    return
+
+                if should_emit_heartbeat:
                     yield HEARTBEAT_SENTINEL
-                elif last_event_id is None and not gap_detection_enabled and not earliest_entries:
-                    # Do not discard the first wake-up from a proven-empty
-                    # stream. Holding it until the next atomic bounds check
-                    # gives no-cursor subscribers the same fell-behind signal
-                    # as Memory without changing malformed-cursor live tailing.
-                    pending_initial_response = wake_response
                 continue
 
-            for retained_response in responses_to_process:
-                for _stream_name, entries in retained_response:
-                    for event_id, fields in entries:
-                        event_id = self._decode(event_id)
-                        stream_id = event_id
-                        gap_detection_enabled = True
-                        entry = self._entry_from_redis(event_id, fields)
-                        if entry is END_SENTINEL:
-                            yield END_SENTINEL
-                            return
-                        yield entry
+            try:
+                wake_response = await self._redis.xread(
+                    {key: stream_id},
+                    count=_XREAD_COUNT,
+                    block=block_ms,
+                )
+            except ResponseError:
+                logger.warning(
+                    "Redis rejected stream id %r for stream bridge subscription",
+                    stream_id,
+                    exc_info=True,
+                )
+                raise
+            except RedisError:
+                consecutive_errors += 1
+                if consecutive_errors > _MAX_SUBSCRIBE_RETRIES:
+                    raise
+                delay = min(2**consecutive_errors, heartbeat_interval)
+                logger.warning(
+                    "Transient Redis error in stream bridge subscriber (retry %d/%d); backing off %.1fs",
+                    consecutive_errors,
+                    _MAX_SUBSCRIBE_RETRIES,
+                    delay,
+                    exc_info=True,
+                )
+                await asyncio.sleep(delay)
+                if stream_observed or gap_detection_enabled:
+                    needs_snapshot = True
+                    emit_heartbeat_if_snapshot_empty = False
+                continue
+            else:
+                consecutive_errors = 0
+
+            if not wake_response:
+                if stream_observed or gap_detection_enabled:
+                    needs_snapshot = True
+                    emit_heartbeat_if_snapshot_empty = True
+                else:
+                    yield HEARTBEAT_SENTINEL
+                continue
+
+            entry_count = sum(len(entries) for _stream_name, entries in wake_response)
+            is_initial_no_cursor_wake = not stream_observed and last_event_id is None
+            check_trim_boundary = is_initial_no_cursor_wake or (gap_detection_enabled and entry_count >= trim_check_threshold)
+            if check_trim_boundary:
+                check_id = self._response_tail_id(wake_response) if is_initial_no_cursor_wake else stream_id
+                try:
+                    earliest_entries = await self._redis.xrange(key, count=1)
+                    if not earliest_entries:
+                        yield StreamGap(
+                            requested_event_id=None if is_initial_no_cursor_wake else stream_id,
+                            earliest_available_event_id=None,
+                            latest_available_event_id=None,
+                        )
+                        return
+                    earliest_id = self._decode(earliest_entries[0][0])
+                    if check_id is not None and self._stream_id_lt(check_id, earliest_id):
+                        latest_entries = await self._redis.xrevrange(key, count=1)
+                        latest_id = self._decode(latest_entries[0][0]) if latest_entries else earliest_id
+                        logger.warning(
+                            "subscriber for Redis stream %s fell behind retained history at %s",
+                            key,
+                            check_id,
+                        )
+                        yield StreamGap(
+                            requested_event_id=None if is_initial_no_cursor_wake else stream_id,
+                            earliest_available_event_id=earliest_id,
+                            latest_available_event_id=latest_id,
+                        )
+                        return
+                except RedisError:
+                    consecutive_errors += 1
+                    if consecutive_errors > _MAX_SUBSCRIBE_RETRIES:
+                        raise
+                    delay = min(2**consecutive_errors, heartbeat_interval)
+                    logger.warning(
+                        "Transient Redis error in stream bridge subscriber (retry %d/%d); backing off %.1fs",
+                        consecutive_errors,
+                        _MAX_SUBSCRIBE_RETRIES,
+                        delay,
+                        exc_info=True,
+                    )
+                    await asyncio.sleep(delay)
+                    needs_snapshot = True
+                    emit_heartbeat_if_snapshot_empty = False
+                    continue
+
+            stream_observed = True
+            for _stream_name, entries in wake_response:
+                for event_id, fields in entries:
+                    event_id = self._decode(event_id)
+                    stream_id = event_id
+                    gap_detection_enabled = True
+                    entry = self._entry_from_redis(event_id, fields)
+                    if entry is END_SENTINEL:
+                        yield END_SENTINEL
+                        return
+                    yield entry
 
     async def cleanup(self, run_id: str, *, delay: float = 0) -> None:
         if delay > 0:
@@ -1055,6 +1108,9 @@ class RedisStreamBridge(StreamBridge):
                 return_exceptions=True,
             )
             failures = [result for result in results if isinstance(result, BaseException)]
+        while self._cleanup_tasks:
+            pending_cleanups = tuple(self._cleanup_tasks)
+            await asyncio.gather(*pending_cleanups, return_exceptions=True)
         if not self._owns_client:
             if failures:
                 raise failures[0]
