@@ -217,20 +217,22 @@ export function useRunStatus(
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const lastEventSeq = useRef(0);
   const dataRef = useRef(data);
-  const streamClosedRef = useRef(false);
+  const closedRunIdRef = useRef<string | null>(null);
   const hasSnapshot = Boolean(data);
 
   useEffect(() => {
     dataRef.current = data;
     if (!data) return;
-    if (streamClosedRef.current && !terminalStatuses.has(data.status)) {
+    if (
+      closedRunIdRef.current === data.run_id &&
+      !terminalStatuses.has(data.status)
+    ) {
       // The stream closed on a terminal event, but a refetch now reports a
-      // non-terminal status (e.g. a failed run resumed out of band). Rebuild
-      // from the fresh snapshot and re-open the stream instead of staying
-      // frozen on the terminal state.
-      streamClosedRef.current = false;
-      lastEventSeq.current = data.last_event_seq ?? 0;
-      setStreamedStatus({ ...data, events: [] });
+      // non-terminal status (e.g. a failed run resumed out of band). Re-open
+      // the stream from the last event already applied, preserving the
+      // accumulated steps/events instead of rebuilding from the snapshot
+      // (which carries no node state); the resumed event flips the status.
+      closedRunIdRef.current = null;
       setReconnectNonce((nonce) => nonce + 1);
       return;
     }
@@ -245,6 +247,7 @@ export function useRunStatus(
 
   useEffect(() => {
     if (!name || !runId || !hasSnapshot) return;
+    closedRunIdRef.current = null;
     let source: EventSource | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -292,7 +295,7 @@ export function useRunStatus(
           event.seq >= (dataRef.current?.last_event_seq ?? 0)
         ) {
           closed = true;
-          streamClosedRef.current = true;
+          closedRunIdRef.current = runId;
           source?.close();
           if (retryTimer) clearTimeout(retryTimer);
           if (pollTimer) clearInterval(pollTimer);

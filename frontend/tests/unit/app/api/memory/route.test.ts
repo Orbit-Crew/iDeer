@@ -30,6 +30,7 @@ function createRequest(
   method = "GET",
   search = "",
   extraHeaders: Record<string, string> = {},
+  signal: AbortSignal = new AbortController().signal,
 ) {
   const headers = new Headers({
     host: "localhost:3000",
@@ -41,6 +42,7 @@ function createRequest(
     method,
     headers,
     nextUrl: { search },
+    signal,
     arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
   } as unknown as import("next/server").NextRequest;
 }
@@ -219,6 +221,19 @@ describe("memory API route", () => {
     } finally {
       timeoutSpy.mockRestore();
     }
+  });
+
+  test("rethrows a client disconnect instead of returning 504", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    mockFetch.mockRejectedValueOnce(
+      new DOMException("The operation was aborted", "AbortError"),
+    );
+    await expect(
+      GET(createRequest("GET", "", {}, controller.signal)),
+    ).rejects.toThrow();
+    const [, options] = mockFetch.mock.calls[0]!;
+    expect(options.signal.aborted).toBe(true);
   });
 
   test("attaches an AbortSignal timeout to upstream proxy requests", async () => {

@@ -64,7 +64,7 @@ export async function proxyMemoryRequest(
   const headers = buildForwardedRequestHeaders(request.headers);
   const hasBody = !["GET", "HEAD"].includes(request.method);
   const timeoutSignal = AbortSignal.timeout(PROXY_TIMEOUT_MS);
-  const requestSignal = (request as { signal?: AbortSignal }).signal;
+  const requestSignal = request.signal;
   const signal =
     requestSignal && typeof AbortSignal.any === "function"
       ? AbortSignal.any([requestSignal, timeoutSignal])

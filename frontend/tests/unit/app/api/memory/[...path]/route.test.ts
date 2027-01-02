@@ -30,6 +30,7 @@ function createRequest(
   method = "GET",
   search = "",
   extraHeaders: Record<string, string> = {},
+  signal: AbortSignal = new AbortController().signal,
 ) {
   const headers = new Headers({
     host: "localhost:3000",
@@ -41,6 +42,7 @@ function createRequest(
     method,
     headers,
     nextUrl: { search },
+    signal,
     arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
   } as unknown as import("next/server").NextRequest;
 }

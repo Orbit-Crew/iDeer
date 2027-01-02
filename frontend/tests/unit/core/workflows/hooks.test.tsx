@@ -268,18 +268,29 @@ describe("useRunStatus", () => {
 
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
     const first = MockEventSource.instances[0]!;
-    act(() => first.emit("run_failed", 3, { summary: "boom" }));
+    act(() => {
+      first.emit("node_started", 1, { node_id: "draft" });
+      first.emit("node_completed", 2, { node_id: "draft" });
+      first.emit("run_failed", 3, { summary: "boom" });
+    });
     expect(first.close).toHaveBeenCalledOnce();
     expect(result.current.runStatus?.status).toBe("failed");
+    expect(result.current.runStatus?.steps?.draft?.status).toBe("completed");
 
     await act(async () => {
       await result.current.refetch();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
+    // Reconnects from the last applied event (seq 3), not from the snapshot
+    // watermark, so pre-failure state and post-resume events are preserved.
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
-    expect(MockEventSource.instances[1]?.url).toContain("after_seq=4");
+    expect(MockEventSource.instances[1]?.url).toContain("after_seq=3");
+    expect(result.current.runStatus?.steps?.draft?.status).toBe("completed");
+
+    act(() => MockEventSource.instances[1]?.emit("resumed", 4, {}));
     expect(result.current.runStatus?.status).toBe("running");
+    expect(result.current.runStatus?.steps?.draft?.status).toBe("completed");
   });
 
   test("marks a node skipped from a node_skipped stream event", async () => {
