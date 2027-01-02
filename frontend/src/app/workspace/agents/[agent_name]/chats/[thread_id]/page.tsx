@@ -26,7 +26,11 @@ import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
 } from "@/components/workspace/messages";
-import { ThreadContext } from "@/components/workspace/messages/context";
+import {
+  ThreadActionsContext,
+  ThreadContext,
+  ThreadStateContext,
+} from "@/components/workspace/messages/context";
 import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
 import {
   SidecarProvider,
@@ -267,334 +271,370 @@ export default function AgentChatPage() {
     !branchPending &&
     !hasOpenHumanInputCard;
 
+  const threadActionsValue = useMemo(
+    () => ({
+      stop: thread.stop,
+      submit: thread.submit,
+      isMock,
+    }),
+    [isMock, thread.stop, thread.submit],
+  );
+  const threadStateValue = useMemo(
+    () => ({
+      messages: thread.messages,
+      values: thread.values,
+      isLoading: thread.isLoading,
+      error: thread.error,
+    }),
+    [thread.error, thread.isLoading, thread.messages, thread.values],
+  );
+  const threadContextValue = useMemo(
+    () => ({ thread, isMock }),
+    [isMock, thread],
+  );
+
   return (
-    <ThreadContext.Provider value={{ thread, isMock }}>
-      <SidecarProvider
-        parentThreadId={threadId}
-        context={{ ...settings.context, agent_name }}
-        isMock={isMock}
-      >
-        <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
-          <div className="relative flex size-full min-h-0 justify-between">
-            <header
-              className={cn(
-                "absolute top-0 right-0 left-0 z-30 flex h-12 shrink-0 items-center gap-2 px-2 sm:px-4",
-                isWelcomeMode
-                  ? "bg-background/0 z-40 backdrop-blur-none"
-                  : "bg-background/80 shadow-xs backdrop-blur",
-              )}
-            >
-              <WorkspaceSidebarTrigger className="md:hidden" />
-              {/* Agent badge */}
-              <div className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1">
-                <BotIcon className="text-primary h-3.5 w-3.5" />
-                <span className="type-compact hidden max-w-24 truncate font-medium sm:inline sm:max-w-none">
-                  {agent?.name ?? agent_name}
-                </span>
-              </div>
-
-              <div className="type-body flex min-w-0 flex-1 items-center font-medium">
-                <ThreadTitle
-                  threadId={threadId}
-                  thread={thread}
-                  canonicalTitle={threadMetadata.data?.values?.title}
-                />
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadArchiveStatus
-                      threadId={threadId}
-                      metadata={threadMetadata.data?.metadata}
-                    />
-                  )}
-              </div>
-              <div className="flex shrink-0 items-center sm:mr-4">
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadBackgroundTasks threadId={threadId} />
-                  )}
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadSubagentBatches threadId={threadId} />
-                  )}
-                {!isNewThread && !isMock && (
-                  <ThreadScheduledTasksLink threadId={threadId} />
-                )}
-                <Tooltip content={t.agents.newChat}>
-                  <Button
-                    className="px-2 sm:px-3"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      router.push(pathOfThread("new", { agent_name }));
-                    }}
-                  >
-                    <PlusSquare />
-                    <span className="hidden sm:inline">{t.agents.newChat}</span>
-                  </Button>
-                </Tooltip>
-                {tokenUsageEnabled ? (
-                  <TokenUsageIndicator
-                    threadId={isNewThread ? undefined : threadId}
-                    backendUsage={backendTokenUsage}
-                    contextUsage={contextUsage}
-                    enabled={tokenUsageEnabled}
-                    messages={thread.messages}
-                    pendingMessages={pendingUsageMessages}
-                    preferences={localSettings.tokenUsage}
-                    onPreferencesChange={(preferences) =>
-                      setLocalSettings("tokenUsage", preferences)
-                    }
-                  />
-                ) : (
-                  <ContextUsageBadge contextUsage={contextUsage} />
-                )}
-                <SidecarTrigger />
-                {browserEnabled && <BrowserTrigger />}
-                <ExportTrigger threadId={threadId} />
-                <ThreadExtensionActions threadId={threadId} />
-                <ArtifactTrigger />
-              </div>
-            </header>
-
-            <main className="flex min-h-0 max-w-full grow flex-col">
-              <div className="flex min-h-0 flex-1 justify-center">
-                <MessageList
-                  archiveDownloadsEnabled={
-                    isNewThread || isMock || threadMetadata.data != null
-                  }
-                  className={cn("size-full", !isWelcomeMode && "pt-10")}
-                  testId="main-message-list"
-                  threadId={threadId}
-                  thread={thread}
-                  scheduledTaskEvents={scheduledTaskEvents.data}
-                  enableConversationOutline
-                  paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
-                  hasMoreHistory={hasMoreHistory}
-                  loadMoreHistory={loadMoreHistory}
-                  isHistoryLoading={isHistoryLoading}
-                  tokenUsageInlineMode={tokenUsageInlineMode}
-                  canRegenerate={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading
-                  }
-                  onRegenerateMessage={handleRegenerate}
-                  canEdit={editBase && !hasGoal}
-                  editLockedByGoal={editBase && hasGoal}
-                  onEditAndRegenerateMessage={(messageId, replacementText) =>
-                    handleEditAndRegenerate(
-                      messageId,
-                      replacementText,
-                      currentKnowledgeScopeSnapshot
-                        ? {
-                            [KNOWLEDGE_SCOPE_KEY]:
-                              currentKnowledgeScopeSnapshot,
-                          }
-                        : undefined,
-                    )
-                  }
-                  onSubmitHumanInput={
-                    isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
-                      ? undefined
-                      : handleSubmitHumanInput
-                  }
-                  canBranch={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading &&
-                    !branchPending
-                  }
-                  onBranchTurn={handleBranchTurn}
-                />
-              </div>
-
-              <div
-                className={cn(
-                  "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
-                  isWelcomeMode ? "absolute" : "relative shrink-0 pb-4",
-                )}
-              >
-                <div
+    <ThreadActionsContext.Provider value={threadActionsValue}>
+      <ThreadStateContext.Provider value={threadStateValue}>
+        <ThreadContext.Provider value={threadContextValue}>
+          <SidecarProvider
+            parentThreadId={threadId}
+            context={{ ...settings.context, agent_name }}
+            isMock={isMock}
+          >
+            <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
+              <div className="relative flex size-full min-h-0 justify-between">
+                <header
                   className={cn(
-                    "relative w-full",
-                    isWelcomeMode &&
-                      "-translate-y-[calc(50vh-48px)] sm:-translate-y-[calc(50vh-96px)]",
+                    "absolute top-0 right-0 left-0 z-30 flex h-12 shrink-0 items-center gap-2 px-2 sm:px-4",
                     isWelcomeMode
-                      ? "max-w-(--container-width-sm)"
-                      : "max-w-(--container-width-md)",
+                      ? "bg-background/0 z-40 backdrop-blur-none"
+                      : "bg-background/80 shadow-xs backdrop-blur",
                   )}
                 >
-                  {(hasGoal || goalOutcome !== null || hasTodos) && (
+                  <WorkspaceSidebarTrigger className="md:hidden" />
+                  {/* Agent badge */}
+                  <div className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1">
+                    <BotIcon className="text-primary h-3.5 w-3.5" />
+                    <span className="type-compact hidden max-w-24 truncate font-medium sm:inline sm:max-w-none">
+                      {agent?.name ?? agent_name}
+                    </span>
+                  </div>
+
+                  <div className="type-body flex min-w-0 flex-1 items-center font-medium">
+                    <ThreadTitle
+                      threadId={threadId}
+                      thread={thread}
+                      canonicalTitle={threadMetadata.data?.values?.title}
+                    />
+                    {!isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                        <ThreadArchiveStatus
+                          threadId={threadId}
+                          metadata={threadMetadata.data?.metadata}
+                        />
+                      )}
+                  </div>
+                  <div className="flex shrink-0 items-center sm:mr-4">
+                    {!isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                        <ThreadBackgroundTasks threadId={threadId} />
+                      )}
+                    {!isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                        <ThreadSubagentBatches threadId={threadId} />
+                      )}
+                    {!isNewThread && !isMock && (
+                      <ThreadScheduledTasksLink threadId={threadId} />
+                    )}
+                    <Tooltip content={t.agents.newChat}>
+                      <Button
+                        className="px-2 sm:px-3"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          router.push(pathOfThread("new", { agent_name }));
+                        }}
+                      >
+                        <PlusSquare />
+                        <span className="hidden sm:inline">
+                          {t.agents.newChat}
+                        </span>
+                      </Button>
+                    </Tooltip>
+                    {tokenUsageEnabled ? (
+                      <TokenUsageIndicator
+                        threadId={isNewThread ? undefined : threadId}
+                        backendUsage={backendTokenUsage}
+                        contextUsage={contextUsage}
+                        enabled={tokenUsageEnabled}
+                        messages={thread.messages}
+                        pendingMessages={pendingUsageMessages}
+                        preferences={localSettings.tokenUsage}
+                        onPreferencesChange={(preferences) =>
+                          setLocalSettings("tokenUsage", preferences)
+                        }
+                      />
+                    ) : (
+                      <ContextUsageBadge contextUsage={contextUsage} />
+                    )}
+                    <SidecarTrigger />
+                    {browserEnabled && <BrowserTrigger />}
+                    <ExportTrigger threadId={threadId} />
+                    <ThreadExtensionActions threadId={threadId} />
+                    <ArtifactTrigger />
+                  </div>
+                </header>
+
+                <main className="flex min-h-0 max-w-full grow flex-col">
+                  <div className="flex min-h-0 flex-1 justify-center">
+                    <MessageList
+                      archiveDownloadsEnabled={
+                        isNewThread || isMock || threadMetadata.data != null
+                      }
+                      className={cn("size-full", !isWelcomeMode && "pt-10")}
+                      testId="main-message-list"
+                      threadId={threadId}
+                      thread={thread}
+                      scheduledTaskEvents={scheduledTaskEvents.data}
+                      enableConversationOutline
+                      paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
+                      hasMoreHistory={hasMoreHistory}
+                      loadMoreHistory={loadMoreHistory}
+                      isHistoryLoading={isHistoryLoading}
+                      tokenUsageInlineMode={tokenUsageInlineMode}
+                      canRegenerate={
+                        !isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                        !isUploading &&
+                        !thread.isLoading
+                      }
+                      onRegenerateMessage={handleRegenerate}
+                      canEdit={editBase && !hasGoal}
+                      editLockedByGoal={editBase && hasGoal}
+                      onEditAndRegenerateMessage={(
+                        messageId,
+                        replacementText,
+                      ) =>
+                        handleEditAndRegenerate(
+                          messageId,
+                          replacementText,
+                          currentKnowledgeScopeSnapshot
+                            ? {
+                                [KNOWLEDGE_SCOPE_KEY]:
+                                  currentKnowledgeScopeSnapshot,
+                              }
+                            : undefined,
+                        )
+                      }
+                      onSubmitHumanInput={
+                        isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+                          ? undefined
+                          : handleSubmitHumanInput
+                      }
+                      canBranch={
+                        !isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                        !isUploading &&
+                        !thread.isLoading &&
+                        !branchPending
+                      }
+                      onBranchTurn={handleBranchTurn}
+                    />
+                  </div>
+
+                  <div
+                    className={cn(
+                      "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
+                      isWelcomeMode ? "absolute" : "relative shrink-0 pb-4",
+                    )}
+                  >
                     <div
                       className={cn(
-                        "right-0 left-0 z-0",
-                        isWelcomeMode ? "absolute -top-4" : "relative",
+                        "relative w-full",
+                        isWelcomeMode &&
+                          "-translate-y-[calc(50vh-48px)] sm:-translate-y-[calc(50vh-96px)]",
+                        isWelcomeMode
+                          ? "max-w-(--container-width-sm)"
+                          : "max-w-(--container-width-md)",
                       )}
                     >
-                      <div
-                        className={cn(
-                          "right-0 bottom-0 left-0 flex flex-col",
-                          isWelcomeMode ? "absolute" : "relative",
-                        )}
-                      >
-                        <GoalStatus
-                          goal={activeGoal}
-                          outcome={goalOutcome}
-                          isRunning={thread.isLoading}
-                          hasOpenHumanInputCard={hasOpenHumanInputCard}
-                        />
-                        {hasTodos && (
-                          <TodoList
-                            className="bg-background/5"
-                            todos={thread.values.todos ?? []}
-                            hidden={false}
+                      {(hasGoal || goalOutcome !== null || hasTodos) && (
+                        <div
+                          className={cn(
+                            "right-0 left-0 z-0",
+                            isWelcomeMode ? "absolute -top-4" : "relative",
+                          )}
+                        >
+                          <div
+                            className={cn(
+                              "right-0 bottom-0 left-0 flex flex-col",
+                              isWelcomeMode ? "absolute" : "relative",
+                            )}
+                          >
+                            <GoalStatus
+                              goal={activeGoal}
+                              outcome={goalOutcome}
+                              isRunning={thread.isLoading}
+                              hasOpenHumanInputCard={hasOpenHumanInputCard}
+                            />
+                            {hasTodos && (
+                              <TodoList
+                                className="bg-background/5"
+                                todos={thread.values.todos ?? []}
+                                hidden={false}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {modelControl.request && (
+                        <div
+                          className="mb-3"
+                          data-testid="model-selection-card"
+                        >
+                          <HumanInputCard
+                            request={modelControl.request}
+                            onSubmit={(response) =>
+                              modelControl.choose(response)
+                            }
                           />
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {modelControl.request && (
-                    <div className="mb-3" data-testid="model-selection-card">
-                      <HumanInputCard
-                        request={modelControl.request}
-                        onSubmit={(response) => modelControl.choose(response)}
-                      />
-                    </div>
-                  )}
-                  {modelChoiceSummary && (
-                    <p
-                      className="text-muted-foreground type-supporting mb-2"
-                      data-testid="model-selection-applied"
-                    >
-                      {modelChoiceSummary}
-                    </p>
-                  )}
-
-                  {isWelcomeMode && agent && (
-                    <div className="mb-4 flex max-w-xl flex-col items-center px-6 text-center">
-                      <AgentWelcome
-                        agent={agent}
-                        agentName={agent_name}
-                        title={presentation?.title}
-                        description={presentation?.description}
-                      />
-                      {welcomeSkillLabels.length > 0 && (
-                        <p className="type-body text-muted-foreground mt-1">
-                          {t.agents.skilledAt(welcomeSkillLabels)}
+                        </div>
+                      )}
+                      {modelChoiceSummary && (
+                        <p
+                          className="text-muted-foreground type-supporting mb-2"
+                          data-testid="model-selection-applied"
+                        >
+                          {modelChoiceSummary}
                         </p>
                       )}
-                    </div>
-                  )}
 
-                  {mounted ? (
-                    <InputBox
-                      className={cn(
-                        "bg-background/5 w-full",
-                        isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
-                      )}
-                      isWelcomeMode={isWelcomeMode}
-                      threadId={threadId}
-                      projectId={
-                        !isNewThread && threadMetadata.data
-                          ? projectIdOfThread(threadMetadata.data)
-                          : null
-                      }
-                      draftThreadId={isNewThread ? "new" : threadId}
-                      draftAgentName={agent_name}
-                      defaultModelName={agent?.model}
-                      agentSkillNames={agent?.skills}
-                      knowledgeScopeControl={
-                        selectorVisible && knowledgeScope ? (
-                          <KnowledgeScopeSelector
+                      {isWelcomeMode && agent && (
+                        <div className="mb-4 flex max-w-xl flex-col items-center px-6 text-center">
+                          <AgentWelcome
+                            agent={agent}
                             agentName={agent_name}
-                            disabled={thread.isLoading || isUploading}
-                            selection={knowledgeScope}
-                            unavailableReason={
-                              agentKnowledgeEnabled
-                                ? undefined
-                                : t.knowledge.scope.agentUnavailable
-                            }
-                            onChange={setKnowledgeScopeOverride}
+                            title={presentation?.title}
+                            description={presentation?.description}
                           />
-                        ) : undefined
-                      }
-                      autoFocus={isWelcomeMode}
-                      status={
-                        thread.error
-                          ? "error"
-                          : thread.isLoading
-                            ? "streaming"
-                            : "ready"
-                      }
-                      context={{
-                        ...settings.context,
-                        agent_name,
-                      }}
-                      // The expert session's slash skill panel only offers the
-                      // Agent's dependency closure (the published config's Skill
-                      // list); the backend rejects anything else with
-                      // skill_outside_agent_closure. Unfiltered while the
-                      // details load — same fallback as the workspace chat page.
-                      allowedSkillNames={
-                        agent ? (agent.skills ?? []) : undefined
-                      }
-                      disabled={
-                        isMock ||
-                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
-                        isUploading ||
-                        modelControl.busy ||
-                        (selectorVisible && agent === null) ||
-                        (!isNewThread && isHistoryLoading)
-                      }
-                      onContextChange={(context, options) => {
-                        if (options?.automatic) {
-                          resolveThreadContext(threadId, context);
-                        } else {
-                          setSettings("context", context);
-                        }
-                      }}
-                      onGoalChange={setLocalGoal}
-                      turnSubmit={turnSubmit}
-                      onPrepareSubmit={handlePrepareSubmit}
-                      onStop={handleStop}
-                      canStopStreaming={canStopStreaming}
-                      canCreateRuns={canCreateRuns}
-                      onReferenceFileAttached={() => {
-                        if (!isNewThread) return;
-                        history.replaceState(
-                          null,
-                          "",
-                          pathOfThread(threadId, { agent_name }),
-                        );
-                        setThreadId(threadId);
-                        setIsNewThread(false);
-                      }}
-                    />
-                  ) : (
-                    <div
-                      aria-hidden="true"
-                      className="bg-background/5 h-32 w-full rounded-2xl"
-                    />
-                  )}
-                  {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
-                    <div className="text-muted-foreground/67 type-body w-full translate-y-12 text-center">
-                      {t.common.notAvailableInDemoMode}
+                          {welcomeSkillLabels.length > 0 && (
+                            <p className="type-body text-muted-foreground mt-1">
+                              {t.agents.skilledAt(welcomeSkillLabels)}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {mounted ? (
+                        <InputBox
+                          className={cn(
+                            "bg-background/5 w-full",
+                            isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
+                          )}
+                          isWelcomeMode={isWelcomeMode}
+                          threadId={threadId}
+                          projectId={
+                            !isNewThread && threadMetadata.data
+                              ? projectIdOfThread(threadMetadata.data)
+                              : null
+                          }
+                          draftThreadId={isNewThread ? "new" : threadId}
+                          draftAgentName={agent_name}
+                          defaultModelName={agent?.model}
+                          agentSkillNames={agent?.skills}
+                          knowledgeScopeControl={
+                            selectorVisible && knowledgeScope ? (
+                              <KnowledgeScopeSelector
+                                agentName={agent_name}
+                                disabled={thread.isLoading || isUploading}
+                                selection={knowledgeScope}
+                                unavailableReason={
+                                  agentKnowledgeEnabled
+                                    ? undefined
+                                    : t.knowledge.scope.agentUnavailable
+                                }
+                                onChange={setKnowledgeScopeOverride}
+                              />
+                            ) : undefined
+                          }
+                          autoFocus={isWelcomeMode}
+                          status={
+                            thread.error
+                              ? "error"
+                              : thread.isLoading
+                                ? "streaming"
+                                : "ready"
+                          }
+                          context={{
+                            ...settings.context,
+                            agent_name,
+                          }}
+                          // The expert session's slash skill panel only offers the
+                          // Agent's dependency closure (the published config's Skill
+                          // list); the backend rejects anything else with
+                          // skill_outside_agent_closure. Unfiltered while the
+                          // details load — same fallback as the workspace chat page.
+                          allowedSkillNames={
+                            agent ? (agent.skills ?? []) : undefined
+                          }
+                          disabled={
+                            isMock ||
+                            env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
+                            isUploading ||
+                            modelControl.busy ||
+                            (selectorVisible && agent === null) ||
+                            (!isNewThread && isHistoryLoading)
+                          }
+                          onContextChange={(context, options) => {
+                            if (options?.automatic) {
+                              resolveThreadContext(threadId, context);
+                            } else {
+                              setSettings("context", context);
+                            }
+                          }}
+                          onGoalChange={setLocalGoal}
+                          turnSubmit={turnSubmit}
+                          onPrepareSubmit={handlePrepareSubmit}
+                          onStop={handleStop}
+                          canStopStreaming={canStopStreaming}
+                          canCreateRuns={canCreateRuns}
+                          onReferenceFileAttached={() => {
+                            if (!isNewThread) return;
+                            history.replaceState(
+                              null,
+                              "",
+                              pathOfThread(threadId, { agent_name }),
+                            );
+                            setThreadId(threadId);
+                            setIsNewThread(false);
+                          }}
+                        />
+                      ) : (
+                        <div
+                          aria-hidden="true"
+                          className="bg-background/5 h-32 w-full rounded-2xl"
+                        />
+                      )}
+                      {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
+                        <div className="text-muted-foreground/67 type-body w-full translate-y-12 text-center">
+                          {t.common.notAvailableInDemoMode}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  </div>
+                </main>
               </div>
-            </main>
-          </div>
-        </ChatBox>
-      </SidecarProvider>
-    </ThreadContext.Provider>
+            </ChatBox>
+          </SidecarProvider>
+        </ThreadContext.Provider>
+      </ThreadStateContext.Provider>
+    </ThreadActionsContext.Provider>
   );
 }

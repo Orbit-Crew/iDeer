@@ -93,6 +93,81 @@ import { threadTokenUsageQueryKey } from "./token-usage";
 import { createTurnSubmitGate } from "./turn-submit";
 import type { AgentThreadState } from "./types";
 
+const MAX_COMPACTED_METADATA_IDS = 1_000;
+const MAX_SUMMARIZED_IDS = 100;
+const MAX_TRANSIENT_HISTORY_ORDER = 500;
+
+function isValidMessage(value: unknown): value is Message {
+  return Boolean(value) && typeof value === "object";
+}
+
+/**
+ * Guard against sparse arrays (empty holes) and non-object entries from SDK
+ * MessageTupleManager index drift after compaction. Avoids allocating on the
+ * common dense-valid path so downstream memos preserve array identity.
+ */
+function sanitizeMessages(
+  messages: readonly Message[] | null | undefined,
+): Message[] {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return EMPTY_MESSAGES;
+  }
+  let hasInvalid = false;
+  for (const item of messages) {
+    if (!isValidMessage(item)) {
+      hasInvalid = true;
+      break;
+    }
+  }
+  if (!hasInvalid) {
+    return messages as Message[];
+  }
+  const dense: Message[] = [];
+  for (const item of messages) {
+    if (isValidMessage(item)) {
+      dense.push(item);
+    }
+  }
+  return dense.length === 0 ? EMPTY_MESSAGES : dense;
+}
+
+function trimSetToLimit(values: Set<string>, limit: number): void {
+  if (values.size <= limit) {
+    return;
+  }
+  const excess = values.size - limit;
+  let removed = 0;
+  for (const entry of values) {
+    values.delete(entry);
+    removed += 1;
+    if (removed >= excess) {
+      break;
+    }
+  }
+}
+
+function capTransientHistoryOrder(
+  order: readonly string[],
+  activeBridgeMessages: readonly Message[],
+  limit = MAX_TRANSIENT_HISTORY_ORDER,
+): readonly string[] {
+  if (order.length <= limit) {
+    return order;
+  }
+  const requiredIdentities = new Set(
+    activeBridgeMessages.map(messageIdentity).filter(isNonEmptyString),
+  );
+  const tailStart = Math.max(0, order.length - limit);
+  const capped: string[] = [];
+  for (let index = 0; index < order.length; index += 1) {
+    const identity = order[index]!;
+    if (index >= tailStart || requiredIdentities.has(identity)) {
+      capped.push(identity);
+    }
+  }
+  return capped;
+}
+
 export function useThreadStream({
   threadId,
   displayThreadId,
@@ -130,6 +205,10 @@ export function useThreadStream({
   const [pendingSupersededMessageIds, setPendingSupersededMessageIds] =
     useState<ReadonlySet<string>>(() => new Set());
   const [isUploading, setIsUploading] = useState(false);
+  const [compactionVersion, setCompactionVersion] = useState(0);
+  // Message IDs dropped from the live checkpoint window by compaction whose
+  // stale streamMetadata may still linger inside SDK MessageTupleManager.
+  const compactedOutMessageIdsRef = useRef<Set<string>>(new Set());
   // Track the thread ID that is currently streaming to handle thread changes during streaming
   const [onStreamThreadId, setOnStreamThreadId] = useState(() => threadId);
   // Ref to track current thread ID across async callbacks without causing re-renders,
@@ -437,34 +516,88 @@ export function useThreadStream({
         mutate((previous) => reduceThreadStateUpdates(previous, data) ?? {});
       }
 
-      const _messages = getSummarizationMiddlewareMessages(data);
-      if (_messages && _messages.length >= 2) {
+      const _messages = sanitizeMessages(
+        getSummarizationMiddlewareMessages(data),
+      );
+      if (_messages.length >= 2) {
+        const currentSummarized = summarizedRef.current ?? new Set<string>();
+        summarizedRef.current = currentSummarized;
+        const retainedWindowIds = new Set<string>();
+        const retainedSummaryIds = new Set<string>();
+
         for (const m of _messages) {
           // Backward-compat shim: pre-PR2 threads may still carry a synthetic
           // HumanMessage(name="summary") from the old summarization path. New
           // threads keep the summary in ThreadState.summary_text instead.
           if (m.name === "summary" && m.type === "human") {
-            summarizedRef.current?.add(m.id ?? "");
+            const summaryId = m.id ?? "";
+            currentSummarized.add(summaryId);
+            retainedSummaryIds.add(summaryId);
+          }
+          if (
+            m.type !== "remove" &&
+            typeof m.id === "string" &&
+            m.id.length > 0
+          ) {
+            retainedWindowIds.add(m.id);
           }
         }
-        const transientMessages = computeSummarizationTransientMessages(
-          messagesRef.current,
-          _messages,
-          summarizedRef.current ?? new Set<string>(),
+        const previousMessages = sanitizeMessages(messagesRef.current);
+        const previousRenderedMessages =
           renderedMessageSnapshotRef.current.threadId === threadIdRef.current
-            ? renderedMessageSnapshotRef.current.messages
-            : EMPTY_MESSAGES,
+            ? sanitizeMessages(renderedMessageSnapshotRef.current.messages)
+            : EMPTY_MESSAGES;
+        const transientMessages = computeSummarizationTransientMessages(
+          previousMessages,
+          _messages,
+          currentSummarized,
+          previousRenderedMessages,
         );
-        transientHistoryOrderRef.current = mergeTransientHistoryBridgeOrder(
-          transientHistoryOrderRef.current,
-          transientMessages,
-        );
+
+        // Clean stale SDK MessageTupleManager streamMetadata references for
+        // messages dropped outside the retained compaction window.
+        const compactedIds = compactedOutMessageIdsRef.current;
+        for (const retainedId of retainedWindowIds) {
+          compactedIds.delete(retainedId);
+        }
+        for (const m of [
+          ...transientMessages,
+          ...previousMessages,
+          ...previousRenderedMessages,
+        ]) {
+          if (
+            typeof m.id === "string" &&
+            m.id.length > 0 &&
+            !retainedWindowIds.has(m.id)
+          ) {
+            compactedIds.add(m.id);
+          }
+        }
+        trimSetToLimit(compactedIds, MAX_COMPACTED_METADATA_IDS);
+
+        // Drop old summary IDs no longer in the retained compaction window so
+        // summarizedRef stays bounded across repeated compactions.
+        for (const summaryId of currentSummarized) {
+          if (!retainedSummaryIds.has(summaryId)) {
+            currentSummarized.delete(summaryId);
+          }
+        }
+        trimSetToLimit(currentSummarized, MAX_SUMMARIZED_IDS);
+
         transientHistoryBridgeRef.current = mergeTransientHistoryBridge(
           transientHistoryBridgeRef.current,
           transientMessages,
         );
+        transientHistoryOrderRef.current = capTransientHistoryOrder(
+          mergeTransientHistoryBridgeOrder(
+            transientHistoryOrderRef.current,
+            transientMessages,
+          ),
+          transientHistoryBridgeRef.current,
+        );
         transientHistoryThreadIdRef.current = threadIdRef.current;
         messagesRef.current = [];
+        setCompactionVersion((version) => version + 1);
       }
 
       const updates: Array<Partial<AgentThreadState> | null> = Object.values(
@@ -496,9 +629,10 @@ export function useThreadStream({
         setPendingSupersededMessageIds(new Set());
         messagesRef.current = [];
         transientHistoryBridgeRef.current = [];
-        transientHistoryOrderRef.current = [];
+        transientHistoryOrderRef.current = EMPTY_MESSAGE_IDENTITIES;
         transientHistoryThreadIdRef.current = null;
         summarizedRef.current = new Set<string>();
+        compactedOutMessageIdsRef.current = new Set<string>();
         pendingUsageBaselineMessageIdsRef.current = new Set();
         localTurnAnchorRef.current = null;
         tasksRef.current = {};
@@ -591,6 +725,8 @@ export function useThreadStream({
     },
   });
   const { isLoading: isThreadLoading, joinStream } = thread;
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
 
   // Safety net for runs that end without `onCreated`: the SDK swallows
   // `AbortError`/`TimeoutError` (skipping `onError`) and only forwards
@@ -693,7 +829,7 @@ export function useThreadStream({
     const pendingReplay = pendingPreparedReplayRef.current;
     await stopThreadAndInvalidateCaches(
       queryClient,
-      () => thread.stop(),
+      () => threadRef.current.stop(),
       stoppedThreadId,
       isMock,
     );
@@ -710,9 +846,46 @@ export function useThreadStream({
     isMock,
     queryClient,
     settlePendingSend,
-    thread,
     threadId,
   ]);
+
+  const submitThread = useCallback<typeof thread.submit>(
+    (...args) => threadRef.current.submit(...args),
+    [],
+  );
+
+  const getThreadMessagesMetadata = useCallback<
+    NonNullable<typeof thread.getMessagesMetadata>
+  >(
+    (message, index) => {
+      if (!isValidMessage(message)) {
+        return undefined;
+      }
+      const raw = threadRef.current.getMessagesMetadata?.(message, index);
+      if (!raw) {
+        return raw;
+      }
+      if (
+        typeof message.id === "string" &&
+        message.id.length > 0 &&
+        compactedOutMessageIdsRef.current.has(message.id)
+      ) {
+        if (raw.streamMetadata === undefined) {
+          return raw;
+        }
+        const rest: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(raw)) {
+          if (key !== "streamMetadata") {
+            rest[key] = value;
+          }
+        }
+        return Object.keys(rest).length > 0 ? (rest as typeof raw) : undefined;
+      }
+      return raw;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- compactionVersion intentionally invalidates downstream streaming-metadata lookups when compaction prunes stale entries
+    [compactionVersion],
+  );
 
   const hasVisibleStreamState =
     Boolean(threadId) || liveMessagesThreadId === currentViewThreadId;
@@ -720,7 +893,8 @@ export function useThreadStream({
     if (!hasVisibleStreamState) {
       return EMPTY_MESSAGES;
     }
-    const filtered = thread.messages.filter(
+    const sanitized = sanitizeMessages(thread.messages);
+    const filtered = sanitized.filter(
       (message) => !message.id || !pendingSupersededMessageIds.has(message.id),
     );
     // The SDK getter mints a fresh [] on every read while the stream has no
@@ -762,7 +936,9 @@ export function useThreadStream({
   // Full identity order of each captured checkpoint. Confirmed bridge entries
   // are pruned from the message buffer, but remain here as non-rendering
   // anchors so an older rescue can be placed before a newest-first page.
-  const transientHistoryOrderRef = useRef<readonly string[]>([]);
+  const transientHistoryOrderRef = useRef<readonly string[]>(
+    EMPTY_MESSAGE_IDENTITIES,
+  );
   const transientHistoryThreadIdRef = useRef<string | null>(null);
   // The run-scoped committed display ledger supplies message objects when a
   // compaction replacement outruns React or several rolling checkpoint windows
@@ -802,7 +978,7 @@ export function useThreadStream({
     firstDisplayedTraceIdRef.current = null;
     messagesRef.current = [];
     transientHistoryBridgeRef.current = [];
-    transientHistoryOrderRef.current = [];
+    transientHistoryOrderRef.current = EMPTY_MESSAGE_IDENTITIES;
     transientHistoryThreadIdRef.current = null;
     renderedMessageSnapshotRef.current = {
       threadId: null,
@@ -810,6 +986,7 @@ export function useThreadStream({
       order: EMPTY_MESSAGE_IDENTITIES,
     };
     summarizedRef.current = new Set<string>();
+    compactedOutMessageIdsRef.current = new Set<string>();
     pendingUsageBaselineMessageIdsRef.current = new Set();
     pendingPreparedReplayRef.current = null;
     setPendingSupersededRunIds(new Set());
@@ -850,7 +1027,7 @@ export function useThreadStream({
       visibleHistory,
     );
     if (transientHistoryBridgeRef.current.length === 0) {
-      transientHistoryOrderRef.current = [];
+      transientHistoryOrderRef.current = EMPTY_MESSAGE_IDENTITIES;
       transientHistoryThreadIdRef.current = null;
     }
   }, [visibleHistory]);
@@ -1551,6 +1728,7 @@ export function useThreadStream({
         )
       : transientHistoryOrderRef.current;
   const previouslyRenderedOrder =
+    transientHistoryBridgeRef.current.length > 0 &&
     renderedMessageSnapshotRef.current.threadId === threadId
       ? renderedMessageSnapshotRef.current.order
       : EMPTY_MESSAGE_IDENTITIES;
@@ -1563,9 +1741,12 @@ export function useThreadStream({
       transientHistoryBridgeRef.current.length > 0 &&
       transientHistoryThreadIdRef.current === threadId
     ) {
-      transientHistoryOrderRef.current = mergeTransientHistoryBridgeOrder(
-        transientHistoryOrderRef.current,
-        persistedMessages,
+      transientHistoryOrderRef.current = capTransientHistoryOrder(
+        mergeTransientHistoryBridgeOrder(
+          transientHistoryOrderRef.current,
+          persistedMessages,
+        ),
+        transientHistoryBridgeRef.current,
       );
     }
   }, [persistedMessages, threadId]);
@@ -1575,9 +1756,12 @@ export function useThreadStream({
   // idempotent for entries canonical history has absorbed, so memoizing on the
   // coalesced snapshot cannot pin a stale bridge.
   const mergedMessages = useMemo(() => {
+    const safeVisibleHistory = sanitizeMessages(visibleHistory);
+    const safeRenderMessages = sanitizeMessages(renderMessages);
+    const safeOptimisticMessages = sanitizeMessages(visibleOptimisticMessages);
     const effectiveHistory = resolveThreadTransientHistoryBridge(
-      visibleHistory,
-      transientHistoryBridgeRef.current,
+      safeVisibleHistory,
+      sanitizeMessages(transientHistoryBridgeRef.current),
       transientHistoryThreadIdRef.current,
       threadId,
       transientHistoryOrder,
@@ -1585,15 +1769,15 @@ export function useThreadStream({
     );
     const merged = mergeMessages(
       effectiveHistory,
-      renderMessages,
-      visibleOptimisticMessages,
+      safeRenderMessages,
+      safeOptimisticMessages,
     );
     const localTurnAnchor =
       localTurnAnchorRef.current?.threadId === currentViewThreadId
         ? localTurnAnchorRef.current
         : null;
     const canonicalHistoryIdentities = new Set(
-      visibleHistory.map(messageIdentity).filter(isNonEmptyString),
+      safeVisibleHistory.map(messageIdentity).filter(isNonEmptyString),
     );
     // Only established history known to predate this local submit may be moved
     // across its human anchor. The fixed identity snapshots cover messages
@@ -1601,7 +1785,7 @@ export function useThreadStream({
     // authoritative seq boundary also admits older pages that finish loading
     // after submit. Post-submit rescue and later external turns stay outside.
     const confirmedHistoryIdentities = getConfirmedPreSubmitHistoryIdentities(
-      visibleHistory,
+      safeVisibleHistory,
       localTurnAnchor,
     );
     // The current turn's run(s): visible ai/tool steps that appear in the live
@@ -1609,7 +1793,7 @@ export function useThreadStream({
     // canonical REST history. These are output from the in-flight submit and
     // must never be moved before their human.
     const currentTurnRunIds = getCurrentTurnRunIds(
-      renderMessages,
+      safeRenderMessages,
       localTurnAnchor ? localTurnAnchor.baselineIdentities : null,
       canonicalHistoryIdentities,
     );
@@ -1619,7 +1803,7 @@ export function useThreadStream({
       // an interrupt-flushed current-run step is still recognised as ours.
       const anchorRunId =
         findMessageRunIdByIdentity(
-          renderMessages,
+          safeRenderMessages,
           localTurnAnchor.humanIdentity,
         ) ??
         findMessageRunIdByIdentity(
@@ -1681,12 +1865,19 @@ export function useThreadStream({
       visibleMergedMessages,
       pendingSupersededMessageIds,
     );
+    const nextOrder = renderedMessageLedger
+      .map(messageIdentity)
+      .filter(isNonEmptyString);
+    const previousOrder = renderedMessageSnapshotRef.current.order;
+    const stableOrder =
+      nextOrder.length === previousOrder.length &&
+      nextOrder.every((id, index) => id === previousOrder[index])
+        ? previousOrder
+        : nextOrder;
     renderedMessageSnapshotRef.current = {
       threadId: threadId ?? null,
       messages: renderedMessageLedger,
-      order: renderedMessageLedger
-        .map(messageIdentity)
-        .filter(isNonEmptyString),
+      order: stableOrder,
     };
 
     // This effect runs after React commits the merged list. Mark the first
@@ -1733,12 +1924,56 @@ export function useThreadStream({
 
   // Merge history, live stream, and optimistic messages for display
   // History messages may overlap with thread.messages; thread.messages take precedence
-  const mergedThread = {
-    ...thread,
-    stop: stopThread,
-    values: hasVisibleStreamState ? thread.values : EMPTY_THREAD_VALUES,
-    messages: mergedMessages,
-  } as typeof thread;
+  const threadValues = hasVisibleStreamState
+    ? thread.values
+    : EMPTY_THREAD_VALUES;
+  const threadError = thread.error;
+  const threadIsThreadLoading = thread.isThreadLoading;
+  const threadBranch = thread.branch;
+  const threadInterrupt = thread.interrupt;
+  const threadAssistantId = thread.assistantId;
+  const threadClient = thread.client;
+  const threadSetBranch = thread.setBranch;
+  const hasGetMessagesMetadata =
+    typeof thread.getMessagesMetadata === "function";
+
+  const mergedThread = useMemo(
+    () =>
+      ({
+        ...threadRef.current,
+        assistantId: threadAssistantId,
+        branch: threadBranch,
+        client: threadClient,
+        error: threadError,
+        interrupt: threadInterrupt,
+        isLoading: isThreadLoading,
+        isThreadLoading: threadIsThreadLoading,
+        setBranch: threadSetBranch,
+        stop: stopThread,
+        submit: submitThread,
+        ...(hasGetMessagesMetadata
+          ? { getMessagesMetadata: getThreadMessagesMetadata }
+          : {}),
+        values: threadValues,
+        messages: mergedMessages,
+      }) as typeof thread,
+    [
+      getThreadMessagesMetadata,
+      hasGetMessagesMetadata,
+      isThreadLoading,
+      mergedMessages,
+      stopThread,
+      submitThread,
+      threadAssistantId,
+      threadBranch,
+      threadClient,
+      threadError,
+      threadInterrupt,
+      threadIsThreadLoading,
+      threadSetBranch,
+      threadValues,
+    ],
+  );
 
   return {
     thread: mergedThread,

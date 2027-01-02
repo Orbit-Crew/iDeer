@@ -22,7 +22,11 @@ import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
 } from "@/components/workspace/messages";
-import { ThreadContext } from "@/components/workspace/messages/context";
+import {
+  ThreadActionsContext,
+  ThreadContext,
+  ThreadStateContext,
+} from "@/components/workspace/messages/context";
 import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
 import {
   SidecarProvider,
@@ -277,280 +281,318 @@ export default function ChatPage() {
     !branchPending &&
     !hasOpenHumanInputCard;
 
+  const threadActionsValue = useMemo(
+    () => ({
+      stop: thread.stop,
+      submit: thread.submit,
+      isMock,
+    }),
+    [isMock, thread.stop, thread.submit],
+  );
+  const threadStateValue = useMemo(
+    () => ({
+      messages: thread.messages,
+      values: thread.values,
+      isLoading: thread.isLoading,
+      error: thread.error,
+    }),
+    [thread.error, thread.isLoading, thread.messages, thread.values],
+  );
+  const threadContextValue = useMemo(
+    () => ({ thread, isMock }),
+    [isMock, thread],
+  );
+
   return (
-    <ThreadContext.Provider value={{ thread, isMock }}>
-      <SidecarProvider
-        parentThreadId={threadId}
-        context={settings.context}
-        isMock={isMock}
-      >
-        <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
-          <div className="relative flex size-full min-h-0 justify-between">
-            <header
-              className={cn(
-                "absolute top-0 right-0 left-0 flex h-12 shrink-0 items-center gap-2 px-2 sm:px-4",
-                isWelcomeMode
-                  ? "bg-background/0 z-40 backdrop-blur-none"
-                  : "bg-background/80 z-30 shadow-xs backdrop-blur",
-              )}
-            >
-              {!isMock && <WorkspaceSidebarTrigger className="md:hidden" />}
-              <div className="type-supporting flex min-w-0 flex-1 items-center gap-2 font-medium">
-                <ThreadTitle
-                  threadId={threadId}
-                  thread={thread}
-                  canonicalTitle={threadMetadata.data?.values?.title}
-                />
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadArchiveStatus
-                      threadId={threadId}
-                      metadata={threadMetadata.data?.metadata}
-                    />
-                  )}
-                {affiliatedProjectId && (
-                  <ProjectAffiliationBadge projectId={affiliatedProjectId} />
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadBackgroundTasks threadId={threadId} />
-                  )}
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadSubagentBatches threadId={threadId} />
-                  )}
-                {!isNewThread && !isMock && (
-                  <ThreadScheduledTasksLink threadId={threadId} />
-                )}
-                {tokenUsageEnabled ? (
-                  <TokenUsageIndicator
-                    threadId={isNewThread ? undefined : threadId}
-                    backendUsage={backendTokenUsage}
-                    contextUsage={contextUsage}
-                    enabled={tokenUsageEnabled}
-                    messages={thread.messages}
-                    pendingMessages={pendingUsageMessages}
-                    preferences={localSettings.tokenUsage}
-                    onPreferencesChange={(preferences) =>
-                      setLocalSettings("tokenUsage", preferences)
-                    }
-                  />
-                ) : (
-                  <ContextUsageBadge contextUsage={contextUsage} />
-                )}
-                <SidecarTrigger />
-                {browserEnabled && <BrowserTrigger />}
-                <ExportTrigger threadId={threadId} />
-                <ThreadExtensionActions threadId={threadId} />
-                <ArtifactTrigger />
-              </div>
-            </header>
-            <main className="flex min-h-0 max-w-full grow flex-col">
-              <div className="flex min-h-0 flex-1 justify-center">
-                <MessageList
-                  archiveDownloadsEnabled={
-                    isNewThread || isMock || threadMetadata.data != null
-                  }
-                  className={cn("size-full", !isWelcomeMode && "pt-10")}
-                  testId="main-message-list"
-                  threadId={threadId}
-                  thread={thread}
-                  scheduledTaskEvents={scheduledTaskEvents.data}
-                  enableConversationOutline
-                  paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
-                  hasMoreHistory={hasMoreHistory}
-                  loadMoreHistory={loadMoreHistory}
-                  isHistoryLoading={isHistoryLoading}
-                  tokenUsageInlineMode={tokenUsageInlineMode}
-                  canRegenerate={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading
-                  }
-                  onRegenerateMessage={handleRegenerate}
-                  canEdit={editBase && !hasGoal}
-                  editLockedByGoal={editBase && hasGoal}
-                  onEditAndRegenerateMessage={(messageId, replacementText) =>
-                    handleEditAndRegenerate(
-                      messageId,
-                      replacementText,
-                      currentKnowledgeScopeSnapshot
-                        ? {
-                            [KNOWLEDGE_SCOPE_KEY]:
-                              currentKnowledgeScopeSnapshot,
-                          }
-                        : undefined,
-                    )
-                  }
-                  onSubmitHumanInput={
-                    isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
-                      ? undefined
-                      : handleSubmitHumanInput
-                  }
-                  canBranch={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading &&
-                    !branchPending
-                  }
-                  onBranchTurn={handleBranchTurn}
-                />
-              </div>
-              <div
-                className={cn(
-                  "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
-                  isWelcomeMode ? "absolute" : "relative shrink-0 pb-4",
-                )}
-              >
-                <div
+    <ThreadActionsContext.Provider value={threadActionsValue}>
+      <ThreadStateContext.Provider value={threadStateValue}>
+        <ThreadContext.Provider value={threadContextValue}>
+          <SidecarProvider
+            parentThreadId={threadId}
+            context={settings.context}
+            isMock={isMock}
+          >
+            <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
+              <div className="relative flex size-full min-h-0 justify-between">
+                <header
                   className={cn(
-                    "relative w-full",
-                    isWelcomeMode &&
-                      "-translate-y-[calc(50vh-48px)] sm:-translate-y-[calc(50vh-96px)]",
+                    "absolute top-0 right-0 left-0 flex h-12 shrink-0 items-center gap-2 px-2 sm:px-4",
                     isWelcomeMode
-                      ? "max-w-(--container-width-sm)"
-                      : "max-w-(--container-width-md)",
+                      ? "bg-background/0 z-40 backdrop-blur-none"
+                      : "bg-background/80 z-30 shadow-xs backdrop-blur",
                   )}
                 >
-                  {(hasGoal || goalOutcome !== null || hasTodos) && (
-                    <div
-                      className={cn(
-                        "right-0 left-0 z-0",
-                        isWelcomeMode ? "absolute -top-4" : "relative",
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          "right-0 bottom-0 left-0 flex flex-col",
-                          isWelcomeMode ? "absolute" : "relative",
-                        )}
-                      >
-                        <GoalStatus
-                          goal={activeGoal}
-                          outcome={goalOutcome}
-                          isRunning={thread.isLoading}
-                          hasOpenHumanInputCard={hasOpenHumanInputCard}
-                        />
-                        {hasTodos && (
-                          <TodoList
-                            className="bg-background/5"
-                            todos={thread.values.todos ?? []}
-                            hidden={false}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  {modelControl.request && (
-                    <div className="mb-3" data-testid="model-selection-card">
-                      <HumanInputCard
-                        request={modelControl.request}
-                        onSubmit={(response) => modelControl.choose(response)}
-                      />
-                    </div>
-                  )}
-                  {modelChoiceSummary && (
-                    <p
-                      className="text-muted-foreground type-supporting mb-2"
-                      data-testid="model-selection-applied"
-                    >
-                      {modelChoiceSummary}
-                    </p>
-                  )}
-                  {mounted ? (
-                    <InputBox
-                      className={cn(
-                        "bg-background/5 w-full",
-                        isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
-                      )}
-                      isWelcomeMode={isWelcomeMode}
+                  {!isMock && <WorkspaceSidebarTrigger className="md:hidden" />}
+                  <div className="type-supporting flex min-w-0 flex-1 items-center gap-2 font-medium">
+                    <ThreadTitle
                       threadId={threadId}
-                      projectId={projectParam ?? affiliatedProjectId}
-                      draftThreadId={isNewThread ? "new" : threadId}
-                      knowledgeScopeControl={
-                        selectorVisible && knowledgeScope ? (
-                          <KnowledgeScopeSelector
-                            agentName="lead_agent"
-                            disabled={thread.isLoading || isUploading}
-                            selection={knowledgeScope}
-                            onChange={setKnowledgeScope}
-                          />
-                        ) : undefined
-                      }
-                      autoFocus={isWelcomeMode}
-                      status={
-                        thread.error
-                          ? "error"
-                          : thread.isLoading
-                            ? "streaming"
-                            : "ready"
-                      }
-                      context={settings.context}
-                      extraHeader={
-                        isWelcomeMode &&
-                        !hasGoal &&
-                        !hasTodos && <Welcome mode={settings.context.mode} />
-                      }
-                      disabled={
-                        isMock ||
-                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
-                        isUploading ||
-                        modelControl.busy ||
-                        (!isNewThread && isHistoryLoading)
-                      }
-                      onContextChange={(context, options) => {
-                        if (options?.automatic)
-                          resolveThreadContext(threadId, context);
-                        else setSettings("context", context);
-                      }}
-                      onGoalChange={setLocalGoal}
-                      onPrepareThread={ensureProjectThread}
-                      onReferenceFileAttached={() => {
-                        if (!isNewThread) return;
-                        history.replaceState(
-                          null,
-                          "",
-                          `/workspace/chats/${threadId}`,
-                        );
-                        setThreadId(threadId);
-                        setIsNewThread(false);
-                      }}
-                      turnSubmit={turnSubmit}
-                      onPrepareSubmit={handlePrepareSubmit}
-                      onStop={handleStop}
-                      canStopStreaming={canStopStreaming}
-                      canCreateRuns={canCreateRuns}
+                      thread={thread}
+                      canonicalTitle={threadMetadata.data?.values?.title}
                     />
-                  ) : (
-                    <div
-                      aria-hidden="true"
-                      className={cn(
-                        "bg-background/5 h-32 w-full rounded-2xl",
-                        isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
+                    {!isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                        <ThreadArchiveStatus
+                          threadId={threadId}
+                          metadata={threadMetadata.data?.metadata}
+                        />
                       )}
+                    {affiliatedProjectId && (
+                      <ProjectAffiliationBadge
+                        projectId={affiliatedProjectId}
+                      />
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                        <ThreadBackgroundTasks threadId={threadId} />
+                      )}
+                    {!isNewThread &&
+                      !isMock &&
+                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                        <ThreadSubagentBatches threadId={threadId} />
+                      )}
+                    {!isNewThread && !isMock && (
+                      <ThreadScheduledTasksLink threadId={threadId} />
+                    )}
+                    {tokenUsageEnabled ? (
+                      <TokenUsageIndicator
+                        threadId={isNewThread ? undefined : threadId}
+                        backendUsage={backendTokenUsage}
+                        contextUsage={contextUsage}
+                        enabled={tokenUsageEnabled}
+                        messages={thread.messages}
+                        pendingMessages={pendingUsageMessages}
+                        preferences={localSettings.tokenUsage}
+                        onPreferencesChange={(preferences) =>
+                          setLocalSettings("tokenUsage", preferences)
+                        }
+                      />
+                    ) : (
+                      <ContextUsageBadge contextUsage={contextUsage} />
+                    )}
+                    <SidecarTrigger />
+                    {browserEnabled && <BrowserTrigger />}
+                    <ExportTrigger threadId={threadId} />
+                    <ThreadExtensionActions threadId={threadId} />
+                    <ArtifactTrigger />
+                  </div>
+                </header>
+                <main className="flex min-h-0 max-w-full grow flex-col">
+                  <div className="flex min-h-0 flex-1 justify-center">
+                    <MessageList
+                      archiveDownloadsEnabled={
+                        isNewThread || isMock || threadMetadata.data != null
+                      }
+                      className={cn("size-full", !isWelcomeMode && "pt-10")}
+                      testId="main-message-list"
+                      threadId={threadId}
+                      thread={thread}
+                      scheduledTaskEvents={scheduledTaskEvents.data}
+                      enableConversationOutline
+                      paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
+                      hasMoreHistory={hasMoreHistory}
+                      loadMoreHistory={loadMoreHistory}
+                      isHistoryLoading={isHistoryLoading}
+                      tokenUsageInlineMode={tokenUsageInlineMode}
+                      canRegenerate={
+                        !isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                        !isUploading &&
+                        !thread.isLoading
+                      }
+                      onRegenerateMessage={handleRegenerate}
+                      canEdit={editBase && !hasGoal}
+                      editLockedByGoal={editBase && hasGoal}
+                      onEditAndRegenerateMessage={(
+                        messageId,
+                        replacementText,
+                      ) =>
+                        handleEditAndRegenerate(
+                          messageId,
+                          replacementText,
+                          currentKnowledgeScopeSnapshot
+                            ? {
+                                [KNOWLEDGE_SCOPE_KEY]:
+                                  currentKnowledgeScopeSnapshot,
+                              }
+                            : undefined,
+                        )
+                      }
+                      onSubmitHumanInput={
+                        isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+                          ? undefined
+                          : handleSubmitHumanInput
+                      }
+                      canBranch={
+                        !isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                        !isUploading &&
+                        !thread.isLoading &&
+                        !branchPending
+                      }
+                      onBranchTurn={handleBranchTurn}
                     />
-                  )}
-                  {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
-                    <div className="text-muted-foreground/67 type-compact w-full translate-y-12 text-center">
-                      {t.common.notAvailableInDemoMode}
+                  </div>
+                  <div
+                    className={cn(
+                      "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
+                      isWelcomeMode ? "absolute" : "relative shrink-0 pb-4",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "relative w-full",
+                        isWelcomeMode &&
+                          "-translate-y-[calc(50vh-48px)] sm:-translate-y-[calc(50vh-96px)]",
+                        isWelcomeMode
+                          ? "max-w-(--container-width-sm)"
+                          : "max-w-(--container-width-md)",
+                      )}
+                    >
+                      {(hasGoal || goalOutcome !== null || hasTodos) && (
+                        <div
+                          className={cn(
+                            "right-0 left-0 z-0",
+                            isWelcomeMode ? "absolute -top-4" : "relative",
+                          )}
+                        >
+                          <div
+                            className={cn(
+                              "right-0 bottom-0 left-0 flex flex-col",
+                              isWelcomeMode ? "absolute" : "relative",
+                            )}
+                          >
+                            <GoalStatus
+                              goal={activeGoal}
+                              outcome={goalOutcome}
+                              isRunning={thread.isLoading}
+                              hasOpenHumanInputCard={hasOpenHumanInputCard}
+                            />
+                            {hasTodos && (
+                              <TodoList
+                                className="bg-background/5"
+                                todos={thread.values.todos ?? []}
+                                hidden={false}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      {modelControl.request && (
+                        <div
+                          className="mb-3"
+                          data-testid="model-selection-card"
+                        >
+                          <HumanInputCard
+                            request={modelControl.request}
+                            onSubmit={(response) =>
+                              modelControl.choose(response)
+                            }
+                          />
+                        </div>
+                      )}
+                      {modelChoiceSummary && (
+                        <p
+                          className="text-muted-foreground type-supporting mb-2"
+                          data-testid="model-selection-applied"
+                        >
+                          {modelChoiceSummary}
+                        </p>
+                      )}
+                      {mounted ? (
+                        <InputBox
+                          className={cn(
+                            "bg-background/5 w-full",
+                            isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
+                          )}
+                          isWelcomeMode={isWelcomeMode}
+                          threadId={threadId}
+                          projectId={projectParam ?? affiliatedProjectId}
+                          draftThreadId={isNewThread ? "new" : threadId}
+                          knowledgeScopeControl={
+                            selectorVisible && knowledgeScope ? (
+                              <KnowledgeScopeSelector
+                                agentName="lead_agent"
+                                disabled={thread.isLoading || isUploading}
+                                selection={knowledgeScope}
+                                onChange={setKnowledgeScope}
+                              />
+                            ) : undefined
+                          }
+                          autoFocus={isWelcomeMode}
+                          status={
+                            thread.error
+                              ? "error"
+                              : thread.isLoading
+                                ? "streaming"
+                                : "ready"
+                          }
+                          context={settings.context}
+                          extraHeader={
+                            isWelcomeMode &&
+                            !hasGoal &&
+                            !hasTodos && (
+                              <Welcome mode={settings.context.mode} />
+                            )
+                          }
+                          disabled={
+                            isMock ||
+                            env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
+                            isUploading ||
+                            modelControl.busy ||
+                            (!isNewThread && isHistoryLoading)
+                          }
+                          onContextChange={(context, options) => {
+                            if (options?.automatic)
+                              resolveThreadContext(threadId, context);
+                            else setSettings("context", context);
+                          }}
+                          onGoalChange={setLocalGoal}
+                          onPrepareThread={ensureProjectThread}
+                          onReferenceFileAttached={() => {
+                            if (!isNewThread) return;
+                            history.replaceState(
+                              null,
+                              "",
+                              `/workspace/chats/${threadId}`,
+                            );
+                            setThreadId(threadId);
+                            setIsNewThread(false);
+                          }}
+                          turnSubmit={turnSubmit}
+                          onPrepareSubmit={handlePrepareSubmit}
+                          onStop={handleStop}
+                          canStopStreaming={canStopStreaming}
+                          canCreateRuns={canCreateRuns}
+                        />
+                      ) : (
+                        <div
+                          aria-hidden="true"
+                          className={cn(
+                            "bg-background/5 h-32 w-full rounded-2xl",
+                            isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
+                          )}
+                        />
+                      )}
+                      {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
+                        <div className="text-muted-foreground/67 type-compact w-full translate-y-12 text-center">
+                          {t.common.notAvailableInDemoMode}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  </div>
+                </main>
               </div>
-            </main>
-          </div>
-        </ChatBox>
-      </SidecarProvider>
-    </ThreadContext.Provider>
+            </ChatBox>
+          </SidecarProvider>
+        </ThreadContext.Provider>
+      </ThreadStateContext.Provider>
+    </ThreadActionsContext.Provider>
   );
 }
 

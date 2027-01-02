@@ -122,11 +122,15 @@ const HIDDEN_CONTROL_MESSAGE_NAMES = new Set([
   "todo_completion_reminder",
 ]);
 
+function isMessageRecord(value: unknown): value is Message {
+  return Boolean(value) && typeof value === "object";
+}
+
 export function getMessageGroups(
   messages: Message[],
   { isCurrentTurnLoading = false }: { isCurrentTurnLoading?: boolean } = {},
 ): MessageGroup[] {
-  if (messages.length === 0) {
+  if (!Array.isArray(messages) || messages.length === 0) {
     return [];
   }
 
@@ -157,7 +161,7 @@ export function getMessageGroups(
   }
 
   for (const [messageIndex, message] of messages.entries()) {
-    if (isHiddenFromUIMessage(message)) {
+    if (!isMessageRecord(message) || isHiddenFromUIMessage(message)) {
       continue;
     }
 
@@ -542,7 +546,17 @@ export function getStreamMetadataSnapshot(
   const metadataById = new Map<string, Record<string, unknown>>();
   const metadataByMessage = new Map<Message, Record<string, unknown>>();
 
+  if (!Array.isArray(messages)) {
+    return {
+      ids: metadataById,
+      messages: metadataByMessage,
+    };
+  }
+
   messages.forEach((message, index) => {
+    if (!isMessageRecord(message)) {
+      return;
+    }
     const streamMetadata = getMessagesMetadata?.(
       message,
       index,
@@ -573,7 +587,7 @@ export function getStreamingMessageLookup(
   const streamingMessageIds = new Set<string>();
   const streamingMessages = new Set<Message>();
 
-  if (!isStreaming) {
+  if (!isStreaming || !Array.isArray(messages)) {
     return {
       ids: streamingMessageIds,
       messages: streamingMessages,
@@ -581,6 +595,9 @@ export function getStreamingMessageLookup(
   }
 
   messages.forEach((message, index) => {
+    if (!isMessageRecord(message)) {
+      return;
+    }
     const streamMetadata = getMessagesMetadata?.(
       message,
       index,
@@ -614,8 +631,11 @@ export function isAssistantMessageGroupStreaming(
   groupMessages: Message[],
   streamingMessages: StreamingMessageLookup,
 ) {
+  if (!Array.isArray(groupMessages)) {
+    return false;
+  }
   return groupMessages.some((message) => {
-    if (message.type !== "ai") {
+    if (!isMessageRecord(message) || message.type !== "ai") {
       return false;
     }
 
@@ -1107,8 +1127,15 @@ export function hasSubagent(message: AIMessage) {
 }
 
 export function findToolCallResult(toolCallId: string, messages: Message[]) {
+  if (!Array.isArray(messages)) {
+    return undefined;
+  }
   for (const message of messages) {
-    if (message.type === "tool" && message.tool_call_id === toolCallId) {
+    if (
+      isMessageRecord(message) &&
+      message.type === "tool" &&
+      message.tool_call_id === toolCallId
+    ) {
       const content = extractTextFromMessage(message);
       if (content) {
         return content;
@@ -1119,6 +1146,9 @@ export function findToolCallResult(toolCallId: string, messages: Message[]) {
 }
 
 export function isHiddenFromUIMessage(message: Message) {
+  if (!isMessageRecord(message)) {
+    return true;
+  }
   if (message.additional_kwargs?.hide_from_ui === true) {
     return true;
   }

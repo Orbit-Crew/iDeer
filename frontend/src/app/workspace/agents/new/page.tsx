@@ -37,7 +37,11 @@ import {
 } from "@/components/ui/select";
 import { ArtifactsProvider } from "@/components/workspace/artifacts";
 import { MessageList } from "@/components/workspace/messages";
-import { ThreadContext } from "@/components/workspace/messages/context";
+import {
+  ThreadActionsContext,
+  ThreadContext,
+  ThreadStateContext,
+} from "@/components/workspace/messages/context";
 import type { Agent } from "@/core/agents";
 import {
   AgentNameCheckError,
@@ -377,6 +381,24 @@ function NewAgentPageContent() {
     threadId,
   ]);
 
+  const threadActionsValue = useMemo(
+    () => ({
+      stop: thread.stop,
+      submit: thread.submit,
+    }),
+    [thread.stop, thread.submit],
+  );
+  const threadStateValue = useMemo(
+    () => ({
+      messages: thread.messages,
+      values: thread.values,
+      isLoading: thread.isLoading,
+      error: thread.error,
+    }),
+    [thread.error, thread.isLoading, thread.messages, thread.values],
+  );
+  const threadContextValue = useMemo(() => ({ thread }), [thread]);
+
   const header = (
     <header className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3">
       <div className="flex items-center gap-3">
@@ -506,77 +528,81 @@ function NewAgentPageContent() {
   }
 
   return (
-    <ThreadContext.Provider value={{ thread }}>
-      <ArtifactsProvider>
-        <div className="flex size-full flex-col">
-          {header}
+    <ThreadActionsContext.Provider value={threadActionsValue}>
+      <ThreadStateContext.Provider value={threadStateValue}>
+        <ThreadContext.Provider value={threadContextValue}>
+          <ArtifactsProvider>
+            <div className="flex size-full flex-col">
+              {header}
 
-          <main className="flex min-h-0 flex-1 flex-col">
-            {showSaveHint ? (
-              <div className="px-4 pt-4">
-                <div className="mx-auto w-full max-w-(--container-width-md)">
-                  <Alert>
-                    <InfoIcon className="h-4 w-4" />
-                    <AlertDescription>{t.agents.saveHint}</AlertDescription>
-                  </Alert>
-                </div>
-              </div>
-            ) : null}
-
-            <div className="flex min-h-0 flex-1 justify-center">
-              <MessageList
-                className={cn("size-full", showSaveHint ? "pt-4" : "pt-10")}
-                threadId={threadId}
-                thread={thread}
-                onSubmitHumanInput={
-                  agentName ? handleSubmitHumanInput : undefined
-                }
-              />
-            </div>
-
-            <div className="bg-background flex shrink-0 justify-center border-t px-4 py-4">
-              <div className="w-full max-w-(--container-width-md)">
-                {agent ? (
-                  <div className="flex flex-col items-center gap-4 rounded-2xl border py-8 text-center">
-                    <CheckCircleIcon className="text-primary h-10 w-10" />
-                    <p className="font-semibold">{t.agents.agentCreated}</p>
-                    <div className="flex gap-2">
-                      <Button
-                        onClick={() =>
-                          router.push(
-                            `/workspace/agents/${agentName}/chats/new`,
-                          )
-                        }
-                      >
-                        {t.agents.startChatting}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => router.push("/workspace/agents")}
-                      >
-                        {t.agents.backToGallery}
-                      </Button>
+              <main className="flex min-h-0 flex-1 flex-col">
+                {showSaveHint ? (
+                  <div className="px-4 pt-4">
+                    <div className="mx-auto w-full max-w-(--container-width-md)">
+                      <Alert>
+                        <InfoIcon className="h-4 w-4" />
+                        <AlertDescription>{t.agents.saveHint}</AlertDescription>
+                      </Alert>
                     </div>
                   </div>
-                ) : (
-                  <PromptInput
-                    onSubmit={({ text }) => void handleChatSubmit(text)}
-                  >
-                    <PromptInputTextarea
-                      autoFocus
-                      placeholder={t.agents.createPageSubtitle}
-                      disabled={thread.isLoading}
-                    />
-                    <PromptInputFooter className="justify-end">
-                      <PromptInputSubmit disabled={thread.isLoading} />
-                    </PromptInputFooter>
-                  </PromptInput>
-                )}
-              </div>
+                ) : null}
+
+                <div className="flex min-h-0 flex-1 justify-center">
+                  <MessageList
+                    className={cn("size-full", showSaveHint ? "pt-4" : "pt-10")}
+                    threadId={threadId}
+                    thread={thread}
+                    onSubmitHumanInput={
+                      agentName ? handleSubmitHumanInput : undefined
+                    }
+                  />
+                </div>
+
+                <div className="bg-background flex shrink-0 justify-center border-t px-4 py-4">
+                  <div className="w-full max-w-(--container-width-md)">
+                    {agent ? (
+                      <div className="flex flex-col items-center gap-4 rounded-2xl border py-8 text-center">
+                        <CheckCircleIcon className="text-primary h-10 w-10" />
+                        <p className="font-semibold">{t.agents.agentCreated}</p>
+                        <div className="flex gap-2">
+                          <Button
+                            onClick={() =>
+                              router.push(
+                                `/workspace/agents/${agentName}/chats/new`,
+                              )
+                            }
+                          >
+                            {t.agents.startChatting}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            onClick={() => router.push("/workspace/agents")}
+                          >
+                            {t.agents.backToGallery}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <PromptInput
+                        onSubmit={({ text }) => void handleChatSubmit(text)}
+                      >
+                        <PromptInputTextarea
+                          autoFocus
+                          placeholder={t.agents.createPageSubtitle}
+                          disabled={thread.isLoading}
+                        />
+                        <PromptInputFooter className="justify-end">
+                          <PromptInputSubmit disabled={thread.isLoading} />
+                        </PromptInputFooter>
+                      </PromptInput>
+                    )}
+                  </div>
+                </div>
+              </main>
             </div>
-          </main>
-        </div>
-      </ArtifactsProvider>
-    </ThreadContext.Provider>
+          </ArtifactsProvider>
+        </ThreadContext.Provider>
+      </ThreadStateContext.Provider>
+    </ThreadActionsContext.Provider>
   );
 }
