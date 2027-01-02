@@ -153,9 +153,9 @@ def test_version_26_config_upgrades_to_checkpoint_channel_mode(tmp_path, caplog)
     """A v26 user config must be flagged outdated and merge the new persisted field.
 
     `database.checkpoint_channel_mode` shipped with config_version 27; the
-    upgrade path must add it with the safe default (``full``) without touching
-    the user's existing database backend settings. Uses the repository's real
-    config.example.yaml and the real config-upgrade script.
+    upgrade path must add it with the template default (``delta``) without
+    touching the user's existing database backend settings. Uses the
+    repository's real config.example.yaml and the real config-upgrade script.
     """
     import subprocess
 
@@ -191,7 +191,7 @@ def test_version_26_config_upgrades_to_checkpoint_channel_mode(tmp_path, caplog)
 
     upgraded = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     assert upgraded["config_version"] == expected_version
-    assert upgraded["database"]["checkpoint_channel_mode"] == "full"
+    assert upgraded["database"]["checkpoint_channel_mode"] == "delta"
     assert upgraded["database"]["backend"] == "sqlite"
     assert upgraded["database"]["sqlite_dir"] == "custom-data"
     assert upgraded["verification"]["receipts_enabled"] is True

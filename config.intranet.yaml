@@ -259,7 +259,7 @@ verification:
   judge_model_name: null
 database:
   backend: sqlite
-  checkpoint_channel_mode: full
+  checkpoint_channel_mode: delta
   sqlite_dir: .deer-flow/data
   pool_recycle: 300
   command_timeout: 30

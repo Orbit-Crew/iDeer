@@ -146,12 +146,13 @@ class DatabaseConfig(BaseModel):
         description=("Storage backend for both checkpointer and application data. 'memory' for development (no persistence across restarts), 'sqlite' for single-node deployment, 'postgres' for production multi-node deployment."),
     )
     checkpoint_channel_mode: CheckpointChannelMode = Field(
-        default="full",
+        default="delta",
         description=(
             "Checkpoint representation for accumulating channels. "
-            "'full' preserves full-value message checkpoints; 'delta' uses "
-            "LangGraph DeltaChannel for messages. Restart is required, and all "
-            "processes sharing one checkpoint database must use the same value."
+            "'delta' (default) uses LangGraph DeltaChannel for messages; "
+            "'full' preserves full-value message checkpoints as an explicit fallback. "
+            "Restart is required, and all processes sharing one checkpoint database "
+            "must use the same value."
         ),
     )
     checkpoint_delta: CheckpointDeltaConfig = Field(
