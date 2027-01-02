@@ -190,12 +190,13 @@ class _Config:
 async def test_create_scheduled_task_uses_repo():
     repo = _Repo()
     request = SimpleNamespace()
+    run_at = datetime.now(UTC) + timedelta(days=1)
     body = scheduled_tasks.ScheduledTaskCreateRequest(
         thread_id="thread-1",
         title="Daily summary",
         prompt="Summarize thread",
         schedule_type="once",
-        schedule_spec={"run_at": "2027-01-01T01:00:00+00:00"},
+        schedule_spec={"run_at": run_at.isoformat()},
         timezone="UTC",
     )
 
@@ -227,7 +228,7 @@ async def test_create_scheduled_task_uses_repo():
     assert created["title"] == "Daily summary"
     assert created["user_id"] == "user-1"
     assert created["assistant_id"] == "lead_agent"
-    assert created["next_run_at"] == datetime(2027, 1, 1, 1, 0, tzinfo=UTC)
+    assert created["next_run_at"] == run_at
 
 
 @pytest.mark.asyncio

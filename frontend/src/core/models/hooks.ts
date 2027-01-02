@@ -22,6 +22,8 @@ export function useModels({ enabled = true }: { enabled?: boolean } = {}) {
     // fresh for the session so a long conversation with many cards issues one
     // request, not one per card.
     staleTime: Infinity,
+    // ModelLoadErrorBanner already renders model load failures inline.
+    meta: { silentError: true },
   });
   return {
     models: data?.models ?? [],

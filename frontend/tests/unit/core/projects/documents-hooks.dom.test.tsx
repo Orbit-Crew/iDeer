@@ -18,6 +18,7 @@ import {
   useDeleteProjectDocument,
   useInfiniteProjectDocuments,
   useInfiniteProjectThreadFiles,
+  useProject,
   useProjectsConfig,
   usePromoteThreadFile,
   useUploadProjectDocument,
@@ -126,6 +127,31 @@ test("useProjectsConfig fetches the server limits under the config key", async (
     const [url] = mocks.fetch.mock.calls[0] as [string];
     expect(url).toBe("/backend/api/projects/config");
     expect(client.getQueryData(["projects", "config"])).toEqual(body);
+    expect(
+      client.getQueryCache().find({ queryKey: ["projects", "config"] })?.options
+        .meta,
+    ).toEqual({ silentError: true });
+  } finally {
+    unmount();
+    client.clear();
+  }
+});
+
+test("useProject marks the detail query silentError for dedicated 404 UI", async () => {
+  const client = makeClient();
+  mocks.fetch.mockResolvedValue(
+    new Response(JSON.stringify({ detail: "not found" }), { status: 404 }),
+  );
+  const { result, unmount } = renderHook(() => useProject("missing-id"), {
+    wrapper: wrapperFor(client),
+  });
+  try {
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(
+      client.getQueryCache().find({
+        queryKey: ["projects", "detail", "missing-id"],
+      })?.options.meta,
+    ).toEqual({ silentError: true });
   } finally {
     unmount();
     client.clear();
