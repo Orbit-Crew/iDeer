@@ -110,6 +110,28 @@ class DbRunEventStore(RunEventStore):
         return db_content, metadata
 
     @staticmethod
+    def _extract_message_id(category: str, content: Any) -> str | None:
+        """Denormalized ``message_identity`` for a message row, else ``None``.
+
+        Only ``message`` rows carry an identity; trace/other rows and
+        identity-less or plain-text message content stay ``NULL`` so
+        ``get_message_seqs`` keeps its ``LIKE`` fallback for them.
+        """
+        if category != "message":
+            return None
+        candidate: Any = content
+        if isinstance(candidate, str):
+            if not candidate.startswith("{"):
+                return None
+            try:
+                candidate = json.loads(candidate)
+            except (json.JSONDecodeError, ValueError):
+                return None
+        if not isinstance(candidate, dict):
+            return None
+        return message_identity(candidate)
+
+    @staticmethod
     def _user_id_from_context() -> str | None:
         """Soft read of user_id from contextvar for write paths.
 
@@ -220,6 +242,7 @@ class DbRunEventStore(RunEventStore):
         batch.  Currently the only caller is ``worker.run_agent`` for
         the initial ``human_message`` event (once per run).
         """
+        message_id = self._extract_message_id(category, content)
         content, metadata = self._truncate_trace(category, content, metadata)
         db_content, metadata = self._content_to_db(content, metadata)
         user_id = self._user_id_from_context()
@@ -236,6 +259,7 @@ class DbRunEventStore(RunEventStore):
                         category=category,
                         content=db_content,
                         content_sha256=hashlib.sha256(db_content.encode("utf-8")).hexdigest(),
+                        message_id=message_id,
                         event_metadata=metadata,
                         seq=seq,
                         created_at=_parse_created_at(created_at),
@@ -264,6 +288,7 @@ class DbRunEventStore(RunEventStore):
                         content = e.get("content", "")
                         category = e.get("category", "trace")
                         metadata = e.get("metadata")
+                        message_id = self._extract_message_id(category, content)
                         content, metadata = self._truncate_trace(category, content, metadata)
                         db_content, metadata = self._content_to_db(content, metadata)
                         row = RunEventRow(
@@ -274,6 +299,7 @@ class DbRunEventStore(RunEventStore):
                             category=category,
                             content=db_content,
                             content_sha256=hashlib.sha256(db_content.encode("utf-8")).hexdigest(),
+                            message_id=message_id,
                             event_metadata=metadata,
                             seq=seq,
                             created_at=_parse_created_at(e.get("created_at")),
@@ -535,25 +561,32 @@ class DbRunEventStore(RunEventStore):
         if not wanted:
             return {}
         resolved_user_id = resolve_user_id(user_id, method_name="DbRunEventStore.get_message_seqs")
-        # ``content`` is a TEXT column holding a JSON *string* (see
-        # ``_content_to_db``), not a JSON column, so the identity fields cannot
-        # be projected in SQL — matching rows are decoded here instead. The
-        # ``content`` column carries full tool outputs, and a wanted identity
-        # absent from the feed (a message still streaming) defeats the early
-        # exit below — so without a prefilter a `/state`/`/history` read of a
-        # long thread pays a full fetch-and-decode of every message row. The
-        # LIKE prefilter keeps that cost in SQL: only rows containing a wanted
-        # id as a raw substring are fetched (false positives are re-checked by
-        # ``message_identity``; ids the prefilter cannot express fall back to
-        # the full scan).
-        stmt = select(RunEventRow.seq, RunEventRow.content).where(RunEventRow.thread_id == thread_id, RunEventRow.category == "message").order_by(RunEventRow.seq)
+        found: dict[str, int] = {}
+        # Indexed path: rows written since P1-05 carry the denormalized
+        # ``message_id``, so ``(thread_id, message_id IN wanted)`` hits the
+        # composite index without touching ``content`` at all. Earliest seq
+        # wins (rows arrive in seq order).
+        indexed_stmt = select(RunEventRow.seq, RunEventRow.message_id).where(RunEventRow.thread_id == thread_id, RunEventRow.category == "message", RunEventRow.message_id.in_(wanted)).order_by(RunEventRow.seq)
+        if resolved_user_id is not None:
+            indexed_stmt = indexed_stmt.where(RunEventRow.user_id == resolved_user_id)
+        async with self._sf() as session:
+            result = await session.execute(indexed_stmt)
+            for seq, message_id in result:
+                if message_id in wanted and message_id not in found:
+                    found[message_id] = seq
+        # Legacy fallback: pre-P1-05 rows have ``message_id IS NULL`` and the
+        # identity lives only inside the JSON ``content`` string (see
+        # ``_content_to_db``), so those rows — and only those rows — are
+        # decoded here. The LIKE prefilter keeps that cost in SQL: only rows
+        # containing a wanted id as a raw substring are fetched (false
+        # positives are re-checked by ``message_identity``; ids the
+        # prefilter cannot express fall back to scanning all NULL rows).
+        stmt = select(RunEventRow.seq, RunEventRow.content).where(RunEventRow.thread_id == thread_id, RunEventRow.category == "message", RunEventRow.message_id.is_(None)).order_by(RunEventRow.seq)
         if resolved_user_id is not None:
             stmt = stmt.where(RunEventRow.user_id == resolved_user_id)
         prefilter_ids = self._prefilter_substrings(wanted)
         if prefilter_ids is not None:
             stmt = stmt.where(or_(*[RunEventRow.content.like(f"%{i.replace('%', '\\%').replace('_', '\\_')}%", escape="\\") for i in prefilter_ids]))
-
-        found: dict[str, int] = {}
         async with self._sf() as session:
             result = await session.execute(stmt)
             for seq, raw in result:
@@ -568,16 +601,12 @@ class DbRunEventStore(RunEventStore):
                 if not isinstance(content, dict):
                     continue
                 identity = message_identity(content)
-                # Earliest seq wins: a message re-persisted later keeps the
-                # position it first occupied in the feed.
-                if identity in wanted and identity not in found:
+                # Earliest seq wins across both paths: a legacy NULL row
+                # written before an indexed duplicate keeps the first
+                # position (legacy rows arrive in seq order, so a later
+                # duplicate never displaces an earlier hit).
+                if identity in wanted and (identity not in found or seq < found[identity]):
                     found[identity] = seq
-                    # Later rows can only be re-persisted copies that already
-                    # lose that tiebreak, so the scan (and its JSON decoding)
-                    # ends with the last wanted seq instead of the thread's
-                    # full message count.
-                    if len(found) == len(wanted):
-                        break
         return found
 
     async def delete_by_thread(
