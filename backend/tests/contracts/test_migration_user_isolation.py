@@ -397,6 +397,7 @@ class TestThreadOwnersFromDatabase:
         assert not (base_dir / "threads").exists()
 
     @pytest.mark.parametrize("argv", [(), ("--dry-run",)])
+    @pytest.mark.allow_error_log("Cannot read thread owners: no SQLite database")
     def test_missing_sqlite_database_stops_before_moving_anything(self, base_dir: Path, monkeypatch, argv):
         database = DatabaseConfig(backend="sqlite", sqlite_dir=str(base_dir / "data"))
         # The directory exists, so a careless connect would create the file.
@@ -412,6 +413,7 @@ class TestThreadOwnersFromDatabase:
         # The lookup must not create the database it failed to find.
         assert not Path(database.sqlite_path).exists()
 
+    @pytest.mark.allow_error_log("Cannot read thread owners: failed to query threads_meta")
     def test_unreadable_threads_meta_stops_before_moving_anything(self, base_dir: Path, monkeypatch):
         database = DatabaseConfig(backend="sqlite", sqlite_dir=str(base_dir / "data"))
         Path(database.sqlite_dir).mkdir()
@@ -423,6 +425,7 @@ class TestThreadOwnersFromDatabase:
         assert (base_dir / "threads" / "t-alice").is_dir()
         assert not (base_dir / "users").exists()
 
+    @pytest.mark.allow_error_log("Cannot read thread owners: database.backend is 'memory'")
     def test_memory_backend_stops_before_moving_anything(self, base_dir: Path, monkeypatch):
         _make_legacy_threads(base_dir, "t-alice")
 
@@ -431,6 +434,7 @@ class TestThreadOwnersFromDatabase:
         assert (base_dir / "threads" / "t-alice").is_dir()
         assert not (base_dir / "users").exists()
 
+    @pytest.mark.allow_error_log("Cannot read thread owners: database driver is not installed")
     def test_missing_postgres_driver_stops_before_moving_anything(self, base_dir: Path, monkeypatch):
         def _no_driver(*_args, **_kwargs):
             raise ModuleNotFoundError("No module named 'psycopg'")
@@ -443,6 +447,7 @@ class TestThreadOwnersFromDatabase:
 
         assert (base_dir / "threads" / "t-alice").is_dir()
 
+    @pytest.mark.allow_error_log("Cannot read thread owners: cannot open the configured database")
     def test_unusable_database_url_stops_before_moving_anything(self, base_dir: Path, monkeypatch, caplog):
         # An unset $DATABASE_URL leaves postgres_url empty; create_engine raises
         # ArgumentError, which must get the same handling as the other failures.

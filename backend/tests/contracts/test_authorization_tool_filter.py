@@ -7,6 +7,7 @@ helpers, plus disabled-parity and fail-closed semantics.
 
 from __future__ import annotations
 
+import pytest
 from langchain_core.tools import BaseTool, StructuredTool
 
 from deerflow.authz.enforcement import filter_tools_by_authorization
@@ -96,6 +97,7 @@ class TestFilterToolsByAuthorization:
         )
         assert [t.name for t in result] == ["web_search", "read_file"]
 
+    @pytest.mark.allow_error_log("Authorization provider failed while filtering tools")
     def test_fail_closed_on_provider_error(self):
         """When provider raises and fail_closed=True, deny all tools."""
 
@@ -120,6 +122,7 @@ class TestFilterToolsByAuthorization:
         )
         assert result == []
 
+    @pytest.mark.allow_error_log("Authorization provider failed while filtering tools")
     def test_fail_open_on_provider_error(self):
         """When provider raises and fail_closed=False, keep original tools."""
 
@@ -144,6 +147,7 @@ class TestFilterToolsByAuthorization:
         )
         assert result == tools
 
+    @pytest.mark.allow_error_log("Authorization provider failed while filtering tools")
     def test_unknown_role_raises_and_fail_closed_denies_all(self):
         """Unknown role causes filter_resources to raise ValueError;
         fail_closed=True → deny all tools."""
