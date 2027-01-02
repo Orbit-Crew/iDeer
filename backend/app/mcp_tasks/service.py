@@ -30,6 +30,7 @@ from deerflow.persistence.mcp_tasks import DuplicateMcpRemoteTaskError
 from deerflow.runtime.cancellation import wait_for_task_until
 from deerflow.runtime.runs.manager import ConflictError
 from deerflow.runtime.runs.schemas import RunStatus
+from deerflow.runtime.task_supervisor import BackgroundTaskSupervisor
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,7 @@ class McpTaskService:
         self._get_run = get_run
         self._lease_owner = f"{socket.gethostname()}:{uuid.uuid4().hex}"
         self._task: asyncio.Task[None] | None = None
+        self._supervisor = BackgroundTaskSupervisor()
         self._stopping_task: asyncio.Task[None] | None = None
         self._stop_deadline: float | None = None
         self._stop_timeout_logged = False
@@ -261,7 +263,7 @@ class McpTaskService:
 
         task = state.ordinary_release_task
         if task is None:
-            task = asyncio.create_task(
+            task = self._supervisor.spawn(
                 release(),
                 name=f"mcp-{action.replace(' ', '-')}-ordinary-release-{record.get('id', 'unknown')}",
             )
@@ -387,7 +389,7 @@ class McpTaskService:
         driver_name: str,
         reason: str,
     ) -> None:
-        compensation = asyncio.create_task(
+        compensation = self._supervisor.spawn(
             driver.cancel(task_reference),
             name=f"mcp-submit-compensation-{task_reference.local_task_id}",
         )
@@ -504,7 +506,7 @@ class McpTaskService:
 
         task = state.cancellation_release_task
         if task is None:
-            task = asyncio.create_task(
+            task = self._supervisor.spawn(
                 release(state.record),
                 name=f"mcp-cancellation-release-{state.record.get('id', 'unknown')}",
             )
@@ -569,7 +571,7 @@ class McpTaskService:
             await self._release_owned_batch_record(state, release=release)
 
         release_tasks = [
-            asyncio.create_task(
+            self._supervisor.spawn(
                 release_uncompleted(state),
                 name=f"mcp-{action.replace(' ', '-')}-release-{index}-{state.record.get('id', 'unknown')}",
             )
@@ -629,7 +631,7 @@ class McpTaskService:
 
         task_prefix = action.replace(" ", "-")
         tasks = [
-            asyncio.create_task(
+            self._supervisor.spawn(
                 run_one(state),
                 name=f"mcp-{task_prefix}-{index}-{state.record.get('id', 'unknown')}",
             )
@@ -639,7 +641,7 @@ class McpTaskService:
         async def supervise() -> list[Any]:
             return await asyncio.gather(*tasks, return_exceptions=True)
 
-        supervisor = asyncio.create_task(
+        supervisor = self._supervisor.spawn(
             supervise(),
             name=f"mcp-{task_prefix}-supervisor",
         )
@@ -649,7 +651,7 @@ class McpTaskService:
             batch_state.cancellation_requested = True
             for task in tasks:
                 task.cancel()
-            handoff = asyncio.create_task(
+            handoff = self._supervisor.spawn(
                 self._finish_cancelled_batch(
                     supervisor,
                     tasks,
@@ -696,7 +698,7 @@ class McpTaskService:
             _consume_task_error(renewal)
 
         async def renew() -> bool:
-            renewal = asyncio.create_task(
+            renewal = self._supervisor.spawn(
                 self._repository.renew_control_claim(
                     task_id,
                     phase=phase,
@@ -747,8 +749,8 @@ class McpTaskService:
             if not await renew():
                 detach_cleanup = True
                 raise asyncio.CancelledError("MCP control claim expired before execution")
-            work = asyncio.create_task(owned_operation(), name=f"mcp-{phase}-owned-{task_id}")
-            pulse = asyncio.create_task(heartbeat(work), name=f"mcp-{phase}-heartbeat-{task_id}")
+            work = self._supervisor.spawn(owned_operation(), name=f"mcp-{phase}-owned-{task_id}")
+            pulse = self._supervisor.spawn(heartbeat(work), name=f"mcp-{phase}-heartbeat-{task_id}")
             children = [work, pulse]
             await asyncio.wait(children, return_when=asyncio.FIRST_COMPLETED)
             detach_cleanup = True
@@ -1320,7 +1322,7 @@ class McpTaskService:
         release: Callable[[dict[str, Any]], Awaitable[None]],
     ) -> asyncio.Task[None]:
         if owner.handoff_task is None:
-            owner.handoff_task = asyncio.create_task(
+            owner.handoff_task = self._supervisor.spawn(
                 self._finish_cancelled_claim_handoff(
                     owner.claim_task,
                     owner=owner,
@@ -1388,7 +1390,7 @@ class McpTaskService:
                 )
 
         release_tasks = [
-            asyncio.create_task(
+            self._supervisor.spawn(
                 release_one(record),
                 name=f"mcp-release-claimed-{record.get('id', 'unknown')}",
             )
@@ -1661,7 +1663,7 @@ class McpTaskService:
         self._stopping_task = None
         self._stop_deadline = None
         self._stop_timeout_logged = False
-        task = asyncio.create_task(self._run_loop(), name="deerflow-mcp-task-poller")
+        task = self._supervisor.spawn(self._run_loop(), name="deerflow-mcp-task-poller")
         self._task = task
         task.add_done_callback(self._poller_done)
 
@@ -1690,9 +1692,10 @@ class McpTaskService:
         )
 
     async def stop(self) -> None:
+        loop = asyncio.get_running_loop()
         task = self._task
+        deadline: float | None = None
         if task is not None:
-            loop = asyncio.get_running_loop()
             if self._stopping_task is not task:
                 self._stopping_task = task
                 self._stop_deadline = loop.time() + _CANCELLATION_DRAIN_TIMEOUT_SECONDS
@@ -1712,15 +1715,38 @@ class McpTaskService:
                 raise
             if task not in done:
                 self._log_stop_timeout(task)
+        else:
+            self._stop.set()
+
+        if deadline is None:
+            deadline = loop.time() + _CANCELLATION_DRAIN_TIMEOUT_SECONDS
+
         # 03-L8: compensation tasks used to outlive stop() entirely, so a
         # background cancel could keep running against a "stopped" service.
-        # Cancel and await them here; finalize() discards them from the set.
-        pending_compensations = [t for t in self._compensation_tasks if not t.done()]
+        # Cancel and drain supervised tasks plus any untracked compensations
+        # within the shared bounded shutdown budget.
+        supervisor = getattr(self, "_supervisor", None)
+        still_pending_supervised: set[str] = set()
+        if supervisor is not None and (task is None or task.done()):
+            still_pending_supervised = set(await supervisor.shutdown(timeout=max(0.0, deadline - loop.time())))
+
+        pending_compensations = [t for t in self._compensation_tasks if not t.done() and not (isinstance(t, asyncio.Task) and t.get_name() in still_pending_supervised)]
         for compensation in pending_compensations:
             compensation.cancel()
         if pending_compensations:
-            await asyncio.gather(*pending_compensations, return_exceptions=True)
-        self._compensation_tasks.clear()
+            done_compensations, still_pending_compensations = await asyncio.wait(
+                pending_compensations,
+                timeout=max(0.0, deadline - loop.time()),
+            )
+            for completed in done_compensations:
+                _consume_task_error(completed)
+            if still_pending_compensations:
+                logger.warning(
+                    "Timed out after %.1f seconds waiting for %d MCP compensation task(s) to stop; they continue in the background",
+                    _CANCELLATION_DRAIN_TIMEOUT_SECONDS,
+                    len(still_pending_compensations),
+                )
+        self._compensation_tasks = {t for t in self._compensation_tasks if not t.done()}
 
     async def _run_loop(self) -> None:
         while not self._stop.is_set():
