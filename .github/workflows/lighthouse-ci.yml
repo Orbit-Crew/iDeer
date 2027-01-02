@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   lighthouse:
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-lighthouse')) }}
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-lighthouse') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 

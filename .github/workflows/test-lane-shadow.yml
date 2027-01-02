@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: pr-test-lanes-${{ github.event.pull_request.number }}
+  group: pr-test-lanes-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -50,11 +50,10 @@ jobs:
           path: plan.json
           if-no-files-found: error
 
-  # Side split for the `lint` job only: backend-only PRs skip the frontend
-  # install/lint/typecheck/build and frontend-only PRs skip backend lint.
-  # Fail-open: shared inputs (scripts, workflows, docker, deploy, locks)
-  # or an empty/undecidable diff enables both sides, matching the
-  # selector's "unknown/infra expands validation" rule.
+  # Side split for the `lint` job only: pure backend-only PRs skip frontend
+  # install/lint/typecheck/build and pure frontend-only PRs skip backend lint.
+  # Fail-open: any path outside `backend/`, `frontend/`, or pure documentation
+  # (and empty/undecidable diffs) enables both sides.
   changes:
     needs: select
     if: github.event_name == 'pull_request'
@@ -71,15 +70,27 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" || true)"
+          changed="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" || true)"
           has_backend=false; has_frontend=false; has_other=false
           while IFS= read -r path; do
             [[ -z "$path" ]] && continue
             case "$path" in
               backend/*) has_backend=true ;;
               frontend/*) has_frontend=true ;;
-              # Shared inputs can affect either side; docs/other files cannot.
-              scripts/*|.github/*|docker/*|deploy/*|contracts/*|resources/*|workflows/*|Makefile|pyproject.toml|uv.lock|pnpm-lock.yaml|package.json|pnpm-workspace.yaml|next.config.*|config.yaml|config.example.yaml|extensions_config.*) has_other=true ;;
+              skills/*|resources/skills/*|.github/*) has_other=true ;;
+              AGENTS.md|CLAUDE.md) ;;
+              docs/manual/screenshots/*)
+                case "${path,,}" in
+                  *.md|*.mdx|*.png|*.jpg|*.jpeg|*.gif|*.svg|*.webp) ;;
+                  *) has_other=true ;;
+                esac
+                ;;
+              *)
+                case "${path,,}" in
+                  *.md|*.mdx) ;;
+                  *) has_other=true ;;
+                esac
+                ;;
             esac
           done <<< "$changed"
           if [[ -z "$changed" || "$has_other" == "true" || ( "$has_backend" == "false" && "$has_frontend" == "false" ) ]]; then

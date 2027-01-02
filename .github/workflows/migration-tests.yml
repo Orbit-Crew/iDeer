@@ -12,9 +12,9 @@ on:
       - 'backend/tests/_migration_test_support.py'
       - '.github/workflows/migration-tests.yml'
   pull_request:
-    # No trigger-level `paths`: "Migration Gate" is a required check, so
-    # unrelated PRs must still trigger this workflow and report a status.
-    # Precision is job-level only, via the select-migration gate below.
+    # Trigger layer intentionally omits `paths` so "Migration Gate" always
+    # reports status on every PR (no silent omission; enforced by
+    # test_migration_gate.py). Precision is gated only inside select-migration.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
