@@ -193,6 +193,13 @@ def _resolve_db_url(fallback: str | None) -> str | None:
             url = app_config.database.app_sqlalchemy_url
             _ensure_sqlite_parent_dir(url)
             config.set_main_option("sqlalchemy.url", url)
+            # CLI path (no bootstrap): forward the configured schema so the
+            # alembic-spawned engine pins search_path to it. Only postgres,
+            # only when non-empty, and never over an explicit caller setting.
+            if backend == "postgres":
+                pg_schema = getattr(app_config.database, "postgres_schema", "")
+                if pg_schema and not config.get_main_option("deerflow_pg_schema"):
+                    config.set_main_option("deerflow_pg_schema", pg_schema)
             return url
     # Config unavailable: fall back to the ini default, anchored at backend/
     # so a bare CLI run from any CWD lands in the same database file.
@@ -312,6 +319,13 @@ async def _run_async_migrations_online(url: str) -> None:
     _sqlite_connect_hook(connectable)
 
     async with connectable.connect() as connection:
+        if pg_schema and url.split("+", 1)[0].split(":", 1)[0] in {"postgresql", "postgres"}:
+            from deerflow.persistence.postgres_schema import create_schema_sql
+
+            statement = create_schema_sql(pg_schema)
+            if statement:
+                await connection.exec_driver_sql(statement)
+                await connection.commit()
         await connection.run_sync(do_run_migrations)
         # do_run_migrations executes DDL (version-table pre-create, the
         # legacy-state bridge, migrations) on this connection; without an

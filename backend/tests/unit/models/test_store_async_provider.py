@@ -52,6 +52,79 @@ class TestAsyncStore:
                         assert store is mock_store
 
     @pytest.mark.asyncio
+    async def test_sqlite_type_applies_pragmas_before_setup(self):
+        from deerflow.runtime.store.async_provider import _async_store
+
+        events: list[str] = []
+
+        async def _record_pragma(sql):
+            events.append(sql)
+
+        mock_store = AsyncMock()
+        mock_store.conn.execute = AsyncMock(side_effect=_record_pragma)
+        mock_store.setup = AsyncMock(side_effect=lambda: events.append("setup"))
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__ = AsyncMock(return_value=mock_store)
+        mock_cm.__aexit__ = AsyncMock(return_value=False)
+
+        mock_module = MagicMock()
+        mock_module.AsyncSqliteStore.from_conn_string.return_value = mock_cm
+
+        config = _make_config("sqlite", "test.db")
+        with patch.dict("sys.modules", {"langgraph.store.sqlite.aio": mock_module}):
+            with patch("deerflow.runtime.store.async_provider.resolve_sqlite_conn_str", return_value="/resolved.db"):
+                with patch("deerflow.runtime.store.async_provider.ensure_sqlite_parent_dir"):
+                    async with _async_store(config) as store:
+                        assert store is mock_store
+
+        assert events == [
+            "PRAGMA journal_mode=WAL;",
+            "PRAGMA synchronous=NORMAL;",
+            "PRAGMA foreign_keys=ON;",
+            "PRAGMA busy_timeout=30000;",
+            "setup",
+        ]
+
+
+class TestConfigureAiosqlitePragmas:
+    @pytest.mark.asyncio
+    async def test_file_backed_applies_all_pragmas(self):
+        from deerflow.runtime.store.async_provider import configure_aiosqlite_pragmas
+
+        seen: list[str] = []
+
+        class _FakeConn:
+            async def execute(self, sql):
+                seen.append(sql)
+
+        await configure_aiosqlite_pragmas(_FakeConn(), "/tmp/x.db")
+        assert seen == [
+            "PRAGMA journal_mode=WAL;",
+            "PRAGMA synchronous=NORMAL;",
+            "PRAGMA foreign_keys=ON;",
+            "PRAGMA busy_timeout=30000;",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_memory_skips_wal_only(self):
+        from deerflow.runtime.store.async_provider import configure_aiosqlite_pragmas
+
+        seen: list[str] = []
+
+        class _FakeConn:
+            async def execute(self, sql):
+                seen.append(sql)
+
+        await configure_aiosqlite_pragmas(_FakeConn(), ":memory:")
+        assert seen == [
+            "PRAGMA synchronous=NORMAL;",
+            "PRAGMA foreign_keys=ON;",
+            "PRAGMA busy_timeout=30000;",
+        ]
+
+
+class TestAsyncStoreDefault:
+    @pytest.mark.asyncio
     async def test_sqlite_type_default_conn_string(self):
         from deerflow.runtime.store.async_provider import _async_store
 

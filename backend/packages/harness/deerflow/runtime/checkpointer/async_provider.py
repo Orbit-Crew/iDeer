@@ -33,6 +33,7 @@ from deerflow.runtime.checkpointer.provider import (
     SQLITE_INSTALL,
 )
 from deerflow.runtime.store._sqlite_utils import ensure_sqlite_parent_dir, resolve_sqlite_conn_str
+from deerflow.runtime.store.async_provider import configure_aiosqlite_pragmas
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ async def _async_checkpointer(config) -> AsyncIterator[Checkpointer]:
 
         conn_str = await asyncio.to_thread(_prepare_sqlite_checkpointer_path, config.connection_string or "store.db")
         async with drained_async_context(AsyncSqliteSaver.from_conn_string(conn_str)) as saver:
+            await configure_aiosqlite_pragmas(saver.conn, conn_str)
             await saver.setup()
             yield saver
         return
@@ -168,6 +170,7 @@ async def _async_checkpointer_from_database(db_config) -> AsyncIterator[Checkpoi
 
         conn_str = await asyncio.to_thread(_prepare_database_sqlite_checkpointer_path, db_config)
         async with drained_async_context(AsyncSqliteSaver.from_conn_string(conn_str)) as saver:
+            await configure_aiosqlite_pragmas(saver.conn, conn_str)
             await saver.setup()
             yield saver
         return

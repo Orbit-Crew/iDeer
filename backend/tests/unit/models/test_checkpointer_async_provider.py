@@ -136,6 +136,39 @@ class TestAsyncCheckpointer:
                     assert cp is mock_saver
 
     @pytest.mark.asyncio
+    async def test_sqlite_type_applies_pragmas_before_setup(self):
+        from deerflow.runtime.checkpointer.async_provider import _async_checkpointer
+
+        events: list[str] = []
+
+        async def _record_pragma(sql):
+            events.append(sql)
+
+        mock_saver = AsyncMock()
+        mock_saver.conn.execute = AsyncMock(side_effect=_record_pragma)
+        mock_saver.setup = AsyncMock(side_effect=lambda: events.append("setup"))
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__ = AsyncMock(return_value=mock_saver)
+        mock_cm.__aexit__ = AsyncMock(return_value=False)
+
+        mock_module = MagicMock()
+        mock_module.AsyncSqliteSaver.from_conn_string.return_value = mock_cm
+
+        config = _make_config("sqlite", "test.db")
+        with patch.dict("sys.modules", {"langgraph.checkpoint.sqlite.aio": mock_module}):
+            with patch("deerflow.runtime.checkpointer.async_provider._prepare_sqlite_checkpointer_path", return_value="/resolved.db"):
+                async with _async_checkpointer(config) as cp:
+                    assert cp is mock_saver
+
+        assert events == [
+            "PRAGMA journal_mode=WAL;",
+            "PRAGMA synchronous=NORMAL;",
+            "PRAGMA foreign_keys=ON;",
+            "PRAGMA busy_timeout=30000;",
+            "setup",
+        ]
+
+    @pytest.mark.asyncio
     async def test_postgres_type_success(self):
         from deerflow.runtime.checkpointer.async_provider import _async_checkpointer
 
