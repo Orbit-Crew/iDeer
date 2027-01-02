@@ -6,12 +6,10 @@ at ``max_trace_content`` bytes to avoid bloating the database.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
 import re
-import weakref
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,6 +21,7 @@ from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore, SessionAwareRunEventLifecycleGuard
+from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, get_current_user, resolve_user_id
 from deerflow.utils.time import coerce_iso
 
@@ -40,30 +39,17 @@ class DbRunEventStore(RunEventStore):
     def __init__(self, session_factory: async_sessionmaker[AsyncSession], *, max_trace_content: int = 10240):
         self._sf = session_factory
         self._max_trace_content = max_trace_content
-        # Per-thread asyncio locks serialize seq assignment for concurrent
+        # Per-thread async locks serialize seq assignment for concurrent
         # in-process writers on the same thread. The DB-level FOR UPDATE /
         # advisory lock guards cross-process races; this guards the common
         # single-process case where two coroutines interleave between the
         # max(seq) read and the INSERT and would otherwise collide on seq.
         #
-        # The weak registry preserves one lock generation while an admitted
-        # holder/waiter still references it. A separate pin keeps the historical
-        # one-lock-per-live-thread behavior until delete_by_thread() explicitly
-        # retires that thread; after retirement, outstanding users alone keep
-        # the generation alive until they drain.
-        self._write_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
-        self._write_lock_pins: dict[str, asyncio.Lock] = {}
-
-    def _get_write_lock(self, thread_id: str) -> asyncio.Lock:
-        """Return (creating if needed) the per-thread seq-assignment lock."""
-        lock = self._write_locks.get(thread_id)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._write_locks[thread_id] = lock
-        # A fresh caller after deletion makes the thread live again. Repin the
-        # current generation so normal live-thread registry lifetime is stable.
-        self._write_lock_pins[thread_id] = lock
-        return lock
+        # AsyncKeyedLockTable counts active holders and queued waiters so one
+        # lock generation spans the entire contention/handoff window while idle
+        # thread keys are reclaimed automatically once the last participant
+        # leaves (avoiding an unbounded per-thread pin table).
+        self._write_locks: AsyncKeyedLockTable[str] = AsyncKeyedLockTable()
 
     @staticmethod
     def _row_to_dict(row: RunEventRow) -> dict:
@@ -159,7 +145,7 @@ class DbRunEventStore(RunEventStore):
         results are not lockable rows, so it serializes a thread's mutations with
         a transaction-level advisory lock keyed by ``thread_id``. This is the
         database half of the contract whose in-process half is
-        ``_get_write_lock()``: every thread mutation — ``put``, ``put_batch``,
+        ``_write_locks.hold()``: every thread mutation — ``put``, ``put_batch``,
         ``put_if_absent`` and both deletions — takes this fence before touching
         rows, so an admitted writer can never land a row between a deletion's
         count and its commit.
@@ -223,7 +209,7 @@ class DbRunEventStore(RunEventStore):
         content, metadata = self._truncate_trace(category, content, metadata)
         db_content, metadata = self._content_to_db(content, metadata)
         user_id = self._user_id_from_context()
-        async with self._get_write_lock(thread_id):
+        async with self._write_locks.hold(thread_id):
             async with self._sf() as session:
                 async with session.begin():
                     max_seq = await self._max_seq_for_thread(session, thread_id)
@@ -253,7 +239,7 @@ class DbRunEventStore(RunEventStore):
         user_id = self._user_id_from_context()
         # All events belong to the same thread (validated above).
         thread_id = events[0]["thread_id"]
-        async with self._get_write_lock(thread_id):
+        async with self._write_locks.hold(thread_id):
             async with self._sf() as session:
                 async with session.begin():
                     max_seq = await self._max_seq_for_thread(session, thread_id)
@@ -307,7 +293,7 @@ class DbRunEventStore(RunEventStore):
         content, metadata = self._truncate_trace(category, content, metadata)
         db_content, metadata = self._content_to_db(content, metadata)
         user_id = self._user_id_from_context() if user_id is AUTO else user_id
-        async with self._get_write_lock(thread_id):
+        async with self._write_locks.hold(thread_id):
             async with self._sf() as session:
                 async with session.begin():
                     max_seq = await self._max_seq_for_thread(session, thread_id)
@@ -380,7 +366,7 @@ class DbRunEventStore(RunEventStore):
         """Capture acknowledged durable bounds after the journal's producer drain."""
         from deerflow.runtime.events.evidence import JournalSealReceipt
 
-        async with self._get_write_lock(thread_id):
+        async with self._write_locks.hold(thread_id):
             async with self._sf() as session:
                 async with session.begin():
                     await self._acquire_thread_mutation_fence(session, thread_id)
@@ -595,7 +581,7 @@ class DbRunEventStore(RunEventStore):
         JSONL store serializes deletion the same way (``_run_mutation``).
         """
         resolved_user_id = resolve_user_id(user_id, method_name="DbRunEventStore.delete_by_thread")
-        async with self._get_write_lock(thread_id):
+        async with self._write_locks.hold(thread_id):
             async with self._sf() as session:
                 async with session.begin():
                     change_seq = await RunRepository._next_change_seq(session)
@@ -613,14 +599,6 @@ class DbRunEventStore(RunEventStore):
                     # owner still need the allocation floor for deleted runs.
                     remaining_events = select(RunEventRow.id).where(RunEventRow.thread_id == thread_id).exists()
                     await session.execute(delete(RunEventThreadSeqRow).where(RunEventThreadSeqRow.thread_id == thread_id, ~remaining_events))
-            # Retire the live-thread pin, but never remove the weak registry
-            # entry directly. asyncio.Lock.release() clears ``locked()`` before
-            # a queued waiter resumes, so an unlocked check can observe the
-            # handoff window and split one thread onto two lock generations.
-            # Holders/waiters keep the old generation alive until they drain; a
-            # later caller therefore resolves that same lock instead of racing
-            # it with a fresh one.
-            self._write_lock_pins.pop(thread_id, None)
         return count
 
     async def delete_by_run(
@@ -630,13 +608,9 @@ class DbRunEventStore(RunEventStore):
         *,
         user_id: str | None | _AutoSentinel = AUTO,
     ):
-        """Delete one run's events inside the thread mutation fence.
-
-        Shares ``delete_by_thread``'s critical section; deleting a single run
-        leaves the thread alive, so the write-lock pin is deliberately kept.
-        """
+        """Delete one run's events inside the thread mutation fence."""
         resolved_user_id = resolve_user_id(user_id, method_name="DbRunEventStore.delete_by_run")
-        async with self._get_write_lock(thread_id):
+        async with self._write_locks.hold(thread_id):
             async with self._sf() as session:
                 async with session.begin():
                     change_seq = await RunRepository._next_change_seq(session)

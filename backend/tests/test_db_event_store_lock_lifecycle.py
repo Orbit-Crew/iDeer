@@ -1,5 +1,4 @@
 import asyncio
-import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -59,20 +58,28 @@ async def test_delete_waiter_handoff_keeps_one_write_lock_generation():
     session = _PausedDeleteSession(scalar_started, allow_scalar)
     store = DbRunEventStore(lambda: session)
 
-    old_lock = store._get_write_lock("t1")
-    old_lock_ref = weakref.ref(old_lock)
-    await old_lock.acquire()
-
-    waiter_resolved = asyncio.Event()
+    holder_entered = asyncio.Event()
+    release_holder = asyncio.Event()
     waiter_entered = asyncio.Event()
     release_waiter = asyncio.Event()
+    late_writer_entered = asyncio.Event()
+
+    async def initial_holder() -> None:
+        async with store._write_locks.hold("t1"):
+            holder_entered.set()
+            await release_holder.wait()
 
     async def queued_writer() -> None:
-        lock = store._get_write_lock("t1")
-        waiter_resolved.set()
-        async with lock:
+        async with store._write_locks.hold("t1"):
             waiter_entered.set()
             await release_waiter.wait()
+
+    async def late_writer() -> None:
+        async with store._write_locks.hold("t1"):
+            late_writer_entered.set()
+
+    holder_task = asyncio.create_task(initial_holder())
+    await holder_entered.wait()
 
     delete_task = asyncio.create_task(store.delete_by_thread("t1", user_id=None))
     await asyncio.sleep(0)
@@ -83,32 +90,35 @@ async def test_delete_waiter_handoff_keeps_one_write_lock_generation():
     assert not delete_task.done()
 
     waiter_task = asyncio.create_task(queued_writer())
-    await waiter_resolved.wait()
     await asyncio.sleep(0)
     assert not waiter_entered.is_set()
 
-    # Resume deletion first, then release the holder. asyncio.Lock.release()
-    # marks the lock unlocked before the queued waiter resumes, so the old
-    # implementation can evict the registry entry in that handoff window.
-    old_lock.release()
-    del old_lock
+    # Release the initial holder: deletion now acquires the same lock entry
+    # while the queued writer remains waiting behind it.
+    release_holder.set()
+    await holder_task
 
-    # Delete now owns the same generation, and the queued writer is still
-    # waiting behind it.
     await asyncio.wait_for(scalar_started.wait(), timeout=5)
     assert not waiter_entered.is_set()
 
     allow_scalar.set()
     await delete_task
-    await waiter_entered.wait()
+    await asyncio.wait_for(waiter_entered.wait(), timeout=5)
 
-    try:
-        # The waiter still owns the old generation. Any later writer must
-        # resolve that exact lock rather than creating a concurrent generation.
-        assert store._get_write_lock("t1") is old_lock_ref()
-    finally:
-        release_waiter.set()
-        await waiter_task
+    # While queued_writer still owns the lock, any late writer must serialize
+    # behind it on the same entry rather than creating a second generation.
+    late_task = asyncio.create_task(late_writer())
+    await asyncio.sleep(0)
+    assert not late_writer_entered.is_set()
+
+    release_waiter.set()
+    await waiter_task
+    await asyncio.wait_for(late_task, timeout=5)
+    assert late_writer_entered.is_set()
+
+    # Once all participants exit, the idle lock entry is reclaimed.
+    loop = asyncio.get_running_loop()
+    assert store._write_locks._entries_by_loop.get(loop, {}) == {}
 
 
 @pytest.mark.anyio
@@ -121,8 +131,16 @@ async def test_delete_by_thread_waits_for_thread_write_lock():
     session = _PausedDeleteSession(scalar_started, allow_scalar)
     store = DbRunEventStore(lambda: session)
 
-    lock = store._get_write_lock("t1")
-    await lock.acquire()
+    holder_entered = asyncio.Event()
+    release_holder = asyncio.Event()
+
+    async def holder() -> None:
+        async with store._write_locks.hold("t1"):
+            holder_entered.set()
+            await release_holder.wait()
+
+    holder_task = asyncio.create_task(holder())
+    await holder_entered.wait()
 
     task = asyncio.create_task(store.delete_by_thread("t1", user_id=None))
     await asyncio.sleep(0)
@@ -130,7 +148,8 @@ async def test_delete_by_thread_waits_for_thread_write_lock():
     assert not scalar_started.is_set()
     assert not task.done()
 
-    lock.release()
+    release_holder.set()
+    await holder_task
 
     assert await task == 1
     assert scalar_started.is_set()
@@ -146,8 +165,16 @@ async def test_delete_by_run_waits_for_thread_write_lock():
     session = _PausedDeleteSession(scalar_started, allow_scalar)
     store = DbRunEventStore(lambda: session)
 
-    lock = store._get_write_lock("t1")
-    await lock.acquire()
+    holder_entered = asyncio.Event()
+    release_holder = asyncio.Event()
+
+    async def holder() -> None:
+        async with store._write_locks.hold("t1"):
+            holder_entered.set()
+            await release_holder.wait()
+
+    holder_task = asyncio.create_task(holder())
+    await holder_entered.wait()
 
     task = asyncio.create_task(store.delete_by_run("t1", "r1", user_id=None))
     await asyncio.sleep(0)
@@ -155,7 +182,8 @@ async def test_delete_by_run_waits_for_thread_write_lock():
     assert not scalar_started.is_set()
     assert not task.done()
 
-    lock.release()
+    release_holder.set()
+    await holder_task
 
     assert await task == 1
     assert scalar_started.is_set()
