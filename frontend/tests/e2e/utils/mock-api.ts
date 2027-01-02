@@ -3255,6 +3255,26 @@ export function mockLangGraphAPI(
     });
   });
 
+  void page.route(
+    /\/api\/resources\/[^/?]+\/knowledge-scope(?:$|\?)/,
+    (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const url = new URL(route.request().url());
+      const id = decodeURIComponent(
+        url.pathname.split("/api/resources/")[1]!.split("/")[0]!,
+      );
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          agent_id: id,
+          sources: [],
+          selection: "narrow_only",
+        }),
+      });
+    },
+  );
+
   void page.route("**/api/resources", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const body = route.request().postDataJSON() as {
