@@ -117,25 +117,39 @@ async def test_retirement_wakes_a_waiting_subscriber(monkeypatch, operation, pub
     if published:
         await bridge.publish(run, "message", {"text": "partial"})
         cursor = (await anext(stream)).id
-    else:
-        # Establish an empty subscription, then wait on its real Condition.
-        initial = bridge.subscribe(run, heartbeat_interval=0.001)
+        condition = bridge._streams[run].condition
+        entered = asyncio.Event()
+        real_wait = condition.wait
+
+        async def observe_wait():
+            entered.set()
+            return await real_wait()
+
+        monkeypatch.setattr(condition, "wait", observe_wait)
+        pending = asyncio.create_task(anext(stream))
         try:
-            assert await anext(initial) is HEARTBEAT_SENTINEL
+            await asyncio.wait_for(entered.wait(), 1)
+            if operation == "cleanup":
+                await bridge.cleanup(run)
+            else:
+                await bridge.close()
+            assert await asyncio.wait_for(asyncio.shield(pending), 0.5) == StreamGap(cursor, None, None)
+            with pytest.raises(StopAsyncIteration):
+                await anext(stream)
+            assert not await bridge.stream_exists(run)
         finally:
-            await initial.aclose()
-    condition = bridge._streams[run].condition
-    entered = asyncio.Event()
-    real_wait = condition.wait
+            await _finish(bridge, [stream], [pending])
+        return
 
-    async def observe_wait():
-        entered.set()
-        return await real_wait()
-
-    monkeypatch.setattr(condition, "wait", observe_wait)
+    # Unpublished subscribe waits without allocating an empty entry in _streams.
     pending = asyncio.create_task(anext(stream))
     try:
-        await asyncio.wait_for(entered.wait(), 1)
+        for _ in range(10):
+            if run in bridge._stream_waiters:
+                break
+            await asyncio.sleep(0)
+        assert run in bridge._stream_waiters
+        assert run not in bridge._streams
         if operation == "cleanup":
             await bridge.cleanup(run)
         else:
@@ -144,6 +158,7 @@ async def test_retirement_wakes_a_waiting_subscriber(monkeypatch, operation, pub
         with pytest.raises(StopAsyncIteration):
             await anext(stream)
         assert not await bridge.stream_exists(run)
+        assert not bridge._stream_waiters
     finally:
         await _finish(bridge, [stream], [pending])
 
