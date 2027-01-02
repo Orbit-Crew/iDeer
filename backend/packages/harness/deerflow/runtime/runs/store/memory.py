@@ -6,6 +6,7 @@ Equivalent to the original RunManager._runs dict behavior.
 from __future__ import annotations
 
 import copy
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -405,6 +406,37 @@ class MemoryRunStore(RunStore):
             renewed=True,
             cancel_action=run.get("cancel_action") if run is not None else None,
         )
+
+    async def renew_leases_batch(
+        self,
+        run_ids: Sequence[str],
+        owner_worker_id: str,
+        lease_expires_at: str,
+        *,
+        allow_interrupted: bool = False,
+    ) -> dict[str, LeaseRenewal]:
+        unique_run_ids = sorted(set(run_ids))
+        if not unique_run_ids:
+            return {}
+        if datetime.fromisoformat(lease_expires_at) <= datetime.now(UTC):
+            return {}
+        allowed_statuses = ("pending", "running", "interrupted") if allow_interrupted else ("pending", "running")
+        now_iso = datetime.now(UTC).isoformat()
+        renewed: dict[str, LeaseRenewal] = {}
+        for run_id in unique_run_ids:
+            run = self._runs.get(run_id)
+            if run is None or run["status"] not in allowed_statuses:
+                continue
+            if not self._live_owner(run, owner_worker_id):
+                continue
+            run["owner_worker_id"] = owner_worker_id
+            run["lease_expires_at"] = lease_expires_at
+            run["updated_at"] = now_iso
+            renewed[run_id] = LeaseRenewal(
+                renewed=True,
+                cancel_action=run.get("cancel_action"),
+            )
+        return renewed
 
     async def request_cancel(self, run_id: str, *, action: str) -> str | None:
         if action not in ("interrupt", "rollback"):

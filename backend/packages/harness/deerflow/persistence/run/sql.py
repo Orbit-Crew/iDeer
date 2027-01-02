@@ -8,6 +8,7 @@ minutes -- we don't hold connections across long execution.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -842,6 +843,50 @@ class RunRepository(RunStore):
         if row is None:
             return LeaseRenewal(renewed=False)
         return LeaseRenewal(renewed=True, cancel_action=row.cancel_action)
+
+    async def renew_leases_batch(
+        self,
+        run_ids: Sequence[str],
+        owner_worker_id: str,
+        lease_expires_at: str,
+        *,
+        allow_interrupted: bool = False,
+    ) -> dict[str, LeaseRenewal]:
+        """Renew multiple owned leases in one SQL UPDATE per chunk and read cancellation intent.
+
+        Safe on both PostgreSQL and SQLite: uses ``WHERE run_id IN (...)`` with
+        live-lease predicates and ``RETURNING run_id, cancel_action`` in chunks
+        of at most 500 IDs (staying well within SQLite's bind-parameter limit).
+        """
+        unique_run_ids = sorted(set(run_ids))
+        if not unique_run_ids:
+            return {}
+        lease_dt = datetime.fromisoformat(lease_expires_at)
+        allowed_statuses = ("pending", "running", "interrupted") if allow_interrupted else ("pending", "running")
+        now = datetime.now(UTC)
+        renewed: dict[str, LeaseRenewal] = {}
+        async with self._sf() as session:
+            for offset in range(0, len(unique_run_ids), 500):
+                chunk = unique_run_ids[offset : offset + 500]
+                result = await session.execute(
+                    update(RunRow)
+                    .where(
+                        RunRow.run_id.in_(chunk),
+                        RunRow.owner_worker_id == owner_worker_id,
+                        RunRow.status.in_(allowed_statuses),
+                        self._live_lease_predicate(session),
+                        self._live_lease_predicate(session, literal(lease_dt)),
+                    )
+                    .values(
+                        lease_expires_at=lease_dt,
+                        updated_at=now,
+                    )
+                    .returning(RunRow.run_id, RunRow.cancel_action)
+                )
+                for row in result.all():
+                    renewed[row.run_id] = LeaseRenewal(renewed=True, cancel_action=row.cancel_action)
+            await session.commit()
+        return renewed
 
     async def request_cancel(self, run_id: str, *, action: str, execution_fence=None, user_id=None) -> str | None:
         """Atomically persist the first cancellation action on an active run."""

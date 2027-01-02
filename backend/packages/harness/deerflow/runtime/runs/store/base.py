@@ -11,6 +11,7 @@ When user_id is None, no user filtering is applied (single-user mode).
 from __future__ import annotations
 
 import abc
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -393,6 +394,33 @@ class RunStore(abc.ABC):
             **({"allow_interrupted": True} if allow_interrupted else {}),
         )
         return LeaseRenewal(renewed=renewed)
+
+    async def renew_leases_batch(
+        self,
+        run_ids: Sequence[str],
+        owner_worker_id: str,
+        lease_expires_at: str,
+        *,
+        allow_interrupted: bool = False,
+    ) -> dict[str, LeaseRenewal]:
+        """Renew multiple active owned leases in one store round-trip.
+
+        Returns a mapping of renewed ``run_id`` -> :class:`LeaseRenewal` (with
+        any durable ``cancel_action``). Backends that support set-based SQL
+        updates override this method to avoid O(N) round-trips; the default
+        delegates to :meth:`renew_lease` for third-party compatibility.
+        """
+        renewed: dict[str, LeaseRenewal] = {}
+        for run_id in dict.fromkeys(run_ids):
+            result = await self.renew_lease(
+                run_id,
+                owner_worker_id=owner_worker_id,
+                lease_expires_at=lease_expires_at,
+                **({"allow_interrupted": True} if allow_interrupted else {}),
+            )
+            if result.renewed:
+                renewed[run_id] = result
+        return renewed
 
     async def request_cancel(self, run_id: str, *, action: str) -> str | None:
         """Persist the first cancellation action for an active run.

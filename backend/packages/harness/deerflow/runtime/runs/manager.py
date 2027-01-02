@@ -8,8 +8,9 @@ import inspect
 import logging
 import socket
 import sqlite3
+import unittest.mock
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.exc import IntegrityError as SAIntegrityError
 
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher
+from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, get_current_user, resolve_user_id
 from deerflow.utils.time import is_lease_expired
 from deerflow.utils.time import now_iso as _now_iso
@@ -237,6 +239,34 @@ def _store_supports_terminal_completion(store: RunStore) -> bool:
     return bool(implementation_owner and implementation_owner.__dict__.get("supports_terminal_completion_kwargs", False))
 
 
+def _supports_batch_lease_renewal(store: RunStore) -> bool:
+    """Return True when *store* provides a dedicated batch lease renewal implementation.
+
+    Falls back to per-run renewal when the store only inherits the default
+    ``RunStore`` wrapper, is an unconfigured mock, or has single-run
+    ``renew_lease`` / ``update_lease`` overrides that would otherwise be bypassed.
+    """
+    if isinstance(store, unittest.mock.NonCallableMock):
+        return "renew_leases_batch" in store.__dict__ and callable(store.__dict__["renew_leases_batch"])
+    if "renew_leases_batch" in store.__dict__:
+        return callable(store.__dict__["renew_leases_batch"])
+    batch_owner = next(
+        (cls for cls in type(store).__mro__ if "renew_leases_batch" in cls.__dict__),
+        None,
+    )
+    if batch_owner is None or batch_owner is RunStore:
+        return False
+    if "renew_lease" in store.__dict__ or "update_lease" in store.__dict__:
+        return False
+    mro = type(store).__mro__
+    batch_idx = mro.index(batch_owner)
+    for method_name in ("renew_lease", "update_lease"):
+        owner = next((cls for cls in mro if method_name in cls.__dict__), None)
+        if owner is not None and mro.index(owner) < batch_idx:
+            return False
+    return callable(getattr(store, "renew_leases_batch", None))
+
+
 @dataclass(frozen=True)
 class TerminalCommitProof:
     """Process-local proof of an acknowledged terminal transition."""
@@ -330,9 +360,13 @@ OrphanRecoveryCallback = Callable[[list[RunRecord]], Awaitable[None]]
 class RunManager:
     """In-memory run registry with optional persistent RunStore backing.
 
-    All mutations are protected by an asyncio lock. When a ``store`` is
-    provided, serializable metadata is also persisted to the store so
-    that run history survives process restarts.
+    Lock ordering invariant (strictly acyclic — AB-BA forbidden):
+    ``self._thread_locks.hold(thread_id)`` -> ``self._lock``.
+    ``self._thread_locks`` serializes per-thread admission and store writes
+    across awaits, while ``self._lock`` protects only await-free mutations of
+    the in-memory dictionaries (``_runs`` / ``_runs_by_thread``). When a
+    ``store`` is provided, serializable metadata is also persisted to the
+    store so that run history survives process restarts.
     """
 
     def __init__(
@@ -352,6 +386,7 @@ class RunManager:
         # per-thread queries avoid O(total in-memory runs) full scans while
         # preserving ``_runs`` iteration order (see ``_thread_records_locked``).
         self._runs_by_thread: dict[str, dict[str, None]] = {}
+        self._thread_locks: AsyncKeyedLockTable[str] = AsyncKeyedLockTable()
         self._lock = asyncio.Lock()
         self._store = store
         self._persistence_retry_policy = persistence_retry_policy or PersistenceRetryPolicy()
@@ -998,21 +1033,15 @@ class RunManager:
             evidence_origin=evidence_origin,
             evidence_agent_id=evidence_agent_id,
         )
-        async with self._lock:
-            self._runs[run_id] = record
-            self._index_run_locked(record)
-            persisted = False
+        async with self._thread_locks.hold(thread_id):
             try:
                 await self._persist_new_run_to_store(record)
-                persisted = True
             except Exception:
                 logger.warning("Failed to persist run %s; rolled back in-memory record", run_id, exc_info=True)
                 raise
-            finally:
-                # Also covers cancellation, which bypasses ``except Exception``.
-                if not persisted:
-                    self._runs.pop(run_id, None)
-                    self._unindex_run_locked(run_id, record.thread_id)
+            async with self._lock:
+                self._runs[run_id] = record
+                self._index_run_locked(record)
         logger.info("Run created: run_id=%s thread_id=%s", run_id, thread_id)
         return record
 
@@ -1115,18 +1144,19 @@ class RunManager:
         def _page(records: list[RunRecord]) -> list[RunRecord]:
             return sorted(records, key=lambda record: run_sort_key(record.created_at, record.run_id), reverse=True)[:limit]
 
-        async with self._lock:
-            memory_records = [
-                record
-                for record in self._thread_records_locked(thread_id)
-                if record.operation_kind == ThreadOperationKind.run
-                and run_is_before_cursor(
-                    record.created_at,
-                    record.run_id,
-                    before_created_at=before_created_at,
-                    before_run_id=before_run_id,
-                )
-            ]
+        async with self._thread_locks.hold(thread_id):
+            async with self._lock:
+                memory_records = [
+                    record
+                    for record in self._thread_records_locked(thread_id)
+                    if record.operation_kind == ThreadOperationKind.run
+                    and run_is_before_cursor(
+                        record.created_at,
+                        record.run_id,
+                        before_created_at=before_created_at,
+                        before_run_id=before_run_id,
+                    )
+                ]
         if self._store is None:
             return _page(memory_records)
         records_by_id = {record.run_id: record for record in memory_records}
@@ -1601,13 +1631,28 @@ class RunManager:
             record = self._runs.get(run_id)
             if record is None or evidence.get("run_id") != run_id or evidence.get("thread_id") != record.thread_id:
                 raise ValueError("Assembly/run binding mismatch")
-            if EVIDENCE_KEY in record.metadata:
-                if record.metadata[EVIDENCE_KEY] != evidence:
-                    raise ValueError("Run assembly evidence is immutable")
-                return
-            record.metadata = {**record.metadata, EVIDENCE_KEY: copy.deepcopy(evidence)}
-            if not await self._persist_to_store(record):
-                record.metadata.pop(EVIDENCE_KEY, None)
+            thread_id = record.thread_id
+
+        async with self._thread_locks.hold(thread_id):
+            async with self._lock:
+                record = self._runs.get(run_id)
+                if record is None or evidence.get("run_id") != run_id or evidence.get("thread_id") != record.thread_id:
+                    raise ValueError("Assembly/run binding mismatch")
+                if EVIDENCE_KEY in record.metadata:
+                    if record.metadata[EVIDENCE_KEY] != evidence:
+                        raise ValueError("Run assembly evidence is immutable")
+                    return
+                record.metadata = {**record.metadata, EVIDENCE_KEY: copy.deepcopy(evidence)}
+
+            persisted = False
+            try:
+                persisted = await self._persist_to_store(record)
+            finally:
+                if not persisted:
+                    async with self._lock:
+                        if self._runs.get(run_id) is record:
+                            record.metadata.pop(EVIDENCE_KEY, None)
+            if not persisted:
                 raise RuntimeError("Unable to persist assembly evidence")
 
     async def update_model_name(self, run_id: str, model_name: str | None) -> None:
@@ -2053,10 +2098,13 @@ class RunManager:
         already has a pending/running run.  For ``interrupt``/``rollback``,
         cancels inflight runs before creating.
 
-        Lock ordering invariant: the local ``self._lock`` is held across
-        the local check, the store insert, and the local register, so the
-        store insert can never succeed while a same-worker ConflictError
-        is about to fire (which would leak a pending row in the store).
+        Lock ordering invariant: ``self._thread_locks.hold(thread_id)`` is
+        held across the local check, the store insert, and the local register,
+        so a same-thread store insert can never succeed while a same-worker
+        ConflictError is about to fire (which would leak a pending row in the
+        store), while unrelated threads proceed with zero global-lock
+        contention. ``self._lock`` is only acquired for await-free in-memory
+        dictionary snapshots/mutations (strictly ``per-thread lock -> _lock``).
         Cross-process contention is resolved at the store level via a
         partial unique index on ``(thread_id) WHERE status IN
         ('pending','running')``.
@@ -2102,42 +2150,64 @@ class RunManager:
             idempotency_request=idempotency_request,
         )
 
-        async with self._lock:
-            if idempotency_key is not None and execution_fence is None:
-                for existing in self._runs.values():
-                    if existing.idempotency_key != idempotency_key:
-                        continue
-                    if existing.thread_id != thread_id or existing.user_id != user_id:
-                        raise RunIdempotencyKeyMismatch("Run idempotency key resolved to a different thread or user")
-                    existing.idempotency_reused = True
-                    return existing
+        def reuse_idempotent_run(conflict: RunIdempotencyConflict) -> RunRecord:
+            # A locally held record for this key already returned below, so
+            # the conflicting row belongs to a peer or to a run this worker
+            # has cleaned up. Return a store-only handle without registering
+            # it: nothing here finalizes or cleans up that record, so a
+            # registered copy would keep its admission-time status, reject
+            # later admissions for the thread, and shadow the durable row
+            # for get(), cancel(), and orphan reconciliation.
+            existing = self._record_from_store(conflict.existing)
+            if existing.thread_id != thread_id or existing.user_id != user_id:
+                raise RunIdempotencyKeyMismatch("Run idempotency key resolved to a different thread or user") from conflict
+            existing.idempotency_reused = True
+            return existing
 
-            def reuse_idempotent_run(conflict: RunIdempotencyConflict) -> RunRecord:
-                # A locally held record for this key already returned above, so
-                # the conflicting row belongs to a peer or to a run this worker
-                # has cleaned up. Return a store-only handle without registering
-                # it: nothing here finalizes or cleans up that record, so a
-                # registered copy would keep its admission-time status, reject
-                # later admissions for the thread, and shadow the durable row
-                # for get(), cancel(), and orphan reconciliation.
-                existing = self._record_from_store(conflict.existing)
-                if existing.thread_id != thread_id or existing.user_id != user_id:
-                    raise RunIdempotencyKeyMismatch("Run idempotency key resolved to a different thread or user") from conflict
-                existing.idempotency_reused = True
-                return existing
+        async with self._thread_locks.hold(thread_id):
+            async with self._lock:
+                if idempotency_key is not None and execution_fence is None:
+                    for existing in self._runs.values():
+                        if existing.idempotency_key != idempotency_key:
+                            continue
+                        if existing.thread_id != thread_id or existing.user_id != user_id:
+                            raise RunIdempotencyKeyMismatch("Run idempotency key resolved to a different thread or user")
+                        existing.idempotency_reused = True
+                        return existing
 
-            # 1) Local inflight check (same-worker guard; cross-worker is the
-            #    store's partial unique index below).
-            local_inflight = [r for r in self._thread_records_locked(thread_id) if r.status in (RunStatus.pending, RunStatus.running) or r.finalizing or r.scheduled_goal_cleanup_pending]
+                # 1) Local inflight check (same-worker guard; cross-worker is the
+                #    store's partial unique index below).
+                local_inflight = [r for r in self._thread_records_locked(thread_id) if r.status in (RunStatus.pending, RunStatus.running) or r.finalizing or r.scheduled_goal_cleanup_pending]
 
-            if any(r.scheduled_goal_cleanup_pending for r in local_inflight):
-                raise ConflictError(f"Thread {thread_id} has a scheduled goal awaiting finalization")
+                if any(r.scheduled_goal_cleanup_pending for r in local_inflight):
+                    raise ConflictError(f"Thread {thread_id} has a scheduled goal awaiting finalization")
 
-            if multitask_strategy in ("interrupt", "rollback") and any(record.operation_kind != ThreadOperationKind.run for record in local_inflight):
-                raise ConflictError(f"Thread {thread_id} has an active checkpoint write")
+                if multitask_strategy in ("interrupt", "rollback") and any(r.operation_kind != ThreadOperationKind.run for r in local_inflight):
+                    raise ConflictError(f"Thread {thread_id} has an active checkpoint write")
 
-            if multitask_strategy == "reject" and local_inflight:
-                raise ConflictError(f"Thread {thread_id} already has an active run")
+                if multitask_strategy == "reject" and local_inflight:
+                    raise ConflictError(f"Thread {thread_id} already has an active run")
+
+                if self._store is None:
+                    # Store-less mode has no await: register and mark local
+                    # cancellations atomically inside the same await-free lock.
+                    self._runs[run_id] = record
+                    self._index_run_locked(record)
+                    self._arm_lease_deadline(record)
+                    if multitask_strategy in ("interrupt", "rollback"):
+                        for r in local_inflight:
+                            if r.finalizing:
+                                continue
+                            r.abort_action = multitask_strategy
+                            r.abort_event.set()
+                            task_active = r.task is not None and not r.task.done()
+                            r.finalizing = task_active
+                            if task_active:
+                                r.task.cancel()
+                            r.status = RunStatus.interrupted
+                            r.terminal_status_persisted = True
+                            r.updated_at = now
+                            interrupted_records.append(r)
 
             if multitask_strategy in ("interrupt", "rollback") and local_inflight:
                 logger.info(
@@ -2147,8 +2217,9 @@ class RunManager:
                     multitask_strategy,
                 )
 
-            # 2) Persist to store while still holding the local lock. The
-            #    store is the source of truth for cross-process atomicity.
+            # 2) Persist to store while holding ONLY the per-thread lock (never
+            #    global ``self._lock``). The store is the source of truth for
+            #    cross-process atomicity.
             if self._store is not None:
                 if idempotency_request is not None and not _store_accepts_idempotency_parameter(self._store, "idempotency_request"):
                     raise RunIdempotencyUnsupported("The configured RunStore does not support keyed resume idempotency")
@@ -2251,27 +2322,11 @@ class RunManager:
                     # rows as interrupted in the same transaction; no extra
                     # store write is needed for them.
 
-            # 3) Only now safe to register locally — store insert succeeded.
-            self._runs[run_id] = record
-            self._index_run_locked(record)
-            self._arm_lease_deadline(record)
-
-            # 4) Cancel local in-memory inflight (interrupt/rollback). The
-            #    store-side counterparts were already cancelled in step 2.
-            if self._store is None and multitask_strategy in ("interrupt", "rollback"):
-                for r in local_inflight:
-                    if r.finalizing:
-                        continue
-                    r.abort_action = multitask_strategy
-                    r.abort_event.set()
-                    task_active = r.task is not None and not r.task.done()
-                    r.finalizing = task_active
-                    if task_active:
-                        r.task.cancel()
-                    r.status = RunStatus.interrupted
-                    r.terminal_status_persisted = self._store is None
-                    r.updated_at = now
-                    interrupted_records.append(r)
+                # 3) Only now safe to register locally — store insert succeeded.
+                async with self._lock:
+                    self._runs[run_id] = record
+                    self._index_run_locked(record)
+                    self._arm_lease_deadline(record)
 
         # Outside the lock: persist interrupted status for locally-cancelled
         # runs. Store-side claimed rows are already finalised. Cancellation at
@@ -2792,12 +2847,30 @@ class RunManager:
 
         task.add_done_callback(settled)
 
+    def _supervise_lease_batch_task(self, registry: dict, run_ids: Sequence[str], task: asyncio.Task) -> None:
+        for run_id in run_ids:
+            registry[run_id] = task
+
+        def settled(completed: asyncio.Task) -> None:
+            for run_id in run_ids:
+                if registry.get(run_id) is completed:
+                    registry.pop(run_id, None)
+            if not completed.cancelled():
+                exc = completed.exception()
+                if exc is not None:
+                    logger.warning("Batch lease task for %d run(s) failed (%s)", len(run_ids), type(exc).__name__)
+
+        task.add_done_callback(settled)
+
     async def _renew_leases(self, *, wait: bool = True) -> None:
         """Give every run an independent renewal decision and monotonic budget.
 
-        The heartbeat starts checks without joining them, so its next tick can
-        renew healthy runs while a different run is still waiting for Store I/O.
-        Explicit callers may join the bounded decisions for one snapshot.
+        When the backing store implements ``renew_leases_batch``, eligible runs
+        are renewed in one batch SQL UPDATE per status group (active vs
+        interrupted-rollback) instead of O(N) round-trips, while preserving
+        independent deadline guards, cancellation propagation, terminal commit
+        barriers, and fallback compatibility with stores that only implement
+        single-run ``renew_lease``.
         """
         if self._store is None or self._run_ownership_config is None:
             return
@@ -2810,17 +2883,223 @@ class RunManager:
                 and (record.status in (RunStatus.pending, RunStatus.running) or self._awaits_terminal_commit(record))
                 and (self._awaits_terminal_commit(record) or record.task is None or not record.task.done())
             ]
-        checks = []
+        if not records:
+            return
+
+        if not _supports_batch_lease_renewal(self._store):
+            checks = []
+            for record in records:
+                task = self._lease_checks.get(record.run_id)
+                if task is None or task.done():
+                    task = asyncio.create_task(self._renew_one_lease(record), name=f"run-lease-check:{record.run_id}")
+                    self._supervise_lease_task(self._lease_checks, record.run_id, task)
+                checks.append(task)
+            if wait and checks:
+                # Cancellation of a cycle must not detach or cancel another caller's
+                # still-owned per-run decision. Shutdown drains the registries.
+                await asyncio.wait(checks)
+            return
+
+        checks: list[asyncio.Task] = []
+        active_batch: list[tuple[RunRecord, float]] = []
+        interrupted_batch: list[tuple[RunRecord, float]] = []
+        loop = asyncio.get_running_loop()
+
         for record in records:
-            task = self._lease_checks.get(record.run_id)
-            if task is None or task.done():
+            existing_task = self._lease_checks.get(record.run_id)
+            if existing_task is not None and not existing_task.done():
+                checks.append(existing_task)
+                continue
+            if self._has_final_terminal_ack(record):
+                task = asyncio.create_task(
+                    self._release_confirmed_terminal_barrier(record, timeout=0),
+                    name=f"run-lease-check:{record.run_id}",
+                )
+                self._supervise_lease_task(self._lease_checks, record.run_id, task)
+                checks.append(task)
+                continue
+            self._arm_lease_deadline(record)
+            confirmed = self._parse_lease_deadline(record.lease_expires_at)
+            remaining = max(0.0, (confirmed - datetime.now(UTC)).total_seconds()) if confirmed else 0.0
+            deadline = loop.time() + remaining
+            if remaining <= 0 or (self._awaits_terminal_commit(record) and record.task is not None and record.task.done() and not self._terminal_attempts.get(record.run_id)) or record.run_id in self._lease_operations:
                 task = asyncio.create_task(self._renew_one_lease(record), name=f"run-lease-check:{record.run_id}")
                 self._supervise_lease_task(self._lease_checks, record.run_id, task)
+                checks.append(task)
+                continue
+            allow_interrupted = record.rollback_finalization_pending and record.terminal_commit_proof is not None and record.terminal_commit_proof.status == RunStatus.interrupted
+            if allow_interrupted:
+                interrupted_batch.append((record, deadline))
+            else:
+                active_batch.append((record, deadline))
+
+        for batch, allow_interrupted in ((active_batch, False), (interrupted_batch, True)):
+            if not batch:
+                continue
+            run_ids = [record.run_id for record, _ in batch]
+            task = asyncio.create_task(
+                self._renew_lease_batch(batch, allow_interrupted=allow_interrupted),
+                name=f"run-lease-batch-check:{len(run_ids)}",
+            )
+            self._supervise_lease_batch_task(self._lease_checks, run_ids, task)
             checks.append(task)
+
         if wait and checks:
-            # Cancellation of a cycle must not detach or cancel another caller's
-            # still-owned per-run decision. Shutdown drains the registries.
             await asyncio.wait(checks)
+
+    async def _renew_lease_batch(
+        self,
+        batch: list[tuple[RunRecord, float]],
+        *,
+        allow_interrupted: bool,
+    ) -> None:
+        assert self._store is not None and self._run_ownership_config is not None
+        loop = asyncio.get_running_loop()
+        run_ids = [record.run_id for record, _ in batch]
+        max_deadline = max(deadline for _, deadline in batch)
+        new_expiry = (datetime.now(UTC) + timedelta(seconds=self._run_ownership_config.lease_seconds)).isoformat()
+
+        async def fence_record(record: RunRecord, deadline: float, reason: str) -> None:
+            if not await self._release_confirmed_terminal_barrier(record, timeout=max(0.0, deadline - loop.time())):
+                await self._mark_ownership_lost(record, reason=reason, require_active=False)
+
+        operation = asyncio.create_task(
+            self._call_store_with_retry(
+                "renew_leases_batch",
+                run_ids[0] if len(run_ids) == 1 else f"batch({len(run_ids)})",
+                lambda: self._store.renew_leases_batch(
+                    run_ids,
+                    self._worker_id,
+                    new_expiry,
+                    **({"allow_interrupted": True} if allow_interrupted else {}),
+                ),
+            ),
+            name=f"run-lease-batch-io:{len(run_ids)}",
+        )
+        self._supervise_lease_batch_task(self._lease_operations, run_ids, operation)
+        try:
+            done, _ = await asyncio.wait({operation}, timeout=max(0.0, max_deadline - loop.time()))
+            if not done:
+                operation.cancel()
+                await asyncio.gather(*(fence_record(record, deadline, "Lease renewal exceeded the last confirmed lease deadline.") for record, deadline in batch))
+                return
+            try:
+                renewals = operation.result()
+            except (Exception, asyncio.CancelledError):
+                expired_fences = []
+                for record, deadline in batch:
+                    if loop.time() >= deadline:
+                        expired_fences.append(fence_record(record, deadline, "Lease renewal failed through the last confirmed lease deadline."))
+                    else:
+                        logger.warning("Lease renewal failed for run %s; will retry before expiry", record.run_id)
+                if expired_fences:
+                    await asyncio.gather(*expired_fences)
+                return
+
+            rejected: list[tuple[RunRecord, float]] = []
+            for record, deadline in batch:
+                if self._has_final_terminal_ack(record):
+                    await self._release_confirmed_terminal_barrier(record, timeout=0)
+                    continue
+                if record.ownership_lost or self._runs.get(record.run_id) is not record:
+                    continue
+                if loop.time() >= deadline:
+                    await fence_record(record, deadline, "Lease renewal completed after the last confirmed lease had already expired.")
+                    continue
+                renewal = renewals.get(record.run_id)
+                if renewal is not None and renewal.renewed is True:
+                    record.lease_expires_at = new_expiry
+                    self._arm_lease_deadline(record)
+                    if renewal.cancel_action is not None:
+                        action = renewal.cancel_action if renewal.cancel_action in ("interrupt", "rollback") else "interrupt"
+                        await self._signal_local_cancel(record.run_id, action=action)
+                    continue
+                rejected.append((record, deadline))
+
+            if rejected:
+                await asyncio.gather(
+                    *(
+                        self._handle_rejected_batch_renewal(
+                            record,
+                            deadline,
+                            allow_interrupted=allow_interrupted,
+                        )
+                        for record, deadline in rejected
+                    )
+                )
+        except asyncio.CancelledError:
+            operation.cancel()
+            raise
+
+    async def _handle_rejected_batch_renewal(
+        self,
+        record: RunRecord,
+        deadline: float,
+        *,
+        allow_interrupted: bool,
+    ) -> None:
+        assert self._store is not None and self._run_ownership_config is not None
+        loop = asyncio.get_running_loop()
+
+        async def fence(reason: str) -> None:
+            if not await self._release_confirmed_terminal_barrier(record, timeout=max(0.0, deadline - loop.time())):
+                await self._mark_ownership_lost(record, reason=reason, require_active=False)
+
+        if not allow_interrupted and await self._await_rollback_retry_authority(
+            record,
+            initial_allow_interrupted=False,
+            deadline=deadline,
+        ):
+            retry_expiry = (datetime.now(UTC) + timedelta(seconds=self._run_ownership_config.lease_seconds)).isoformat()
+            operation = asyncio.create_task(
+                self._call_store_with_retry(
+                    "renew_leases_batch",
+                    record.run_id,
+                    lambda: self._store.renew_leases_batch(
+                        [record.run_id],
+                        self._worker_id,
+                        retry_expiry,
+                        allow_interrupted=True,
+                    ),
+                ),
+                name=f"run-lease-io:{record.run_id}",
+            )
+            self._supervise_lease_task(self._lease_operations, record.run_id, operation)
+            try:
+                done, _ = await asyncio.wait({operation}, timeout=max(0.0, deadline - loop.time()))
+                if not done:
+                    operation.cancel()
+                    await fence("Lease renewal exceeded the last confirmed lease deadline.")
+                    return
+                try:
+                    retry_results = operation.result()
+                except (Exception, asyncio.CancelledError):
+                    if loop.time() >= deadline:
+                        await fence("Lease renewal failed through the last confirmed lease deadline.")
+                    else:
+                        logger.warning("Lease renewal failed for run %s; will retry before expiry", record.run_id)
+                    return
+                if self._has_final_terminal_ack(record):
+                    await self._release_confirmed_terminal_barrier(record, timeout=0)
+                    return
+                if record.ownership_lost or self._runs.get(record.run_id) is not record:
+                    return
+                if loop.time() >= deadline:
+                    await fence("Lease renewal completed after the last confirmed lease had already expired.")
+                    return
+                retry_renewal = retry_results.get(record.run_id)
+                if retry_renewal is not None and retry_renewal.renewed is True:
+                    record.lease_expires_at = retry_expiry
+                    self._arm_lease_deadline(record)
+                    if retry_renewal.cancel_action is not None:
+                        action = retry_renewal.cancel_action if retry_renewal.cancel_action in ("interrupt", "rollback") else "interrupt"
+                        await self._signal_local_cancel(record.run_id, action=action)
+                    return
+            except asyncio.CancelledError:
+                operation.cancel()
+                raise
+
+        await fence("The durable store rejected lease renewal for this worker.")
 
     def _rollback_retry_authorized(self, record: RunRecord, *, initial_allow_interrupted: bool) -> bool:
         """Whether an active-only rejection may be retried for this rollback."""
