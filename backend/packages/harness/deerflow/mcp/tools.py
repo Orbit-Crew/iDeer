@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
+import stat
+import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -86,6 +89,24 @@ _URL_SCHEME_IN_TEXT_RE = re.compile(r"(?<![\w.+/\\-])(?P<scheme>[A-Za-z][A-Za-z0
 _TEXT_PATH_TRAILING_CHARS = ".,;:!?)]}>\"'`"
 
 _FILE_SNAPSHOT = dict[Path, tuple[int, int]]
+
+# Heavy/internal dependency and build trees that stdio MCP tools do not author
+# user-facing deliverables into; pruned in-place during os.walk so a workspace
+# containing node_modules/.venv/.git never stalls threadpool workers.
+_IGNORED_SCAN_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".next",
+        ".mypy_cache",
+        ".pytest_cache",
+    }
+)
+_MAX_WORKSPACE_SCAN_ENTRIES = 10_000
+_WORKSPACE_SCAN_WARN_SECONDS = 0.5
 
 
 def _local_path_from_uri(uri: str, *, base_dir: Path | None = None) -> Path | None:
@@ -188,23 +209,64 @@ def _local_uri_to_virtual_path(
     return virtual_path
 
 
-def _snapshot_workspace_files(root: Path) -> _FILE_SNAPSHOT:
-    """Return a lightweight snapshot of regular files under *root*."""
+def _snapshot_workspace_files(root: Path, *, max_entries: int | None = None) -> _FILE_SNAPSHOT:
+    """Return a lightweight snapshot of regular files under *root*.
+
+    Uses ``os.walk`` with in-place directory pruning for heavy trees
+    (``_IGNORED_SCAN_DIRS``) and bounds total scanned entries to prevent
+    large workspaces from stalling MCP tool calls.
+    """
     snapshot: _FILE_SNAPSHOT = {}
     if not root.exists():
         return snapshot
 
+    limit = _MAX_WORKSPACE_SCAN_ENTRIES if max_entries is None else max_entries
+    started = time.monotonic()
+    scanned_files = 0
+    visited_dirs = 0
+    truncated = False
+
     try:
-        candidates = root.rglob("*")
-        for path in candidates:
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            if path.is_file():
-                snapshot[path] = (stat.st_mtime_ns, stat.st_size)
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            visited_dirs += 1
+            if visited_dirs > limit:
+                truncated = True
+                break
+            dirnames[:] = [d for d in dirnames if d not in _IGNORED_SCAN_DIRS]
+            current_dir = Path(dirpath)
+            for filename in filenames:
+                if scanned_files >= limit:
+                    truncated = True
+                    break
+                scanned_files += 1
+                path = current_dir / filename
+                try:
+                    file_stat = path.stat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(file_stat.st_mode):
+                    snapshot[path] = (file_stat.st_mtime_ns, file_stat.st_size)
+            if truncated:
+                break
     except OSError:
         return snapshot
+    finally:
+        elapsed = time.monotonic() - started
+        if truncated:
+            logger.warning(
+                "MCP workspace snapshot for %s reached entry limit (%d) after %.3fs; remaining entries skipped",
+                root,
+                limit,
+                elapsed,
+            )
+        elif elapsed >= _WORKSPACE_SCAN_WARN_SECONDS:
+            logger.warning(
+                "MCP workspace snapshot for %s took %.3fs (%d files scanned)",
+                root,
+                elapsed,
+                scanned_files,
+            )
+
     return snapshot
 
 

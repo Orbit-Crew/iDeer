@@ -331,9 +331,11 @@ async def test_title_middleware_uses_build_bound_snapshot_and_live_task_store(mo
         "create_chat_model",
         lambda **kwargs: _TitleModel(),
     )
+    generated_titles: list[str] = []
     middleware = title_module.TitleMiddleware(
         title_config=TitleConfig(model_name="title-model"),
         extensions=extensions,
+        on_title_generated=lambda _thread_id, title: generated_titles.append(title),
     )
     state = {
         "messages": [
@@ -346,8 +348,10 @@ async def test_title_middleware_uses_build_bound_snapshot_and_live_task_store(mo
         state,
         Runtime(context={EXTENSION_TASK_STORE_KEY: store}),
     )
+    await middleware.wait_for_pending_titles()
 
-    assert result == {"title": "A Good Title"}
+    assert result == {"title": "Question"}
+    assert generated_titles == ["A Good Title"]
     assert [call[0] for call in observer.calls] == [SystemOperationKind.TITLE]
     assert observer.stores == [store]
     # The title call sends one prompt string, so observers must see it whole
