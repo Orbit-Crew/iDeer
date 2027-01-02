@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import importlib
 import importlib.util
 import json
+import logging
 import os
 import shutil
 import signal
@@ -4206,11 +4208,93 @@ def test_read_file_supports_bounded_ranges():
     assert all(path == resolved_path for path, _fmt in files.read_calls), files.read_calls
 
 
-def test_read_file_returns_error_for_missing_file():
+class _RaisingFilesAPI(FakeFilesAPI):
+    """Files double whose every read raises a fixed exception."""
+
+    def __init__(self, exc: BaseException) -> None:
+        super().__init__()
+        self._exc = exc
+
+    def read(self, path: str, *, format: str | None = None):
+        self.read_calls.append((path, format))
+        raise self._exc
+
+
+class _BytesFilesAPI(FakeFilesAPI):
+    """Files double returning the raw stored bytes (no utf-8 pre-decode)."""
+
+    def read(self, path: str, *, format: str | None = None):
+        self.read_calls.append((path, format))
+        return self.store[path]
+
+
+def test_read_file_missing_file_raises_file_not_found(caplog):
+    # M1-14: a missing file raises FileNotFoundError at debug level, not an
+    # "Error: ..." string (ReadBeforeWrite probes new files constantly).
     client = FakeClient(files=FakeFilesAPI())
     sb = _make_sandbox(client, sandbox_id="sb-read-missing")
 
-    assert sb.read_file("/mnt/user-data/workspace/missing.txt").startswith("Error:")
+    with caplog.at_level(logging.DEBUG, logger="deerflow.community.e2b_sandbox.e2b_sandbox"):
+        with pytest.raises(FileNotFoundError):
+            sb.read_file("/mnt/user-data/workspace/missing.txt")
+
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+def test_read_file_sdk_not_found_raises_file_not_found():
+    # The e2b SDK's FileNotFoundException is not an OSError; it must still
+    # surface as the typed stdlib FileNotFoundError.
+    sb = _make_sandbox(FakeClient(files=_RaisingFilesAPI(FileNotFoundException("missing"))), sandbox_id="sb-read-sdk-missing")
+
+    with pytest.raises(FileNotFoundError):
+        sb.read_file("/mnt/user-data/workspace/missing.txt")
+
+
+def test_read_file_permission_error_raises_and_logs_error(caplog):
+    sb = _make_sandbox(
+        FakeClient(files=_RaisingFilesAPI(PermissionError(errno.EACCES, "Permission denied"))),
+        sandbox_id="sb-read-denied",
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="deerflow.community.e2b_sandbox.e2b_sandbox"):
+        with pytest.raises(PermissionError):
+            sb.read_file("/mnt/user-data/workspace/secret.txt")
+
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_read_file_unexpected_error_raises_oserror(caplog):
+    sb = _make_sandbox(FakeClient(files=_RaisingFilesAPI(RuntimeError("connection reset"))), sandbox_id="sb-read-broken")
+
+    with caplog.at_level(logging.ERROR, logger="deerflow.community.e2b_sandbox.e2b_sandbox"):
+        with pytest.raises(OSError, match="connection reset"):
+            sb.read_file("/mnt/user-data/workspace/a.txt")
+
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_read_file_runtime_error_file_not_found_raises_oserror(caplog):
+    sb = _make_sandbox(FakeClient(files=_RaisingFilesAPI(RuntimeError("file not found"))), sandbox_id="sb-read-runtime-404-text")
+
+    with caplog.at_level(logging.DEBUG, logger="deerflow.community.e2b_sandbox.e2b_sandbox"):
+        with pytest.raises(OSError, match="file not found") as exc_info:
+            sb.read_file("/mnt/user-data/workspace/a.txt")
+
+    assert not isinstance(exc_info.value, FileNotFoundError)
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_read_file_permission_error_with_missing_hint_raises_permission_error(caplog):
+    sb = _make_sandbox(
+        FakeClient(files=_RaisingFilesAPI(PermissionError("no such file or directory: /secret"))),
+        sandbox_id="sb-read-perm-missing-hint",
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="deerflow.community.e2b_sandbox.e2b_sandbox"):
+        with pytest.raises(PermissionError):
+            sb.read_file("/mnt/user-data/workspace/secret.txt")
+
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
 
 
 def _outputs_dir(tmp_path):
@@ -6327,17 +6411,24 @@ def test_append_accumulates_existing_content():
 def test_append_decodes_bytes_preimage():
     # FakeFilesAPI.read() returns str for valid utf-8. A bytes pre-image is
     # what hits the decode branch before concatenation.
-    class BytesFilesAPI(FakeFilesAPI):
-        def read(self, path: str, *, format: str | None = None):
-            self.read_calls.append((path, format))
-            return self.store[path]
-
-    files = BytesFilesAPI(store={"/home/user/outputs/report.txt": b"hello"})
+    files = _BytesFilesAPI(store={"/home/user/outputs/report.txt": b"hello"})
     sb = _make_sandbox(FakeClient(files=files))
 
     sb.write_file("/mnt/user-data/outputs/report.txt", " world", append=True)
 
     assert files.write_calls == [("/home/user/outputs/report.txt", "hello world")]
+
+
+def test_append_decodes_gb18030_bytes_preimage():
+    # M1-14: the append pre-read goes through sniff_decode, so a GB18030
+    # pre-image appends losslessly instead of mojibake via errors="replace".
+    text = "中文注释：设备自检失败"
+    files = _BytesFilesAPI(store={"/home/user/outputs/report.txt": text.encode("gbk")})
+    sb = _make_sandbox(FakeClient(files=files))
+
+    sb.write_file("/mnt/user-data/outputs/report.txt", "，已复核", append=True)
+
+    assert files.write_calls == [("/home/user/outputs/report.txt", text + "，已复核")]
 
 
 # ── Remote grep/glob failure contract against a real POSIX sh (#5376) ─────────

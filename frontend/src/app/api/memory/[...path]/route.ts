@@ -1,9 +1,6 @@
 import type { NextRequest } from "next/server";
 
-const BACKEND_BASE_URL =
-  process.env.IDEER_INTERNAL_GATEWAY_BASE_URL ??
-  process.env.NEXT_PUBLIC_BACKEND_BASE_URL ??
-  "http://127.0.0.1:8001";
+import { MEMORY_BACKEND_BASE_URL, proxyMemoryRequest } from "../_shared";
 
 const MEMORY_PROXY_PREFIX = "/api/memory/";
 
@@ -31,7 +28,7 @@ function buildBackendUrl(
 
   const url = new URL(
     `${MEMORY_PROXY_PREFIX}${pathSegments.map(encodeURIComponent).join("/")}`,
-    BACKEND_BASE_URL,
+    MEMORY_BACKEND_BASE_URL,
   );
   // Query parameters are forwarded like upstream's proxy; the path prefix
   // guard above stays in force for the pathname only.
@@ -51,39 +48,7 @@ async function proxyRequest(request: NextRequest, pathSegments: string[]) {
     return new Response(null, { status: 404 });
   }
 
-  const headers = new Headers(request.headers);
-  headers.delete("host");
-  headers.delete("connection");
-  headers.delete("content-length");
-  // The client must not be able to forge origin metadata at the gateway.
-  for (const header of [
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-forwarded-proto",
-  ]) {
-    headers.delete(header);
-  }
-
-  const hasBody = !["GET", "HEAD"].includes(request.method);
-  const response = await fetch(backendUrl, {
-    method: request.method,
-    headers,
-    body: hasBody ? await request.arrayBuffer() : undefined,
-  });
-
-  const body = await response.arrayBuffer();
-  const responseHeaders = new Headers(response.headers);
-  // undici already decoded the body, so stale transfer headers would make
-  // the browser double-decode or mismatch lengths once the gateway enables
-  // compression (report 07-M3).
-  responseHeaders.delete("content-encoding");
-  responseHeaders.delete("content-length");
-  responseHeaders.delete("transfer-encoding");
-
-  return new Response(body, {
-    status: response.status,
-    headers: responseHeaders,
-  });
+  return proxyMemoryRequest(request, backendUrl);
 }
 
 export async function GET(

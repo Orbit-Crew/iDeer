@@ -1,5 +1,6 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { type Locator, type Page } from "@playwright/test";
 
+import { expect, test } from "../fixtures/zero-silence";
 import { mockLangGraphAPI } from "../utils/mock-api";
 
 async function selectAgent(page: Page, scenario: RegExp, agent: RegExp) {
@@ -605,10 +606,6 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
   test("selects the meeting-minutes summary template without duplicate keys", async ({
     page,
   }) => {
-    const consoleErrors: string[] = [];
-    page.on("console", (message) => {
-      if (message.type() === "error") consoleErrors.push(message.text());
-    });
     mockLangGraphAPI(page);
     await page.goto("/workspace/chats/new");
     await selectAgent(page, /Creative Design/, /Creative Exploration/);
@@ -620,11 +617,6 @@ test.describe("@smoke WorkBuddy cascade bar", () => {
     await expect(page.locator("textarea[name='message']")).toHaveValue(
       /方案进行深度追问/,
     );
-    expect(
-      consoleErrors.some((error) =>
-        error.includes("two children with the same key"),
-      ),
-    ).toBe(false);
   });
 
   test("deselects chip when clicked again", async ({ page }) => {

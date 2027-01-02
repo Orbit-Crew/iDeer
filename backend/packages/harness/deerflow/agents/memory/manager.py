@@ -16,6 +16,7 @@ do not impede pluggability.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import inspect
 import json
@@ -51,6 +52,14 @@ _manager_lock = threading.Lock()
 # rebuild only the judge when memory.prescreen / memory.signal_classification
 # changes. None = no manager built yet (or reset).
 _memory_judge_signature: str | None = None
+# Signature of the host model catalog (``get_app_config().models``, already
+# merged with the managed-model directory) the cached manager's host LLM was
+# built from. ``models`` is documented as hot-reloadable, but the manager
+# singleton (and its host LLM) is constructed once; this lets
+# get_memory_manager() rebuild only the host LLM when the catalog changes, so
+# a cold start with ``models: []`` does not poison ``self._llm`` with ``None``.
+# None = no manager built yet (or reset, or an explicit backend model).
+_memory_llm_signature: str | None = None
 
 
 def context_query_kwargs(get_context: Callable[..., str], query: str | None) -> dict[str, str | None]:
@@ -559,6 +568,16 @@ class MemoryManager(BaseModel):
         ``memory.signal_classification`` changes in ``config.yaml``, so toggling
         a mode takes effect without restarting the process. Default: no-op (a
         backend without a judge ignores it).
+        """
+        return None
+
+    def refresh_llm(self, llm: Any) -> None:
+        """Replace the host-injected LLM after a host model hot-reload.
+
+        Called by :func:`get_memory_manager` when the host model catalog
+        changes, so a model hot-added after an empty cold start takes effect
+        without restarting the process. Default: no-op (a backend without a
+        host LLM ignores it).
         """
         return None
 
@@ -1099,6 +1118,100 @@ def _refresh_judge_for_reloaded_config(manager: MemoryManager) -> None:
     logger.info("Memory judge refreshed after a memory judging-config change")
 
 
+def _host_llm_signature() -> str | None:
+    """Hash of the effective host model catalog, or ``None`` if unreadable.
+
+    ``get_app_config()`` merges the managed-model directory into ``models``
+    after YAML profiles, so signing the merged catalog catches both a
+    ``config.yaml`` edit and a managed-model add/remove. ``None`` means the
+    catalog could not be read (transient config error); callers must not
+    cache or publish in that case. An empty catalog is a distinct signature
+    (hash of ``[]``), not ``None`` -- emptying the catalog must be detectable
+    and must not block a later model from refreshing. Only the hash is kept,
+    so credential values in a model entry never sit in the signature.
+    """
+    try:
+        from deerflow.config.app_config import get_app_config
+
+        models = getattr(get_app_config(), "models", None)
+    except Exception:
+        return None
+    if models is None:
+        return None
+    try:
+        entries: list[Any] = []
+        for entry in models:
+            if hasattr(entry, "model_dump"):
+                entries.append(entry.model_dump(mode="json"))
+            elif isinstance(entry, Mapping):
+                entries.append(dict(entry))
+            elif hasattr(entry, "__dict__"):
+                entries.append(vars(entry))
+            else:
+                entries.append(repr(entry))
+        payload = json.dumps(entries, sort_keys=True, default=str)
+    except Exception:
+        return None
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _has_explicit_memory_model(manager: MemoryManager | None = None) -> bool:
+    """Whether the current memory config pins its own memory model.
+
+    Mirrors ``DeerMem.from_config``: a truthy ``backend_config.model.model``
+    means the backend builds its LLM from that dedicated config, so a host
+    catalog change must never overwrite it with the host default.
+    """
+    try:
+        backend_config = get_memory_config().backend_config
+    except Exception:
+        backend_config = manager.backend_config if manager is not None else None
+    if not isinstance(backend_config, Mapping):
+        return False
+    model_cfg = backend_config.get("model")
+    if isinstance(model_cfg, Mapping):
+        return bool(model_cfg.get("model"))
+    return bool(getattr(model_cfg, "model", None)) if model_cfg is not None else False
+
+
+def _refresh_llm_for_reloaded_config(manager: MemoryManager) -> None:
+    """Rebuild the host LLM when the host model catalog changed.
+
+    The manager singleton is built once, yet ``models`` is hot-reloadable:
+    a cold start with ``models: []`` would otherwise keep ``self._llm`` at
+    ``None`` forever. Rebuild here so storage / queue / judge dependencies
+    stay intact and only the host LLM is swapped. An explicit
+    ``backend_config.model`` is left untouched, and a signature that cannot
+    be read never publishes (nor caches) anything.
+    """
+    global _memory_llm_signature
+    if _has_explicit_memory_model(manager):
+        return
+    signature = _host_llm_signature()
+    if signature is None or signature == _memory_llm_signature:
+        return
+    try:
+        llm = _host_default_llm()
+    except Exception:
+        # _host_default_llm normally degrades to None itself; never let a
+        # builder blow up every memory call, and do not cache the attempt --
+        # the next lookup retries against the current catalog.
+        logger.error("Failed to rebuild the host LLM from the reloaded model catalog; keeping the previous LLM", exc_info=True)
+        return
+    # Publish under the manager lock, revalidating first: another thread may
+    # have rolled the catalog back (model added then removed) while this LLM
+    # was being built, and installing it then would resurrect a superseded
+    # model. If the catalog moved, drop this build; the next lookup rebuilds.
+    with _manager_lock:
+        if _has_explicit_memory_model(manager):
+            return
+        if _host_llm_signature() != signature:
+            return
+        manager.refresh_llm(llm)
+        _memory_llm_signature = signature
+    logger.info("Host LLM refreshed after a model catalog change")
+
+
 def resolve_deermem_storage_path(backend_config: Mapping[str, Any]) -> str:
     """Return the absolute DeerMem data root the host injects for ``backend_config``.
 
@@ -1129,12 +1242,16 @@ def get_memory_manager() -> MemoryManager:
     :func:`reset_memory_manager` to force re-resolution (tests / runtime
     backend switching).
     """
-    global _memory_manager, _memory_judge_signature
+    global _memory_manager, _memory_judge_signature, _memory_llm_signature
     if _memory_manager is not None:
         # The manager is built once; refresh only the judge so a hot-reloaded
         # memory.prescreen / memory.signal_classification takes effect (a mode
         # switch must not keep a stale judge deciding or a stale skip persisting).
         _refresh_judge_for_reloaded_config(_memory_manager)
+        # Likewise refresh only the host LLM when the model catalog changed,
+        # so a model hot-added after an empty cold start is not poisoned by
+        # the initial ``None`` (explicit backend_config.model is left alone).
+        _refresh_llm_for_reloaded_config(_memory_manager)
         return _memory_manager
 
     # deer-flow is multi-threaded: memory injection runs via asyncio.to_thread,
@@ -1168,6 +1285,7 @@ def get_memory_manager() -> MemoryManager:
         # (mode=="tool" requires search) can fire on the factory path too.
         _memory_manager = cls.from_config(backend_config, mode=cfg.mode, **host_hooks)
         _memory_judge_signature = _judging_config_signature(cfg)
+        _memory_llm_signature = None if _has_explicit_memory_model(_memory_manager) else _host_llm_signature()
         logger.info("Memory manager resolved: %s (manager_class=%r)", cls.__name__, manager_class)
         return _memory_manager
 
@@ -1205,8 +1323,9 @@ def reset_memory_manager() -> None:
     The next :func:`get_memory_manager` call re-reads the config and re-scans
     backends. Use this in tests or when switching backends at runtime.
     """
-    global _memory_manager, _backends_cache, _memory_judge_signature
+    global _memory_manager, _backends_cache, _memory_judge_signature, _memory_llm_signature
     with _manager_lock:
         _memory_manager = None
         _backends_cache = None
         _memory_judge_signature = None
+        _memory_llm_signature = None
