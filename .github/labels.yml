@@ -131,3 +131,8 @@ labels:
   - name: first-time-contributor
     color: c2e0c6
     description: First contribution to this repository — be welcoming
+
+  # ── CI triggers (manual) ──────────────────────────────────────────────────
+  - name: run-lighthouse
+    color: f9d0c4
+    description: "Manual trigger: run nightly Lighthouse CI on this PR when applied"
