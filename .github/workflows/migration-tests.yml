@@ -12,7 +12,11 @@ on:
       - 'backend/tests/_migration_test_support.py'
       - '.github/workflows/migration-tests.yml'
   pull_request:
+    # Trigger layer intentionally omits `paths` so "Migration Gate" always
+    # reports status on every PR (no silent omission; enforced by
+    # test_migration_gate.py). Precision is gated only inside select-migration.
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 concurrency:
   group: migration-${{ github.event.pull_request.number || github.ref }}
