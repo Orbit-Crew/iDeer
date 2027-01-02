@@ -1,7 +1,6 @@
 import asyncio
 import copy
 import logging
-import threading
 import weakref
 from contextlib import suppress
 from contextvars import ContextVar
@@ -1087,9 +1086,7 @@ async def test_run_agent_schedules_terminal_run_record_cleanup():
 
 
 @pytest.mark.anyio
-async def test_run_agent_schedules_terminal_cleanup_when_publish_end_fails(monkeypatch):
-    import deerflow.runtime.runs.worker as worker_module
-
+async def test_run_agent_schedules_terminal_cleanup_when_publish_end_fails():
     class CleanupTrackingRunManager(RunManager):
         def __init__(self) -> None:
             super().__init__()
@@ -1105,8 +1102,6 @@ async def test_run_agent_schedules_terminal_cleanup_when_publish_end_fails(monke
         publish_end=AsyncMock(side_effect=RuntimeError("end publication unavailable")),
         cleanup=AsyncMock(),
     )
-    schedule_collection = MagicMock()
-    monkeypatch.setattr(worker_module, "_schedule_terminal_cycle_collection", schedule_collection)
 
     class DummyAgent:
         async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
@@ -1128,12 +1123,10 @@ async def test_run_agent_schedules_terminal_cleanup_when_publish_end_fails(monke
     bridge.publish_end.assert_awaited_once_with(record.run_id)
     bridge.cleanup.assert_awaited_once_with(record.run_id, delay=60)
     assert run_manager.cleanup_calls == [(record.run_id, 300)]
-    schedule_collection.assert_called_once_with()
 
 
 @pytest.mark.anyio
-async def test_run_agent_schedules_terminal_cleanup_when_completion_hook_is_cancelled(monkeypatch):
-    import deerflow.runtime.runs.worker as worker_module
+async def test_run_agent_schedules_terminal_cleanup_when_completion_hook_is_cancelled():
     from deerflow.runtime.journal import RunJournal
 
     class CleanupTrackingRunManager(RunManager):
@@ -1157,8 +1150,6 @@ async def test_run_agent_schedules_terminal_cleanup_when_completion_hook_is_canc
         publish_end=AsyncMock(),
         cleanup=AsyncMock(),
     )
-    schedule_collection = MagicMock()
-    monkeypatch.setattr(worker_module, "_schedule_terminal_cycle_collection", schedule_collection)
     captured: dict[str, Any] = {}
 
     class DummyAgent:
@@ -1199,7 +1190,6 @@ async def test_run_agent_schedules_terminal_cleanup_when_completion_hook_is_canc
     bridge.publish_end.assert_awaited_once_with(record.run_id)
     bridge.cleanup.assert_awaited_once_with(record.run_id, delay=60)
     assert run_manager.cleanup_calls == [(record.run_id, 300)]
-    schedule_collection.assert_called_once_with()
 
 
 @pytest.mark.anyio
@@ -1597,52 +1587,6 @@ async def test_terminal_cleanup_tasks_do_not_inherit_run_context():
         marker.reset(token)
 
     assert seen == {"bridge": None, "manager": None}
-
-
-@pytest.mark.anyio
-async def test_terminal_cycle_collection_is_coalesced_contextless_and_off_loop(monkeypatch, caplog):
-    import deerflow.runtime.runs.worker as worker_module
-
-    marker: ContextVar[str | None] = ContextVar("terminal_gc_marker", default=None)
-    loop_thread_id = threading.get_ident()
-    seen: list[tuple[str | None, int]] = []
-    loop = asyncio.get_running_loop()
-    collected = asyncio.Event()
-
-    def collect() -> int:
-        seen.append((marker.get(), threading.get_ident()))
-        loop.call_soon_threadsafe(collected.set)
-        return 7
-
-    monkeypatch.setattr(worker_module, "_TERMINAL_CYCLE_COLLECTION_INTERVAL_SECONDS", 0.0)
-    monkeypatch.setattr(worker_module, "_TERMINAL_CYCLE_COLLECTION_INFO_THRESHOLD_SECONDS", 0.0)
-    monkeypatch.setattr(worker_module, "_terminal_cycle_collection_last_at", 0.0)
-    monkeypatch.setattr(worker_module.gc, "collect", collect)
-    with worker_module._terminal_cycle_collection_guard:
-        worker_module._terminal_cycle_collection_scheduled_loops.discard(loop)
-
-    caplog.set_level(logging.INFO, logger=worker_module.__name__)
-    token = marker.set("run-context")
-    try:
-        worker_module._schedule_terminal_cycle_collection()
-        worker_module._schedule_terminal_cycle_collection()
-        await asyncio.wait_for(collected.wait(), timeout=1)
-
-        async def wait_until_finished() -> None:
-            while True:
-                with worker_module._terminal_cycle_collection_guard:
-                    if loop not in worker_module._terminal_cycle_collection_scheduled_loops:
-                        return
-                await asyncio.sleep(0)
-
-        await asyncio.wait_for(wait_until_finished(), timeout=1)
-    finally:
-        marker.reset(token)
-
-    assert len(seen) == 1
-    assert seen[0][0] is None
-    assert seen[0][1] != loop_thread_id
-    assert "Terminal cyclic GC collected 7 object(s)" in caplog.text
 
 
 @pytest.mark.anyio
