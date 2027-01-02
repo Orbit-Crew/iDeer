@@ -1,8 +1,22 @@
 name: Test Lane Shadow
 
+# P1 CI reduction — why the pull_request trigger stays (red line):
+# this workflow owns 5 of the 6 develop ruleset-required checks
+# (lint, lint-frontend, e2e-tests, frontend-unit-tests and
+# "PR Standard Gate", verified via the rulesets API). A trigger-level
+# `paths` filter that skipped this workflow would leave those checks
+# unreported and block merge, so precision here is job-level only
+# (the `select` lane plan plus the `changes` side split for `lint`).
+# Nightly/manual runs therefore execute a governance-only job; the
+# heavy lanes already have dedicated scheduled workflows
+# (e2e-tests.yml 02:00, backend-unit-tests.yml 03:00,
+# frontend-unit-tests.yml 03:00, blocking-io 02:30).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: "45 2 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: pr-test-lanes-${{ github.event.pull_request.number }}
@@ -13,7 +27,7 @@ permissions:
 
 jobs:
   select:
-    if: github.event.pull_request.draft == false
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     outputs:
       channels: ${{ steps.plan.outputs.channels }}
@@ -35,6 +49,68 @@ jobs:
           name: lane-plan-${{ github.run_id }}
           path: plan.json
           if-no-files-found: error
+
+  # Side split for the `lint` job only: backend-only PRs skip the frontend
+  # install/lint/typecheck/build and frontend-only PRs skip backend lint.
+  # Fail-open: shared inputs (scripts, workflows, docker, deploy, locks)
+  # or an empty/undecidable diff enables both sides, matching the
+  # selector's "unknown/infra expands validation" rule.
+  changes:
+    needs: select
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      backend: ${{ steps.diff.outputs.backend }}
+      frontend: ${{ steps.diff.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" || true)"
+          has_backend=false; has_frontend=false; has_other=false
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+            case "$path" in
+              backend/*) has_backend=true ;;
+              frontend/*) has_frontend=true ;;
+              # Shared inputs can affect either side; docs/other files cannot.
+              scripts/*|.github/*|docker/*|deploy/*|contracts/*|resources/*|workflows/*|Makefile|pyproject.toml|uv.lock|pnpm-lock.yaml|package.json|pnpm-workspace.yaml|next.config.*|config.yaml|config.example.yaml|extensions_config.*) has_other=true ;;
+            esac
+          done <<< "$changed"
+          if [[ -z "$changed" || "$has_other" == "true" || ( "$has_backend" == "false" && "$has_frontend" == "false" ) ]]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend=$has_backend" >> "$GITHUB_OUTPUT"
+            echo "frontend=$has_frontend" >> "$GITHUB_OUTPUT"
+          fi
+
+  nightly-governance:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify static test ownership inventory
+        run: python3 scripts/test_inventory.py --json > test-inventory.json
+      - name: Verify lane entry contracts
+        run: python3 scripts/check_test_contracts.py --json
+      - name: Verify guidance mirrors
+        run: python3 scripts/sync_agent_guidance.py --check
+      - name: Check every label applied by triage.yml is declared in labels.yml
+        run: python3 scripts/check_label_declarations.py
+      - name: Verify document governance contracts
+        run: python3 scripts/check_documents.py --repo-root .
 
   test-contracts:
     needs: select
@@ -239,8 +315,8 @@ jobs:
           if-no-files-found: ignore
 
   lint:
-    needs: [select, test-contracts]
-    if: contains(needs.select.outputs.channels, 'static-checks')
+    needs: [select, test-contracts, changes]
+    if: github.event_name == 'pull_request' && contains(needs.select.outputs.channels, 'static-checks')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -257,21 +333,27 @@ jobs:
       - run: corepack enable
       - run: corepack prepare pnpm@10.26.2 --activate
       - name: Install backend dependencies
+        if: needs.changes.outputs.backend == 'true'
         working-directory: backend
         run: uv sync --group dev
       - name: Install frontend dependencies
+        if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         run: pnpm install --frozen-lockfile
       - name: Lint backend
+        if: needs.changes.outputs.backend == 'true'
         working-directory: backend
         run: make lint
       - name: Check frontend lint and types
+        if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         run: pnpm check
       - name: Architecture boundary check
+        if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         run: npx depcruise src/ --config .dependency-cruiser.cjs
       - name: Build frontend
+        if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         env:
           BETTER_AUTH_SECRET: local-dev-secret
@@ -290,7 +372,7 @@ jobs:
   # report_test_lane_summary.py (selected-but-skipped is "missing-required-result").
   backend-coverage:
     needs: [select, backend-unit-tests]
-    if: always()
+    if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - name: Preserve the legacy check name
@@ -308,7 +390,7 @@ jobs:
 
   backend-serial:
     needs: [select, backend-unit-tests]
-    if: always()
+    if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - name: Preserve the legacy check name
@@ -321,7 +403,7 @@ jobs:
 
   frontend-coverage:
     needs: [select, frontend-unit-tests]
-    if: always()
+    if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - name: Preserve the legacy check name
@@ -339,7 +421,7 @@ jobs:
 
   lint-frontend:
     needs: [select, lint]
-    if: always()
+    if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - name: Preserve the legacy check name
@@ -357,7 +439,7 @@ jobs:
 
   agent-guidance:
     needs: [select, test-contracts]
-    if: always()
+    if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - name: Preserve the legacy check name
@@ -370,7 +452,7 @@ jobs:
 
   pr-standard-shadow:
     name: PR Standard Gate
-    if: always() && github.event.pull_request.draft == false
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false
     needs:
       - select
       - test-contracts
