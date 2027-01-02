@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.sandbox.download import DEFAULT_DOWNLOAD_LIMIT as _MAX_DOWNLOAD_SIZE
 from deerflow.sandbox.download import download_limit, read_download_stream
+from deerflow.sandbox.encoding import DecodedText, sniff_decode
 from deerflow.sandbox.remote_list_dir import parse_remote_list_dir_output, remote_list_dir_command
 from deerflow.sandbox.sandbox import Sandbox, _validate_extra_env
 from deerflow.sandbox.search import GrepMatch, path_matches, should_ignore_path_under_root, truncate_line
@@ -294,6 +295,23 @@ class AioSandbox(Sandbox):
                 if isinstance(message, str):
                     folded = message.casefold()
                     return any(hint in folded for hint in _MISSING_FILE_MESSAGE_HINTS)
+        return False
+
+    @staticmethod
+    def _is_permission_error(error: BaseException) -> bool:
+        """True when a read_file failure is a permission refusal, not a miss."""
+        if isinstance(error, PermissionError):
+            return True
+        if isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EPERM):
+            return True
+        if getattr(error, "status_code", None) in (401, 403):
+            return True
+        body = getattr(error, "body", None)
+        if isinstance(body, dict):
+            message = body.get("message")
+            if isinstance(message, str):
+                folded = message.casefold()
+                return any(hint in folded for hint in ("permission denied", "access denied", "operation not permitted", "not permitted", "eacces", "eperm"))
         return False
 
     def _cleanup_bash_session_best_effort(self, client, session_id: str) -> None:
@@ -1054,6 +1072,12 @@ class AioSandbox(Sandbox):
 
         Returns:
             The content of the file.
+
+        Raises:
+            FileNotFoundError: If the file does not exist.
+            PermissionError: If the file cannot be read for permission reasons.
+            OSError: For other sandbox read failures.
+            UnicodeDecodeError: If the content is not decodable text.
         """
         try:
             kwargs = {}
@@ -1062,23 +1086,60 @@ class AioSandbox(Sandbox):
             if end_line is not None:
                 kwargs["end_line"] = max(end_line, 0)
             result = self._client.file.read_file(file=path, **kwargs)
-            return result.data.content if result.data else ""
+            if not result.data:
+                return DecodedText("", None)
+            raw = result.data.content
+            if raw is None:
+                return DecodedText("", None)
+            if isinstance(raw, (bytes, bytearray)):
+                # Byte transports carry raw file bytes: sniff strictly
+                # (UTF-8 -> UTF-8 BOM -> GB18030) like LocalSandbox. The
+                # label rides on DecodedText metadata only, never in the
+                # text, and CRLF is preserved verbatim.
+                content, encoding_label = sniff_decode(bytes(raw))
+                return DecodedText(content, encoding_label)
+            # The SDK's FileReadResult.content is already-decoded ``str``;
+            # keep it verbatim (server-side line slicing is forwarded via
+            # kwargs above) apart from a leading BOM character at line 1.
+            if isinstance(raw, str):
+                strip_bom = start_line is None or start_line <= 1
+                return DecodedText(raw[1:] if strip_bom and raw.startswith("\ufeff") else raw, None)
+            return DecodedText(str(raw), None)
         except ValidationError as e:
             # The server reports read failures (e.g. ENOENT) as an error
             # envelope with ``data: {}``, which cannot satisfy the required
             # ``content``/``file`` fields of the SDK's FileReadResult model,
             # so the SDK raises a ValidationError. A missing file is an
             # expected outcome (ReadBeforeWrite probes every new-file write),
-            # so log quietly and return an explicit, model-actionable result
+            # so log quietly at debug (never ERROR, which would trip the
+            # Zero-Silence Guard) and raise the typed missing-file error
             # instead of leaking the pydantic error text.
             logger.debug("Sandbox read_file validation failure for %r: %s", path, e)
-            return f"Error: file not found or unreadable: {path}"
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", path) from e
+        except OSError as e:
+            if self._is_missing_file_error(e):
+                logger.debug("Sandbox read_file hit a missing file at %s: %s", path, e)
+                if isinstance(e, FileNotFoundError):
+                    raise
+                raise FileNotFoundError(errno.ENOENT, e.strerror or "No such file or directory", path) from e
+            if self._is_permission_error(e):
+                logger.error("Permission denied reading file in sandbox: %s (%s)", path, e)
+                raise PermissionError(e.errno or errno.EACCES, e.strerror or "Permission denied", path) from e
+            logger.error("Failed to read file in sandbox: %s", e)
+            raise
+        except UnicodeDecodeError:
+            # Binary / undecodable content: let the caller (sandbox tools)
+            # render the dedicated binary-file guidance.
+            raise
         except Exception as e:
             if self._is_missing_file_error(e):
                 logger.debug("Sandbox read_file hit a missing file at %s: %s", path, e)
-            else:
-                logger.error(f"Failed to read file in sandbox: {e}")
-            return f"Error: {e}"
+                raise FileNotFoundError(errno.ENOENT, "No such file or directory", path) from e
+            if self._is_permission_error(e):
+                logger.error("Permission denied reading file in sandbox: %s (%s)", path, e)
+                raise PermissionError(errno.EACCES, "Permission denied", path) from e
+            logger.error("Failed to read file in sandbox: %s", e)
+            raise OSError(f"Failed to read file '{path}' from sandbox: {e}") from e
 
     def download_file(self, path: str, *, max_bytes: int | None = None) -> bytes:
         """Download file bytes from the sandbox.
