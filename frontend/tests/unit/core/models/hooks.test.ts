@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import React from "react";
 import { describe, test, expect, vi, afterEach } from "vitest";
@@ -79,6 +83,26 @@ describe("useModels", () => {
 
     expect(result.current.models).toEqual([]);
     expect(result.current.error).toBeDefined();
+  });
+
+  test("marks the models query silentError because the banner renders failures", async () => {
+    const { loadModels } = await import("@/core/models/api");
+    vi.mocked(loadModels).mockRejectedValue(new Error("Network error"));
+    let capturedClient: QueryClient | undefined;
+
+    const { useModels } = await import("@/core/models/hooks");
+    renderHook(
+      () => {
+        capturedClient = useQueryClient();
+        return useModels({ enabled: false });
+      },
+      { wrapper: createWrapper() },
+    );
+
+    const query = capturedClient
+      ?.getQueryCache()
+      .find({ queryKey: ["models"] });
+    expect(query?.options.meta).toEqual({ silentError: true });
   });
 
   test("does not fetch when enabled is false", async () => {
