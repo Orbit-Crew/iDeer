@@ -42,6 +42,8 @@ const terminalEventTypes = new Set<WorkflowEvent["type"]>([
   "run_cancelled",
 ]);
 
+const terminalStatuses = new Set(["completed", "failed", "cancelled"]);
+
 // Bounded retention for the streamed event log (report 06-L3): the backend
 // already fails a run past max_events_per_run; this keeps the viewer's memory
 // and render cost flat by retaining only the newest events past the window.
@@ -212,10 +214,28 @@ export function useRunStatus(
   });
   const [streamedStatus, setStreamedStatus] = useState<RunStatus | null>(null);
   const [fallbackPolling, setFallbackPolling] = useState(false);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
   const lastEventSeq = useRef(0);
+  const dataRef = useRef(data);
+  const closedRunIdRef = useRef<string | null>(null);
+  const hasSnapshot = Boolean(data);
 
   useEffect(() => {
+    dataRef.current = data;
     if (!data) return;
+    if (
+      closedRunIdRef.current === data.run_id &&
+      !terminalStatuses.has(data.status)
+    ) {
+      // The stream closed on a terminal event, but a refetch now reports a
+      // non-terminal status (e.g. a failed run resumed out of band). Re-open
+      // the stream from the last event already applied, preserving the
+      // accumulated steps/events instead of rebuilding from the snapshot
+      // (which carries no node state); the resumed event flips the status.
+      closedRunIdRef.current = null;
+      setReconnectNonce((nonce) => nonce + 1);
+      return;
+    }
     setStreamedStatus((current) => {
       if (current?.run_id === data.run_id) return current;
       // A snapshot does not contain all events or node state. Replay from zero
@@ -226,7 +246,8 @@ export function useRunStatus(
   }, [data]);
 
   useEffect(() => {
-    if (!name || !runId || !data) return;
+    if (!name || !runId || !hasSnapshot) return;
+    closedRunIdRef.current = null;
     let source: EventSource | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -254,7 +275,10 @@ export function useRunStatus(
         if (!event || event.seq <= lastEventSeq.current) return;
         lastEventSeq.current = event.seq;
         setStreamedStatus((current) => {
-          const base = current ?? { ...data, events: [] };
+          const snapshot = dataRef.current;
+          const base =
+            current ?? (snapshot ? { ...snapshot, events: [] } : null);
+          if (!base) return current;
           const events = [...(base.events ?? []), event];
           return {
             ...applyWorkflowEvent(base, event),
@@ -268,9 +292,10 @@ export function useRunStatus(
         // through the snapshot's watermark before treating a terminal as final.
         if (
           terminalEventTypes.has(event.type) &&
-          event.seq >= (data.last_event_seq ?? 0)
+          event.seq >= (dataRef.current?.last_event_seq ?? 0)
         ) {
           closed = true;
+          closedRunIdRef.current = runId;
           source?.close();
           if (retryTimer) clearTimeout(retryTimer);
           if (pollTimer) clearInterval(pollTimer);
@@ -310,7 +335,7 @@ export function useRunStatus(
       if (retryTimer) clearTimeout(retryTimer);
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [data, name, refetch, runId]);
+  }, [hasSnapshot, name, reconnectNonce, refetch, runId]);
 
   return {
     runStatus: streamedStatus ?? data ?? null,

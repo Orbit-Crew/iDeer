@@ -3,20 +3,23 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 
-import { computeNextSubtask, subtaskNotification } from "./subtask-update";
+import { computeNextSubtask } from "./subtask-update";
 import type { Subtask } from "./types";
 
 export interface SubtaskContextValue {
   tasks: Record<string, Subtask>;
-  // Always mirrors the latest `tasks` (updated during render). `updateSubtask`
-  // reads/writes through this instead of a closure snapshot so async callers
-  // (e.g. a late-resolving backfill) merge into current state, not stale state.
+  /**
+   * Compatibility ref mirroring committed `tasks` (synced in a post-commit
+   * effect, never written during render). Prefer functional `setTasks` or
+   * `useUpdateSubtask` over reading or mutating this ref.
+   */
   tasksRef: React.RefObject<Record<string, Subtask>>;
-  setTasks: (tasks: Record<string, Subtask>) => void;
+  setTasks: React.Dispatch<React.SetStateAction<Record<string, Subtask>>>;
 }
 
 // No default value: consuming outside a Provider is a bug (the hook throws),
@@ -29,13 +32,12 @@ export const SubtaskContext = createContext<SubtaskContextValue | undefined>(
 export function SubtasksProvider({ children }: { children: React.ReactNode }) {
   const [tasks, setTasks] = useState<Record<string, Subtask>>({});
   const tasksRef = useRef(tasks);
-  // Keep the ref pointing at the freshest state on every render so reads in
-  // async callbacks (backfill `.then`) never see a stale map.
-  tasksRef.current = tasks;
+  useEffect(() => {
+    tasksRef.current = tasks;
+  }, [tasks]);
+  const value = useMemo(() => ({ tasks, tasksRef, setTasks }), [tasks]);
   return (
-    <SubtaskContext.Provider value={{ tasks, tasksRef, setTasks }}>
-      {children}
-    </SubtaskContext.Provider>
+    <SubtaskContext.Provider value={value}>{children}</SubtaskContext.Provider>
   );
 }
 
@@ -55,45 +57,24 @@ export function useSubtask(id: string) {
 }
 
 export function useUpdateSubtask() {
-  const { tasksRef, setTasks } = useSubtaskContext();
-  const shouldNotifyAfterRenderRef = useRef(false);
-  // No deps: must run after every render to check the ref set during render.
-  useEffect(() => {
-    if (!shouldNotifyAfterRenderRef.current) {
-      return;
-    }
-    shouldNotifyAfterRenderRef.current = false;
-    setTasks({ ...tasksRef.current });
-  });
+  const { setTasks } = useSubtaskContext();
 
   const updateSubtask = useCallback(
     (task: Partial<Subtask> & { id: string }) => {
-      // Read the *latest* state via the ref, never a `tasks` snapshot captured in
-      // this callback's closure. Without this, an in-flight
-      // fetchSubtaskSteps().then(updateSubtask) resolving late would write a stale
-      // map, clobbering SSE steps/status and sibling subtasks added meanwhile (#3779).
-      const current = tasksRef.current;
-      const { next, becameTerminal, changed } = computeNextSubtask(
-        current[task.id],
-        task,
-      );
-
-      current[task.id] = next;
-
-      // Gate on an actual state change, not mere field presence. The terminal
-      // ToolMessage is re-parsed on every MessageList render and always carries
-      // modelName/usage, so a presence check would setTasks({...}) with a fresh
-      // reference each render — an infinite loop. `subtaskNotification` routes a
-      // terminal transition through the deferred (after-render) path and skips
-      // no-op re-parses entirely.
-      const notify = subtaskNotification(task, { becameTerminal, changed });
-      if (notify === "eager") {
-        setTasks({ ...current });
-      } else if (notify === "deferred") {
-        shouldNotifyAfterRenderRef.current = true;
-      }
+      // Derive the next entry inside a functional updater so concurrent or
+      // late-resolving callers (e.g. fetchSubtaskSteps backfill) always merge
+      // into the latest state without mutating `prev` in place (#3779).
+      // Returning `prev` when nothing materially changed lets React bail out
+      // without re-rendering on idempotent re-parses.
+      setTasks((prev) => {
+        const { next, changed } = computeNextSubtask(prev[task.id], task);
+        if (!changed) {
+          return prev;
+        }
+        return { ...prev, [task.id]: next };
+      });
     },
-    [tasksRef, setTasks],
+    [setTasks],
   );
 
   return updateSubtask;
