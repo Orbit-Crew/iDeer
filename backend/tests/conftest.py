@@ -249,7 +249,12 @@ def _reset_skills_cache_reset_tracker():
     prompt_module = sys.modules.get("deerflow.agents.lead_agent.prompt")
     if prompt_module is not None:
         prompt_module._skills_cache_reset_tracker.reset()
-    yield
+    try:
+        yield
+    finally:
+        prompt_module = sys.modules.get("deerflow.agents.lead_agent.prompt")
+        if prompt_module is not None:
+            prompt_module._skills_cache_reset_tracker.reset()
 
 
 @pytest.fixture(autouse=True)
