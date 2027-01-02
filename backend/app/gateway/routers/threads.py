@@ -1893,24 +1893,44 @@ async def _persist_run_history_metadata_background(
     audited_message_ids: set[str],
 ) -> None:
     """Best-effort history migration behind durable checkpoint admission."""
+    from deerflow.runtime.goal import _call_checkpointer_method
     from deerflow.runtime.runs.worker import persist_run_history_metadata
+
+    if not duration_run_ids and not message_run_ids and not audited_message_ids:
+        return
 
     try:
         async with reserve_checkpoint_write(request, thread_id, user_id=user_id):
             from app.gateway.deps import get_run_event_store, get_run_manager
 
-            authoritative_message_run_ids = dict(message_run_ids)
-            authoritative_duration_run_ids = set(duration_run_ids)
-            if audited_message_ids:
+            ckpt_tuple = await _call_checkpointer_method(
+                checkpointer,
+                "aget_tuple",
+                "get_tuple",
+                {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
+            )
+            if ckpt_tuple is None:
+                return
+            latest_metadata = getattr(ckpt_tuple, "metadata", None)
+            latest_durations = _checkpoint_run_durations(latest_metadata)
+            latest_message_run_ids = _checkpoint_run_message_ids(latest_metadata)
+
+            pending_audited_message_ids = {message_id for message_id in audited_message_ids if message_id not in latest_message_run_ids}
+            authoritative_message_run_ids = {message_id: run_id for message_id, run_id in message_run_ids.items() if valid_run_message_id_entry(message_id, run_id) and message_id not in latest_message_run_ids}
+            authoritative_duration_run_ids = {run_id for run_id in duration_run_ids if isinstance(run_id, str) and run_id and run_id not in latest_durations}
+            if not pending_audited_message_ids and not authoritative_message_run_ids and not authoritative_duration_run_ids:
+                return
+
+            if pending_audited_message_ids:
                 exact_after_admission = await get_run_event_store(request).find_latest_ai_message_run_ids(
                     thread_id,
-                    audited_message_ids,
+                    pending_audited_message_ids,
                     user_id=user_id,
                 )
-                for message_id in audited_message_ids:
+                for message_id in pending_audited_message_ids:
                     exact_run_id = exact_after_admission.get(message_id)
                     if valid_run_message_id_entry(message_id, exact_run_id):
-                        if authoritative_message_run_ids.get(message_id) != exact_run_id:
+                        if authoritative_message_run_ids.get(message_id) != exact_run_id and exact_run_id not in latest_durations:
                             authoritative_duration_run_ids.add(exact_run_id)
                         authoritative_message_run_ids[message_id] = exact_run_id
 
@@ -1920,6 +1940,8 @@ async def _persist_run_history_metadata_background(
                 user_id=user_id,
                 run_ids=authoritative_duration_run_ids,
             )
+            if not authoritative_durations and not authoritative_message_run_ids:
+                return
 
             await persist_run_history_metadata(
                 checkpointer=checkpointer,

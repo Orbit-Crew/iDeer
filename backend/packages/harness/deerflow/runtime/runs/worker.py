@@ -17,14 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import gc
 import inspect
 import logging
 import os
 import sys
-import threading
-import time
-import weakref
 from collections.abc import Callable, Coroutine, Mapping
 from contextlib import AbstractAsyncContextManager
 from contextvars import Context
@@ -146,73 +142,10 @@ def _log_cancelled_stream_close_failure(
 
 _checkpoint_locks = AsyncKeyedLockTable[str]()
 
-# Completed LangGraph runs can leave callback Contexts and AsyncPregelLoop
-# instances in unreachable reference cycles. They are collectable, but a busy
-# Gateway may promote those cycles into older GC generations faster than the
-# automatic collector revisits them, producing a rising post-GC heap floor.
-# Coalesce terminal full collections so the cycles have a bounded lifetime
-# without paying for a stop-the-world collection on every run.
-_TERMINAL_CYCLE_COLLECTION_INTERVAL_SECONDS = 10.0
-_TERMINAL_CYCLE_COLLECTION_INFO_THRESHOLD_SECONDS = 0.1
-_terminal_cycle_collection_guard = threading.Lock()
-_terminal_cycle_collection_last_at = time.monotonic()
-_terminal_cycle_collection_scheduled_loops: weakref.WeakSet[asyncio.AbstractEventLoop] = weakref.WeakSet()
-
 
 def _create_contextless_task(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
     """Schedule terminal housekeeping without retaining the run's ContextVars."""
     return asyncio.create_task(coro, context=Context())
-
-
-def _schedule_terminal_cycle_collection() -> None:
-    """Coalesce full cyclic-GC passes after completed LangGraph runs."""
-    loop = asyncio.get_running_loop()
-    with _terminal_cycle_collection_guard:
-        if loop in _terminal_cycle_collection_scheduled_loops:
-            return
-        elapsed = time.monotonic() - _terminal_cycle_collection_last_at
-        delay = max(0.0, _TERMINAL_CYCLE_COLLECTION_INTERVAL_SECONDS - elapsed)
-        _terminal_cycle_collection_scheduled_loops.add(loop)
-
-    async def _collect() -> None:
-        global _terminal_cycle_collection_last_at
-
-        try:
-            with _terminal_cycle_collection_guard:
-                now = time.monotonic()
-                if now - _terminal_cycle_collection_last_at < _TERMINAL_CYCLE_COLLECTION_INTERVAL_SECONDS:
-                    return
-                _terminal_cycle_collection_last_at = now
-
-            started_at = time.perf_counter()
-            # Do not run a heap walk synchronously from the event-loop timer.
-            # CPython's collector can still contend for the GIL, so surface slow
-            # passes below rather than claiming this removes every pause.
-            collected = await loop.run_in_executor(None, gc.collect)
-            duration = time.perf_counter() - started_at
-            if duration >= _TERMINAL_CYCLE_COLLECTION_INFO_THRESHOLD_SECONDS:
-                logger.info(
-                    "Terminal cyclic GC collected %d object(s) in %.3f seconds",
-                    collected,
-                    duration,
-                )
-            else:
-                logger.debug(
-                    "Terminal cyclic GC collected %d object(s) in %.3f seconds",
-                    collected,
-                    duration,
-                )
-        finally:
-            with _terminal_cycle_collection_guard:
-                _terminal_cycle_collection_scheduled_loops.discard(loop)
-
-    def _start_collection() -> None:
-        _create_contextless_task(_collect())
-
-    # A blank Context prevents the timer itself from retaining the completed
-    # run. The loop owns the TimerHandle; the WeakSet never keeps a test or
-    # short-lived embedded-client event loop alive.
-    loop.call_later(delay, _start_collection, context=Context())
 
 
 def _remove_callback(config: dict[str, Any], handler: Any) -> None:
@@ -1048,6 +981,7 @@ async def run_agent(
     # earlier runs on the same thread — without it, one stale fallback in
     # history would mark every subsequent run on this thread as ``error``.
     pre_existing_message_ids: set[str] = set()
+    produced_ai_message_ids: set[str] = set()
 
     # Bound agent graph accessor + captured pre-run rollback point; assigned
     # inside the try block so the finally rollback path can fork the pre-run
@@ -1575,6 +1509,14 @@ async def run_agent(
                                     # Custom frames carry task_* events whose payload can hold a delegated
                                     # subagent's messages; see the multi-mode branch below.
                                     llm_error_fallback_message = llm_error_fallback_message or _extract_llm_error_fallback_message(chunk, pre_existing_message_ids)
+                                    produced_ai_message_ids.update(
+                                        _collect_produced_ai_message_ids(
+                                            single_mode,
+                                            chunk,
+                                            pre_existing_message_ids,
+                                            allow_values_diff=not snapshot_capture_failed,
+                                        )
+                                    )
                                 sse_event = _lg_mode_to_sse_event(single_mode)
                                 single_payload = serialize(chunk, mode=single_mode)
                                 if single_mode == "values" and seq_stamper is not None:
@@ -1630,6 +1572,14 @@ async def run_agent(
                                 # includes the child messages task_running custom events
                                 # carry, which are root frames too.
                                 llm_error_fallback_message = llm_error_fallback_message or _extract_llm_error_fallback_message(chunk, pre_existing_message_ids)
+                                produced_ai_message_ids.update(
+                                    _collect_produced_ai_message_ids(
+                                        mode,
+                                        chunk,
+                                        pre_existing_message_ids,
+                                        allow_values_diff=not snapshot_capture_failed,
+                                    )
+                                )
                             await _publish_stream_item(
                                 bridge=bridge,
                                 run_id=run_id,
@@ -1998,7 +1948,14 @@ async def run_agent(
                         # RunRecord lifetime in integer seconds, including admission
                         # delay. Persist zero for sub-second successful turns.
                         duration = max(0, int((updated - created).total_seconds()))
-                        await _persist_run_duration(checkpointer=checkpointer, thread_id=thread_id, run_id=run_id, duration_seconds=duration)
+                        run_message_ids = {message_id: run_id for message_id in produced_ai_message_ids}
+                        await _persist_run_duration(
+                            checkpointer=checkpointer,
+                            thread_id=thread_id,
+                            run_id=run_id,
+                            duration_seconds=duration,
+                            **({"message_run_ids": run_message_ids} if run_message_ids else {}),
+                        )
                     except Exception:
                         logger.debug("Failed to persist run duration for thread %s run %s (non-fatal)", thread_id, run_id)
 
@@ -2321,6 +2278,7 @@ async def run_agent(
                     pre_run_workspace_snapshot = None
                     delivery_content = None
                     produced_output_paths = None
+                    produced_ai_message_ids.clear()
                     graph_input = {}
 
                     # Durable finalization and terminal publication may depend on
@@ -2332,7 +2290,6 @@ async def run_agent(
                     # task, and request payload. Durable run history remains available
                     # through RunStore.
                     _create_contextless_task(run_manager.cleanup(run_id))
-                    _schedule_terminal_cycle_collection()
 
                     if lease_cleanup_interrupt is not None:
                         raise lease_cleanup_interrupt
@@ -3504,12 +3461,14 @@ async def _persist_run_duration(
     thread_id: str,
     run_id: str,
     duration_seconds: int,
+    message_run_ids: dict[str, str] | None = None,
 ) -> None:
-    """Persist one completed run duration in the thread checkpoint metadata."""
-    await persist_run_durations(
+    """Persist one completed run's duration and AI message attribution in checkpoint metadata."""
+    await persist_run_history_metadata(
         checkpointer=checkpointer,
         thread_id=thread_id,
         durations={run_id: duration_seconds},
+        message_run_ids=message_run_ids,
     )
 
 
@@ -3727,6 +3686,79 @@ def _collect_pre_existing_message_ids(values: Any) -> set[str]:
     if not isinstance(messages, (list, tuple)):
         return set()
     return {message_id for message in messages if (message_id := _message_id(message)) is not None}
+
+
+def _is_ai_message_like(obj: Any) -> bool:
+    if isinstance(obj, (AIMessage, AIMessageChunk)):
+        return True
+    if getattr(obj, "type", None) == "ai":
+        return True
+    return isinstance(obj, Mapping) and obj.get("type") == "ai"
+
+
+def _is_non_lead_stream_message_metadata(metadata: Any) -> bool:
+    if not isinstance(metadata, Mapping):
+        return False
+    tags = metadata.get("tags")
+    if isinstance(tags, (list, tuple, set)):
+        for tag in tags:
+            if isinstance(tag, str) and (tag.startswith("middleware:") or tag.startswith("subagent:")):
+                return True
+    return False
+
+
+def _collect_produced_ai_message_ids(
+    mode: str,
+    chunk: Any,
+    pre_existing_ids: set[str],
+    *,
+    allow_values_diff: bool,
+) -> set[str]:
+    """Extract newly produced root-graph AI message IDs from a stream frame."""
+    found: set[str] = set()
+
+    def _add_if_new_ai(candidate: Any) -> None:
+        if not _is_ai_message_like(candidate):
+            return
+        msg_id = _message_id(candidate)
+        if msg_id is not None and msg_id not in pre_existing_ids:
+            found.add(msg_id)
+
+    if mode == "values":
+        if not allow_values_diff or not isinstance(chunk, Mapping):
+            return found
+        messages = chunk.get("messages")
+        if isinstance(messages, Overwrite):
+            messages = messages.value
+        if isinstance(messages, (list, tuple)):
+            for msg in messages:
+                _add_if_new_ai(msg)
+        return found
+
+    if mode == "messages":
+        if isinstance(chunk, tuple) and len(chunk) == 2:
+            message, metadata = chunk
+            if not _is_non_lead_stream_message_metadata(metadata):
+                _add_if_new_ai(message)
+        return found
+
+    if mode == "updates" and isinstance(chunk, Mapping):
+        for update in chunk.values():
+            if not isinstance(update, Mapping):
+                continue
+            messages = update.get("messages")
+            if isinstance(messages, Overwrite):
+                if not allow_values_diff:
+                    continue
+                messages = messages.value
+            if isinstance(messages, (list, tuple)):
+                for msg in messages:
+                    _add_if_new_ai(msg)
+            else:
+                _add_if_new_ai(messages)
+        return found
+
+    return found
 
 
 def _unpack_stream_item(
