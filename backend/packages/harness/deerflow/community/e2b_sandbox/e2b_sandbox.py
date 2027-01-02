@@ -13,6 +13,7 @@ from e2b_code_interpreter import Sandbox as E2BClientSandbox
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.sandbox.download import DEFAULT_DOWNLOAD_LIMIT as _MAX_DOWNLOAD_SIZE
 from deerflow.sandbox.download import download_limit, read_download_stream
+from deerflow.sandbox.encoding import DecodedText, sniff_decode
 from deerflow.sandbox.read_file_contract import split_file_lines
 from deerflow.sandbox.remote_list_dir import parse_remote_list_dir_output, remote_list_dir_command
 from deerflow.sandbox.remote_search import parse_remote_search_output, remote_search_command
@@ -34,6 +35,16 @@ _E2B_NOT_FOUND_SIGNATURES = (
     "sandbox was not found",
     "sandbox not found",
     "paused sandbox",
+)
+
+_MISSING_FILE_HINTS = ("no such file or directory", "no such file", "file not found", "does not exist")
+_PERMISSION_HINTS = (
+    "permission denied",
+    "access denied",
+    "operation not permitted",
+    "not permitted",
+    "eacces",
+    "eperm",
 )
 
 
@@ -234,28 +245,104 @@ class E2BSandbox(Sandbox):
             logger.warning("e2b sandbox ping raised non-fatal error: %s", e)
             return True
 
+    @staticmethod
+    def _is_missing_file_error(error: BaseException) -> bool:
+        """Missing-file read failure (debug-level: ReadBeforeWrite probes).
+
+        Deliberately narrow: type/errno-confirmed misses, or a structured
+        404 whose message names the file. Broad substring matching on
+        arbitrary exceptions would downgrade real breakage (HTTP 500,
+        PermissionError, RuntimeError) into FileNotFoundError at debug level.
+        """
+        if isinstance(error, (FileNotFoundError, FileNotFoundException)):
+            return True
+        if isinstance(error, OSError) and error.errno == errno.ENOENT:
+            return True
+        if getattr(error, "status_code", None) == 404:
+            body = getattr(error, "body", None)
+            if isinstance(body, dict):
+                message = body.get("message")
+                if isinstance(message, str):
+                    folded = message.casefold()
+                    return any(hint in folded for hint in _MISSING_FILE_HINTS)
+        return False
+
+    @staticmethod
+    def _is_permission_error(error: BaseException) -> bool:
+        """True when a read failure is a permission refusal, not a miss."""
+        if isinstance(error, PermissionError):
+            return True
+        if isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EPERM):
+            return True
+        if getattr(error, "status_code", None) in (401, 403):
+            return True
+        body = getattr(error, "body", None)
+        if isinstance(body, dict):
+            message = body.get("message")
+            if isinstance(message, str):
+                folded = message.casefold()
+                return any(hint in folded for hint in _PERMISSION_HINTS)
+        return False
+
     def read_file(
         self,
         path: str,
         start_line: int | None = None,
         end_line: int | None = None,
     ) -> str:
+        """Read the content of a file in the sandbox.
+
+        Raises:
+            FileNotFoundError: If the file does not exist.
+            PermissionError: If the file cannot be read for permission reasons.
+            OSError: For other sandbox read failures.
+            UnicodeDecodeError: If the content is not decodable text.
+        """
         resolved = self._resolve_path(path)
         try:
-            content = self._client.files.read(resolved)
+            raw = self._client.files.read(resolved)
+            if raw is None:
+                return DecodedText("", None)
+            if isinstance(raw, (bytes, bytearray)):
+                # Byte transports carry raw file bytes: sniff strictly
+                # (UTF-8 -> UTF-8 BOM -> GB18030) like LocalSandbox. The
+                # label rides on DecodedText metadata only, never in the
+                # text, and CRLF is preserved verbatim.
+                text, encoding_label = sniff_decode(bytes(raw))
+                decoded = DecodedText(text, encoding_label)
+            elif isinstance(raw, str):
+                # Already-decoded text (the e2b default): keep it verbatim
+                # apart from a leading BOM character.
+                decoded = DecodedText(raw[1:] if raw.startswith("\ufeff") else raw, None)
+            else:
+                decoded = DecodedText(str(raw), None)
             if start_line is None and end_line is None:
-                return content.decode("utf-8", errors="replace") if isinstance(content, bytes) else content or ""
-            text = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else content or ""
-            lines = split_file_lines(text)
+                return decoded
+            lines = split_file_lines(decoded)
             # Clamp like LocalSandbox.read_file: a negative start would otherwise
             # wrap around through Python's negative-index slicing.
             start = max(start_line or 1, 1)
             end = max(end_line, 0) if end_line is not None else len(lines)
-            content = "\n".join(lines[start - 1 : end])
-            return content
+            return DecodedText("\n".join(lines[start - 1 : end]), decoded.encoding_label)
+        except UnicodeDecodeError:
+            # Binary / undecodable content: let the caller (sandbox tools)
+            # render the dedicated binary-file guidance.
+            raise
         except Exception as e:
+            if self._is_permission_error(e):
+                logger.error("Permission denied reading file in e2b sandbox: %s (%s)", path, e)
+                if isinstance(e, OSError):
+                    raise PermissionError(e.errno or errno.EACCES, e.strerror or "Permission denied", path) from e
+                raise PermissionError(errno.EACCES, "Permission denied", path) from e
+            if self._is_missing_file_error(e):
+                logger.debug("Failed to read file %s in e2b sandbox: %s", resolved, e)
+                if isinstance(e, FileNotFoundError):
+                    raise
+                raise FileNotFoundError(errno.ENOENT, "No such file or directory", path) from e
             logger.error("Failed to read file %s in e2b sandbox: %s", resolved, e)
-            return f"Error: {e}"
+            if isinstance(e, OSError):
+                raise
+            raise OSError(f"Failed to read file '{path}' from sandbox: {e}") from e
 
     def download_file(self, path: str, *, max_bytes: int | None = None) -> bytes:
         limit = download_limit(max_bytes, _MAX_DOWNLOAD_SIZE)
@@ -379,8 +466,12 @@ class E2BSandbox(Sandbox):
                         resolved,
                     )
                     raise
-                if isinstance(existing, bytes):
-                    existing = existing.decode("utf-8", errors="replace")
+                if isinstance(existing, (bytes, bytearray)):
+                    # Decode the pre-image through the same sniff order as
+                    # read_file so GB18030 / BOM files append losslessly;
+                    # UnicodeDecodeError propagates instead of overwriting
+                    # the original with mojibake.
+                    existing = sniff_decode(bytes(existing))[0]
                 content = existing + content
             try:
                 client.files.write(resolved, content)

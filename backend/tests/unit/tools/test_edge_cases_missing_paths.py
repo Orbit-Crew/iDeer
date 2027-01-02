@@ -76,7 +76,8 @@ class TestAioSandboxExtraCoverage:
 
     def test_read_file_exception(self, sb):
         sb._client.file.read_file.side_effect = OSError("no")
-        assert sb.read_file("/f") == "Error: no"
+        with pytest.raises(OSError, match="no"):
+            sb.read_file("/f")
 
     def test_read_file_none_data(self, sb):
         sb._client.file.read_file.return_value = SimpleNamespace(data=None)

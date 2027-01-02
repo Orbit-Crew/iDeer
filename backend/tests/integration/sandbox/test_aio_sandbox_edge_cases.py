@@ -129,17 +129,38 @@ class TestReadFile:
         assert result == ""
 
     def test_read_file_data_is_none(self, sandbox):
-        """Lines 104: when data is None, returns empty string."""
+        """Lines 104: when data is None, returns empty DecodedText."""
+        from deerflow.sandbox.encoding import DecodedText
+
         sandbox._client.file.read_file = MagicMock(return_value=SimpleNamespace(data=None))
         result = sandbox.read_file("/mnt/user-data/workspace/missing.txt")
+        assert isinstance(result, DecodedText)
         assert result == ""
+        assert result.encoding_label is None
+
+    def test_read_file_content_is_none(self, sandbox):
+        """When data.content is None, returns empty DecodedText."""
+        from deerflow.sandbox.encoding import DecodedText
+
+        sandbox._client.file.read_file = MagicMock(return_value=SimpleNamespace(data=SimpleNamespace(content=None)))
+        result = sandbox.read_file("/mnt/user-data/workspace/empty.txt")
+        assert isinstance(result, DecodedText)
+        assert result == ""
+        assert result.encoding_label is None
+
+    def test_read_file_bom_stripping_respects_start_line(self, sandbox):
+        """Strip leading BOM only for full/first-line reads, never for start_line > 1."""
+        sandbox._client.file.read_file = MagicMock(return_value=SimpleNamespace(data=SimpleNamespace(content="\ufeffline")))
+
+        assert sandbox.read_file("/mnt/user-data/workspace/bom.txt") == "line"
+        assert sandbox.read_file("/mnt/user-data/workspace/bom.txt", start_line=1) == "line"
+        assert sandbox.read_file("/mnt/user-data/workspace/bom.txt", start_line=2) == "\ufeffline"
 
     def test_read_file_exception(self, sandbox):
-        """Lines 105-107: exception caught, returns error string."""
+        """Lines 105-107: unexpected OSError propagates instead of returning an error string."""
         sandbox._client.file.read_file = MagicMock(side_effect=OSError("file not found"))
-        result = sandbox.read_file("/nonexistent.txt")
-        assert result.startswith("Error:")
-        assert "file not found" in result
+        with pytest.raises(OSError, match="file not found"):
+            sandbox.read_file("/nonexistent.txt")
 
     def test_read_file_missing_file_logs_below_error(self, sandbox, caplog):
         """A missing file is expected noise — the read-before-write gate
@@ -153,8 +174,8 @@ class TestReadFile:
 
         sandbox._client.file.read_file = MagicMock(side_effect=OSError(errno.ENOENT, "No such file or directory: '/nonexistent.txt'"))
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-            result = sandbox.read_file("/nonexistent.txt")
-        assert result.startswith("Error:")
+            with pytest.raises(FileNotFoundError):
+                sandbox.read_file("/nonexistent.txt")
         assert not any(record.levelno >= logging.ERROR for record in caplog.records)
         assert any("/nonexistent.txt" in record.getMessage() for record in caplog.records)
 
@@ -165,8 +186,8 @@ class TestReadFile:
 
         sandbox._client.file.read_file = MagicMock(side_effect=FileNotFoundError(2, "No such file or directory"))
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-            result = sandbox.read_file("/nonexistent.txt")
-        assert result.startswith("Error:")
+            with pytest.raises(FileNotFoundError):
+                sandbox.read_file("/nonexistent.txt")
         assert not any(record.levelno >= logging.ERROR for record in caplog.records)
 
     def test_read_file_api_error_404_logs_below_error(self, sandbox, caplog):
@@ -178,8 +199,8 @@ class TestReadFile:
 
         sandbox._client.file.read_file = MagicMock(side_effect=ApiError(status_code=404, body={"message": "file not found"}))
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-            result = sandbox.read_file("/nonexistent.txt")
-        assert result.startswith("Error:")
+            with pytest.raises(FileNotFoundError):
+                sandbox.read_file("/nonexistent.txt")
         assert not any(record.levelno >= logging.ERROR for record in caplog.records)
 
     def test_read_file_api_error_404_sandbox_not_found_still_logs_error(self, sandbox, caplog):
@@ -192,8 +213,8 @@ class TestReadFile:
 
         sandbox._client.file.read_file = MagicMock(side_effect=ApiError(status_code=404, body={"message": "sandbox not found"}))
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-            result = sandbox.read_file("/whatever.txt")
-        assert result.startswith("Error:")
+            with pytest.raises(OSError, match="sandbox not found"):
+                sandbox.read_file("/whatever.txt")
         assert any(record.levelno >= logging.ERROR for record in caplog.records)
 
     def test_read_file_api_error_404_without_file_hint_logs_error(self, sandbox, caplog):
@@ -204,8 +225,8 @@ class TestReadFile:
 
         sandbox._client.file.read_file = MagicMock(side_effect=ApiError(status_code=404, body={}))
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-            result = sandbox.read_file("/whatever.txt")
-        assert result.startswith("Error:")
+            with pytest.raises(OSError):
+                sandbox.read_file("/whatever.txt")
         assert any(record.levelno >= logging.ERROR for record in caplog.records)
 
     def test_read_file_permission_error_logs_error(self, sandbox, caplog):
@@ -215,8 +236,8 @@ class TestReadFile:
 
         sandbox._client.file.read_file = MagicMock(side_effect=PermissionError("mount not found"))
         with caplog.at_level(logging.DEBUG, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-            result = sandbox.read_file("/whatever.txt")
-        assert result.startswith("Error:")
+            with pytest.raises(PermissionError):
+                sandbox.read_file("/whatever.txt")
         assert any(record.levelno >= logging.ERROR for record in caplog.records)
 
     def test_read_file_unexpected_errors_still_log_error(self, sandbox, caplog):
@@ -226,8 +247,8 @@ class TestReadFile:
 
         sandbox._client.file.read_file = MagicMock(side_effect=OSError("connection reset by peer"))
         with caplog.at_level(logging.ERROR, logger="deerflow.community.aio_sandbox.aio_sandbox"):
-            result = sandbox.read_file("/whatever.txt")
-        assert result.startswith("Error:")
+            with pytest.raises(OSError, match="connection reset by peer"):
+                sandbox.read_file("/whatever.txt")
         assert any(record.levelno >= logging.ERROR and "connection reset by peer" in record.getMessage() for record in caplog.records)
 
 
