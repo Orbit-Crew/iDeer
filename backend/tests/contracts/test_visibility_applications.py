@@ -406,6 +406,7 @@ class TestCreateApplication:
             ("check constraint", 400, "data constraint was violated"),
         ],
     )
+    @pytest.mark.allow_error_log("NOT NULL constraint creating visibility application:", "Unexpected IntegrityError creating visibility application:")
     async def test_create_maps_integrity_errors_to_stable_contracts(self, monkeypatch, database_error, status, detail):
         """The legacy IntegrityError translation survives the service seam."""
         session = AsyncMock()
