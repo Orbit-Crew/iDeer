@@ -12,18 +12,10 @@ on:
       - 'backend/tests/_migration_test_support.py'
       - '.github/workflows/migration-tests.yml'
   pull_request:
+    # No trigger-level `paths`: "Migration Gate" is a required check, so
+    # unrelated PRs must still trigger this workflow and report a status.
+    # Precision is job-level only, via the select-migration gate below.
     types: [opened, synchronize, reopened, ready_for_review]
-    # Non-required workflow: trigger-level paths are safe here (no required
-    # status check lives in this file). Mirror the select-migration diff
-    # list so unrelated PRs do not even run the selector.
-    paths:
-      - 'backend/packages/harness/deerflow/persistence/**'
-      - 'backend/app/agentplatform/persistence/**'
-      - 'backend/tests/integration/persistence/**'
-      - 'backend/tests/unit/persistence/**'
-      - 'backend/tests/unit/scripts/test_migration_gate.py'
-      - 'backend/tests/_migration_test_support.py'
-      - '.github/workflows/migration-tests.yml'
   workflow_dispatch:
 
 concurrency:
