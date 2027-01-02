@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import socket
+from pathlib import Path
 from typing import Any
 
 from app.agentplatform.config.enterprise_config import get_workflow_runtime_config
@@ -38,6 +39,40 @@ logger = logging.getLogger(__name__)
 
 _WORKFLOW_CLEANUP_TERMINAL_STATUSES = frozenset({"completed", "cancelled"})
 _WORKERS_SOFT_LIMIT = 4096
+ALLOW_SHARED_SQLITE_ENV_VAR = "DEER_FLOW_ALLOW_SHARED_SQLITE"
+_PRODUCTION_ENV_VALUES = frozenset({"production", "prod"})
+
+
+def _in_container_or_production() -> bool:
+    """Whether this process runs in a container or a declared production env.
+
+    ``make dev`` runs on the host without either marker, so the shared-SQLite
+    gate below stays inert there. Docker sets ``/.dockerenv``; Kubernetes
+    injects ``KUBERNETES_SERVICE_HOST``; explicit ``*_ENV`` markers cover
+    non-container production.
+    """
+    if Path("/.dockerenv").exists() or os.getenv("KUBERNETES_SERVICE_HOST"):
+        return True
+    return any(os.getenv(name, "").strip().lower() in _PRODUCTION_ENV_VALUES for name in ("DEER_FLOW_ENV", "ENVIRONMENT", "APP_ENV"))
+
+
+def enforce_workflow_worker_sqlite_gate(config: Any) -> None:
+    """Refuse a shared SQLite file for the workflow worker in containers/prod.
+
+    Gateway and workflow-worker mount the same ``DEER_FLOW_HOME`` in Docker,
+    so two containers write one SQLite file under lock contention. Dev on the
+    host is exempt; a container/production deployment must use Postgres, or
+    explicitly accept the risk with ``DEER_FLOW_ALLOW_SHARED_SQLITE=1``.
+    """
+    if getattr(getattr(config, "database", None), "backend", None) != "sqlite":
+        return
+    if not _in_container_or_production():
+        logger.warning("workflow-worker: database.backend='sqlite' on a local (non-container) host; single-process dev only")
+        return
+    if os.getenv(ALLOW_SHARED_SQLITE_ENV_VAR) == "1":
+        logger.error("workflow-worker: database.backend='sqlite' in container/production, allowed only by %s=1; prefer Postgres", ALLOW_SHARED_SQLITE_ENV_VAR)
+        return
+    raise RuntimeError(f"workflow-worker: database.backend='sqlite' in a container/production environment shares one SQLite file with the Gateway. Use database.backend='postgres', or set {ALLOW_SHARED_SQLITE_ENV_VAR}=1 to accept the risk.")
 
 
 def _spawn_sweep_task(lifecycle: Any, supervisor: BackgroundTaskSupervisor) -> asyncio.Task[Any]:
@@ -153,6 +188,7 @@ async def run_worker() -> None:
     config = get_app_config()
     if config.database.backend == "memory":
         raise RuntimeError("workflow-worker requires a durable database backend")
+    enforce_workflow_worker_sqlite_gate(config)
     await init_engine_from_config(config.database)
     sf = get_session_factory()
     if sf is None:

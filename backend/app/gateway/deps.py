@@ -273,6 +273,53 @@ def multi_process_deployment(config: AppConfig) -> bool:
     return _multi_process_signal(config) is not None
 
 
+DEVICE_CONTROL_ENABLED_ENV_VAR = "DEER_FLOW_DEVICE_CONTROL_ENABLED"
+_FALSY_ENV_VALUES = frozenset({"0", "false", "off", "no"})
+
+
+def _device_control_disabled(config: AppConfig) -> bool:
+    """Whether local device control is explicitly switched off.
+
+    The devices router is mounted unconditionally, so device control is
+    enabled by default. Only an explicit falsy value -- the env var, or a
+    ``device_control`` / ``devices`` section with ``enabled: false`` -- turns
+    it off. Absence of a section must not read as disabled, or the gate
+    would silently allow a broker that is still serving.
+    """
+    raw = os.environ.get(DEVICE_CONTROL_ENABLED_ENV_VAR)
+    if raw is not None and raw.strip().lower() in _FALSY_ENV_VALUES:
+        return True
+    for section_name in ("device_control", "devices"):
+        section = getattr(config, section_name, None)
+        if section is None:
+            continue
+        enabled = section.get("enabled") if isinstance(section, dict) else getattr(section, "enabled", None)
+        if enabled is False:
+            return True
+    return False
+
+
+def validate_multi_worker_config(config: AppConfig) -> None:
+    """Fail fast when local device control runs under a multi-process Gateway.
+
+    ``DeviceBroker`` keeps device connections and in-flight tasks in one
+    process's memory: a device connects to exactly one worker, while run
+    dispatch can land on any worker, so peers would report the device offline
+    and drop its tasks. Postgres and the Redis bridge do not fix that. Run
+    this alongside ``_enforce_postgres_for_multi_worker`` at startup; a
+    single-worker ``make dev`` deployment is unaffected.
+    """
+    signal = _multi_process_signal(config)
+    if signal is None or _device_control_disabled(config):
+        return
+    reason, rollback = signal
+    raise SystemExit(
+        f"{reason} cannot run with local device control enabled: DeviceBroker connections and tasks are "
+        f"process-local, so a device connected to one worker is invisible to its peers. {rollback} or set "
+        f"{DEVICE_CONTROL_ENABLED_ENV_VAR}=0 (or device_control.enabled: false) to run multi-process without device control."
+    )
+
+
 def _channel_leader_lease(config: AppConfig) -> ChannelLeaderLeaseConfig:
     """Parse ``channels.leader_lease``; a malformed block exits with the dotted path in the message."""
     try:
@@ -892,6 +939,9 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
     # Warn when a declared multi-instance deployment shares DeerMem's SQLite
     # retrieval index across instances through the memory volume.
     _validate_memory_retrieval_index(startup_config)
+    # DeviceBroker is process-local: multi-process Gateway needs device
+    # control explicitly disabled, or a single worker.
+    validate_multi_worker_config(startup_config)
 
     async with AsyncExitStack() as stack:
         # Lifecycle and system-model hooks can originate on isolated subagent

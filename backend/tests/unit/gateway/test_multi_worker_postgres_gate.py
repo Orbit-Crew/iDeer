@@ -26,6 +26,7 @@ from app.gateway.deps import (
     _validate_memory_retrieval_index,
     credentials_key_consumers,
     langgraph_runtime,
+    validate_multi_worker_config,
 )
 from app.gateway.routers.browser import _browser_tools_enabled
 from deerflow.config.credentials_key import CREDENTIALS_KEY_ENV_VAR, GENERATE_KEY_COMMAND
@@ -1133,3 +1134,39 @@ def test_gate_doubles_without_channel_attributes_still_pass(monkeypatch):
     """The existing SimpleNamespace doubles carry neither model_extra nor channel_connections."""
     monkeypatch.setenv("GATEWAY_WORKERS", "2")
     _enforce_postgres_for_multi_worker(_cluster_ready())
+
+
+# ---------------------------------------------------------------------------
+# DeviceBroker gate: process-local broker, multi-process Gateway refused
+# ---------------------------------------------------------------------------
+
+
+def test_validate_multi_worker_config_noop_for_single_worker(monkeypatch):
+    monkeypatch.delenv("GATEWAY_WORKERS", raising=False)
+    validate_multi_worker_config(_cluster_ready())
+
+
+def test_validate_multi_worker_config_rejects_default_device_control(monkeypatch):
+    monkeypatch.setenv("GATEWAY_WORKERS", "2")
+    monkeypatch.delenv("DEER_FLOW_DEVICE_CONTROL_ENABLED", raising=False)
+    with pytest.raises(SystemExit, match="DeviceBroker") as excinfo:
+        validate_multi_worker_config(_cluster_ready())
+    assert "GATEWAY_WORKERS=1" in str(excinfo.value)
+
+
+def test_validate_multi_worker_config_rejects_declared_multi_instance():
+    with pytest.raises(SystemExit, match="DeviceBroker"):
+        validate_multi_worker_config(_config_with_backend("postgres", deployment_multi_instance=True))
+
+
+def test_validate_multi_worker_config_allows_disabled_device_control(monkeypatch):
+    monkeypatch.setenv("GATEWAY_WORKERS", "2")
+    monkeypatch.setenv("DEER_FLOW_DEVICE_CONTROL_ENABLED", "0")
+    validate_multi_worker_config(_cluster_ready())
+
+
+def test_validate_multi_worker_config_allows_disabled_section(monkeypatch):
+    monkeypatch.setenv("GATEWAY_WORKERS", "2")
+    config = _cluster_ready()
+    config.device_control = SimpleNamespace(enabled=False)
+    validate_multi_worker_config(config)
