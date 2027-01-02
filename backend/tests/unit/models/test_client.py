@@ -163,9 +163,9 @@ class TestClientInit:
         monkeypatch.setattr(checkpoint_mode, "_frozen_checkpoint_channel_mode", None)
         with patch("deerflow.client.get_app_config", return_value=mock_app_config):
             client = DeerFlowClient()
-        assert client._checkpoint_channel_mode == "full"
+        assert client._checkpoint_channel_mode == "delta"
 
-        mock_app_config.database.checkpoint_channel_mode = "delta"
+        mock_app_config.database.checkpoint_channel_mode = "full"
         with (
             patch("deerflow.client.get_app_config", return_value=mock_app_config),
             pytest.raises(
@@ -367,6 +367,7 @@ class TestStream:
             INTERNAL_CHECKPOINT_MODE_KEY,
         )
 
+        client._checkpoint_channel_mode = "full"
         config = {
             "configurable": {
                 "thread_id": "t-mode",
@@ -405,6 +406,7 @@ class TestStream:
             CheckpointModeMismatchError,
         )
 
+        client._checkpoint_channel_mode = "full"
         checkpointer = MagicMock()
         checkpointer.get_tuple.return_value = SimpleNamespace(
             metadata={CHECKPOINT_MODE_METADATA_KEY: "delta"},
@@ -1902,7 +1904,7 @@ class TestEnsureAgent:
         assert mock_apply_prompt.call_args.kwargs.get("agent_name") == "custom-agent"
         assert mock_apply_prompt.call_args.kwargs.get("available_skills") == {"test_skill"}
         assert mock_apply_prompt.call_args.kwargs.get("memory_enabled") is True
-        assert mock_create_agent.call_args.kwargs["state_schema"] is ThreadState
+        assert mock_create_agent.call_args.kwargs["state_schema"] is DeltaThreadState
 
     def test_delta_mode_selects_state_and_normalizes_middleware(self, client):
         mock_agent = MagicMock()
@@ -1947,16 +1949,16 @@ class TestEnsureAgent:
 
     def test_injects_custom_middlewares(self, client):
         mock_agent = MagicMock()
-        mock_custom_middleware = MagicMock()
+        mock_custom_middleware = MagicMock(state_schema=None)
         client._middlewares = [mock_custom_middleware]
         config = client._get_runnable_config("t1")
 
-        mock_clarification = MagicMock()
+        mock_clarification = MagicMock(state_schema=None)
         mock_clarification.__class__.__name__ = "ClarificationMiddleware"
 
         def fake_build_middlewares(*args, **kwargs):
             custom = kwargs.get("custom_middlewares") or []
-            return [MagicMock()] + custom + [mock_clarification]
+            return [MagicMock(state_schema=None)] + custom + [mock_clarification]
 
         with (
             patch("deerflow.client.create_chat_model"),
@@ -2007,7 +2009,7 @@ class TestEnsureAgent:
             True,
             None,
             None,
-            "full",
+            "delta",
             10,
             get_effective_user_id(),
             None,

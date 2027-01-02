@@ -393,7 +393,9 @@ def test_assemble_lead_agent_renders_frozen_prompt_and_wires_slash_over_flat_lay
     assert "**data-report**" in prompt
     assert "unbound-skill" not in prompt
 
-    middlewares = captured_agent["middleware"]
+    from deerflow.agents.middlewares.composite_phase_middleware import CompositePhaseMiddleware
+
+    middlewares = [child for middleware in captured_agent["middleware"] for child in (middleware.middlewares if isinstance(middleware, CompositePhaseMiddleware) else (middleware,))]
     activation = next(middleware for middleware in middlewares if isinstance(middleware, SkillActivationMiddleware))
     assert activation._skills_override == [report]
 

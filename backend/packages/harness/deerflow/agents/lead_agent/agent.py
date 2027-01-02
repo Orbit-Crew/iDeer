@@ -24,19 +24,24 @@ while its standalone callers keep the default). Any new in-graph
 
 from __future__ import annotations
 
+import functools
 import logging
 import secrets
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NotRequired, Required, TypedDict, get_origin, get_type_hints
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
 from langchain_core.runnables import RunnableConfig
 
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.lead_agent.prompt import apply_prompt_template, has_bash_tool, render_agent_soul_block
 from deerflow.agents.middlewares.clarification_middleware import ClarificationMiddleware
+from deerflow.agents.middlewares.composite_phase_middleware import (
+    CompositePhaseMiddleware,
+    _extract_schema_reducers,
+)
 from deerflow.agents.middlewares.configured_extensions import load_configured_extension_middlewares
 from deerflow.agents.middlewares.loop_detection_middleware import LoopDetectionMiddleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
@@ -53,7 +58,7 @@ from deerflow.agents.middlewares.tool_declarations import layer_one_outcome, nar
 from deerflow.agents.middlewares.tool_error_handling_middleware import build_lead_runtime_middlewares
 from deerflow.agents.middlewares.view_image_middleware import ViewImageMiddleware
 from deerflow.agents.task_continuity.tools import append_task_continuity_tools
-from deerflow.agents.thread_state import get_thread_state_schema, normalize_middleware_state_schemas
+from deerflow.agents.thread_state import ThreadState, get_thread_state_schema, normalize_middleware_state_schemas
 from deerflow.authz.principal import build_principal_from_context
 from deerflow.authz.provider import AuthzDecision, AuthzRequest
 from deerflow.authz.runtime import resolve_authorization_provider
@@ -838,6 +843,114 @@ def build_middlewares(
     )
 
 
+_LEAD_PHASE_LIFECYCLE_HOOKS: tuple[str, ...] = (
+    "before_agent",
+    "abefore_agent",
+    "before_model",
+    "abefore_model",
+    "after_model",
+    "aafter_model",
+    "after_agent",
+    "aafter_agent",
+)
+
+_THREAD_STATE_FIELD_NAMES: frozenset[str] = frozenset(get_type_hints(ThreadState, include_extras=True))
+
+
+def _has_lifecycle_hook(middleware: Any) -> bool:
+    mw_type = type(middleware)
+    return any(getattr(mw_type, hook, None) is not getattr(AgentMiddleware, hook, None) for hook in _LEAD_PHASE_LIFECYCLE_HOOKS)
+
+
+def _is_standalone_graph_middleware(middleware: Any) -> bool:
+    """Middlewares that must keep their own LangGraph node boundary.
+
+    - ``SummarizationMiddleware`` / ``DeerFlowSummarizationMiddleware``: the
+      frontend stream reconciler matches ``DeerFlowSummarizationMiddleware.before_model``
+      and ``SummarizationMiddleware.before_model`` in ``updates`` events to detect
+      live compaction.
+    - ``CompositePhaseMiddleware``: already folded, so avoid double-nesting.
+    """
+    return isinstance(middleware, (CompositePhaseMiddleware, SummarizationMiddleware, DeerFlowSummarizationMiddleware))
+
+
+@functools.lru_cache(maxsize=128)
+def _cached_folded_state_schema(extra_schemas: tuple[type[Any], ...]) -> type[Any]:
+    if not extra_schemas:
+        return ThreadState
+    merged_annotations: dict[str, Any] = dict(get_type_hints(ThreadState, include_extras=True))
+    for schema in extra_schemas:
+        hints = get_type_hints(schema, include_extras=True)
+        optional_keys: frozenset[str] = getattr(schema, "__optional_keys__", frozenset())
+        for field_name, field_type in hints.items():
+            if field_name in _THREAD_STATE_FIELD_NAMES:
+                continue
+            origin = get_origin(field_type)
+            if field_name in optional_keys and origin not in (NotRequired, Required):
+                field_type = NotRequired[field_type]
+            merged_annotations[field_name] = field_type
+    return TypedDict("LeadCompositePhaseState", merged_annotations)  # type: ignore[operator]
+
+
+def _resolve_folded_state_schema(middlewares: Sequence[Any]) -> type[Any]:
+    extra_schemas: list[type[Any]] = []
+    for mw in middlewares:
+        schema = getattr(mw, "state_schema", None)
+        if schema is None or schema is ThreadState:
+            continue
+        hints = get_type_hints(schema, include_extras=True)
+        if any(field_name not in _THREAD_STATE_FIELD_NAMES for field_name in hints):
+            extra_schemas.append(schema)
+    unique_extra = tuple(reversed(dict.fromkeys(reversed(extra_schemas))))
+    return _cached_folded_state_schema(unique_extra)
+
+
+def fold_lead_middlewares(middlewares: Sequence[Any]) -> list[Any]:
+    """Fold contiguous lead-agent middlewares into ``CompositePhaseMiddleware`` phases.
+
+    Preserves exact hook semantics across every segment:
+    - ``before_agent`` / ``before_model`` execute forward in declaration order
+    - ``after_model`` / ``after_agent`` execute in reverse declaration order
+    - ``wrap_model_call`` / ``wrap_tool_call`` compose outermost-first
+    - ``jump_to`` short-circuits remaining children in the phase
+
+    Middlewares that require an independent LangGraph node boundary (e.g.
+    ``DeerFlowSummarizationMiddleware`` for live compaction stream detection)
+    remain standalone, splitting the stack into uniquely named composite phases
+    around them. Segments with fewer than two lifecycle-hook middlewares are
+    kept unwrapped.
+    """
+    result: list[Any] = []
+    pending: list[Any] = []
+    composite_index = 0
+
+    def _flush() -> None:
+        nonlocal composite_index
+        if not pending:
+            return
+        lifecycle_count = sum(1 for mw in pending if _has_lifecycle_hook(mw))
+        if lifecycle_count >= 2:
+            phase_name = "LeadPhaseMiddleware" if composite_index == 0 else f"LeadPhaseMiddleware_{composite_index + 1}"
+            composite_index += 1
+            composite = CompositePhaseMiddleware(pending, name=phase_name)
+            folded_schema = _resolve_folded_state_schema(pending)
+            composite.state_schema = folded_schema
+            composite._reducers = _extract_schema_reducers(folded_schema)
+            result.append(composite)
+        else:
+            result.extend(pending)
+        pending.clear()
+
+    for mw in middlewares:
+        if _is_standalone_graph_middleware(mw):
+            _flush()
+            result.append(mw)
+        else:
+            pending.append(mw)
+    _flush()
+    return result
+
+
 def _available_skill_names(agent_config, is_bootstrap: bool) -> set[str] | None:
     if is_bootstrap:
         return set(_BOOTSTRAP_SKILL_NAMES)
@@ -1329,7 +1442,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
             memory_enabled=memory_enabled,
             bash_available=has_bash_tool(authorized_tools),
         )
-        bound_middlewares = normalize_middleware_state_schemas(middlewares, mode)
+        bound_middlewares = normalize_middleware_state_schemas(fold_lead_middlewares(middlewares), mode)
         verify_declared_tool_view(bound_middlewares, authorized_names=declared_authorized)
         graph = create_agent(
             model=chat_model,
@@ -1522,7 +1635,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, froze
         bash_available=has_bash_tool(authorized_tools),
         skills_override=frozen_skills,
     )
-    bound_middlewares = normalize_middleware_state_schemas(middlewares, mode)
+    bound_middlewares = normalize_middleware_state_schemas(fold_lead_middlewares(middlewares), mode)
     verify_declared_tool_view(bound_middlewares, authorized_names=declared_authorized)
     graph = create_agent(
         model=chat_model,

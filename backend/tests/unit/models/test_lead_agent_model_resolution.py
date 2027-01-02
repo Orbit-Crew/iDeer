@@ -471,6 +471,7 @@ def test_public_make_lead_agent_does_not_take_mode_from_runtime_context(monkeypa
     from deerflow.runtime import checkpoint_mode
 
     app_config = _make_app_config([_make_model("full-model", supports_thinking=False)])
+    app_config.database.checkpoint_channel_mode = "full"
     captured: dict[str, object] = {}
 
     monkeypatch.setattr(checkpoint_mode, "_frozen_checkpoint_channel_mode", None)

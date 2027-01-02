@@ -135,8 +135,16 @@ def _peer_writes_extensions(path: Path, *, middlewares: list[str], skills: dict 
     atomic_write_extensions_config(path, {"mcpServers": {}, "skills": skills or {}, "middlewares": middlewares})
 
 
-def test_checkpoint_channel_mode_defaults_to_full() -> None:
-    assert DatabaseConfig().checkpoint_channel_mode == "full"
+def test_checkpoint_channel_mode_defaults_to_delta() -> None:
+    assert DatabaseConfig().checkpoint_channel_mode == "delta"
+    assert DatabaseConfig(checkpoint_channel_mode="full").checkpoint_channel_mode == "full"
+
+
+def test_default_profile_configs_use_delta_checkpoint_channel_mode() -> None:
+    for config_name in ("config.example.yaml", "config.intranet.yaml"):
+        config_path = Path(__file__).resolve().parents[4] / config_name
+        config_data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        assert config_data["database"]["checkpoint_channel_mode"] == "delta", config_name
 
 
 @pytest.mark.parametrize("mode", ["full", "delta"])
